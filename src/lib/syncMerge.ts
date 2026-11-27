@@ -1,0 +1,210 @@
+import type {
+  JivanlekhWorkspaceData,
+  NoteItem,
+  SyncConflictRecord,
+} from '../types/jivanlekh';
+
+const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
+const CONCURRENT_CONFLICT_WINDOW_MS = 60 * 1000;
+
+interface TimestampedEntity {
+  id: string;
+  updatedAt: string;
+  deletedAt?: string | null;
+}
+
+function parseIsoMs(iso?: string | null): number {
+  if (!iso) return 0;
+  const ms = Date.parse(iso);
+  return Number.isFinite(ms) ? ms : 0;
+}
+
+function effectiveTimestamp(item: TimestampedEntity): number {
+  return Math.max(parseIsoMs(item.updatedAt), parseIsoMs(item.deletedAt));
+}
+
+function mergeEntityArray<T extends TimestampedEntity>(
+  local: T[],
+  remote: T[]
+): T[] {
+  const map = new Map<string, T>();
+
+  for (const item of local) {
+    map.set(item.id, item);
+  }
+
+  for (const remoteItem of remote) {
+    const localItem = map.get(remoteItem.id);
+    if (!localItem) {
+      map.set(remoteItem.id, remoteItem);
+      continue;
+    }
+    const localTs = effectiveTimestamp(localItem);
+    const remoteTs = effectiveTimestamp(remoteItem);
+    if (remoteTs > localTs) {
+      map.set(remoteItem.id, remoteItem);
+    }
+  }
+
+  return Array.from(map.values());
+}
+
+/**
+ * Joplin/Notesnook-style silent item-level Last-Write-Wins (LWW) merge.
+ * Zero conflict popups. Preserves concurrent divergent edits as non-blocking
+ * `[Conflict Copy]` notes so zero writing is ever lost.
+ */
+export function mergeJivanlekhData(
+  local: JivanlekhWorkspaceData,
+  remote: JivanlekhWorkspaceData
+): JivanlekhWorkspaceData {
+  const localNotesMap = new Map<string, NoteItem>(
+    local.notes.map((n) => [n.id, n])
+  );
+  const remoteNotesMap = new Map<string, NoteItem>(
+    remote.notes.map((n) => [n.id, n])
+  );
+
+  const mergedNotesMap = new Map<string, NoteItem>();
+  const newConflicts: SyncConflictRecord[] = [];
+  const existingConflictCopyIds = new Set(
+    [...local.conflicts, ...remote.conflicts].map((c) => c.conflictCopyId)
+  );
+
+  for (const localNote of local.notes) {
+    mergedNotesMap.set(localNote.id, localNote);
+  }
+
+  for (const remoteNote of remote.notes) {
+    const localNote = localNotesMap.get(remoteNote.id);
+    if (!localNote) {
+      mergedNotesMap.set(remoteNote.id, remoteNote);
+      continue;
+    }
+
+    const localTs = effectiveTimestamp(localNote);
+    const remoteTs = effectiveTimestamp(remoteNote);
+
+    const bothActive = !localNote.deletedAt && !remoteNote.deletedAt;
+    const bothHaveBody =
+      localNote.content.trim().length > 0 &&
+      remoteNote.content.trim().length > 0;
+    const bodyDiverged = localNote.content !== remoteNote.content;
+    const withinConcurrentWindow =
+      Math.abs(localTs - remoteTs) <= CONCURRENT_CONFLICT_WINDOW_MS &&
+      Math.abs(localTs - remoteTs) > 0;
+
+    if (
+      bothActive &&
+      bothHaveBody &&
+      bodyDiverged &&
+      withinConcurrentWindow &&
+      !localNote.title.startsWith('[Conflict Copy]') &&
+      !remoteNote.title.startsWith('[Conflict Copy]')
+    ) {
+      const loser = remoteTs > localTs ? localNote : remoteNote;
+      const winner = remoteTs > localTs ? remoteNote : localNote;
+      const copyId = `conflict_${winner.id}_${Math.min(localTs, remoteTs)}`;
+
+      if (!mergedNotesMap.has(copyId) && !existingConflictCopyIds.has(copyId)) {
+        const nowIso = new Date().toISOString();
+        const conflictNote: NoteItem = {
+          ...loser,
+          id: copyId,
+          title: `[Conflict Copy] ${loser.title || 'Untitled Note'}`,
+          pinned: false,
+          updatedAt: nowIso,
+          createdAt: nowIso,
+          deletedAt: null,
+        };
+        mergedNotesMap.set(copyId, conflictNote);
+        newConflicts.push({
+          id: `confrec_${copyId}`,
+          noteId: winner.id,
+          title: winner.title || 'Untitled Note',
+          conflictCopyId: copyId,
+          detectedAt: nowIso,
+          reason: 'Concurrent edit on separate devices preserved silently.',
+        });
+      }
+      mergedNotesMap.set(winner.id, winner);
+      continue;
+    }
+
+    if (remoteTs > localTs) {
+      mergedNotesMap.set(remoteNote.id, remoteNote);
+    }
+  }
+
+  // Ensure any remote-only notes not in local are already added
+  for (const [id, note] of remoteNotesMap.entries()) {
+    if (!mergedNotesMap.has(id)) {
+      mergedNotesMap.set(id, note);
+    }
+  }
+
+  const mergedConflictsMap = new Map<string, SyncConflictRecord>();
+  for (const c of [...local.conflicts, ...remote.conflicts, ...newConflicts]) {
+    mergedConflictsMap.set(c.id, c);
+  }
+
+  const localSettingsTs = parseIsoMs(local.settings?.updatedAt);
+  const remoteSettingsTs = parseIsoMs(remote.settings?.updatedAt);
+  const mergedSettings =
+    remoteSettingsTs > localSettingsTs ? remote.settings : local.settings;
+
+  return {
+    notes: Array.from(mergedNotesMap.values()),
+    notebooks: mergeEntityArray(local.notebooks, remote.notebooks),
+    workspaces: mergeEntityArray(local.workspaces ?? [], remote.workspaces ?? []),
+    tags: mergeEntityArray(local.tags, remote.tags),
+    shortcuts: mergeEntityArray(local.shortcuts, remote.shortcuts),
+    attachments: mergeEntityArray(local.attachments, remote.attachments),
+    reminders: mergeEntityArray(local.reminders ?? [], remote.reminders ?? []),
+    settings: mergedSettings,
+    conflicts: Array.from(mergedConflictsMap.values()),
+  };
+}
+
+export function getRemainingTrashDays(deletedAt?: string | null): number {
+  if (!deletedAt) return 30;
+  const elapsed = Date.now() - parseIsoMs(deletedAt);
+  const remainingMs = Math.max(0, THIRTY_DAYS_MS - elapsed);
+  return Math.ceil(remainingMs / (24 * 60 * 60 * 1000));
+}
+
+export function isExpiredTrashItem(
+  deletedAt?: string | null,
+  purgeDays = 30
+): boolean {
+  if (!deletedAt) return false;
+  const ms = parseIsoMs(deletedAt);
+  if (!ms) return false;
+  return Date.now() - ms >= purgeDays * 24 * 60 * 60 * 1000;
+}
+
+export function purgeExpiredTrash(
+  data: JivanlekhWorkspaceData,
+  purgeDays = 30
+): JivanlekhWorkspaceData {
+  return {
+    ...data,
+    notes: data.notes.filter((n) => !isExpiredTrashItem(n.deletedAt, purgeDays)),
+    notebooks: data.notebooks.filter(
+      (nb) => !isExpiredTrashItem(nb.deletedAt, purgeDays)
+    ),
+    workspaces: (data.workspaces ?? []).filter(
+      (w) => !isExpiredTrashItem(w.deletedAt, purgeDays)
+    ),
+    tags: data.tags.filter((t) => !isExpiredTrashItem(t.deletedAt, purgeDays)),
+    shortcuts: data.shortcuts.filter(
+      (s) => !isExpiredTrashItem(s.deletedAt, purgeDays)
+    ),
+    attachments: data.attachments.filter(
+      (a) => !isExpiredTrashItem(a.deletedAt, purgeDays)
+    ),
+    reminders: (data.reminders ?? []).filter(
+      (r) => !isExpiredTrashItem(r.deletedAt, purgeDays)
+    ),
+  };
+}

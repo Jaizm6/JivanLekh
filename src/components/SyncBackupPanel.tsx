@@ -1,0 +1,378 @@
+import React, { useState } from 'react';
+import {
+  AlertTriangle,
+  ArrowLeft,
+  ChevronDown,
+  ChevronRight,
+  FolderArchive,
+  Loader2,
+  RefreshCw,
+  ShieldCheck,
+  SlidersHorizontal,
+} from 'lucide-react';
+import type {
+  BackupDestinationId,
+  BackupRulesConfig,
+  ConcreteProviderId,
+  JivanlekhCloudMeta,
+  JivanlekhWorkspaceData,
+  ProviderConnectionState,
+  SyncRulesConfig,
+  SyncRuntimeStatus,
+} from '../types/jivanlekh';
+import {
+  getProviderName,
+  listBackupSnapshotsForDestination,
+  PROVIDER_CATALOG,
+} from '../lib/providers';
+import { SyncProviderRow } from './SyncProviderRow';
+
+interface Props {
+  workspace: JivanlekhWorkspaceData;
+  syncRules: SyncRulesConfig;
+  backupRules: BackupRulesConfig;
+  providers: Record<ConcreteProviderId, ProviderConnectionState>;
+  runtimeStatus: SyncRuntimeStatus;
+  lastGlobalSyncAt: string | null;
+  statusNote: string | null;
+  syncingProviderId: ConcreteProviderId | null;
+  backingUpDestId: BackupDestinationId | null;
+  cloudMeta: JivanlekhCloudMeta;
+  planLabel: string;
+  onSyncNow: () => void;
+  onOpenSyncRules: () => void;
+  onOpenBackupRules: () => void;
+  onConnectProvider: (id: ConcreteProviderId) => void;
+  onSyncSingleProvider: (id: ConcreteProviderId) => void;
+  onBackupDestination: (destId: BackupDestinationId) => void;
+  onOpenRestore: (destId: BackupDestinationId) => void;
+  onDisconnectProvider: (id: ConcreteProviderId) => void;
+  onActivateTrial: () => void;
+  onOpenPaymentModal: () => void;
+  onOpenConflictNote?: (noteId: string) => void;
+  onBack?: () => void;
+}
+
+function formatSyncAgo(iso: string | null): string {
+  if (!iso) return 'Ready for silent merge';
+  const diff = Date.now() - Date.parse(iso);
+  if (diff < 60_000) return 'Synced just now · Silent merge';
+  const mins = Math.floor(diff / 60_000);
+  if (mins < 60) return `Synced ${mins}m ago · Silent merge`;
+  const hrs = Math.floor(mins / 60);
+  return `Synced ${hrs}h ago · Silent merge`;
+}
+
+export function SyncBackupPanel({
+  workspace,
+  syncRules,
+  backupRules,
+  providers,
+  runtimeStatus,
+  lastGlobalSyncAt,
+  statusNote,
+  syncingProviderId,
+  backingUpDestId,
+  cloudMeta,
+  planLabel,
+  onSyncNow,
+  onOpenSyncRules,
+  onOpenBackupRules,
+  onConnectProvider,
+  onSyncSingleProvider,
+  onBackupDestination,
+  onOpenRestore,
+  onDisconnectProvider,
+  onActivateTrial,
+  onOpenPaymentModal,
+  onOpenConflictNote,
+  onBack,
+}: Props) {
+  const [advancedOpen, setAdvancedOpen] = useState(false);
+
+  const primaryProviders = PROVIDER_CATALOG.filter((p) => !p.advanced);
+  const advancedProviders = PROVIDER_CATALOG.filter((p) => p.advanced);
+
+  const activeName =
+    syncRules.activeProvider === 'none'
+      ? 'Off (Manual)'
+      : getProviderName(syncRules.activeProvider);
+
+  const isAutoSyncActive =
+    syncRules.activeProvider !== 'none' &&
+    Boolean(providers[syncRules.activeProvider]?.connected);
+
+  const localSnapshots = listBackupSnapshotsForDestination('local_device');
+
+  return (
+    <div className="flex-1 overflow-y-auto bg-slate-50 dark:bg-slate-950 p-3.5 sm:p-6">
+      <div className="max-w-3xl mx-auto space-y-5">
+        <div className="space-y-1">
+          <div className="flex items-center gap-2">
+            {onBack && (
+              <button
+                type="button"
+                onClick={onBack}
+                aria-label="Back to notes"
+                title="Back"
+                className="w-8 h-8 -ml-1.5 rounded-full hover:bg-slate-200/75 dark:hover:bg-slate-800 text-slate-800 dark:text-slate-100 inline-flex items-center justify-center transition active:scale-95 shrink-0"
+              >
+                <ArrowLeft className="w-4.5 h-4.5" />
+              </button>
+            )}
+            <h1 className="text-lg sm:text-xl font-bold text-slate-900 dark:text-slate-100 tracking-tight">
+              Sync & Backup
+            </h1>
+          </div>
+          <p className="text-xs text-slate-500 dark:text-slate-400">
+            Silent item-level LWW auto-sync with one active drive, plus multi-destination rotating backups.
+          </p>
+        </div>
+
+        {/* TOP AUTO-SYNC & RULES CARD (360px Mobile-First Safe Layout) */}
+        <div className="p-3.5 sm:p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xs">
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
+            {/* Top line: Status left + [Sync now] on mobile right */}
+            <div className="flex items-center justify-between gap-2.5 min-w-0 flex-1">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div
+                  className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${
+                    runtimeStatus === 'error'
+                      ? 'bg-rose-50 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400'
+                      : isAutoSyncActive
+                        ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-600 dark:text-emerald-400'
+                        : 'bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400'
+                  }`}
+                >
+                  {runtimeStatus === 'syncing' ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <RefreshCw className="w-4 h-4" />
+                  )}
+                </div>
+
+                <div className="min-w-0">
+                  <p className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
+                    Auto-sync · {activeName}
+                  </p>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                    {statusNote ||
+                      (runtimeStatus === 'syncing'
+                        ? 'Merging changes silently…'
+                        : isAutoSyncActive
+                          ? formatSyncAgo(lastGlobalSyncAt)
+                          : 'Pick an active drive in Sync Rules')}
+                  </p>
+                </div>
+              </div>
+
+              {/* Mobile-only top-right Sync Now button */}
+              <button
+                type="button"
+                onClick={onSyncNow}
+                disabled={runtimeStatus === 'syncing' || !isAutoSyncActive}
+                className="sm:hidden h-8 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 disabled:opacity-50"
+              >
+                {runtimeStatus === 'syncing' ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <RefreshCw className="w-3 h-3" />
+                )}
+                Sync now
+              </button>
+            </div>
+
+            {/* Rules buttons: aligned at pl-10 on mobile (<640px), inline with Sync now on sm+ */}
+            <div className="pl-10 sm:pl-0 flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={onOpenSyncRules}
+                className="h-8 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap"
+              >
+                <SlidersHorizontal className="w-3 h-3" />
+                Sync Rules
+              </button>
+
+              <button
+                type="button"
+                onClick={onOpenBackupRules}
+                className="h-8 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap"
+              >
+                <ShieldCheck className="w-3 h-3" />
+                Backup Rules
+              </button>
+
+              <button
+                type="button"
+                onClick={onSyncNow}
+                disabled={runtimeStatus === 'syncing' || !isAutoSyncActive}
+                className="hidden sm:inline-flex h-8 px-3.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold items-center gap-1.5 whitespace-nowrap disabled:opacity-50"
+              >
+                {runtimeStatus === 'syncing' ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <RefreshCw className="w-3 h-3" />
+                )}
+                Sync now
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {/* LOCAL DEVICE ROTATING BACKUP SUMMARY CARD */}
+        <div className="p-3.5 sm:px-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
+          <div className="flex items-start gap-3 min-w-0">
+            <div className="w-9 h-9 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-300 flex items-center justify-center shrink-0">
+              <FolderArchive className="w-4 h-4" />
+            </div>
+            <div className="min-w-0">
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                  Local Device Backups
+                </span>
+                <span className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                  · {localSnapshots.length} / 4 snapshots
+                </span>
+              </div>
+              <p className="text-xs text-slate-500 dark:text-slate-400 font-mono truncate mt-0.5">
+                {backupRules.localFolderPath}
+              </p>
+            </div>
+          </div>
+
+          <div className="pl-12 sm:pl-0 flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              disabled={backingUpDestId === 'local_device'}
+              onClick={() => onBackupDestination('local_device')}
+              className="h-7.5 px-3 rounded-lg bg-slate-900 dark:bg-slate-100 hover:bg-slate-800 dark:hover:bg-slate-200 text-white dark:text-slate-900 text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap disabled:opacity-60"
+            >
+              {backingUpDestId === 'local_device' ? (
+                <Loader2 className="w-3 h-3 animate-spin" />
+              ) : (
+                <ShieldCheck className="w-3 h-3" />
+              )}
+              Backup Local
+            </button>
+            <button
+              type="button"
+              onClick={() => onOpenRestore('local_device')}
+              className="h-7.5 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 whitespace-nowrap tabular-nums"
+            >
+              Restore ({localSnapshots.length})
+            </button>
+          </div>
+        </div>
+
+        {/* UNIFIED PROVIDER LIST */}
+        <div className="space-y-2.5">
+          <div className="flex items-center justify-between px-0.5">
+            <h2 className="text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+              Sync & Backup Providers
+            </h2>
+            <span className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+              {Object.values(providers).filter((p) => p.connected).length} connected
+            </span>
+          </div>
+
+          <div className="space-y-2.5">
+            {primaryProviders.map((meta) => (
+              <SyncProviderRow
+                key={meta.id}
+                meta={meta}
+                state={providers[meta.id]}
+                isActiveAutoSync={syncRules.activeProvider === meta.id}
+                isSyncingProvider={syncingProviderId === meta.id}
+                isBackingUpProvider={backingUpDestId === meta.id}
+                cloudSignedIn={cloudMeta.cloudOptInConnected}
+                trialActivated={cloudMeta.trialExplicitlyActivated}
+                planLabel={planLabel}
+                onConnect={onConnectProvider}
+                onSyncProvider={onSyncSingleProvider}
+                onBackupProvider={(id) => onBackupDestination(id)}
+                onOpenSyncRules={onOpenSyncRules}
+                onOpenBackupRules={onOpenBackupRules}
+                onOpenRestore={(id) => onOpenRestore(id)}
+                onDisconnect={onDisconnectProvider}
+                onActivateTrial={onActivateTrial}
+                onOpenPaymentModal={onOpenPaymentModal}
+              />
+            ))}
+          </div>
+
+          {/* Collapsible Advanced (S3 / MinIO) */}
+          <div className="pt-1">
+            <button
+              type="button"
+              onClick={() => setAdvancedOpen((o) => !o)}
+              className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200 py-1"
+            >
+              {advancedOpen ? (
+                <ChevronDown className="w-3.5 h-3.5" />
+              ) : (
+                <ChevronRight className="w-3.5 h-3.5" />
+              )}
+              Advanced (S3 / MinIO)
+            </button>
+
+            {advancedOpen && (
+              <div className="mt-2 space-y-2.5">
+                {advancedProviders.map((meta) => (
+                  <SyncProviderRow
+                    key={meta.id}
+                    meta={meta}
+                    state={providers[meta.id]}
+                    isActiveAutoSync={syncRules.activeProvider === meta.id}
+                    isSyncingProvider={syncingProviderId === meta.id}
+                    isBackingUpProvider={backingUpDestId === meta.id}
+                    onConnect={onConnectProvider}
+                    onSyncProvider={onSyncSingleProvider}
+                    onBackupProvider={(id) => onBackupDestination(id)}
+                    onOpenSyncRules={onOpenSyncRules}
+                    onOpenBackupRules={onOpenBackupRules}
+                    onOpenRestore={(id) => onOpenRestore(id)}
+                    onDisconnect={onDisconnectProvider}
+                  />
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Non-blocking silent conflict copy log (only if concurrent divergent edits occurred) */}
+        {workspace.conflicts.length > 0 && (
+          <div className="p-3.5 rounded-xl border border-amber-200 dark:border-amber-900/60 bg-amber-50/50 dark:bg-amber-950/20 space-y-2">
+            <div className="flex items-center gap-2">
+              <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
+              <p className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                Preserved Concurrent Edits ({workspace.conflicts.length})
+              </p>
+            </div>
+            <div className="space-y-1">
+              {workspace.conflicts.slice(0, 5).map((conf) => (
+                <div
+                  key={conf.id}
+                  className="flex items-center justify-between gap-2 text-xs text-slate-600 dark:text-slate-300"
+                >
+                  <span className="truncate">
+                    [Conflict Copy] {conf.title} ·{' '}
+                    {new Date(conf.detectedAt).toLocaleString()}
+                  </span>
+                  {onOpenConflictNote && (
+                    <button
+                      type="button"
+                      onClick={() => onOpenConflictNote(conf.conflictCopyId)}
+                      className="text-xs font-semibold text-emerald-700 dark:text-emerald-400 hover:underline shrink-0"
+                    >
+                      Open Copy
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
