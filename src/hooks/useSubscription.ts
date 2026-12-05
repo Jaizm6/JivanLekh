@@ -1,11 +1,9 @@
 import { useCallback, useEffect, useState } from 'react';
-import { doc, getDoc, serverTimestamp, setDoc } from 'firebase/firestore';
 import type {
   JivanlekhCloudMeta,
   LocalProReceipt,
   OwnerGatewayConfig,
 } from '../types/jivanlekh';
-import { auth, db, handleFirestoreError, OperationType } from '../lib/firebase';
 
 const CLOUD_META_KEY = 'jivanlekh_cloud_meta_v1';
 
@@ -103,50 +101,6 @@ export function useSubscription() {
     writeCloudMeta(meta);
   }, [meta]);
 
-  const syncEntitlementToFirestore = useCallback(
-    async (nextMeta: JivanlekhCloudMeta) => {
-      const user = auth.currentUser;
-      if (!user) return;
-      const path = `users/${user.uid}`;
-      const ref = doc(db, 'users', user.uid);
-      const activePlan = nextMeta.localProReceipt
-        ? nextMeta.localProReceipt.plan
-        : nextMeta.trialExplicitlyActivated
-          ? 'trial'
-          : 'free';
-      try {
-        const snap = await getDoc(ref);
-        await setDoc(ref, {
-          ownerId: user.uid,
-          email: user.email ?? '',
-          displayName: user.displayName ?? 'Jivanlekh User',
-          trialExplicitlyActivated: nextMeta.trialExplicitlyActivated,
-          ...(nextMeta.trialStartedAt
-            ? { trialStartedAt: nextMeta.trialStartedAt }
-            : {}),
-          ...(nextMeta.trialExpiresAt
-            ? { trialExpiresAt: nextMeta.trialExpiresAt }
-            : {}),
-          proPlan: activePlan,
-          ...(nextMeta.localProReceipt?.expiresAt
-            ? { proExpiresAt: nextMeta.localProReceipt.expiresAt }
-            : {}),
-          paymentMethod: nextMeta.localProReceipt?.method ?? 'none',
-          ...(nextMeta.localProReceipt?.referenceId
-            ? { paymentRef: nextMeta.localProReceipt.referenceId }
-            : {}),
-          createdAt: snap.exists()
-            ? snap.data().createdAt
-            : serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
-      } catch (error) {
-        handleFirestoreError(error, OperationType.WRITE, path);
-      }
-    },
-    []
-  );
-
   // Explicit opt-in sign-in: ALWAYS starts on Free Plan, NEVER auto-starts 14-day trial.
   const markCloudSignedIn = useCallback(() => {
     setMeta((prev) => {
@@ -181,10 +135,7 @@ export function useSubscription() {
       trialExpiresAt: expires.toISOString(),
     };
     persistMeta(next);
-    if (auth.currentUser) {
-      await syncEntitlementToFirestore(next);
-    }
-  }, [meta, persistMeta, syncEntitlementToFirestore]);
+  }, [meta, persistMeta]);
 
   const activatePaymentReceipt = useCallback(
     async (receipt: Omit<LocalProReceipt, 'activatedAt' | 'expiresAt'>) => {
@@ -201,12 +152,9 @@ export function useSubscription() {
         localProReceipt: fullReceipt,
       };
       persistMeta(next);
-      if (auth.currentUser) {
-        await syncEntitlementToFirestore(next);
-      }
       return fullReceipt;
     },
-    [meta, persistMeta, syncEntitlementToFirestore]
+    [meta, persistMeta]
   );
 
   const updateOwnerGateway = useCallback(

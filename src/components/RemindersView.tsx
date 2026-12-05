@@ -60,27 +60,9 @@ export function RemindersView({
   return (
     <div className="flex-1 overflow-y-auto bg-slate-50 dark:bg-slate-950 p-4 sm:p-6">
       <div className="max-w-3xl mx-auto space-y-5">
-        <div className="space-y-1">
-          <div className="flex items-center gap-2">
-            {onBack && (
-              <button
-                type="button"
-                onClick={onBack}
-                aria-label="Back to notes"
-                title="Back"
-                className="w-8 h-8 -ml-1.5 rounded-full hover:bg-slate-200/75 dark:hover:bg-slate-800 text-slate-800 dark:text-slate-100 inline-flex items-center justify-center transition active:scale-95 shrink-0"
-              >
-                <ArrowLeft className="w-4.5 h-4.5" />
-              </button>
-            )}
-            <h1 className="text-lg sm:text-xl font-bold text-slate-900 dark:text-slate-100">
-              Reminders
-            </h1>
-          </div>
-          <p className="text-xs text-slate-500 dark:text-slate-400">
-            Schedule time-based reminders linked to notes. Synced silently across your devices.
-          </p>
-        </div>
+        <p className="text-xs text-slate-500 dark:text-slate-400">
+          Schedule time-based reminders linked to notes. Synced silently across your devices.
+        </p>
 
         {/* Add Reminder Form */}
         <form

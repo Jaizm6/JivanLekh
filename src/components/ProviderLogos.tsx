@@ -5,7 +5,6 @@ import {
   Database,
   FolderSync,
   HardDrive,
-  Send,
   Server,
 } from 'lucide-react';
 
@@ -48,14 +47,6 @@ export function ProviderLogo({
           <svg viewBox="0 0 24 24" className="w-4.5 h-4.5 fill-current" aria-hidden="true">
             <path d="M6 2L1 5.5 6 9l5-3.5L6 2zm12 0l-5 3.5L18 9l5-3.5L18 2zM1 12.5L6 16l5-3.5L6 9l-5 3.5zm17-3.5l-5 3.5L18 16l5-3.5L18 9zM6 17.5L11 21l5-3.5-5-3.5-5 3.5z" />
           </svg>
-        </div>
-      );
-    case 'telegram':
-      return (
-        <div
-          className={`${baseClass} bg-cyan-50 dark:bg-cyan-950/40 border-cyan-200 dark:border-cyan-800 text-cyan-600 dark:text-cyan-400`}
-        >
-          <Send className="w-4 h-4" />
         </div>
       );
     case 'webdav':

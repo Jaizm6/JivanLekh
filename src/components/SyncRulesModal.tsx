@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { RefreshCw, X } from 'lucide-react';
+import { Lock, RefreshCw, X } from 'lucide-react';
 import type {
   ConcreteProviderId,
   NetworkPreference,
@@ -8,15 +8,16 @@ import type {
   SyncProviderId,
   SyncRulesConfig,
 } from '../types/jivanlekh';
-import { PROVIDER_CATALOG } from '../lib/providers';
+import { PROVIDER_CATALOG } from '../lib/providerCatalog';
 import { ProviderLogo } from './ProviderLogos';
 
 interface Props {
   open: boolean;
   rules: SyncRulesConfig;
+  runtimePassphrase?: string;
   providers: Record<ConcreteProviderId, ProviderConnectionState>;
   onClose: () => void;
-  onSave: (next: SyncRulesConfig) => void;
+  onSave: (next: SyncRulesConfig, nextPassphrase?: string) => void;
 }
 
 const INTERVAL_OPTIONS: { value: SyncIntervalMinutes; label: string }[] = [
@@ -31,11 +32,14 @@ const INTERVAL_OPTIONS: { value: SyncIntervalMinutes; label: string }[] = [
 export function SyncRulesModal({
   open,
   rules,
+  runtimePassphrase = '',
   providers,
   onClose,
   onSave,
 }: Props) {
   const [draft, setDraft] = useState<SyncRulesConfig>(rules);
+  const [passphrase, setPassphrase] = useState(runtimePassphrase);
+  const [passphraseError, setPassphraseError] = useState<string | null>(null);
 
   if (!open) return null;
 
@@ -45,7 +49,14 @@ export function SyncRulesModal({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    onSave(draft);
+    if (draft.syncEncryptionEnabled && !passphrase.trim()) {
+      setPassphraseError(
+        'Enter a Sync Passphrase to enable AES-256-GCM client-side encryption.'
+      );
+      return;
+    }
+    setPassphraseError(null);
+    onSave(draft, draft.syncEncryptionEnabled ? passphrase.trim() : '');
     onClose();
   };
 
@@ -224,6 +235,80 @@ export function SyncRulesModal({
             </div>
           </div>
 
+          {/* Client-Side AES-256-GCM Sync Encryption */}
+          <div className="space-y-2.5">
+            <label className="flex items-start justify-between gap-3 p-3 rounded-xl border border-slate-200 dark:border-slate-800 cursor-pointer">
+              <div className="flex items-start gap-2.5">
+                <Lock className="w-4 h-4 text-emerald-600 dark:text-emerald-400 mt-0.5 shrink-0" />
+                <div>
+                  <p className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                    Client-Side AES-256-GCM Sync Encryption
+                  </p>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                    Encrypts payloads locally (PBKDF2-SHA256 + AES-GCM 256-bit) before uploading to any connected drive.
+                  </p>
+                </div>
+              </div>
+              <input
+                type="checkbox"
+                checked={Boolean(draft.syncEncryptionEnabled)}
+                onChange={(e) => {
+                  setPassphraseError(null);
+                  setDraft((d) => ({
+                    ...d,
+                    syncEncryptionEnabled: e.target.checked,
+                  }));
+                }}
+                className="mt-0.5 h-4 w-4 accent-emerald-600 shrink-0"
+              />
+            </label>
+
+            {draft.syncEncryptionEnabled && (
+              <div className="p-3 rounded-xl border border-emerald-200 dark:border-emerald-900/60 bg-emerald-50/40 dark:bg-emerald-950/20 space-y-2.5">
+                <div className="space-y-1">
+                  <label className="block text-xs font-semibold text-slate-800 dark:text-slate-200">
+                    Sync Passphrase
+                  </label>
+                  <input
+                    type="password"
+                    value={passphrase}
+                    onChange={(e) => {
+                      setPassphraseError(null);
+                      setPassphrase(e.target.value);
+                    }}
+                    placeholder="Enter Sync Passphrase (same on all devices)"
+                    className="w-full h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400">
+                    Optional Passphrase Hint
+                  </label>
+                  <input
+                    type="text"
+                    value={draft.syncPassphraseHint || ''}
+                    onChange={(e) =>
+                      setDraft((d) => ({
+                        ...d,
+                        syncPassphraseHint: e.target.value,
+                      }))
+                    }
+                    placeholder="e.g. Favorite childhood street"
+                    className="w-full h-8 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs text-slate-900 dark:text-slate-100"
+                  />
+                </div>
+                <p className="text-[11px] text-slate-600 dark:text-slate-400 leading-relaxed">
+                  Use the exact same passphrase on Android and Web devices so downloads decrypt automatically before LWW merge.
+                </p>
+                {passphraseError && (
+                  <p className="text-[11px] font-medium text-rose-600 dark:text-rose-400">
+                    {passphraseError}
+                  </p>
+                )}
+              </div>
+            )}
+          </div>
+
           <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
             Silent LWW merge automatically resolves cross-device edits by timestamp with zero blocking popups. Concurrent edits within 60s are preserved as a non-blocking [Conflict Copy] note.
           </p>
@@ -248,3 +333,4 @@ export function SyncRulesModal({
     </div>
   );
 }
+

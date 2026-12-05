@@ -2,9 +2,17 @@ import type {
   BackupRulesConfig,
   ConcreteProviderId,
   JivanlekhWorkspaceData,
+  NotebookItem,
+  NoteItem,
   ProviderConnectionState,
   SyncRulesConfig,
+  WorkspaceSpaceItem,
 } from '../types/jivanlekh';
+import {
+  getOrCreateSessionMasterKey,
+  sealNoteForStorage,
+  unsealNoteFromStorage,
+} from './cryptoXChaCha';
 
 const WORKSPACE_STORAGE_KEY = 'jivanlekh_workspace_v1';
 const SYNC_RULES_STORAGE_KEY = 'jivanlekh_sync_rules_v1';
@@ -12,6 +20,85 @@ const BACKUP_RULES_STORAGE_KEY = 'jivanlekh_backup_rules_v1';
 const PROVIDERS_STORAGE_KEY = 'jivanlekh_providers_v1';
 
 export const DEFAULT_WORKSPACE_ID = 'ws_personal';
+export const DEFAULT_GENERAL_NOTEBOOK_ID = 'nb_general';
+
+export function createDefaultGeneralNotebook(
+  workspaceId: string,
+  timestampIso?: string
+): NotebookItem {
+  const ts = timestampIso ?? new Date().toISOString();
+  return {
+    id:
+      workspaceId === DEFAULT_WORKSPACE_ID
+        ? DEFAULT_GENERAL_NOTEBOOK_ID
+        : `nb_general_${workspaceId}`,
+    name: 'General',
+    description: 'Default notebook for new and uncategorized notes.',
+    iconId: 'book-open',
+    iconColor: 'emerald',
+    coverId: 'geo-concentric-orbs',
+    workspaceId,
+    isDefault: true,
+    createdAt: ts,
+    updatedAt: ts,
+    deletedAt: null,
+  };
+}
+
+export function ensureWorkspaceDefaultNotebooks(
+  workspaces: WorkspaceSpaceItem[],
+  rawNotebooks: NotebookItem[],
+  rawNotes: NoteItem[]
+): { notebooks: NotebookItem[]; notes: NoteItem[] } {
+  const nowIso = new Date().toISOString();
+  const notebooks = rawNotebooks.map((nb) => ({ ...nb }));
+  const activeSpaces = workspaces.filter((w) => !w.deletedAt);
+  const defaultNotebookByWorkspace = new Map<string, string>();
+
+  for (const ws of activeSpaces) {
+    const wsNotebooks = notebooks.filter(
+      (nb) => !nb.deletedAt && (nb.workspaceId || DEFAULT_WORKSPACE_ID) === ws.id
+    );
+    const existingDefault = wsNotebooks.find((nb) => nb.isDefault);
+    if (existingDefault) {
+      defaultNotebookByWorkspace.set(ws.id, existingDefault.id);
+      continue;
+    }
+    const existingGeneral = wsNotebooks.find(
+      (nb) => nb.name.trim().toLowerCase() === 'general'
+    );
+    if (existingGeneral) {
+      existingGeneral.isDefault = true;
+      defaultNotebookByWorkspace.set(ws.id, existingGeneral.id);
+      continue;
+    }
+    const created = createDefaultGeneralNotebook(ws.id, nowIso);
+    notebooks.unshift(created);
+    defaultNotebookByWorkspace.set(ws.id, created.id);
+  }
+
+  const activeNotebookIds = new Set(
+    notebooks.filter((nb) => !nb.deletedAt).map((nb) => nb.id)
+  );
+  const fallbackDefaultId =
+    defaultNotebookByWorkspace.get(DEFAULT_WORKSPACE_ID) ??
+    Array.from(defaultNotebookByWorkspace.values())[0] ??
+    null;
+
+  const notes = rawNotes.map((n) => {
+    const wsId = n.workspaceId || DEFAULT_WORKSPACE_ID;
+    const defaultId = defaultNotebookByWorkspace.get(wsId) ?? fallbackDefaultId;
+    if (
+      defaultId &&
+      (!n.notebookId || (!n.deletedAt && !activeNotebookIds.has(n.notebookId)))
+    ) {
+      return { ...n, notebookId: defaultId };
+    }
+    return n;
+  });
+
+  return { notebooks, notes };
+}
 
 export function createInitialWorkspaceData(): JivanlekhWorkspaceData {
   const now = new Date().toISOString();
@@ -29,10 +116,14 @@ export function createInitialWorkspaceData(): JivanlekhWorkspaceData {
       },
     ],
     notebooks: [
+      createDefaultGeneralNotebook(DEFAULT_WORKSPACE_ID, earlier),
       {
         id: 'nb_journal',
         name: 'Daily Journal',
         description: 'Reflections, daily logs, and personal writing.',
+        iconId: 'book',
+        iconColor: 'blue',
+        coverId: 'scene-golden-sunset',
         workspaceId: DEFAULT_WORKSPACE_ID,
         createdAt: earlier,
         updatedAt: earlier,
@@ -42,6 +133,9 @@ export function createInitialWorkspaceData(): JivanlekhWorkspaceData {
         id: 'nb_architecture',
         name: 'Engineering Notes',
         description: 'Cross-platform architecture specs and research.',
+        iconId: 'file-text',
+        iconColor: 'orange',
+        coverId: 'pat-blueprint-grid',
         workspaceId: DEFAULT_WORKSPACE_ID,
         createdAt: earlier,
         updatedAt: earlier,
@@ -52,6 +146,8 @@ export function createInitialWorkspaceData(): JivanlekhWorkspaceData {
       {
         id: 'tag_privacy',
         name: 'privacy',
+        color: 'indigo',
+        iconId: 'hash',
         createdAt: earlier,
         updatedAt: earlier,
         deletedAt: null,
@@ -59,6 +155,8 @@ export function createInitialWorkspaceData(): JivanlekhWorkspaceData {
       {
         id: 'tag_sync',
         name: 'sync',
+        color: 'cyan',
+        iconId: 'hash',
         createdAt: earlier,
         updatedAt: earlier,
         deletedAt: null,
@@ -66,6 +164,8 @@ export function createInitialWorkspaceData(): JivanlekhWorkspaceData {
       {
         id: 'tag_mobile',
         name: 'mobile',
+        color: 'bronze',
+        iconId: 'hash',
         createdAt: earlier,
         updatedAt: earlier,
         deletedAt: null,
@@ -75,7 +175,7 @@ export function createInitialWorkspaceData(): JivanlekhWorkspaceData {
       {
         id: 'note_welcome_jivanlekh',
         title: 'Welcome to Jivanlekh',
-        content: `# Jivanlekh Workspace\n\nJivanlekh combines **Notesnook-grade privacy** with **Joplin-style silent auto-sync**.\n\n## Active Capabilities\n- [x] Silent item-level Last-Write-Wins (LWW) merge across PC & mobile (zero conflict popups)\n- [x] Multi-destination rotating backups (last 4 snapshots per provider) with AES-256-GCM encryption\n- [x] 30-day Trash / Bin recovery using \`deletedAt\` tombstones\n- [x] Isolated Google Drive OAuth that never signs you into Jivanlekh Cloud\n- [ ] Connect your primary auto-sync drive in **Sync & Backup**`,
+        content: `# Jivanlekh Workspace\n\nJivanlekh combines **end-to-end encrypted privacy** with **silent item-level auto-sync**.\n\n## Active Capabilities\n- [x] Silent item-level Last-Write-Wins (LWW) merge across PC & mobile (zero conflict popups)\n- [x] Multi-destination rotating backups (last 4 snapshots per provider) with AES-256-GCM encryption\n- [x] 30-day Trash / Bin recovery using \`deletedAt\` tombstones\n- [x] Isolated Google Drive OAuth that never signs you into Jivanlekh Cloud\n- [ ] Connect your primary auto-sync drive in **Sync & Backup**`,
         notebookId: 'nb_journal',
         tags: ['privacy', 'sync'],
         pinned: true,
@@ -88,7 +188,7 @@ export function createInitialWorkspaceData(): JivanlekhWorkspaceData {
       {
         id: 'note_sync_checklist',
         title: 'Cross-Device Sync Checklist',
-        content: `## Setup Checklist\n- [ ] Connect one primary auto-sync drive (Jivanlekh Cloud, Google Drive, Dropbox, Telegram, WebDAV, or Syncthing folder)\n- [ ] Confirm edits debounce ~3 seconds and push silently\n- [ ] Configure multi-destination scheduled backups in **Backup Rules**\n\n> Tip: Lock sensitive notes with AES-256-GCM Vault protection using the Lock button in the editor toolbar.`,
+        content: `## Setup Checklist\n- [ ] Connect one primary auto-sync drive (Jivanlekh Cloud, Google Drive, Dropbox, WebDAV, or Syncthing folder)\n- [ ] Confirm edits debounce ~3 seconds and push silently\n- [ ] Configure multi-destination scheduled backups in **Backup Rules**\n\n> Tip: Lock sensitive notes with XChaCha20-Poly1305 Vault protection using the Lock button in the editor toolbar.`,
         notebookId: 'nb_architecture',
         tags: ['sync', 'mobile'],
         pinned: false,
@@ -154,8 +254,10 @@ export function createInitialWorkspaceData(): JivanlekhWorkspaceData {
       id: 'workspace_settings',
       theme: 'light',
       themePresetId: 'warm-sepia',
+      appLogoId: 'orange-cream',
       activeWorkspaceId: DEFAULT_WORKSPACE_ID,
       compactNoteList: false,
+      notebookViewMode: 'covers',
       readOnlyByDefault: true,
       autoRelockSeconds: 5,
       dateDisplayFormat: 'DD-MM-YYYY',
@@ -229,9 +331,24 @@ export function loadWorkspaceData(): JivanlekhWorkspaceData {
       mergedSettings.readOnlyByDefault = true;
       localStorage.setItem(migrationKey, '1');
     }
+    const masterKey = getOrCreateSessionMasterKey();
+    const unsealedNotes = (Array.isArray(parsed.notes) ? parsed.notes : []).map(
+      (n) => {
+        try {
+          return unsealNoteFromStorage(n, masterKey);
+        } catch {
+          return n;
+        }
+      }
+    );
+    const ensured = ensureWorkspaceDefaultNotebooks(
+      workspaces,
+      Array.isArray(parsed.notebooks) ? parsed.notebooks : [],
+      unsealedNotes
+    );
     return {
-      notes: Array.isArray(parsed.notes) ? parsed.notes : [],
-      notebooks: Array.isArray(parsed.notebooks) ? parsed.notebooks : [],
+      notes: ensured.notes,
+      notebooks: ensured.notebooks,
       workspaces,
       tags: Array.isArray(parsed.tags) ? parsed.tags : [],
       shortcuts: Array.isArray(parsed.shortcuts) ? parsed.shortcuts : [],
@@ -247,7 +364,12 @@ export function loadWorkspaceData(): JivanlekhWorkspaceData {
 
 export function saveWorkspaceData(data: JivanlekhWorkspaceData): void {
   try {
-    localStorage.setItem(WORKSPACE_STORAGE_KEY, JSON.stringify(data));
+    const masterKey = getOrCreateSessionMasterKey();
+    const sealedPayload: JivanlekhWorkspaceData = {
+      ...data,
+      notes: data.notes.map((n) => sealNoteForStorage(n, masterKey)),
+    };
+    localStorage.setItem(WORKSPACE_STORAGE_KEY, JSON.stringify(sealedPayload));
   } catch {
     // Ignore quota errors cleanly
   }
@@ -258,13 +380,15 @@ export const DEFAULT_SYNC_RULES: SyncRulesConfig = {
   autoSyncOnEdit: true,
   intervalMinutes: 2,
   network: 'any',
+  syncEncryptionEnabled: false,
+  syncPassphraseHint: '',
 };
 
 export function loadSyncRules(): SyncRulesConfig {
   try {
     const raw = localStorage.getItem(SYNC_RULES_STORAGE_KEY);
     if (!raw) return DEFAULT_SYNC_RULES;
-    return { ...DEFAULT_SYNC_RULES, ...JSON.parse(raw) };
+    return { ...DEFAULT_SYNC_RULES, ...JSON.parse(raw) } as SyncRulesConfig;
   } catch {
     return DEFAULT_SYNC_RULES;
   }
@@ -320,7 +444,7 @@ export function loadBackupRules(): BackupRulesConfig {
   try {
     const raw = localStorage.getItem(BACKUP_RULES_STORAGE_KEY);
     if (!raw) return DEFAULT_BACKUP_RULES;
-    return { ...DEFAULT_BACKUP_RULES, ...JSON.parse(raw) };
+    return { ...DEFAULT_BACKUP_RULES, ...JSON.parse(raw) } as BackupRulesConfig;
   } catch {
     return DEFAULT_BACKUP_RULES;
   }
@@ -334,7 +458,6 @@ const ALL_PROVIDER_IDS: ConcreteProviderId[] = [
   'jivanlekh_cloud',
   'gdrive',
   'dropbox',
-  'telegram',
   'webdav',
   'local_folder',
   'mega',
@@ -383,5 +506,14 @@ export function loadProviderStates(): Record<
 export function saveProviderStates(
   states: Record<ConcreteProviderId, ProviderConnectionState>
 ): void {
-  localStorage.setItem(PROVIDERS_STORAGE_KEY, JSON.stringify(states));
+  const sanitized = { ...states };
+  if (sanitized.gdrive?.credentials?.accessToken) {
+    const { accessToken: _omit, ...restCreds } = sanitized.gdrive.credentials;
+    void _omit;
+    sanitized.gdrive = {
+      ...sanitized.gdrive,
+      credentials: restCreds,
+    };
+  }
+  localStorage.setItem(PROVIDERS_STORAGE_KEY, JSON.stringify(sanitized));
 }

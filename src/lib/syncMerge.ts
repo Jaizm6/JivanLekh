@@ -50,7 +50,7 @@ function mergeEntityArray<T extends TimestampedEntity>(
 }
 
 /**
- * Joplin/Notesnook-style silent item-level Last-Write-Wins (LWW) merge.
+ * Silent item-level Last-Write-Wins (LWW) merge.
  * Zero conflict popups. Preserves concurrent divergent edits as non-blocking
  * `[Conflict Copy]` notes so zero writing is ever lost.
  */
@@ -86,10 +86,13 @@ export function mergeJivanlekhData(
     const remoteTs = effectiveTimestamp(remoteNote);
 
     const bothActive = !localNote.deletedAt && !remoteNote.deletedAt;
+    const localFingerprint =
+      localNote.contentDigest || localNote.content.trim();
+    const remoteFingerprint =
+      remoteNote.contentDigest || remoteNote.content.trim();
     const bothHaveBody =
-      localNote.content.trim().length > 0 &&
-      remoteNote.content.trim().length > 0;
-    const bodyDiverged = localNote.content !== remoteNote.content;
+      localFingerprint.length > 0 && remoteFingerprint.length > 0;
+    const bodyDiverged = localFingerprint !== remoteFingerprint;
     const withinConcurrentWindow =
       Math.abs(localTs - remoteTs) <= CONCURRENT_CONFLICT_WINDOW_MS &&
       Math.abs(localTs - remoteTs) > 0;

@@ -10,7 +10,7 @@ import type {
   ConcreteProviderId,
   ProviderConnectionState,
 } from '../types/jivanlekh';
-import type { ProviderMeta } from '../lib/providers';
+import type { ProviderMeta } from '../lib/providerCatalog';
 import { ProviderLogo } from './ProviderLogos';
 
 interface Props {
@@ -210,6 +210,11 @@ export function SyncProviderRow({
                 {state.accountLabel ? `${state.accountLabel} · ` : ''}
                 {formatRelativeTime(state.lastSyncedAt)}
               </p>
+              {state.lastError && (
+                <p className="text-[11px] text-rose-600 dark:text-rose-400 mt-0.5 break-words font-medium">
+                  {state.lastError}
+                </p>
+              )}
             </div>
           </div>
 

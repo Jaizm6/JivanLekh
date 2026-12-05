@@ -23,7 +23,7 @@ interface DragState {
 }
 
 function hasHorizontalScrollableAncestor(target: EventTarget | null, dirX: number): boolean {
-  let el = target instanceof HTMLElement ? target : null;
+  let el: Element | null = target instanceof Element ? target : null;
   while (el && el !== document.body) {
     if (el.hasAttribute('data-drawer-sidebar') || el.hasAttribute('data-drawer-edge-sensor')) {
       return false;
@@ -42,10 +42,18 @@ function hasHorizontalScrollableAncestor(target: EventTarget | null, dirX: numbe
 }
 
 function isOptedOutTarget(target: EventTarget | null, isOpen: boolean): boolean {
-  if (!(target instanceof HTMLElement)) return false;
+  if (!(target instanceof Element)) return false;
   if (target.closest('[data-drawer-edge-sensor="true"]')) return false;
   if (target.closest('[data-no-drawer-swipe="true"]')) return true;
   if (!isOpen && target.closest('[role="dialog"], [aria-modal="true"]')) return true;
+  if (
+    !isOpen &&
+    target.closest(
+      '[data-block-gutter="true"], [data-block-drag-handle="true"], [data-slash-menu="true"], [data-block-menu-root="true"], [data-selection-bar="true"], button'
+    )
+  ) {
+    return true;
+  }
   if (target.closest('input, textarea, select, [contenteditable="true"]')) return true;
   return false;
 }
@@ -227,7 +235,7 @@ export function useDrawerSwipe({ isOpen, setIsOpen, disabled = false }: UseDrawe
       const currentlyOpen = isOpenRef.current;
       if (isOptedOutTarget(target, currentlyOpen)) return false;
 
-      const elTarget = target instanceof HTMLElement ? target : null;
+      const elTarget = target instanceof Element ? target : null;
       const onEdgeSensor = Boolean(elTarget?.closest('[data-drawer-edge-sensor="true"]'));
       const onSidebarOrBackdrop = Boolean(
         elTarget?.closest('[data-drawer-sidebar="true"], [data-drawer-backdrop="true"]')
@@ -235,11 +243,11 @@ export function useDrawerSwipe({ isOpen, setIsOpen, disabled = false }: UseDrawe
 
       if (!currentlyOpen) {
         // Opening swipe left -> right
-        const touchThumbZone = Math.max(
-          96,
-          Math.min(132, Math.round(window.innerWidth * 0.3))
-        );
-        const mouseEdgeZone = 96;
+        const insideEditor = Boolean(elTarget?.closest('[data-block-editor="true"]'));
+        const touchThumbZone = insideEditor
+          ? 20
+          : Math.max(96, Math.min(132, Math.round(window.innerWidth * 0.3)));
+        const mouseEdgeZone = insideEditor ? 20 : 96;
         const allowedZone = mode === 'touch' ? touchThumbZone : mouseEdgeZone;
         if (!onEdgeSensor && clientX > allowedZone) {
           return false;

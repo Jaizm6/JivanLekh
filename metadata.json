@@ -1,6 +1,6 @@
 {
   "name": "JivanLekh-Next",
-  "description": "End-to-end encrypted cross-platform note-taking application forked from Notesnook.",
+  "description": "End-to-end encrypted, local-first cross-platform note-taking workspace.",
   "requestFramePermissions": [],
   "majorCapabilities": [
     "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"

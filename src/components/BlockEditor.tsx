@@ -1,0 +1,8088 @@
+import React, {
+  Fragment,
+  Suspense,
+  forwardRef,
+  lazy,
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
+import {
+  ArrowDown,
+  ArrowLeft,
+  ArrowRight,
+  ArrowUp,
+  Check,
+  CheckSquare,
+  ChevronDown,
+  ChevronRight,
+  Columns2,
+  Copy,
+  CornerLeftUp,
+  Equal,
+  ExternalLink,
+  FileText,
+  GripVertical,
+  Heading1,
+  Heading2,
+  Heading3,
+  Heading4,
+  Heading5,
+  Heading6,
+  Info,
+  Layers,
+  LayoutGrid,
+  Lightbulb,
+  Link2,
+  List,
+  ListOrdered,
+  Mic,
+  Minus,
+  Pencil,
+  Plus,
+  Quote,
+  Scissors,
+  Sigma,
+  SquareCode,
+  Table2,
+  Trash2,
+  Type,
+  Unlink,
+  Video,
+  X,
+  AlertCircle,
+  Bookmark,
+  GitBranch,
+  GitFork,
+  Globe,
+  ListTree,
+  PieChart,
+  BookOpen,
+} from 'lucide-react';
+import {
+  BULLET_LIST_STYLES,
+  type BlockType,
+  type BulletListStyle,
+  CodeBlockIcon,
+  HEADING_LEVEL_COLORS,
+  type ListStyleOption,
+  NUMBERED_LIST_STYLES,
+  type NumberedListStyle,
+  createDefaultCanvasPayload,
+  createDefaultChartPayload,
+  createDefaultMindMapRoot,
+  createDefaultTabsPayload,
+  looksLikeInlineMath,
+  normalizeCodeLanguage,
+  sanitizeSketchStrokes,
+} from './blocks/blockHelpers';
+export {
+  BULLET_LIST_STYLES,
+  type BlockType,
+  type BulletListStyle,
+  CodeBlockIcon,
+  HEADING_LEVEL_COLORS,
+  type ListStyleOption,
+  NUMBERED_LIST_STYLES,
+  type NumberedListStyle,
+};
+import type { SketchStroke } from './blocks/SketchpadBlock';
+import type { TableColAlign, TableSheetMeta } from './blocks/TableSheetBlock';
+import { BlockActionMenu } from './blocks/BlockActionMenu';
+import { BlockErrorBoundary } from './ErrorBoundary';
+import type { ExpenseChecklistRow } from '../lib/expenseParser';
+
+const CodeBlock = lazy(() =>
+  import('./blocks/CodeBlock').then((m) => ({ default: m.CodeBlock }))
+);
+const ExpenseChecklistBlock = lazy(() =>
+  import('./blocks/ExpenseChecklistBlock').then((m) => ({
+    default: m.ExpenseChecklistBlock,
+  }))
+);
+const SketchpadBlock = lazy(() =>
+  import('./blocks/SketchpadBlock').then((m) => ({ default: m.SketchpadBlock }))
+);
+const VoiceMemoBlock = lazy(() =>
+  import('./blocks/VoiceMemoBlock').then((m) => ({ default: m.VoiceMemoBlock }))
+);
+const VideoEmbedBlock = lazy(() =>
+  import('./blocks/VideoEmbedBlock').then((m) => ({
+    default: m.VideoEmbedBlock,
+  }))
+);
+const MindMapBlock = lazy(() =>
+  import('./blocks/MindMapBlock').then((m) => ({ default: m.MindMapBlock }))
+);
+const ChartBlock = lazy(() =>
+  import('./blocks/ChartBlock').then((m) => ({ default: m.ChartBlock }))
+);
+const BookmarkCardBlock = lazy(() =>
+  import('./blocks/RichEmbedBlocks').then((m) => ({
+    default: m.BookmarkCardBlock,
+  }))
+);
+const InlineTocBlock = lazy(() =>
+  import('./blocks/RichEmbedBlocks').then((m) => ({ default: m.InlineTocBlock }))
+);
+const MermaidDiagramBlock = lazy(() =>
+  import('./blocks/RichEmbedBlocks').then((m) => ({
+    default: m.MermaidDiagramBlock,
+  }))
+);
+const NoteTransclusionBlock = lazy(() =>
+  import('./blocks/RichEmbedBlocks').then((m) => ({
+    default: m.NoteTransclusionBlock,
+  }))
+);
+const PdfExternalBlock = lazy(() =>
+  import('./blocks/RichEmbedBlocks').then((m) => ({
+    default: m.PdfExternalBlock,
+  }))
+);
+const UniversalEmbedBlock = lazy(() =>
+  import('./blocks/RichEmbedBlocks').then((m) => ({
+    default: m.UniversalEmbedBlock,
+  }))
+);
+const LatexBlock = lazy(() =>
+  import('./blocks/LatexBlock').then((m) => ({ default: m.LatexBlock }))
+);
+const TableSheetBlock = lazy(() =>
+  import('./blocks/TableSheetBlock').then((m) => ({
+    default: m.TableSheetBlock,
+  }))
+);
+const TabsBlock = lazy(() =>
+  import('./blocks/TabsBlock').then((m) => ({ default: m.TabsBlock }))
+);
+const CanvasBlock = lazy(() =>
+  import('./blocks/CanvasBlock').then((m) => ({ default: m.CanvasBlock }))
+);
+const InlineMathPopover = lazy(() =>
+  import('./blocks/InlineMathPopover').then((m) => ({
+    default: m.InlineMathPopover,
+  }))
+);
+
+const BlockLoadingFallback = (
+  <div className="my-1 px-3 py-3 rounded-xl border border-slate-200/70 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-900/50 text-xs text-slate-400">
+    Loading block…
+  </div>
+);
+import {
+  type EditorColorId,
+  getColorByShortcutDigit,
+  parseSafeEditorColorId,
+} from '../lib/editorColors';
+import {
+  type InlineMarkKind,
+  type PastedClipboardBlock,
+  applyFontSizeAtSelection,
+  applyHighlightColorAtSelection,
+  applyInlineMarkAtSelection,
+  applyTextColorAtSelection,
+  buildInlineMathSpan,
+  clipboardHtmlToStoredBlocks,
+  domElementToStoredInlineText,
+  extractFragmentClipboardPayload,
+  extractNoteLinkId,
+  getLinkInfoAtSelection,
+  isLikelyUrl,
+  markdownInlineToSafeHtml,
+  normalizeUserUrl,
+  readSelectionFontSize,
+  readSelectionInlineColors,
+  readSelectionInlineMarks,
+  removeInlineMathSpan,
+  removeLinkAtSelection,
+  sanitizeHref,
+  storedInlineTextToClipboardHtml,
+  stripInlineFormatting,
+  upsertInlineMathAtSelection,
+  upsertLinkAtSelection,
+} from '../lib/inlineRichText';
+
+const DEFAULT_MAIN_TABLE_ROWS: string[][] = [
+  ['Column 1', 'Column 2', 'Column 3'],
+  ['', '', ''],
+  ['', '', ''],
+];
+
+const DEFAULT_COL_TABLE_ROWS: string[][] = [
+  ['Col 1', 'Col 2'],
+  ['', ''],
+];
+
+const GREEK_LOWER = [
+  'α', 'β', 'γ', 'δ', 'ε', 'ζ', 'η', 'θ', 'ι', 'κ', 'λ', 'μ',
+  'ν', 'ξ', 'ο', 'π', 'ρ', 'σ', 'τ', 'υ', 'φ', 'χ', 'ψ', 'ω',
+];
+
+function toAlpha(n: number, upper: boolean): string {
+  let num = Math.max(1, n);
+  let out = '';
+  while (num > 0) {
+    num -= 1;
+    out = String.fromCharCode((upper ? 65 : 97) + (num % 26)) + out;
+    num = Math.floor(num / 26);
+  }
+  return out;
+}
+
+function toRoman(n: number, upper: boolean): string {
+  let num = Math.max(1, Math.min(3999, n));
+  const table: [number, string][] = [
+    [1000, 'M'], [900, 'CM'], [500, 'D'], [400, 'CD'],
+    [100, 'C'], [90, 'XC'], [50, 'L'], [40, 'XL'],
+    [10, 'X'], [9, 'IX'], [5, 'V'], [4, 'IV'], [1, 'I'],
+  ];
+  let out = '';
+  for (const [val, sym] of table) {
+    while (num >= val) {
+      out += sym;
+      num -= val;
+    }
+  }
+  return upper ? out : out.toLowerCase();
+}
+
+export function formatNumberedMarker(
+  n: number,
+  style: NumberedListStyle = 'decimal'
+): string {
+  switch (style) {
+    case 'upper-alpha':
+      return `${toAlpha(n, true)}.`;
+    case 'lower-alpha':
+      return `${toAlpha(n, false)}.`;
+    case 'upper-roman':
+      return `${toRoman(n, true)}.`;
+    case 'lower-roman':
+      return `${toRoman(n, false)}.`;
+    case 'lower-greek':
+      return `${n >= 1 && n <= GREEK_LOWER.length ? GREEK_LOWER[n - 1] : n}.`;
+    case 'decimal':
+    default:
+      return `${n}.`;
+  }
+}
+
+export function formatBulletMarker(style: BulletListStyle = 'disc'): string {
+  const found = BULLET_LIST_STYLES.find((s) => s.id === style);
+  return found ? found.symbol : '•';
+}
+
+const VALID_NUMBERED_STYLES = new Set<string>(
+  NUMBERED_LIST_STYLES.map((s) => s.id)
+);
+const VALID_BULLET_STYLES = new Set<string>(
+  BULLET_LIST_STYLES.map((s) => s.id)
+);
+
+export interface EditorBlock {
+  id: string;
+  type: BlockType;
+  text: string;
+  checked?: boolean;
+  open?: boolean;
+  childrenText?: string;
+  calloutKind?: 'info' | 'tip' | 'warn';
+  language?: string;
+  rows?: string[][];
+  tableMeta?: TableSheetMeta;
+  listStyle?: ListStyleOption;
+  blockColor?: EditorColorId | null;
+  blockBg?: EditorColorId | null;
+  // JivanLekh-Next custom block fields
+  expenseCurrency?: string;
+  expenseRows?: ExpenseChecklistRow[];
+  strokes?: SketchStroke[];
+  audioDataUrl?: string;
+  audioDurationSec?: number;
+  columnCount?: 2 | 3 | 4 | 5;
+  columnTexts?: string[];
+  columnWidths?: number[];
+}
+
+interface SlashCommandItem {
+  type: BlockType;
+  label: string;
+  description: string;
+  keywords: string[];
+  section: string;
+  color: string;
+  isToggle?: boolean;
+  isExpense?: boolean;
+  icon: React.ComponentType<{ className?: string; style?: React.CSSProperties }>;
+}
+
+const SLASH_COMMANDS: SlashCommandItem[] = [
+  {
+    type: 'h1',
+    label: 'Heading 1',
+    description: 'Section heading · H1',
+    keywords: ['h1', 'heading 1', 'title'],
+    section: 'Headings',
+    color: HEADING_LEVEL_COLORS[1],
+    icon: Heading1,
+  },
+  {
+    type: 'h2',
+    label: 'Heading 2',
+    description: 'Section heading · H2',
+    keywords: ['h2', 'heading 2', 'subtitle'],
+    section: 'Headings',
+    color: HEADING_LEVEL_COLORS[2],
+    icon: Heading2,
+  },
+  {
+    type: 'h3',
+    label: 'Heading 3',
+    description: 'Section heading · H3',
+    keywords: ['h3', 'heading 3'],
+    section: 'Headings',
+    color: HEADING_LEVEL_COLORS[3],
+    icon: Heading3,
+  },
+  {
+    type: 'h4',
+    label: 'Heading 4',
+    description: 'Section heading · H4',
+    keywords: ['h4', 'heading 4'],
+    section: 'Headings',
+    color: HEADING_LEVEL_COLORS[4],
+    icon: Heading4,
+  },
+  {
+    type: 'h5',
+    label: 'Heading 5',
+    description: 'Section heading · H5',
+    keywords: ['h5', 'heading 5'],
+    section: 'Headings',
+    color: HEADING_LEVEL_COLORS[5],
+    icon: Heading5,
+  },
+  {
+    type: 'h6',
+    label: 'Heading 6',
+    description: 'Section heading · H6',
+    keywords: ['h6', 'heading 6'],
+    section: 'Headings',
+    color: HEADING_LEVEL_COLORS[6],
+    icon: Heading6,
+  },
+  {
+    type: 'toggle_h1',
+    label: 'Toggle Heading 1',
+    description: 'Collapsible heading · H1',
+    keywords: ['toggle h1', 'toggle1', 'collapsible 1'],
+    section: 'Toggle Headings',
+    color: HEADING_LEVEL_COLORS[1],
+    isToggle: true,
+    icon: Heading1,
+  },
+  {
+    type: 'toggle_h2',
+    label: 'Toggle Heading 2',
+    description: 'Collapsible heading · H2',
+    keywords: ['toggle h2', 'toggle2', 'collapsible 2'],
+    section: 'Toggle Headings',
+    color: HEADING_LEVEL_COLORS[2],
+    isToggle: true,
+    icon: Heading2,
+  },
+  {
+    type: 'toggle_h3',
+    label: 'Toggle Heading 3',
+    description: 'Collapsible heading · H3',
+    keywords: ['toggle h3', 'toggle3', 'collapsible 3'],
+    section: 'Toggle Headings',
+    color: HEADING_LEVEL_COLORS[3],
+    isToggle: true,
+    icon: Heading3,
+  },
+  {
+    type: 'paragraph',
+    label: 'Paragraph',
+    description: 'Plain text paragraph',
+    keywords: ['text', 'p', 'normal', 'paragraph'],
+    section: 'Text & Lists',
+    color: '#64748b',
+    icon: Type,
+  },
+  {
+    type: 'expense',
+    label: 'Expense Checklist',
+    description: 'Tasks & expenses with live settled totals',
+    keywords: ['expense', 'expenses', 'bill', 'cost', 'budget', 'tasklist', 'rupee'],
+    section: 'Text & Lists',
+    color: '#2563eb',
+    isExpense: true,
+    icon: CheckSquare,
+  },
+  {
+    type: 'todo',
+    label: 'Checklist',
+    description: 'Simple checkbox to-do item',
+    keywords: ['check', 'checklist', 'todo', 'to-do'],
+    section: 'Text & Lists',
+    color: '#059669',
+    icon: CheckSquare,
+  },
+  {
+    type: 'bullet',
+    label: 'Bulleted list',
+    description: 'Simple unordered list item',
+    keywords: ['bullet', 'ul', 'list'],
+    section: 'Text & Lists',
+    color: '#059669',
+    icon: List,
+  },
+  {
+    type: 'numbered',
+    label: 'Numbered list',
+    description: 'Ordered sequential list',
+    keywords: ['number', 'ol', 'ordered', 'list'],
+    section: 'Text & Lists',
+    color: '#059669',
+    icon: ListOrdered,
+  },
+  {
+    type: 'toggle',
+    label: 'Toggle list',
+    description: 'Collapsible section for details',
+    keywords: ['toggle', 'collapse', 'accordion', 'details'],
+    section: 'Text & Lists',
+    color: '#0284c7',
+    icon: ChevronRight,
+  },
+  {
+    type: 'sketch',
+    label: 'Sketch',
+    description: 'Draw with a vector sketchpad',
+    keywords: ['sketch', 'draw', 'canvas', 'doodle', 'pencil'],
+    section: 'Media & Math',
+    color: '#9333ea',
+    icon: Pencil,
+  },
+  {
+    type: 'voice',
+    label: 'Voice memo',
+    description: 'Record audio with waveform in this note',
+    keywords: ['audio', 'voice', 'memo', 'recording', 'mic'],
+    section: 'Media & Math',
+    color: '#e11d48',
+    icon: Mic,
+  },
+  {
+    type: 'video',
+    label: 'Embed video',
+    description: 'YouTube, Vimeo, Loom, MP4, or device upload',
+    keywords: ['video', 'embed', 'youtube', 'vimeo', 'loom', 'mp4', 'movie', 'clip'],
+    section: 'Media & Math',
+    color: '#e11d48',
+    icon: Video,
+  },
+  {
+    type: 'math',
+    label: 'Math equation',
+    description: 'LaTeX display equation with live KaTeX preview',
+    keywords: ['math', 'equation', 'latex', 'formula', 'sigma', 'katex'],
+    section: 'Media & Math',
+    color: '#0284c7',
+    icon: Sigma,
+  },
+  {
+    type: 'code',
+    label: 'Code block',
+    description: 'Syntax-highlighted code (``` or Ctrl+Alt+Shift+C)',
+    keywords: ['code', 'snippet', 'pre', 'syntax', 'programming'],
+    section: 'Media & Math',
+    color: '#0f766e',
+    icon: CodeBlockIcon,
+  },
+  {
+    type: 'columns',
+    label: 'Multi-column layout',
+    description: '2 to 5 side-by-side editable columns',
+    keywords: ['columns', 'column', '2col', '3col', 'layout', 'grid'],
+    section: 'Layout',
+    color: '#4f46e5',
+    icon: Columns2,
+  },
+  {
+    type: 'table',
+    label: 'Table',
+    description: 'Inline editable rows and columns',
+    keywords: ['table', 'grid', 'matrix', 'database'],
+    section: 'Layout',
+    color: '#0d9488',
+    icon: Table2,
+  },
+  {
+    type: 'callout',
+    label: 'Callout',
+    description: 'Highlight key tips or notes',
+    keywords: ['callout', 'note', 'tip', 'box', 'info'],
+    section: 'Layout',
+    color: '#d97706',
+    icon: Lightbulb,
+  },
+  {
+    type: 'quote',
+    label: 'Quote',
+    description: 'Capture a quotation or excerpt',
+    keywords: ['quote', 'blockquote'],
+    section: 'Layout',
+    color: '#64748b',
+    icon: Quote,
+  },
+  {
+    type: 'divider',
+    label: 'Divider',
+    description: 'Visual hairline separator',
+    keywords: ['divider', 'hr', 'line', 'separator'],
+    section: 'Layout',
+    color: '#94a3b8',
+    icon: Minus,
+  },
+  {
+    type: 'mindmap',
+    label: 'Mind Map',
+    description: 'Interactive tree mind-map with branches',
+    keywords: ['mindmap', 'mind map', 'tree', 'brainstorm', 'nodes'],
+    section: 'Study & Diagrams',
+    color: '#059669',
+    icon: GitFork,
+  },
+  {
+    type: 'chart',
+    label: 'Chart & Graph',
+    description: '36 visual styles across Bar, Pie, Donut, Line, Area & Radar charts',
+    keywords: ['chart', 'graph', 'pie', 'donut', 'bar', 'line', 'area', 'radar', 'plot', 'progress'],
+    section: 'Study & Diagrams',
+    color: '#10b981',
+    icon: PieChart,
+  },
+  {
+    type: 'mermaid',
+    label: 'Process & Flowchart',
+    description: 'Pipeline, Hierarchy, Decision, Cycle, Sequence & State diagrams',
+    keywords: ['mermaid', 'flowchart', 'diagram', 'pipeline', 'sequence', 'state', 'cycle'],
+    section: 'Study & Diagrams',
+    color: '#0d9488',
+    icon: GitBranch,
+  },
+  {
+    type: 'toc',
+    label: 'Table of Contents',
+    description: 'Live clickable outline of note headings',
+    keywords: ['toc', 'outline', 'contents', 'index'],
+    section: 'Study & Diagrams',
+    color: '#0284c7',
+    icon: ListTree,
+  },
+  {
+    type: 'include',
+    label: 'Transclude Note',
+    description: 'Live embedded preview of another note or section',
+    keywords: ['include', 'transclude', 'embed note', 'clone block', 'reference'],
+    section: 'Embeds & External',
+    color: '#7c3aed',
+    icon: BookOpen,
+  },
+  {
+    type: 'bookmark',
+    label: 'Web Bookmark',
+    description: 'Clean link card with title & summary',
+    keywords: ['bookmark', 'web', 'link card', 'url'],
+    section: 'Embeds & External',
+    color: '#4f46e5',
+    icon: Bookmark,
+  },
+  {
+    type: 'embed',
+    label: 'Universal Embed',
+    description: 'Figma, CodePen, Google Drive, Maps, Loom',
+    keywords: ['embed', 'figma', 'codepen', 'maps', 'drive', 'iframe'],
+    section: 'Embeds & External',
+    color: '#0284c7',
+    icon: Globe,
+  },
+  {
+    type: 'tabs',
+    label: 'Tabs Container',
+    description: 'Tabbed content box (Tab 1, Tab 2, + Add Tab)',
+    keywords: ['tabs', 'tabbed', 'panel', 'switch', 'container'],
+    section: 'Layout',
+    color: '#0284c7',
+    icon: Layers,
+  },
+  {
+    type: 'canvas',
+    label: 'Infinite Spatial Canvas',
+    description: '2D board with sticky notes, shapes, connectors & note cards',
+    keywords: ['canvas', 'whiteboard', 'board', 'sticky', 'spatial', 'diagram'],
+    section: 'Study & Diagrams',
+    color: '#059669',
+    icon: LayoutGrid,
+  },
+  {
+    type: 'pdf',
+    label: 'PDF (3rd-Party Reader)',
+    description: 'Handoff PDF to external/OS reader without bloat',
+    keywords: ['pdf', 'document', 'reader', 'external pdf'],
+    section: 'Embeds & External',
+    color: '#e11d48',
+    icon: FileText,
+  },
+];
+
+function makeId(): string {
+  return `blk_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+}
+
+export function parseMarkdownToBlocks(markdown: string): EditorBlock[] {
+  const lines = (markdown || '').replace(/\r\n/g, '\n').split('\n');
+  const blocks: EditorBlock[] = [];
+  let i = 0;
+  let pendingBulletStyle: BulletListStyle | undefined;
+  let pendingNumberedStyle: NumberedListStyle | undefined;
+  let pendingBlockColor: EditorColorId | undefined;
+  let pendingBlockBg: EditorColorId | undefined;
+
+  const pushBlock = (blk: EditorBlock) => {
+    const withStyle: EditorBlock = {
+      ...blk,
+      ...(pendingBlockColor ? { blockColor: pendingBlockColor } : {}),
+      ...(pendingBlockBg ? { blockBg: pendingBlockBg } : {}),
+    };
+    pendingBlockColor = undefined;
+    pendingBlockBg = undefined;
+    blocks.push(withStyle);
+  };
+
+  while (i < lines.length) {
+    const line = lines[i];
+
+    // Hidden block color/background comment metadata <!-- block-style:color=...;bg=... -->
+    const blockStyleMatch = /^<!--\s*block-style:([^>]+?)\s*-->$/i.exec(
+      line.trim()
+    );
+    if (blockStyleMatch) {
+      const parts = blockStyleMatch[1].split(';');
+      for (const part of parts) {
+        const [rawK, rawV] = part.split('=').map((s) => s.trim().toLowerCase());
+        if (rawK === 'color') {
+          const parsed = parseSafeEditorColorId(rawV);
+          if (parsed) pendingBlockColor = parsed;
+        } else if (rawK === 'bg') {
+          const parsed = parseSafeEditorColorId(rawV);
+          if (parsed) pendingBlockBg = parsed;
+        }
+      }
+      i++;
+      continue;
+    }
+
+    // Hidden list style comment metadata <!-- list-style:... -->
+    const listStyleMatch = /^<!--\s*list-style:([a-z-]+)\s*-->$/i.exec(
+      line.trim()
+    );
+    if (listStyleMatch) {
+      const styleToken = listStyleMatch[1].toLowerCase();
+      if (VALID_BULLET_STYLES.has(styleToken)) {
+        pendingBulletStyle = styleToken as BulletListStyle;
+      } else if (VALID_NUMBERED_STYLES.has(styleToken)) {
+        pendingNumberedStyle = styleToken as NumberedListStyle;
+      }
+      i++;
+      continue;
+    }
+
+    // Reset active list style runs on non-matching lines
+    const isBulletLine =
+      /^\s*-\s+/.test(line) && !/^\s*-\s+\[( |x|X)\]\s*/.test(line);
+    const isNumberedLine = /^\s*\d+\.\s+/.test(line);
+    if (!isBulletLine) pendingBulletStyle = undefined;
+    if (!isNumberedLine) pendingNumberedStyle = undefined;
+
+    // Code block ```lang
+    if (/^```/.test(line.trim())) {
+      const rawLang = line.trim().slice(3).trim();
+      const lang = rawLang ? normalizeCodeLanguage(rawLang) : 'auto';
+      const codeLines: string[] = [];
+      i++;
+      while (i < lines.length && !/^```/.test(lines[i].trim())) {
+        codeLines.push(lines[i]);
+        i++;
+      }
+      pushBlock({
+        id: makeId(),
+        type: 'code',
+        language: lang,
+        text: codeLines.join('\n'),
+      });
+      i++;
+      continue;
+    }
+
+    // Math block $$ ... $$
+    if (/^\$\$/.test(line.trim())) {
+      const rest = line.trim().slice(2).trim();
+      if (rest.endsWith('$$') && rest.length > 2) {
+        pushBlock({
+          id: makeId(),
+          type: 'math',
+          text: rest.slice(0, -2).trim(),
+        });
+        i++;
+        continue;
+      }
+      const mathLines: string[] = rest ? [rest] : [];
+      i++;
+      while (i < lines.length && !/^\$\$/.test(lines[i].trim())) {
+        mathLines.push(lines[i]);
+        i++;
+      }
+      pushBlock({
+        id: makeId(),
+        type: 'math',
+        text: mathLines.join('\n').trim(),
+      });
+      i++;
+      continue;
+    }
+
+    // Expense Checklist block :::expense ₹ ... :::
+    if (/^:::expense\b/i.test(line.trim())) {
+      const currency =
+        line.trim().replace(/^:::expense\s*/i, '').trim() || '₹';
+      const expenseRows: ExpenseChecklistRow[] = [];
+      i++;
+      while (i < lines.length && lines[i].trim() !== ':::') {
+        const m = /^\s*-\s+\[( |x|X)\]\s*(.*)$/.exec(lines[i]);
+        if (m) {
+          expenseRows.push({
+            id: makeId(),
+            checked: m[1].toLowerCase() === 'x',
+            text: m[2] || '',
+          });
+        } else if (lines[i].trim()) {
+          expenseRows.push({
+            id: makeId(),
+            checked: false,
+            text: lines[i].trim(),
+          });
+        }
+        i++;
+      }
+      pushBlock({
+        id: makeId(),
+        type: 'expense',
+        text: '',
+        expenseCurrency: currency,
+        expenseRows:
+          expenseRows.length > 0
+            ? expenseRows
+            : [{ id: makeId(), text: `Item - ${currency}`, checked: false }],
+      });
+      i++;
+      continue;
+    }
+
+    // Vector Sketchpad block :::sketch ... :::
+    if (/^:::sketch\b/i.test(line.trim())) {
+      const rawJson: string[] = [];
+      i++;
+      while (i < lines.length && lines[i].trim() !== ':::') {
+        rawJson.push(lines[i]);
+        i++;
+      }
+      let strokes: SketchStroke[] = [];
+      try {
+        const parsed = JSON.parse(rawJson.join('\n').trim() || '[]');
+        strokes = sanitizeSketchStrokes(parsed);
+      } catch {
+        strokes = [];
+      }
+      pushBlock({
+        id: makeId(),
+        type: 'sketch',
+        text: '',
+        strokes,
+      });
+      i++;
+      continue;
+    }
+
+    // Voice Memo block :::voice ... :::
+    if (/^:::voice\b/i.test(line.trim())) {
+      const rawJson: string[] = [];
+      i++;
+      while (i < lines.length && lines[i].trim() !== ':::') {
+        rawJson.push(lines[i]);
+        i++;
+      }
+      let meta: { label?: string; audioDataUrl?: string; durationSec?: number } = {};
+      try {
+        meta = JSON.parse(rawJson.join('\n').trim() || '{}');
+      } catch {
+        meta = {};
+      }
+      pushBlock({
+        id: makeId(),
+        type: 'voice',
+        text: meta.label || 'Voice Memo',
+        audioDataUrl: meta.audioDataUrl,
+        audioDurationSec: meta.durationSec,
+      });
+      i++;
+      continue;
+    }
+
+    // Embedded Video block :::video ... :::
+    if (/^:::video\b/i.test(line.trim())) {
+      const rawJson: string[] = [];
+      i++;
+      while (i < lines.length && lines[i].trim() !== ':::') {
+        rawJson.push(lines[i]);
+        i++;
+      }
+      pushBlock({
+        id: makeId(),
+        type: 'video',
+        text: rawJson.join('\n').trim(),
+      });
+      i++;
+      continue;
+    }
+
+    // Mind Map, Chart, TOC, Bookmark, Embed, Mermaid, PDF, Include, Tabs, Canvas blocks
+    const customFenceMatch = /^:::(mindmap|chart|toc|bookmark|embed|mermaid|pdf|include|tabs|canvas)\b/i.exec(
+      line.trim()
+    );
+    if (customFenceMatch) {
+      const blockKind = customFenceMatch[1].toLowerCase() as BlockType;
+      const bodyLines: string[] = [];
+      i++;
+      while (i < lines.length && lines[i].trim() !== ':::') {
+        bodyLines.push(lines[i]);
+        i++;
+      }
+      pushBlock({
+        id: makeId(),
+        type: blockKind,
+        text: bodyLines.join('\n').trim(),
+      });
+      i++;
+      continue;
+    }
+
+    // Multi-column block :::columns N [w1,w2,...] ... :::
+    const colMatch =
+      /^:::columns(?:\s+(\d))?(?:\s+\[([0-9.,\s]+)\])?\s*$/i.exec(line.trim());
+    if (colMatch) {
+      const rawCount = Number(colMatch[1] || 2);
+      const count = ([2, 3, 4, 5].includes(rawCount) ? rawCount : 2) as
+        | 2
+        | 3
+        | 4
+        | 5;
+      let parsedWidths: number[] | undefined;
+      if (colMatch[2]) {
+        const nums = colMatch[2]
+          .split(',')
+          .map((s) => Number(s.trim()))
+          .filter((n) => Number.isFinite(n) && n > 0);
+        if (nums.length === count) {
+          const sum = nums.reduce((a, b) => a + b, 0);
+          if (sum > 0) {
+            parsedWidths = nums.map((n) =>
+              Math.round((n / sum) * 1000) / 10
+            );
+          }
+        }
+      }
+
+      const columnsChunks: string[][] = [[]];
+      let innerFenceDepth = 0;
+      let inCodeFence = false;
+      i++;
+      while (i < lines.length) {
+        const curLine = lines[i];
+        const trimmed = curLine.trim();
+        if (/^```/.test(trimmed)) {
+          inCodeFence = !inCodeFence;
+          columnsChunks[columnsChunks.length - 1].push(curLine);
+          i++;
+          continue;
+        }
+        if (!inCodeFence) {
+          if (
+            /^:::(?:toggle|toggle-h[123]|expense|sketch|voice|video|mindmap|chart|toc|bookmark|embed|mermaid|pdf|include|tabs|canvas|columns)\b/i.test(
+              trimmed
+            )
+          ) {
+            innerFenceDepth += 1;
+            columnsChunks[columnsChunks.length - 1].push(curLine);
+            i++;
+            continue;
+          }
+          if (trimmed === ':::') {
+            if (innerFenceDepth > 0) {
+              innerFenceDepth -= 1;
+              columnsChunks[columnsChunks.length - 1].push(curLine);
+              i++;
+              continue;
+            }
+            break;
+          }
+          if (trimmed === '|||' && innerFenceDepth === 0) {
+            columnsChunks.push([]);
+            i++;
+            continue;
+          }
+        }
+        columnsChunks[columnsChunks.length - 1].push(curLine);
+        i++;
+      }
+
+      const columnTexts = Array.from({ length: count }, (_, idx) =>
+        (columnsChunks[idx] ?? []).join('\n').trim()
+      );
+      pushBlock({
+        id: makeId(),
+        type: 'columns',
+        text: '',
+        columnCount: count,
+        columnTexts,
+        ...(parsedWidths ? { columnWidths: parsedWidths } : {}),
+      });
+      i++;
+      continue;
+    }
+
+    // Toggle Heading :::toggle-h1|h2|h3 Title ... :::
+    const thMatch = /^:::toggle-h([123])\s*(.*)$/i.exec(line.trim());
+    if (thMatch) {
+      const lvl = thMatch[1] as '1' | '2' | '3';
+      const title = thMatch[2] || '';
+      const inner: string[] = [];
+      i++;
+      while (i < lines.length && lines[i].trim() !== ':::') {
+        inner.push(lines[i]);
+        i++;
+      }
+      pushBlock({
+        id: makeId(),
+        type: `toggle_h${lvl}` as BlockType,
+        text: title,
+        open: true,
+        childrenText: inner.join('\n'),
+      });
+      i++;
+      continue;
+    }
+
+    // Toggle block :::toggle Title ... :::
+    if (/^:::toggle\s*/.test(line.trim())) {
+      const title = line.trim().replace(/^:::toggle\s*/, '');
+      const inner: string[] = [];
+      i++;
+      while (i < lines.length && lines[i].trim() !== ':::') {
+        inner.push(lines[i]);
+        i++;
+      }
+      pushBlock({
+        id: makeId(),
+        type: 'toggle',
+        text: title,
+        open: true,
+        childrenText: inner.join('\n'),
+      });
+      i++;
+      continue;
+    }
+
+    // Callout block > [!INFO|TIP|WARN] Text
+    const calloutMatch = /^>\s*\[!(INFO|TIP|WARN)\]\s*(.*)$/i.exec(line);
+    if (calloutMatch) {
+      const kind = calloutMatch[1].toLowerCase() as 'info' | 'tip' | 'warn';
+      pushBlock({
+        id: makeId(),
+        type: 'callout',
+        calloutKind: kind,
+        text: calloutMatch[2] || '',
+      });
+      i++;
+      continue;
+    }
+
+    // Table block | a | b |
+    if (/^\s*\|.*\|\s*$/.test(line)) {
+      const tableLines: string[] = [];
+      while (i < lines.length && /^\s*\|.*\|\s*$/.test(lines[i])) {
+        tableLines.push(lines[i]);
+        i++;
+      }
+      const parsedRows = tableLines
+        .filter((tl) => !/^\s*\|\s*[-:|\s]+\|\s*$/.test(tl))
+        .map((tl) =>
+          tl
+            .trim()
+            .replace(/^\|/, '')
+            .replace(/\|$/, '')
+            .split('|')
+            .map((cell) => cell.trim())
+        );
+      if (parsedRows.length > 0) {
+        pushBlock({
+          id: makeId(),
+          type: 'table',
+          text: '',
+          rows: parsedRows,
+        });
+        continue;
+      }
+    }
+
+    if (/^---\s*$/.test(line.trim())) {
+      pushBlock({ id: makeId(), type: 'divider', text: '' });
+      i++;
+      continue;
+    }
+
+    const headingMatch = /^(#{1,6})\s+(.*)$/.exec(line);
+    if (headingMatch) {
+      const lvl = headingMatch[1].length as 1 | 2 | 3 | 4 | 5 | 6;
+      pushBlock({
+        id: makeId(),
+        type: `h${lvl}` as BlockType,
+        text: headingMatch[2],
+      });
+      i++;
+      continue;
+    }
+
+    const todoMatch = /^\s*-\s+\[( |x|X)\]\s*(.*)$/.exec(line);
+    if (todoMatch) {
+      pushBlock({
+        id: makeId(),
+        type: 'todo',
+        checked: todoMatch[1].toLowerCase() === 'x',
+        text: todoMatch[2],
+      });
+      i++;
+      continue;
+    }
+
+    if (/^\s*-\s+/.test(line)) {
+      pushBlock({
+        id: makeId(),
+        type: 'bullet',
+        text: line.replace(/^\s*-\s+/, ''),
+        ...(pendingBulletStyle ? { listStyle: pendingBulletStyle } : {}),
+      });
+      i++;
+      continue;
+    }
+
+    if (/^\s*\d+\.\s+/.test(line)) {
+      pushBlock({
+        id: makeId(),
+        type: 'numbered',
+        text: line.replace(/^\s*\d+\.\s+/, ''),
+        ...(pendingNumberedStyle ? { listStyle: pendingNumberedStyle } : {}),
+      });
+      i++;
+      continue;
+    }
+
+    if (/^\s*>\s?/.test(line)) {
+      pushBlock({
+        id: makeId(),
+        type: 'quote',
+        text: line.replace(/^\s*>\s?/, ''),
+      });
+      i++;
+      continue;
+    }
+
+    if (line.trim() === '' && blocks.length > 0) {
+      i++;
+      continue;
+    }
+
+    pushBlock({ id: makeId(), type: 'paragraph', text: line });
+    i++;
+  }
+
+  if (blocks.length === 0) {
+    blocks.push({ id: makeId(), type: 'paragraph', text: '' });
+  }
+  return blocks;
+}
+
+export function serializeBlocksToMarkdown(blocks: EditorBlock[]): string {
+  let numCounter = 0;
+  let prevNumStyle: NumberedListStyle | null = null;
+  let prevBulletStyle: BulletListStyle | null = null;
+  return blocks
+    .map((b) => {
+      if (b.type !== 'numbered') {
+        numCounter = 0;
+        prevNumStyle = null;
+      }
+      if (b.type !== 'bullet') {
+        prevBulletStyle = null;
+      }
+      const serializeBody = (): string => {
+        switch (b.type) {
+          case 'h1':
+            return `# ${b.text}`;
+          case 'h2':
+            return `## ${b.text}`;
+          case 'h3':
+            return `### ${b.text}`;
+          case 'h4':
+            return `#### ${b.text}`;
+          case 'h5':
+            return `##### ${b.text}`;
+          case 'h6':
+            return `###### ${b.text}`;
+          case 'toggle_h1':
+            return `:::toggle-h1 ${b.text}\n${b.childrenText || ''}\n:::`;
+          case 'toggle_h2':
+            return `:::toggle-h2 ${b.text}\n${b.childrenText || ''}\n:::`;
+          case 'toggle_h3':
+            return `:::toggle-h3 ${b.text}\n${b.childrenText || ''}\n:::`;
+          case 'todo':
+            return `- [${b.checked ? 'x' : ' '}] ${b.text}`;
+          case 'expense': {
+            const cur = b.expenseCurrency || '₹';
+            const lines = (b.expenseRows || []).map(
+              (r) => `- [${r.checked ? 'x' : ' '}] ${r.text}`
+            );
+            return `:::expense ${cur}\n${lines.join('\n')}\n:::`;
+          }
+          case 'bullet': {
+            const style: BulletListStyle =
+              b.listStyle && VALID_BULLET_STYLES.has(b.listStyle)
+                ? (b.listStyle as BulletListStyle)
+                : 'disc';
+            const needsHeader =
+              style !== prevBulletStyle &&
+              (style !== 'disc' || prevBulletStyle !== null);
+            prevBulletStyle = style;
+            return needsHeader
+              ? `<!-- list-style:${style} -->\n- ${b.text}`
+              : `- ${b.text}`;
+          }
+          case 'numbered': {
+            const style: NumberedListStyle =
+              b.listStyle && VALID_NUMBERED_STYLES.has(b.listStyle)
+                ? (b.listStyle as NumberedListStyle)
+                : 'decimal';
+            const styleChanged = style !== prevNumStyle;
+            if (styleChanged) numCounter = 0;
+            numCounter += 1;
+            const needsHeader =
+              styleChanged && (style !== 'decimal' || prevNumStyle !== null);
+            prevNumStyle = style;
+            return needsHeader
+              ? `<!-- list-style:${style} -->\n${numCounter}. ${b.text}`
+              : `${numCounter}. ${b.text}`;
+          }
+          case 'quote':
+            return `> ${b.text}`;
+          case 'callout':
+            return `> [!${(b.calloutKind || 'tip').toUpperCase()}] ${b.text}`;
+          case 'toggle':
+            return `:::toggle ${b.text}\n${b.childrenText || ''}\n:::`;
+          case 'code': {
+            const langTag =
+              b.language && b.language !== 'auto' ? b.language : '';
+            return `\`\`\`${langTag}\n${b.text}\n\`\`\``;
+          }
+          case 'math':
+            return `$$\n${b.text}\n$$`;
+          case 'sketch':
+            return `:::sketch\n${JSON.stringify(b.strokes || [])}\n:::`;
+          case 'voice':
+            return `:::voice\n${JSON.stringify({
+              label: b.text || 'Voice Memo',
+              audioDataUrl: b.audioDataUrl,
+              durationSec: b.audioDurationSec || 0,
+            })}\n:::`;
+          case 'video':
+            return `:::video\n${b.text || '{}'}\n:::`;
+          case 'mindmap':
+            return `:::mindmap\n${b.text || JSON.stringify(createDefaultMindMapRoot())}\n:::`;
+          case 'chart':
+            return `:::chart\n${b.text || createDefaultChartPayload()}\n:::`;
+          case 'toc':
+            return `:::toc\n:::`;
+          case 'bookmark':
+            return `:::bookmark\n${b.text || '{}'}\n:::`;
+          case 'embed':
+            return `:::embed\n${b.text || ''}\n:::`;
+          case 'mermaid':
+            return `:::mermaid\n${b.text || 'graph LR\n  A[Start] --> B[End]'}\n:::`;
+          case 'pdf':
+            return `:::pdf\n${b.text || '{"title":"Document.pdf","url":""}'}\n:::`;
+          case 'include':
+            return `:::include\n${b.text || '{"noteId":""}'}\n:::`;
+          case 'tabs':
+            return `:::tabs\n${b.text || JSON.stringify(createDefaultTabsPayload())}\n:::`;
+          case 'canvas':
+            return `:::canvas\n${b.text || JSON.stringify(createDefaultCanvasPayload())}\n:::`;
+          case 'columns': {
+            const count = b.columnCount || 2;
+            const cols = Array.from(
+              { length: count },
+              (_, idx) => b.columnTexts?.[idx] ?? ''
+            );
+            const widths = normalizeColumnWidths(count, b.columnWidths);
+            const header = areColumnWidthsEqual(widths)
+              ? `:::columns ${count}`
+              : `:::columns ${count} [${widths.join(',')}]`;
+            return `${header}\n${cols.join('\n|||\n')}\n:::`;
+          }
+          case 'divider':
+            return `---`;
+          case 'table': {
+            const rows =
+              b.rows && b.rows.length > 0
+                ? b.rows
+                : [
+                    ['Column 1', 'Column 2'],
+                    ['', ''],
+                  ];
+            const colCount = Math.max(1, rows[0].length);
+            const header = `| ${rows[0].join(' | ')} |`;
+            const sep = `| ${Array(colCount).fill('---').join(' | ')} |`;
+            const body = rows.slice(1).map((r) => `| ${r.join(' | ')} |`);
+            return [header, sep, ...body].join('\n');
+          }
+          default:
+            return b.text;
+        }
+      };
+
+      const bodyStr = serializeBody();
+      const styleParts: string[] = [];
+      if (b.blockColor) styleParts.push(`color=${b.blockColor}`);
+      if (b.blockBg) styleParts.push(`bg=${b.blockBg}`);
+      return styleParts.length > 0
+        ? `<!-- block-style:${styleParts.join(';')} -->\n${bodyStr}`
+        : bodyStr;
+    })
+    .join('\n\n');
+}
+
+interface InternalRichClipboardEntry {
+  plainText: string;
+  normalizedPlain: string;
+  blocks?: EditorBlock[];
+  inlineStoredText?: string;
+  copiedAt: number;
+}
+
+let lastInternalRichClipboard: InternalRichClipboardEntry | null = null;
+
+function normalizeClipboardPlain(text: string): string {
+  return text.replace(/\r\n/g, '\n').replace(/\u200B/g, '').trim();
+}
+
+function getCaretPointFromXY(
+  x: number,
+  y: number
+): { node: Node; offset: number } | null {
+  const doc = document as Document & {
+    caretRangeFromPoint?: (cx: number, cy: number) => Range | null;
+    caretPositionFromPoint?: (
+      cx: number,
+      cy: number
+    ) => { offsetNode: Node; offset: number } | null;
+  };
+  try {
+    if (typeof doc.caretRangeFromPoint === 'function') {
+      const r = doc.caretRangeFromPoint(x, y);
+      if (r && r.startContainer) {
+        return { node: r.startContainer, offset: r.startOffset };
+      }
+    }
+    if (typeof doc.caretPositionFromPoint === 'function') {
+      const pos = doc.caretPositionFromPoint(x, y);
+      if (pos && pos.offsetNode) {
+        return { node: pos.offsetNode, offset: pos.offset };
+      }
+    }
+  } catch {
+    // Ignore browser point-lookup errors
+  }
+  return null;
+}
+
+interface RichTextBlockProps {
+  value: string;
+  readOnly?: boolean;
+  isEditable?: boolean;
+  onRequestEdit?: () => void;
+  placeholder?: string;
+  className?: string;
+  style?: React.CSSProperties;
+  blockRef?: (el: HTMLDivElement | null) => void;
+  onFocus?: () => void;
+  onChangeValue: (val: string) => void;
+  onKeyDown?: (e: React.KeyboardEvent<HTMLDivElement>) => void;
+  onSelectionActivity?: (el: HTMLDivElement) => void;
+  onRequestInlineMath?: (el: HTMLDivElement) => void;
+  onPasteStructuredBlocks?: (blocks: EditorBlock[]) => void;
+  onPasteClipboardBlocks?: (blocks: PastedClipboardBlock[]) => void;
+}
+
+function insertSafeInlineIntoRange(
+  el: HTMLElement,
+  range: Range,
+  storedText: string
+): boolean {
+  const sel = window.getSelection();
+  if (!sel) return false;
+  const html = markdownInlineToSafeHtml(storedText);
+  const tpl = document.createElement('template');
+  tpl.innerHTML = html;
+  const frag = tpl.content;
+  const lastChild = frag.lastChild;
+  range.deleteContents();
+  range.insertNode(frag);
+  if (lastChild) {
+    const nextRange = document.createRange();
+    nextRange.setStartAfter(lastChild);
+    nextRange.collapse(true);
+    sel.removeAllRanges();
+    sel.addRange(nextRange);
+  }
+  return true;
+}
+
+function RichTextBlock({
+  value,
+  readOnly = false,
+  isEditable = false,
+  onRequestEdit,
+  placeholder = '',
+  className,
+  style,
+  blockRef,
+  onFocus,
+  onChangeValue,
+  onKeyDown,
+  onSelectionActivity,
+  onRequestInlineMath,
+  onPasteStructuredBlocks,
+  onPasteClipboardBlocks,
+}: RichTextBlockProps) {
+  const localRef = useRef<HTMLDivElement | null>(null);
+  const lastEmittedRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    const el = localRef.current;
+    if (!el) return;
+    if (lastEmittedRef.current !== value) {
+      el.innerHTML = markdownInlineToSafeHtml(value);
+      lastEmittedRef.current = value;
+    }
+  });
+
+  const isEmpty = stripInlineFormatting(value).trim().length === 0;
+
+  return (
+    <div
+      ref={(el) => {
+        localRef.current = el;
+        blockRef?.(el);
+      }}
+      data-rich-block="true"
+      data-empty={isEmpty ? 'true' : 'false'}
+      data-placeholder={placeholder}
+      contentEditable={!readOnly && isEditable}
+      suppressContentEditableWarning
+      role="textbox"
+      aria-multiline="true"
+      aria-readonly={readOnly}
+      style={style}
+      onPointerDown={(e) => {
+        const studyHost = e.currentTarget.closest(
+          '[data-study-mask="true"][data-study-reveal-all="false"]'
+        );
+        if (studyHost && e.target instanceof Element) {
+          const scopeAll = studyHost.getAttribute('data-study-scope') === 'all';
+          const selector = scopeAll ? 'mark, strong, code' : 'mark';
+          if (e.target.closest(selector)) {
+            e.preventDefault();
+          }
+        }
+      }}
+      onClick={(e) => {
+        const studyHost = e.currentTarget.closest(
+          '[data-study-mask="true"][data-study-reveal-all="false"]'
+        );
+        if (studyHost && e.target instanceof Element) {
+          const scopeAll = studyHost.getAttribute('data-study-scope') === 'all';
+          const selector = scopeAll ? 'mark, strong, code' : 'mark';
+          if (e.target.closest(selector)) {
+            return;
+          }
+        }
+        const clickedAnchor =
+          e.target instanceof Element
+            ? (e.target.closest('a') as HTMLAnchorElement | null)
+            : null;
+        if (clickedAnchor && e.currentTarget.contains(clickedAnchor)) {
+          const liveSel = window.getSelection();
+          if (!liveSel || liveSel.isCollapsed) {
+            // Let editorContainerRef handle link preview bar (edit mode) or direct open (read-only)
+            return;
+          }
+        }
+        if (readOnly || isEditable) return;
+        const sel = window.getSelection();
+        // If user has an active non-collapsed range selection, do not interrupt it
+        if (sel && !sel.isCollapsed) return;
+        const el = e.currentTarget;
+        const caretPt = getCaretPointFromXY(e.clientX, e.clientY);
+        // Synchronously enable contentEditable & focus inside the click gesture so mobile soft keyboards open immediately
+        el.contentEditable = 'true';
+        el.focus();
+        if (sel) {
+          try {
+            const nextRange = document.createRange();
+            const hasOnlyFormattingPlaceholder =
+              (el.textContent || '').replace(/\u200B/g, '') === '' &&
+              el.childNodes.length > 0;
+            if (hasOnlyFormattingPlaceholder) {
+              let leaf: Node = el;
+              while (leaf.lastChild) leaf = leaf.lastChild;
+              if (leaf.nodeType === Node.TEXT_NODE) {
+                nextRange.setStart(leaf, (leaf.textContent || '').length);
+              } else {
+                nextRange.selectNodeContents(leaf);
+                nextRange.collapse(false);
+              }
+            } else if (caretPt && el.contains(caretPt.node)) {
+              nextRange.setStart(caretPt.node, caretPt.offset);
+            } else {
+              nextRange.selectNodeContents(el);
+              nextRange.collapse(false);
+            }
+            nextRange.collapse(true);
+            sel.removeAllRanges();
+            sel.addRange(nextRange);
+          } catch {
+            // Keep default browser caret
+          }
+        }
+        onRequestEdit?.();
+        onFocus?.();
+        onSelectionActivity?.(el);
+      }}
+      onFocus={(e) => {
+        onFocus?.();
+        onSelectionActivity?.(e.currentTarget);
+      }}
+      onInput={(e) => {
+        if (readOnly) return;
+        const el = e.currentTarget;
+        const sel = window.getSelection();
+
+        // When user types a closing backtick ` inside a non-empty <code> pill, strip the ` and step outside <code>
+        if (
+          sel &&
+          sel.isCollapsed &&
+          sel.anchorNode &&
+          sel.anchorNode.nodeType === Node.TEXT_NODE
+        ) {
+          const activeCodeEl = sel.anchorNode.parentElement?.closest('code');
+          if (activeCodeEl && el.contains(activeCodeEl)) {
+            const tNode = sel.anchorNode as Text;
+            if (tNode.data.includes('`')) {
+              const beforeTick = tNode.data.replace(/`/g, '');
+              tNode.data = beforeTick;
+              const visibleCode = (activeCodeEl.textContent || '').replace(
+                /\u200B/g,
+                ''
+              );
+              const parent = activeCodeEl.parentNode;
+              if (parent) {
+                const exitNode = document.createTextNode('\u200B');
+                parent.insertBefore(exitNode, activeCodeEl.nextSibling);
+                if (!visibleCode) {
+                  activeCodeEl.remove();
+                }
+                const r = document.createRange();
+                r.setStart(exitNode, 1);
+                r.collapse(true);
+                sel.removeAllRanges();
+                sel.addRange(r);
+              }
+            }
+          }
+        }
+
+        // On real user input/deletion (Backspace/Delete), remove any <code> pill whose visible text became empty
+        if (e.nativeEvent instanceof InputEvent) {
+          el.querySelectorAll('code').forEach((codeNode) => {
+            const visible = (codeNode.textContent || '').replace(/\u200B/g, '');
+            if (visible.length === 0) {
+              const parent = codeNode.parentNode;
+              if (parent) {
+                const exitText = document.createTextNode('\u200B');
+                parent.insertBefore(exitText, codeNode);
+                codeNode.remove();
+                if (sel && document.activeElement === el) {
+                  const r = document.createRange();
+                  r.setStart(exitText, 1);
+                  r.collapse(true);
+                  sel.removeAllRanges();
+                  sel.addRange(r);
+                }
+              }
+            }
+          });
+        }
+
+        // Live `inline code` conversion when closing single backtick is typed
+        if (
+          sel &&
+          sel.isCollapsed &&
+          sel.anchorNode &&
+          sel.anchorNode.nodeType === Node.TEXT_NODE &&
+          !sel.anchorNode.parentElement?.closest('code')
+        ) {
+          const textNode = sel.anchorNode as Text;
+          const offset = sel.anchorOffset;
+          const beforeCaret = textNode.data.slice(0, offset);
+          const match = /(^|[^`])`([^`\n]+)`$/.exec(beforeCaret);
+          if (match) {
+            const fullMatchLen = match[0].length - match[1].length;
+            const codeStart = offset - fullMatchLen;
+            const codeText = match[2];
+            const prefixText = textNode.data.slice(0, codeStart);
+            const suffixText = textNode.data.slice(offset);
+
+            const codeEl = document.createElement('code');
+            codeEl.textContent = codeText;
+            const afterTextNode = document.createTextNode(
+              suffixText || '\u200B'
+            );
+            const parent = textNode.parentNode;
+            if (parent) {
+              if (prefixText) {
+                parent.insertBefore(
+                  document.createTextNode(prefixText),
+                  textNode
+                );
+              }
+              parent.insertBefore(codeEl, textNode);
+              parent.insertBefore(afterTextNode, textNode);
+              parent.removeChild(textNode);
+
+              const r = document.createRange();
+              r.setStart(afterTextNode, suffixText ? 0 : 1);
+              r.collapse(true);
+              sel.removeAllRanges();
+              sel.addRange(r);
+            }
+          } else if (
+            /(^|[^\\$])\$(?!\s)((?:[^$\n\\]|\\.)+?)(?<!\s)\$$/.test(beforeCaret) &&
+            !beforeCaret.endsWith('$$')
+          ) {
+            const mathMatch = /(^|[^\\$])\$(?!\s)((?:[^$\n\\]|\\.)+?)(?<!\s)\$$/.exec(
+              beforeCaret
+            );
+            if (mathMatch && looksLikeInlineMath(mathMatch[2])) {
+              const fullMatchLen = mathMatch[0].length - mathMatch[1].length;
+              const mathStart = offset - fullMatchLen;
+              const prefixText = textNode.data.slice(0, mathStart);
+              const suffixText = textNode.data.slice(offset);
+              const mathEl = buildInlineMathSpan(mathMatch[2]);
+              const afterTextNode = document.createTextNode(
+                suffixText || '\u200B'
+              );
+              const parent = textNode.parentNode;
+              if (parent) {
+                if (prefixText) {
+                  parent.insertBefore(
+                    document.createTextNode(prefixText),
+                    textNode
+                  );
+                }
+                parent.insertBefore(mathEl, textNode);
+                parent.insertBefore(afterTextNode, textNode);
+                parent.removeChild(textNode);
+
+                const r = document.createRange();
+                r.setStart(afterTextNode, suffixText ? 0 : 1);
+                r.collapse(true);
+                sel.removeAllRanges();
+                sel.addRange(r);
+              }
+            }
+          } else if (!sel.anchorNode.parentElement?.closest('a')) {
+            // Live Markdown [label](url) or auto-URL on space
+            const mdLinkMatch =
+              /\[([^\]]+)\]\((https?:\/\/[^\s)]+|mailto:[^\s)]+|tel:[^\s)]+)\)$/.exec(
+                beforeCaret
+              );
+            const autoUrlMatch = !mdLinkMatch
+              ? /(^|\s)(https?:\/\/[^\s]+)\s$/.exec(beforeCaret)
+              : null;
+            if (mdLinkMatch) {
+              const safeHref = sanitizeHref(mdLinkMatch[2]);
+              if (safeHref) {
+                const startIdx = offset - mdLinkMatch[0].length;
+                const prefixText = textNode.data.slice(0, startIdx);
+                const suffixText = textNode.data.slice(offset);
+                const aEl = document.createElement('a');
+                aEl.setAttribute('href', safeHref);
+                aEl.setAttribute('target', '_blank');
+                aEl.setAttribute('rel', 'noopener noreferrer');
+                aEl.textContent = mdLinkMatch[1];
+                const afterTextNode = document.createTextNode(
+                  suffixText || '\u200B'
+                );
+                const parent = textNode.parentNode;
+                if (parent) {
+                  if (prefixText) {
+                    parent.insertBefore(
+                      document.createTextNode(prefixText),
+                      textNode
+                    );
+                  }
+                  parent.insertBefore(aEl, textNode);
+                  parent.insertBefore(afterTextNode, textNode);
+                  parent.removeChild(textNode);
+                  const r = document.createRange();
+                  r.setStart(afterTextNode, suffixText ? 0 : 1);
+                  r.collapse(true);
+                  sel.removeAllRanges();
+                  sel.addRange(r);
+                }
+              }
+            } else if (autoUrlMatch) {
+              const rawUrl = autoUrlMatch[2].replace(/[.,!?;:]+$/, '');
+              const trailingPunct = autoUrlMatch[2].slice(rawUrl.length);
+              const safeHref = sanitizeHref(rawUrl);
+              if (safeHref) {
+                const matchStart = offset - autoUrlMatch[0].length + autoUrlMatch[1].length;
+                const prefixText = textNode.data.slice(0, matchStart);
+                const suffixText = textNode.data.slice(offset);
+                const aEl = document.createElement('a');
+                aEl.setAttribute('href', safeHref);
+                aEl.setAttribute('target', '_blank');
+                aEl.setAttribute('rel', 'noopener noreferrer');
+                aEl.textContent = rawUrl;
+                const afterTextNode = document.createTextNode(
+                  `${trailingPunct} ${suffixText}`
+                );
+                const parent = textNode.parentNode;
+                if (parent) {
+                  if (prefixText) {
+                    parent.insertBefore(
+                      document.createTextNode(prefixText),
+                      textNode
+                    );
+                  }
+                  parent.insertBefore(aEl, textNode);
+                  parent.insertBefore(afterTextNode, textNode);
+                  parent.removeChild(textNode);
+                  const r = document.createRange();
+                  r.setStart(afterTextNode, trailingPunct.length + 1);
+                  r.collapse(true);
+                  sel.removeAllRanges();
+                  sel.addRange(r);
+                }
+              }
+            }
+          }
+        }
+
+        const fsSpans = el.querySelectorAll<HTMLSpanElement>('span[data-jl-fs]');
+        const lastFsFromDom =
+          fsSpans.length > 0
+            ? fsSpans[fsSpans.length - 1].dataset.jlFs || null
+            : null;
+        const activeTypingFs = lastFsFromDom || el.dataset.typingFs || null;
+
+        const nextVal = domElementToStoredInlineText(el).replace(/\u200B/g, '');
+        if (nextVal !== '') {
+          if (lastFsFromDom) {
+            el.dataset.typingFs = lastFsFromDom;
+          } else {
+            delete el.dataset.typingFs;
+          }
+        } else if (el.innerHTML !== '') {
+          const hasLiveZwspCarrier =
+            (el.textContent || '').includes('\u200B') &&
+            Boolean(
+              el.querySelector(
+                'span[data-jl-fs], span[data-jl-color], mark, strong, em, u, s, sup, sub'
+              )
+            );
+          if (hasLiveZwspCarrier) {
+            // Keep the live typing span/mark intact so toolbar font-size / color / mark selections on empty lines aren't wiped
+          } else if (activeTypingFs) {
+            el.dataset.typingFs = activeTypingFs;
+            el.innerHTML = `<span data-jl-fs="${activeTypingFs}" style="font-size:${activeTypingFs}px">\u200B</span>`;
+            const liveSel = window.getSelection();
+            const seededText = el.firstChild?.firstChild;
+            if (liveSel && document.activeElement === el && seededText) {
+              try {
+                const r = document.createRange();
+                r.setStart(seededText, (seededText.textContent || '').length);
+                r.collapse(true);
+                liveSel.removeAllRanges();
+                liveSel.addRange(r);
+              } catch {
+                // Ignore range errors
+              }
+            }
+          } else {
+            el.innerHTML = '';
+            const liveSel = window.getSelection();
+            if (liveSel && document.activeElement === el) {
+              try {
+                const r = document.createRange();
+                r.setStart(el, 0);
+                r.collapse(true);
+                liveSel.removeAllRanges();
+                liveSel.addRange(r);
+              } catch {
+                // Ignore range errors
+              }
+            }
+          }
+        }
+        lastEmittedRef.current = nextVal;
+        onChangeValue(nextVal);
+        onSelectionActivity?.(el);
+      }}
+      onKeyUp={(e) => onSelectionActivity?.(e.currentTarget)}
+      onMouseUp={(e) => onSelectionActivity?.(e.currentTarget)}
+      onCopy={(e) => {
+        const sel = window.getSelection();
+        if (!sel || sel.rangeCount === 0 || sel.isCollapsed) return;
+        const range = sel.getRangeAt(0);
+        if (!e.currentTarget.contains(range.commonAncestorContainer)) return;
+
+        e.preventDefault();
+        const frag = range.cloneContents();
+        const payload = extractFragmentClipboardPayload(frag);
+        e.clipboardData.setData('text/plain', payload.plainText);
+        e.clipboardData.setData('text/html', payload.html);
+        e.clipboardData.setData('application/x-jivanlekh-inline', payload.storedText);
+        lastInternalRichClipboard = {
+          plainText: payload.plainText,
+          normalizedPlain: normalizeClipboardPlain(payload.plainText),
+          inlineStoredText: payload.storedText,
+          copiedAt: Date.now(),
+        };
+      }}
+      onCut={(e) => {
+        const sel = window.getSelection();
+        if (!sel || sel.rangeCount === 0 || sel.isCollapsed) return;
+        const range = sel.getRangeAt(0);
+        if (!e.currentTarget.contains(range.commonAncestorContainer)) return;
+
+        e.preventDefault();
+        const frag = range.cloneContents();
+        const payload = extractFragmentClipboardPayload(frag);
+        e.clipboardData.setData('text/plain', payload.plainText);
+        e.clipboardData.setData('text/html', payload.html);
+        e.clipboardData.setData('application/x-jivanlekh-inline', payload.storedText);
+        lastInternalRichClipboard = {
+          plainText: payload.plainText,
+          normalizedPlain: normalizeClipboardPlain(payload.plainText),
+          inlineStoredText: payload.storedText,
+          copiedAt: Date.now(),
+        };
+
+        if (!readOnly) {
+          range.deleteContents();
+          const el = e.currentTarget;
+          const nextVal = domElementToStoredInlineText(el).replace(/\u200B/g, '');
+          lastEmittedRef.current = nextVal;
+          onChangeValue(nextVal);
+          onSelectionActivity?.(el);
+        }
+      }}
+      onKeyDown={(e) => {
+        // Inline <code> boundary navigation:
+        // Allow ArrowRight at end of <code>, ArrowLeft at start of <code>, or Escape inside <code> to step out cleanly
+        if (
+          !readOnly &&
+          !e.ctrlKey &&
+          !e.metaKey &&
+          !e.altKey &&
+          !e.shiftKey &&
+          (e.key === 'ArrowRight' || e.key === 'ArrowLeft' || e.key === 'Escape')
+        ) {
+          const sel = window.getSelection();
+          if (sel && sel.rangeCount > 0 && sel.isCollapsed) {
+            const range = sel.getRangeAt(0);
+            const anchorEl =
+              range.startContainer.nodeType === Node.ELEMENT_NODE
+                ? (range.startContainer as HTMLElement)
+                : range.startContainer.parentElement;
+            const codeEl = anchorEl?.closest('code');
+            if (codeEl && e.currentTarget.contains(codeEl) && codeEl.parentNode) {
+              const afterRange = document.createRange();
+              afterRange.setStart(range.startContainer, range.startOffset);
+              afterRange.setEnd(codeEl, codeEl.childNodes.length);
+              const textAfter = afterRange.toString().replace(/\u200B/g, '');
+
+              const beforeRange = document.createRange();
+              beforeRange.setStart(codeEl, 0);
+              beforeRange.setEnd(range.startContainer, range.startOffset);
+              const textBefore = beforeRange.toString().replace(/\u200B/g, '');
+
+              if (
+                e.key === 'Escape' ||
+                (e.key === 'ArrowRight' && textAfter.length === 0)
+              ) {
+                e.preventDefault();
+                const parent = codeEl.parentNode;
+                const nextSib = codeEl.nextSibling;
+                let targetText: Text;
+                let targetOffset = 1;
+                if (nextSib && nextSib.nodeType === Node.TEXT_NODE) {
+                  targetText = nextSib as Text;
+                  if (!targetText.data.startsWith('\u200B')) {
+                    targetText.data = '\u200B' + targetText.data;
+                  }
+                  targetOffset = 1;
+                } else {
+                  targetText = document.createTextNode('\u200B');
+                  parent.insertBefore(targetText, nextSib);
+                  targetOffset = 1;
+                }
+                if ((codeEl.textContent || '').replace(/\u200B/g, '').length === 0) {
+                  codeEl.remove();
+                }
+                const exitRange = document.createRange();
+                exitRange.setStart(targetText, targetOffset);
+                exitRange.collapse(true);
+                sel.removeAllRanges();
+                sel.addRange(exitRange);
+                onSelectionActivity?.(e.currentTarget);
+                return;
+              }
+
+              if (
+                e.key === 'ArrowLeft' &&
+                textBefore.length === 0 &&
+                !codeEl.previousSibling
+              ) {
+                e.preventDefault();
+                const parent = codeEl.parentNode;
+                const leadText = document.createTextNode('\u200B');
+                parent.insertBefore(leadText, codeEl);
+                if ((codeEl.textContent || '').replace(/\u200B/g, '').length === 0) {
+                  codeEl.remove();
+                }
+                const exitRange = document.createRange();
+                exitRange.setStart(leadText, 0);
+                exitRange.collapse(true);
+                sel.removeAllRanges();
+                sel.addRange(exitRange);
+                onSelectionActivity?.(e.currentTarget);
+                return;
+              }
+            }
+          }
+        }
+
+        if (!readOnly && (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey) {
+          if (e.key === '.' || e.key === ',') {
+            e.preventDefault();
+            const el = e.currentTarget;
+            const applied = applyInlineMarkAtSelection(
+              el,
+              e.key === '.' ? 'superscript' : 'subscript'
+            );
+            if (applied) {
+              const nextVal = domElementToStoredInlineText(el).replace(/\u200B/g, '');
+              lastEmittedRef.current = nextVal;
+              onChangeValue(nextVal);
+              onSelectionActivity?.(el);
+            }
+            return;
+          }
+        }
+        if (!readOnly && e.altKey) {
+          // Keyboard shortcuts:
+          // Text Color: Alt+[1-9] (Mac: Cmd+Option+[1-9]) | Clear: Alt+X
+          // Highlight:  Shift+Alt+[1-9] (Mac: Cmd+Shift+Option+[1-9]) | Clear: Shift+Alt+X
+          const digitMatch = /^Digit([1-9])$/.exec(e.code);
+          const isClearX = e.code === 'KeyX' || e.key.toLowerCase() === 'x';
+          if (digitMatch || isClearX) {
+            const colorId = digitMatch ? getColorByShortcutDigit(digitMatch[1]) : null;
+            if (isClearX || colorId) {
+              e.preventDefault();
+              const el = e.currentTarget;
+              const applied = e.shiftKey
+                ? applyHighlightColorAtSelection(el, isClearX ? null : colorId)
+                : applyTextColorAtSelection(el, isClearX ? null : colorId);
+              if (applied) {
+                const nextVal = domElementToStoredInlineText(el);
+                lastEmittedRef.current = nextVal;
+                onChangeValue(nextVal);
+                onSelectionActivity?.(el);
+              }
+              return;
+            }
+          }
+        }
+        if (!readOnly && (e.ctrlKey || e.metaKey)) {
+          const k = e.key.toLowerCase();
+          // Ctrl/Cmd + Shift + E opens Inline LaTeX Equation editor at caret/selection
+          if (!e.altKey && e.shiftKey && k === 'e') {
+            e.preventDefault();
+            onRequestInlineMath?.(e.currentTarget);
+            return;
+          }
+          // Inline Code shortcut: Ctrl/Cmd+E or Ctrl/Cmd+Shift+C
+          if (
+            (!e.altKey && e.shiftKey && k === 'c') ||
+            (!e.altKey && !e.shiftKey && k === 'e')
+          ) {
+            e.preventDefault();
+            const el = e.currentTarget;
+            if (applyInlineMarkAtSelection(el, 'code')) {
+              const nextVal = domElementToStoredInlineText(el);
+              lastEmittedRef.current = nextVal;
+              onChangeValue(nextVal);
+              onSelectionActivity?.(el);
+            }
+            return;
+          }
+          if (!e.shiftKey && !e.altKey && (k === 'b' || k === 'i' || k === 'u')) {
+            e.preventDefault();
+            const kind: InlineMarkKind =
+              k === 'b' ? 'bold' : k === 'i' ? 'italic' : 'underline';
+            const el = e.currentTarget;
+            if (applyInlineMarkAtSelection(el, kind)) {
+              const nextVal = domElementToStoredInlineText(el);
+              lastEmittedRef.current = nextVal;
+              onChangeValue(nextVal);
+              onSelectionActivity?.(el);
+            }
+            return;
+          }
+        }
+        onKeyDown?.(e);
+      }}
+      onPaste={(e) => {
+        if (readOnly) return;
+        e.preventDefault();
+        const el = e.currentTarget;
+        const sel = window.getSelection();
+        if (!sel || sel.rangeCount === 0) return;
+        const range = sel.getRangeAt(0);
+
+        // 1. Multi-block JivanLekh clipboard payload
+        const blocksJson = e.clipboardData.getData('application/x-jivanlekh-blocks');
+        if (blocksJson && onPasteStructuredBlocks) {
+          try {
+            const parsed = JSON.parse(blocksJson);
+            if (Array.isArray(parsed) && parsed.length > 0) {
+              onPasteStructuredBlocks(parsed as EditorBlock[]);
+              return;
+            }
+          } catch {
+            // Fall through to HTML/inline paste
+          }
+        }
+
+        // 2. Native JivanLekh inline rich-text clipboard payload (100% lossless!)
+        const jlInline = e.clipboardData.getData('application/x-jivanlekh-inline');
+        if (jlInline) {
+          insertSafeInlineIntoRange(el, range, jlInline);
+          const nextVal = domElementToStoredInlineText(el).replace(/\u200B/g, '');
+          lastEmittedRef.current = nextVal;
+          onChangeValue(nextVal);
+          onSelectionActivity?.(el);
+          return;
+        }
+
+        // 3. Rich HTML clipboard payload (internal or external web/document paste)
+        const html = e.clipboardData.getData('text/html');
+        if (html) {
+          const parsedBlocks = clipboardHtmlToStoredBlocks(html);
+          if (parsedBlocks.length > 1 && onPasteClipboardBlocks) {
+            onPasteClipboardBlocks(parsedBlocks);
+            return;
+          }
+          if (parsedBlocks.length === 1) {
+            insertSafeInlineIntoRange(el, range, parsedBlocks[0].text);
+            const nextVal = domElementToStoredInlineText(el).replace(/\u200B/g, '');
+            lastEmittedRef.current = nextVal;
+            onChangeValue(nextVal);
+            onSelectionActivity?.(el);
+            return;
+          }
+        }
+
+        // 4. Plain text fallback (also restores 100% lossless rich formatting when pasted via Android Gboard clipboard chips!)
+        const plain = e.clipboardData.getData('text/plain');
+        if (!plain) return;
+        const normPlain = normalizeClipboardPlain(plain);
+        if (
+          normPlain &&
+          lastInternalRichClipboard &&
+          Date.now() - lastInternalRichClipboard.copiedAt < 15 * 60 * 1000 &&
+          lastInternalRichClipboard.normalizedPlain === normPlain
+        ) {
+          if (
+            lastInternalRichClipboard.blocks &&
+            lastInternalRichClipboard.blocks.length > 0 &&
+            onPasteStructuredBlocks
+          ) {
+            onPasteStructuredBlocks(lastInternalRichClipboard.blocks);
+            return;
+          }
+          if (lastInternalRichClipboard.inlineStoredText) {
+            insertSafeInlineIntoRange(
+              el,
+              range,
+              lastInternalRichClipboard.inlineStoredText
+            );
+            const nextVal = domElementToStoredInlineText(el).replace(/\u200B/g, '');
+            lastEmittedRef.current = nextVal;
+            onChangeValue(nextVal);
+            onSelectionActivity?.(el);
+            return;
+          }
+        }
+        const lines = plain.replace(/\r\n/g, '\n').split('\n').filter((l) => l.length > 0);
+        if (lines.length > 1 && onPasteClipboardBlocks) {
+          onPasteClipboardBlocks(lines.map((l) => ({ type: 'paragraph', text: l })));
+          return;
+        }
+        // Smart URL paste: pasting a URL over selected text turns it into a link,
+        // and pasting a standalone URL turns it into a clickable link automatically!
+        if (isLikelyUrl(plain)) {
+          const safeUrl = normalizeUserUrl(plain);
+          if (safeUrl) {
+            const label = range.collapsed
+              ? plain.trim()
+              : range.toString().replace(/\u200B/g, '').trim() || plain.trim();
+            upsertLinkAtSelection(el, { href: safeUrl, text: label }, range);
+            const nextVal = domElementToStoredInlineText(el).replace(/\u200B/g, '');
+            lastEmittedRef.current = nextVal;
+            onChangeValue(nextVal);
+            onSelectionActivity?.(el);
+            return;
+          }
+        }
+        range.deleteContents();
+        const textNode = document.createTextNode(plain);
+        range.insertNode(textNode);
+        range.setStartAfter(textNode);
+        range.collapse(true);
+        sel.removeAllRanges();
+        sel.addRange(range);
+        const nextVal = domElementToStoredInlineText(el).replace(/\u200B/g, '');
+        lastEmittedRef.current = nextVal;
+        onChangeValue(nextVal);
+        onSelectionActivity?.(el);
+      }}
+      className={`outline-none select-text ${className ?? ''}`}
+    />
+  );
+}
+
+function normalizeColumnWidths(count: number, rawWidths?: number[]): number[] {
+  const safeCount = Math.max(2, Math.min(5, count));
+  const minWidth = safeCount >= 5 ? 12 : 14;
+  if (rawWidths && rawWidths.length === safeCount) {
+    const valid = rawWidths.every((w) => Number.isFinite(w) && w > 0);
+    if (valid) {
+      const clamped = rawWidths.map((w) => Math.max(minWidth, w));
+      const sum = clamped.reduce((a, b) => a + b, 0);
+      if (sum > 0) {
+        return clamped.map((w) => Math.round((w / sum) * 1000) / 10);
+      }
+    }
+  }
+  const eq = Math.round((100 / safeCount) * 10) / 10;
+  return Array.from({ length: safeCount }, () => eq);
+}
+
+function areColumnWidthsEqual(widths: number[]): boolean {
+  if (widths.length <= 1) return true;
+  const target = 100 / widths.length;
+  return widths.every((w) => Math.abs(w - target) <= 1.2);
+}
+
+type DropColumnTarget = {
+  blockId: string;
+  action: 'split-side' | 'add-col-edge' | 'into-col';
+  side?: 'left' | 'right';
+  colIdx?: number;
+};
+
+interface ColumnsBlockProps {
+  block: EditorBlock;
+  readOnly: boolean;
+  fontSize: number;
+  lineHeight: number;
+  textAlign: 'left' | 'center' | 'right';
+  editingBlockKey: string | null;
+  hasSelection: boolean;
+  dropTarget: DropColumnTarget | null;
+  onSetEditingBlockKey: (key: string | null) => void;
+  onFocusParentBlock: () => void;
+  onSelectionActivity: (el: HTMLDivElement) => void;
+  onRequestInlineMath?: (el: HTMLDivElement) => void;
+  onRegisterInputRef: (
+    key: string,
+    el: HTMLDivElement | HTMLTextAreaElement | HTMLInputElement | null
+  ) => void;
+  onUpdateColumns: (patch: Partial<EditorBlock>) => void;
+  onUnwrapColumns: (extractedBlocks: EditorBlock[]) => void;
+  onPopOutBlock: (extracted: EditorBlock, direction: 'above' | 'below') => void;
+}
+
+const COLUMN_SLASH_TYPES: BlockType[] = [
+  'paragraph',
+  'h1',
+  'h2',
+  'h3',
+  'todo',
+  'bullet',
+  'numbered',
+  'quote',
+  'callout',
+  'toggle',
+  'code',
+  'math',
+  'table',
+  'divider',
+];
+
+function createEmptyInnerBlock(
+  type: BlockType = 'paragraph',
+  text = '',
+  listStyle?: ListStyleOption
+): EditorBlock {
+  if (type === 'table') {
+    return {
+      id: makeId(),
+      type: 'table',
+      text: '',
+      rows: [
+        ['Item', 'Value'],
+        ['', ''],
+      ],
+    };
+  }
+  if (type === 'math') {
+    return { id: makeId(), type: 'math', text: text || 'E = mc^2' };
+  }
+  if (type === 'callout') {
+    return { id: makeId(), type: 'callout', calloutKind: 'tip', text };
+  }
+  if (type === 'toggle' || type === 'toggle_h1' || type === 'toggle_h2' || type === 'toggle_h3') {
+    return { id: makeId(), type, open: true, text, childrenText: '' };
+  }
+  if (type === 'code') {
+    return { id: makeId(), type: 'code', language: 'auto', text };
+  }
+  if (type === 'todo') {
+    return { id: makeId(), type: 'todo', checked: false, text };
+  }
+  if (type === 'bullet' || type === 'numbered') {
+    return { id: makeId(), type, text, ...(listStyle ? { listStyle } : {}) };
+  }
+  return { id: makeId(), type, text };
+}
+
+function ColumnsBlock({
+  block,
+  readOnly,
+  fontSize,
+  lineHeight,
+  textAlign,
+  editingBlockKey,
+  hasSelection,
+  dropTarget,
+  onSetEditingBlockKey,
+  onFocusParentBlock,
+  onSelectionActivity,
+  onRequestInlineMath,
+  onRegisterInputRef,
+  onUpdateColumns,
+  onUnwrapColumns,
+  onPopOutBlock,
+}: ColumnsBlockProps) {
+  const count = (block.columnCount || 2) as 2 | 3 | 4 | 5;
+  const widths = useMemo(
+    () => normalizeColumnWidths(count, block.columnWidths),
+    [count, block.columnWidths]
+  );
+
+  const [columnsBlocks, setColumnsBlocks] = useState<EditorBlock[][]>(() =>
+    Array.from({ length: count }, (_, idx) =>
+      parseMarkdownToBlocks(block.columnTexts?.[idx] ?? '')
+    )
+  );
+  const columnsBlocksRef = useRef<EditorBlock[][]>(columnsBlocks);
+  columnsBlocksRef.current = columnsBlocks;
+
+  const lastSyncedTextsRef = useRef<string[]>(
+    Array.from({ length: count }, (_, idx) => block.columnTexts?.[idx] ?? '')
+  );
+
+  useEffect(() => {
+    const incomingTexts = Array.from(
+      { length: count },
+      (_, idx) => block.columnTexts?.[idx] ?? ''
+    );
+    const sameLength = lastSyncedTextsRef.current.length === incomingTexts.length;
+    const allMatch =
+      sameLength &&
+      incomingTexts.every((t, idx) => t === lastSyncedTextsRef.current[idx]);
+    if (!allMatch) {
+      lastSyncedTextsRef.current = incomingTexts;
+      setColumnsBlocks(incomingTexts.map((t) => parseMarkdownToBlocks(t)));
+    }
+  }, [count, block.columnTexts]);
+
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const childInputRefs = useRef<
+    Record<string, HTMLDivElement | HTMLTextAreaElement | HTMLInputElement | null>
+  >({});
+  const childRowRefs = useRef<Record<string, HTMLDivElement | null>>({});
+
+  const [activeChildSlash, setActiveChildSlash] = useState<{
+    colIdx: number;
+    childId: string;
+    query: string;
+    activeIndex: number;
+  } | null>(null);
+  const [activeChildMenu, setActiveChildMenu] = useState<{
+    colIdx: number;
+    childId: string;
+  } | null>(null);
+  const [resizingDividerIdx, setResizingDividerIdx] = useState<number | null>(
+    null
+  );
+  const [liveDragWidths, setLiveDragWidths] = useState<number[] | null>(null);
+  const [innerDragState, setInnerDragState] = useState<{
+    fromCol: number;
+    childId: string;
+    targetCol: number | null;
+    targetSlot: number | null;
+  } | null>(null);
+
+  const activeWidths = liveDragWidths ?? widths;
+
+  useEffect(() => {
+    if (!activeChildMenu && !activeChildSlash) return;
+    const onDown = (e: PointerEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (
+        activeChildMenu &&
+        !target?.closest('[data-col-child-menu="true"]')
+      ) {
+        setActiveChildMenu(null);
+      }
+      if (
+        activeChildSlash &&
+        !target?.closest('[data-col-slash-menu="true"], [data-col-slash-trigger="true"]')
+      ) {
+        setActiveChildSlash(null);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setActiveChildMenu(null);
+        setActiveChildSlash(null);
+      }
+    };
+    window.addEventListener('pointerdown', onDown, true);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('pointerdown', onDown, true);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [activeChildMenu, activeChildSlash]);
+
+  const commitColumns = (
+    nextCols: EditorBlock[][],
+    extraPatch?: Partial<EditorBlock>
+  ) => {
+    if (readOnly) return;
+    const normalizedCols = nextCols.map((col) =>
+      col.length > 0 ? col : [createEmptyInnerBlock('paragraph', '')]
+    );
+    const nextTexts = normalizedCols.map((col) => serializeBlocksToMarkdown(col));
+    lastSyncedTextsRef.current = nextTexts;
+    setColumnsBlocks(normalizedCols);
+    onUpdateColumns({
+      columnCount: normalizedCols.length as 2 | 3 | 4 | 5,
+      columnTexts: nextTexts,
+      ...(extraPatch ?? {}),
+    });
+  };
+
+  const focusInnerBlock = (colIdx: number, childId: string) => {
+    const key = `${block.id}:col${colIdx}:${childId}`;
+    onFocusParentBlock();
+    if (!readOnly) {
+      onSetEditingBlockKey(key);
+    }
+    window.requestAnimationFrame(() => {
+      const el = childInputRefs.current[childId];
+      if (!el) return;
+      if (
+        el instanceof HTMLDivElement &&
+        el.dataset.richBlock === 'true' &&
+        !readOnly
+      ) {
+        el.contentEditable = 'true';
+      }
+      el.focus();
+      if (
+        el instanceof HTMLTextAreaElement ||
+        el instanceof HTMLInputElement
+      ) {
+        const len = el.value.length;
+        el.setSelectionRange(len, len);
+      } else {
+        const sel = window.getSelection();
+        if (sel) {
+          const r = document.createRange();
+          r.selectNodeContents(el);
+          r.collapse(false);
+          sel.removeAllRanges();
+          sel.addRange(r);
+        }
+      }
+    });
+  };
+
+  const updateInnerBlock = (
+    colIdx: number,
+    childId: string,
+    patch: Partial<EditorBlock>
+  ) => {
+    const nextCols = columnsBlocksRef.current.map((col, idx) =>
+      idx === colIdx
+        ? col.map((b) => (b.id === childId ? { ...b, ...patch } : b))
+        : col
+    );
+    commitColumns(nextCols);
+  };
+
+  const insertInnerBlockAfter = (
+    colIdx: number,
+    afterIdx: number,
+    type: BlockType = 'paragraph',
+    openSlash = false,
+    listStyle?: ListStyleOption
+  ) => {
+    if (readOnly) return;
+    const fresh = createEmptyInnerBlock(type, '', listStyle);
+    const nextCols = columnsBlocksRef.current.map((col, idx) => {
+      if (idx !== colIdx) return col;
+      const copy = [...col];
+      copy.splice(afterIdx + 1, 0, fresh);
+      return copy;
+    });
+    commitColumns(nextCols);
+    focusInnerBlock(colIdx, fresh.id);
+    if (openSlash) {
+      window.requestAnimationFrame(() => {
+        setActiveChildSlash({
+          colIdx,
+          childId: fresh.id,
+          query: '',
+          activeIndex: 0,
+        });
+      });
+    }
+  };
+
+  const deleteInnerBlock = (colIdx: number, childIdx: number) => {
+    if (readOnly) return;
+    const col = columnsBlocksRef.current[colIdx] || [];
+    if (col.length <= 1) {
+      const replacement = createEmptyInnerBlock('paragraph', '');
+      const nextCols = columnsBlocksRef.current.map((c, idx) =>
+        idx === colIdx ? [replacement] : c
+      );
+      commitColumns(nextCols);
+      focusInnerBlock(colIdx, replacement.id);
+      return;
+    }
+    const prevChild = col[Math.max(0, childIdx - 1)];
+    const nextCols = columnsBlocksRef.current.map((c, idx) =>
+      idx === colIdx ? c.filter((_, i) => i !== childIdx) : c
+    );
+    commitColumns(nextCols);
+    setActiveChildMenu(null);
+    if (prevChild) focusInnerBlock(colIdx, prevChild.id);
+  };
+
+  const convertInnerBlockType = (
+    colIdx: number,
+    childId: string,
+    nextType: BlockType,
+    stripSlash = false
+  ) => {
+    const nextCols = columnsBlocksRef.current.map((col, idx) => {
+      if (idx !== colIdx) return col;
+      return col.map((b) => {
+        if (b.id !== childId) return b;
+        const cleaned = stripSlash
+          ? b.text
+              .replace(/[\/\\][^\s<]*(<\/span>)?$/i, '$1')
+              .replace(/<span style="font-size:\d+px"><\/span>$/i, '')
+              .trimEnd()
+          : b.text;
+        const created = createEmptyInnerBlock(nextType, cleaned);
+        return {
+          ...created,
+          id: b.id,
+        };
+      });
+    });
+    commitColumns(nextCols);
+    setActiveChildSlash(null);
+    setActiveChildMenu(null);
+    if (nextType !== 'divider' && nextType !== 'table') {
+      focusInnerBlock(colIdx, childId);
+    }
+  };
+
+  const moveInnerBlockVertical = (
+    colIdx: number,
+    fromIdx: number,
+    delta: -1 | 1
+  ) => {
+    const col = columnsBlocksRef.current[colIdx] || [];
+    const toIdx = fromIdx + delta;
+    if (toIdx < 0 || toIdx >= col.length) return;
+    const copy = [...col];
+    const [moved] = copy.splice(fromIdx, 1);
+    copy.splice(toIdx, 0, moved);
+    const nextCols = columnsBlocksRef.current.map((c, idx) =>
+      idx === colIdx ? copy : c
+    );
+    commitColumns(nextCols);
+    setActiveChildMenu(null);
+  };
+
+  const moveInnerBlockToColumn = (
+    fromCol: number,
+    childId: string,
+    toCol: number,
+    toSlot?: number
+  ) => {
+    if (toCol < 0 || toCol >= columnsBlocksRef.current.length) return;
+    const srcCol = columnsBlocksRef.current[fromCol] || [];
+    const fromIdx = srcCol.findIndex((b) => b.id === childId);
+    if (fromIdx < 0) return;
+    const moving = srcCol[fromIdx];
+
+    if (fromCol === toCol && typeof toSlot === 'number') {
+      const targetIdx = toSlot > fromIdx ? toSlot - 1 : toSlot;
+      if (targetIdx === fromIdx) return;
+      const copy = [...srcCol];
+      copy.splice(fromIdx, 1);
+      copy.splice(targetIdx, 0, moving);
+      const nextCols = columnsBlocksRef.current.map((c, idx) =>
+        idx === fromCol ? copy : c
+      );
+      commitColumns(nextCols);
+      setActiveChildMenu(null);
+      return;
+    }
+
+    if (fromCol === toCol) return;
+
+    const nextCols = columnsBlocksRef.current.map((col, idx) => {
+      if (idx === fromCol) {
+        const remaining = col.filter((b) => b.id !== childId);
+        return remaining.length > 0
+          ? remaining
+          : [createEmptyInnerBlock('paragraph', '')];
+      }
+      if (idx === toCol) {
+        const isOnlyEmpty =
+          col.length === 1 &&
+          col[0].type === 'paragraph' &&
+          stripInlineFormatting(col[0].text).trim() === '';
+        if (isOnlyEmpty) return [moving];
+        const copy = [...col];
+        const insertAt =
+          typeof toSlot === 'number'
+            ? Math.max(0, Math.min(copy.length, toSlot))
+            : copy.length;
+        copy.splice(insertAt, 0, moving);
+        return copy;
+      }
+      return col;
+    });
+    commitColumns(nextCols);
+    setActiveChildMenu(null);
+    focusInnerBlock(toCol, moving.id);
+  };
+
+  const popInnerBlockOutToPage = (colIdx: number, childId: string) => {
+    const srcCol = columnsBlocksRef.current[colIdx] || [];
+    const target = srcCol.find((b) => b.id === childId);
+    if (!target) return;
+    const extracted = { ...target, id: makeId() };
+    const nextCols = columnsBlocksRef.current.map((col, idx) => {
+      if (idx !== colIdx) return col;
+      const remaining = col.filter((b) => b.id !== childId);
+      return remaining.length > 0
+        ? remaining
+        : [createEmptyInnerBlock('paragraph', '')];
+    });
+    commitColumns(nextCols);
+    setActiveChildMenu(null);
+    onPopOutBlock(extracted, 'below');
+  };
+
+  const filteredChildSlash = useMemo(() => {
+    if (!activeChildSlash) return [];
+    const allowed = new Set(COLUMN_SLASH_TYPES);
+    const list = SLASH_COMMANDS.filter((c) => allowed.has(c.type));
+    const q = activeChildSlash.query.trim().toLowerCase();
+    if (!q) return list;
+    return list.filter(
+      (c) =>
+        c.label.toLowerCase().includes(q) ||
+        c.keywords.some((k) => k.includes(q))
+    );
+  }, [activeChildSlash]);
+
+  const handleInnerTextChange = (
+    colIdx: number,
+    child: EditorBlock,
+    value: string
+  ) => {
+    if (readOnly) return;
+    const plain = stripInlineFormatting(value);
+    if (child.type === 'paragraph') {
+      if (plain === '# ') return updateInnerBlock(colIdx, child.id, { type: 'h1', text: '' });
+      if (plain === '## ') return updateInnerBlock(colIdx, child.id, { type: 'h2', text: '' });
+      if (plain === '### ') return updateInnerBlock(colIdx, child.id, { type: 'h3', text: '' });
+      if (plain === '#### ') return updateInnerBlock(colIdx, child.id, { type: 'h4', text: '' });
+      if (plain === '- ' || plain === '* ')
+        return updateInnerBlock(colIdx, child.id, { type: 'bullet', text: '' });
+      if (plain === '1. ')
+        return updateInnerBlock(colIdx, child.id, { type: 'numbered', text: '' });
+      if (plain === '[] ' || plain === '- [ ] ')
+        return updateInnerBlock(colIdx, child.id, {
+          type: 'todo',
+          checked: false,
+          text: '',
+        });
+      if (plain === '> ')
+        return updateInnerBlock(colIdx, child.id, { type: 'quote', text: '' });
+      if (plain === '---') {
+        const col = columnsBlocksRef.current[colIdx] || [];
+        const cIdx = col.findIndex((b) => b.id === child.id);
+        const freshAfter = createEmptyInnerBlock('paragraph', '');
+        const nextCols = columnsBlocksRef.current.map((c, idx) => {
+          if (idx !== colIdx) return c;
+          const copy = c.map((b) =>
+            b.id === child.id
+              ? { ...b, type: 'divider' as BlockType, text: '' }
+              : b
+          );
+          copy.splice(cIdx + 1, 0, freshAfter);
+          return copy;
+        });
+        commitColumns(nextCols);
+        focusInnerBlock(colIdx, freshAfter.id);
+        return;
+      }
+      if (plain === '```') {
+        return updateInnerBlock(colIdx, child.id, {
+          type: 'code',
+          language: 'auto',
+          text: '',
+        });
+      }
+      if (plain === '$$') {
+        return updateInnerBlock(colIdx, child.id, { type: 'math', text: '' });
+      }
+    }
+
+    updateInnerBlock(colIdx, child.id, { text: value });
+    const slashMatch = /(?:^|\s)[\/\\]([a-z0-9_-]*)$/i.exec(plain);
+    if (slashMatch && child.type !== 'code' && child.type !== 'math') {
+      setActiveChildSlash({
+        colIdx,
+        childId: child.id,
+        query: slashMatch[1] || '',
+        activeIndex: 0,
+      });
+    } else if (activeChildSlash?.childId === child.id) {
+      setActiveChildSlash(null);
+    }
+  };
+
+  const handleInnerKeyDown = (
+    e: React.KeyboardEvent<HTMLDivElement>,
+    colIdx: number,
+    child: EditorBlock,
+    childIdx: number
+  ) => {
+    if (readOnly) return;
+
+    if (activeChildSlash && activeChildSlash.childId === child.id) {
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        setActiveChildSlash((s) =>
+          s
+            ? {
+                ...s,
+                activeIndex:
+                  filteredChildSlash.length > 0
+                    ? (s.activeIndex + 1) % filteredChildSlash.length
+                    : 0,
+              }
+            : null
+        );
+        return;
+      }
+      if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        setActiveChildSlash((s) =>
+          s
+            ? {
+                ...s,
+                activeIndex:
+                  filteredChildSlash.length > 0
+                    ? (s.activeIndex - 1 + filteredChildSlash.length) %
+                      filteredChildSlash.length
+                    : 0,
+              }
+            : null
+        );
+        return;
+      }
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        const chosen = filteredChildSlash[activeChildSlash.activeIndex];
+        if (chosen) {
+          convertInnerBlockType(colIdx, child.id, chosen.type, true);
+        } else {
+          setActiveChildSlash(null);
+        }
+        return;
+      }
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setActiveChildSlash(null);
+        return;
+      }
+    }
+
+    if (
+      e.key === 'Enter' &&
+      !e.shiftKey &&
+      child.type !== 'code' &&
+      child.type !== 'math'
+    ) {
+      e.preventDefault();
+      e.stopPropagation();
+      const plainText = stripInlineFormatting(child.text);
+      if (
+        (child.type === 'bullet' ||
+          child.type === 'numbered' ||
+          child.type === 'todo') &&
+        plainText.trim() === ''
+      ) {
+        updateInnerBlock(colIdx, child.id, {
+          type: 'paragraph',
+          checked: false,
+        });
+        return;
+      }
+      const nextType: BlockType =
+        child.type === 'bullet' ||
+        child.type === 'numbered' ||
+        child.type === 'todo'
+          ? child.type
+          : 'paragraph';
+      insertInnerBlockAfter(
+        colIdx,
+        childIdx,
+        nextType,
+        false,
+        nextType === 'bullet' || nextType === 'numbered'
+          ? child.listStyle
+          : undefined
+      );
+      return;
+    }
+
+    const plainText = stripInlineFormatting(child.text);
+    if (e.key === 'Backspace' && plainText === '') {
+      const col = columnsBlocksRef.current[colIdx] || [];
+      if (child.type !== 'paragraph') {
+        e.preventDefault();
+        e.stopPropagation();
+        updateInnerBlock(colIdx, child.id, {
+          type: 'paragraph',
+          checked: false,
+        });
+        return;
+      }
+      if (col.length > 1) {
+        e.preventDefault();
+        e.stopPropagation();
+        deleteInnerBlock(colIdx, childIdx);
+      }
+    }
+  };
+
+  // Draggable vertical divider handle between colIdx and colIdx + 1
+  const startDividerResize = (
+    e: React.PointerEvent<HTMLDivElement>,
+    dividerIdx: number
+  ) => {
+    if (readOnly) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const containerEl = containerRef.current;
+    if (!containerEl) return;
+    const containerWidth = containerEl.getBoundingClientRect().width;
+    if (containerWidth <= 60) return;
+
+    const startX = e.clientX;
+    const startWidths = [...widths];
+    const minPct = count >= 5 ? 12 : 14;
+    let latestWidths = [...startWidths];
+    setResizingDividerIdx(dividerIdx);
+    setLiveDragWidths(startWidths);
+    const prevCursor = document.body.style.cursor;
+    document.body.style.cursor = 'col-resize';
+
+    const onMove = (ev: PointerEvent) => {
+      const deltaPct = ((ev.clientX - startX) / containerWidth) * 100;
+      const combined = startWidths[dividerIdx] + startWidths[dividerIdx + 1];
+      let nextLeft = startWidths[dividerIdx] + deltaPct;
+      nextLeft = Math.max(minPct, Math.min(combined - minPct, nextLeft));
+      nextLeft = Math.round(nextLeft * 10) / 10;
+      const nextRight = Math.round((combined - nextLeft) * 10) / 10;
+      const updated = [...startWidths];
+      updated[dividerIdx] = nextLeft;
+      updated[dividerIdx + 1] = nextRight;
+      latestWidths = updated;
+      setLiveDragWidths(updated);
+    };
+
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+      document.body.style.cursor = prevCursor;
+      setResizingDividerIdx(null);
+      setLiveDragWidths(null);
+      onUpdateColumns({ columnWidths: latestWidths });
+    };
+
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
+  };
+
+  // Drag an inner block across or within columns
+  const startInnerBlockDrag = (
+    e: React.PointerEvent<HTMLButtonElement>,
+    fromCol: number,
+    childId: string
+  ) => {
+    if (readOnly) return;
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    e.stopPropagation();
+
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const pointerId = e.pointerId;
+    let armed = false;
+    let latestTargetCol: number | null = null;
+    let latestTargetSlot: number | null = null;
+
+    const computeInnerDrop = (cx: number, cy: number) => {
+      const host = containerRef.current;
+      if (!host) return;
+      const panes = Array.from(
+        host.querySelectorAll<HTMLElement>('[data-col-pane-idx]')
+      );
+      for (const pane of panes) {
+        const r = pane.getBoundingClientRect();
+        if (cx >= r.left - 8 && cx <= r.right + 8 && cy >= r.top - 12 && cy <= r.bottom + 24) {
+          const cIdx = Number(pane.dataset.colPaneIdx);
+          if (!Number.isFinite(cIdx)) continue;
+          const colList = columnsBlocksRef.current[cIdx] || [];
+          let slot = colList.length;
+          for (let i = 0; i < colList.length; i++) {
+            const row = childRowRefs.current[colList[i].id];
+            if (!row) continue;
+            const rr = row.getBoundingClientRect();
+            if (cy < (rr.top + rr.bottom) / 2) {
+              slot = i;
+              break;
+            }
+          }
+          latestTargetCol = cIdx;
+          latestTargetSlot = slot;
+          setInnerDragState({
+            fromCol,
+            childId,
+            targetCol: cIdx,
+            targetSlot: slot,
+          });
+          return;
+        }
+      }
+    };
+
+    const onMove = (ev: PointerEvent) => {
+      if (ev.pointerId !== pointerId) return;
+      const dist = Math.hypot(ev.clientX - startX, ev.clientY - startY);
+      if (!armed) {
+        if (dist < 6) return;
+        armed = true;
+      }
+      if (ev.cancelable) ev.preventDefault();
+      computeInnerDrop(ev.clientX, ev.clientY);
+    };
+
+    const onEnd = (ev: PointerEvent) => {
+      if (ev.pointerId !== pointerId) return;
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onEnd);
+      window.removeEventListener('pointercancel', onEnd);
+      if (armed && latestTargetCol !== null) {
+        moveInnerBlockToColumn(
+          fromCol,
+          childId,
+          latestTargetCol,
+          latestTargetSlot ?? undefined
+        );
+      }
+      setInnerDragState(null);
+    };
+
+    window.addEventListener('pointermove', onMove, { passive: false });
+    window.addEventListener('pointerup', onEnd);
+    window.addEventListener('pointercancel', onEnd);
+  };
+
+  const handleAddColumn = () => {
+    if (readOnly || count >= 5) return;
+    const nextCount = (count + 1) as 2 | 3 | 4 | 5;
+    const nextCols = [
+      ...columnsBlocksRef.current,
+      [createEmptyInnerBlock('paragraph', '')],
+    ];
+    commitColumns(nextCols, {
+      columnCount: nextCount,
+      columnWidths: normalizeColumnWidths(nextCount),
+    });
+  };
+
+  const handleRemoveLastColumn = () => {
+    if (readOnly || count <= 2) return;
+    const cols = columnsBlocksRef.current;
+    const lastCol = cols[cols.length - 1] || [];
+    const lastHasContent = lastCol.some(
+      (b) => stripInlineFormatting(b.text).trim() !== '' || b.type !== 'paragraph'
+    );
+    const nextCount = (count - 1) as 2 | 3 | 4 | 5;
+    const trimmed = cols.slice(0, nextCount);
+    if (lastHasContent) {
+      // Preserve blocks by appending non-empty trailing column blocks to previous column
+      const prevIdx = trimmed.length - 1;
+      const prevOnlyEmpty =
+        trimmed[prevIdx].length === 1 &&
+        trimmed[prevIdx][0].type === 'paragraph' &&
+        stripInlineFormatting(trimmed[prevIdx][0].text).trim() === '';
+      trimmed[prevIdx] = prevOnlyEmpty
+        ? lastCol
+        : [...trimmed[prevIdx], ...lastCol];
+    }
+    commitColumns(trimmed, {
+      columnCount: nextCount,
+      columnWidths: normalizeColumnWidths(nextCount),
+    });
+  };
+
+  const handleEqualizeWidths = () => {
+    if (readOnly) return;
+    onUpdateColumns({ columnWidths: normalizeColumnWidths(count) });
+  };
+
+  const handleUnwrap = () => {
+    if (readOnly) return;
+    const flattened: EditorBlock[] = [];
+    for (const col of columnsBlocksRef.current) {
+      for (const item of col) {
+        if (
+          item.type === 'paragraph' &&
+          stripInlineFormatting(item.text).trim() === '' &&
+          flattened.length > 0
+        ) {
+          continue;
+        }
+        flattened.push({ ...item, id: makeId() });
+      }
+    }
+    onUnwrapColumns(
+      flattened.length > 0
+        ? flattened
+        : [createEmptyInnerBlock('paragraph', '')]
+    );
+  };
+
+  const isUneven = !areColumnWidthsEqual(widths);
+
+  return (
+    <div
+      ref={containerRef}
+      className="group/cols relative my-1 py-0.5 transition-colors"
+    >
+      {/* Subtle hover/focus micro-bar (zero chrome at rest) */}
+      {!readOnly && (
+        <div
+          className={`mb-1 flex items-center justify-end gap-0.5 transition-opacity duration-150 ${
+            resizingDividerIdx !== null || activeChildMenu || activeChildSlash
+              ? 'opacity-100'
+              : 'opacity-0 group-hover/cols:opacity-100 group-focus-within/cols:opacity-100'
+          }`}
+        >
+          <div className="inline-flex items-center gap-0.5 px-1 py-0.5 rounded-lg bg-white/95 dark:bg-slate-900/95 border border-slate-200/80 dark:border-slate-700/80 shadow-xs text-[10.5px]">
+            <span className="px-1.5 font-medium text-slate-400 dark:text-slate-500 inline-flex items-center gap-1 select-none tabular-nums">
+              <Columns2 className="w-3 h-3 text-emerald-600 dark:text-emerald-400" />
+              {count} cols
+            </span>
+            {count < 5 && (
+              <button
+                type="button"
+                title="Add column (max 5)"
+                onClick={handleAddColumn}
+                className="h-5 px-1.5 rounded-md hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 font-medium inline-flex items-center gap-0.5 transition-colors"
+              >
+                <Plus className="w-3 h-3" />
+                <span>Col</span>
+              </button>
+            )}
+            {count > 2 && (
+              <button
+                type="button"
+                title="Remove last column (preserves blocks)"
+                onClick={handleRemoveLastColumn}
+                className="h-5 px-1.5 rounded-md hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 font-medium inline-flex items-center gap-0.5 transition-colors"
+              >
+                <Minus className="w-3 h-3" />
+                <span>Col</span>
+              </button>
+            )}
+            {isUneven && (
+              <button
+                type="button"
+                title="Equalize column widths (or double-click divider)"
+                onClick={handleEqualizeWidths}
+                className="h-5 px-1.5 rounded-md hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 font-medium inline-flex items-center gap-0.5 transition-colors"
+              >
+                <Equal className="w-3 h-3" />
+                <span>Equalize</span>
+              </button>
+            )}
+            <button
+              type="button"
+              title="Ungroup columns back into single-column blocks"
+              onClick={handleUnwrap}
+              className="h-5 px-1.5 rounded-md hover:bg-rose-50 dark:hover:bg-rose-950/50 text-slate-500 hover:text-rose-600 dark:text-slate-400 dark:hover:text-rose-400 font-medium inline-flex items-center gap-0.5 transition-colors"
+            >
+              <CornerLeftUp className="w-3 h-3" />
+              <span>Unwrap</span>
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Columns flex row (stacks cleanly on mobile < 640px, proportional widths on sm:+) */}
+      <div className="flex flex-col sm:flex-row items-stretch gap-2 sm:gap-0">
+        {Array.from({ length: count }).map((_, colIdx) => {
+          const colList = columnsBlocks[colIdx] || [
+            createEmptyInnerBlock('paragraph', ''),
+          ];
+          const colWeight = activeWidths[colIdx] ?? 100 / count;
+          const isExternalDropIntoCol =
+            dropTarget?.blockId === block.id &&
+            dropTarget.action === 'into-col' &&
+            dropTarget.colIdx === colIdx;
+          let colNumCounter = 0;
+
+          return (
+            <Fragment key={colIdx}>
+              <div
+                data-col-pane-block={block.id}
+                data-col-pane-idx={colIdx}
+                style={{ '--col-w': colWeight } as React.CSSProperties}
+                className={`group/col relative w-full sm:w-auto sm:[flex:var(--col-w)_1_0%] min-w-0 rounded-lg px-1 py-0.5 transition-colors ${
+                  isExternalDropIntoCol
+                    ? 'bg-emerald-50/60 dark:bg-emerald-950/30 ring-2 ring-emerald-500/75'
+                    : 'hover:bg-slate-50/45 dark:hover:bg-slate-900/35 focus-within:bg-slate-50/35 dark:focus-within:bg-slate-900/25'
+                }`}
+              >
+                <div className="space-y-1">
+                  {colList.map((child, childIdx) => {
+                    if (child.type === 'numbered') {
+                      colNumCounter += 1;
+                    } else {
+                      colNumCounter = 0;
+                    }
+                    const childNum = colNumCounter;
+                    const childEditKey = `${block.id}:col${colIdx}:${child.id}`;
+                    const isChildEditable =
+                      !hasSelection && editingBlockKey === childEditKey;
+                    const isMenuHere =
+                      !readOnly &&
+                      activeChildMenu?.colIdx === colIdx &&
+                      activeChildMenu.childId === child.id;
+                    const isSlashHere =
+                      !readOnly &&
+                      activeChildSlash?.colIdx === colIdx &&
+                      activeChildSlash.childId === child.id;
+                    const isChildEmpty =
+                      child.type !== 'divider' &&
+                      child.type !== 'table' &&
+                      child.type !== 'code' &&
+                      child.type !== 'math' &&
+                      stripInlineFormatting(child.text).trim() === '';
+
+                    const showInnerDropTop =
+                      innerDragState &&
+                      innerDragState.targetCol === colIdx &&
+                      innerDragState.targetSlot === childIdx &&
+                      innerDragState.childId !== child.id;
+                    const showInnerDropBottom =
+                      innerDragState &&
+                      innerDragState.targetCol === colIdx &&
+                      childIdx === colList.length - 1 &&
+                      innerDragState.targetSlot === colList.length &&
+                      innerDragState.childId !== child.id;
+
+                    return (
+                      <div
+                        key={child.id}
+                        ref={(el) => {
+                          childRowRefs.current[child.id] = el;
+                        }}
+                        className={`group/citem relative flex items-start gap-1 rounded-md px-0.5 ${
+                          innerDragState?.childId === child.id
+                            ? 'opacity-50'
+                            : ''
+                        }`}
+                      >
+                        {showInnerDropTop && (
+                          <div
+                            aria-hidden="true"
+                            className="pointer-events-none absolute -top-0.5 left-4 right-0 h-[2.5px] rounded-full bg-emerald-500 z-20"
+                          />
+                        )}
+                        {showInnerDropBottom && (
+                          <div
+                            aria-hidden="true"
+                            className="pointer-events-none absolute -bottom-0.5 left-4 right-0 h-[2.5px] rounded-full bg-emerald-500 z-20"
+                          />
+                        )}
+
+                        {!readOnly && (
+                          <div
+                            className={`w-4.5 pt-0.5 flex items-center justify-center shrink-0 transition-opacity ${
+                              isMenuHere || isSlashHere
+                                ? 'opacity-100'
+                                : 'opacity-0 group-hover/citem:opacity-100 group-focus-within/col:opacity-60 hover:!opacity-100'
+                            }`}
+                          >
+                            {isChildEmpty ? (
+                              <button
+                                type="button"
+                                data-col-slash-trigger="true"
+                                title="Insert block (/)"
+                                onMouseDown={(e) => e.preventDefault()}
+                                onClick={() => {
+                                  if (isSlashHere) {
+                                    setActiveChildSlash(null);
+                                  } else {
+                                    focusInnerBlock(colIdx, child.id);
+                                    setActiveChildSlash({
+                                      colIdx,
+                                      childId: child.id,
+                                      query: '',
+                                      activeIndex: 0,
+                                    });
+                                  }
+                                }}
+                                className="w-4.5 h-4.5 rounded text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-200/60 dark:hover:bg-slate-800 flex items-center justify-center"
+                              >
+                                <Plus className="w-3 h-3" />
+                              </button>
+                            ) : (
+                              <div className="relative" data-col-child-menu="true">
+                                <button
+                                  type="button"
+                                  style={{ touchAction: 'none' }}
+                                  title="Click for options · Drag to move"
+                                  onPointerDown={(e) =>
+                                    startInnerBlockDrag(e, colIdx, child.id)
+                                  }
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setActiveChildMenu((cur) =>
+                                      cur?.childId === child.id
+                                        ? null
+                                        : { colIdx, childId: child.id }
+                                    );
+                                  }}
+                                  className="w-4.5 h-4.5 rounded text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-200/60 dark:hover:bg-slate-800 flex items-center justify-center cursor-grab active:cursor-grabbing"
+                                >
+                                  <GripVertical className="w-3 h-3 pointer-events-none" />
+                                </button>
+
+                                {isMenuHere && (
+                                  <div
+                                    data-col-child-menu="true"
+                                    className="absolute left-0 top-full mt-1 w-48 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-xl p-1.5 z-50 text-xs space-y-1"
+                                  >
+                                    <div className="grid grid-cols-2 gap-0.5">
+                                      <button
+                                        type="button"
+                                        disabled={childIdx === 0}
+                                        onClick={() =>
+                                          moveInnerBlockVertical(
+                                            colIdx,
+                                            childIdx,
+                                            -1
+                                          )
+                                        }
+                                        className="px-1.5 py-1 rounded-md text-left flex items-center gap-1 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40"
+                                      >
+                                        <ArrowUp className="w-3 h-3" />
+                                        <span>Up</span>
+                                      </button>
+                                      <button
+                                        type="button"
+                                        disabled={childIdx === colList.length - 1}
+                                        onClick={() =>
+                                          moveInnerBlockVertical(
+                                            colIdx,
+                                            childIdx,
+                                            1
+                                          )
+                                        }
+                                        className="px-1.5 py-1 rounded-md text-left flex items-center gap-1 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40"
+                                      >
+                                        <ArrowDown className="w-3 h-3" />
+                                        <span>Down</span>
+                                      </button>
+                                      <button
+                                        type="button"
+                                        disabled={colIdx === 0}
+                                        onClick={() =>
+                                          moveInnerBlockToColumn(
+                                            colIdx,
+                                            child.id,
+                                            colIdx - 1
+                                          )
+                                        }
+                                        className="px-1.5 py-1 rounded-md text-left flex items-center gap-1 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40"
+                                      >
+                                        <ArrowLeft className="w-3 h-3" />
+                                        <span>Col ←</span>
+                                      </button>
+                                      <button
+                                        type="button"
+                                        disabled={colIdx === count - 1}
+                                        onClick={() =>
+                                          moveInnerBlockToColumn(
+                                            colIdx,
+                                            child.id,
+                                            colIdx + 1
+                                          )
+                                        }
+                                        className="px-1.5 py-1 rounded-md text-left flex items-center gap-1 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40"
+                                      >
+                                        <ArrowRight className="w-3 h-3" />
+                                        <span>Col →</span>
+                                      </button>
+                                    </div>
+                                    <div className="border-t border-slate-100 dark:border-slate-800 pt-1 grid grid-cols-3 gap-0.5 text-[10.5px]">
+                                      {(
+                                        [
+                                          ['paragraph', 'Text'],
+                                          ['h2', 'H2'],
+                                          ['h3', 'H3'],
+                                          ['todo', 'To-do'],
+                                          ['bullet', 'Bullet'],
+                                          ['quote', 'Quote'],
+                                        ] as [BlockType, string][]
+                                      ).map(([t, lbl]) => (
+                                        <button
+                                          key={t}
+                                          type="button"
+                                          onClick={() =>
+                                            convertInnerBlockType(
+                                              colIdx,
+                                              child.id,
+                                              t,
+                                              false
+                                            )
+                                          }
+                                          className={`px-1 py-0.5 rounded text-center truncate ${
+                                            child.type === t
+                                              ? 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 font-semibold'
+                                              : 'hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300'
+                                          }`}
+                                        >
+                                          {lbl}
+                                        </button>
+                                      ))}
+                                    </div>
+                                    <div className="border-t border-slate-100 dark:border-slate-800 pt-1 space-y-0.5">
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          popInnerBlockOutToPage(colIdx, child.id)
+                                        }
+                                        className="w-full px-1.5 py-1 rounded-md text-left flex items-center gap-1.5 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+                                      >
+                                        <CornerLeftUp className="w-3 h-3 text-sky-600" />
+                                        <span>Move out to page</span>
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          const copy = { ...child, id: makeId() };
+                                          const nextCols =
+                                            columnsBlocksRef.current.map(
+                                              (c, i) => {
+                                                if (i !== colIdx) return c;
+                                                const arr = [...c];
+                                                arr.splice(childIdx + 1, 0, copy);
+                                                return arr;
+                                              }
+                                            );
+                                          commitColumns(nextCols);
+                                          setActiveChildMenu(null);
+                                        }}
+                                        className="w-full px-1.5 py-1 rounded-md text-left flex items-center gap-1.5 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+                                      >
+                                        <Copy className="w-3 h-3 text-slate-400" />
+                                        <span>Duplicate</span>
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          deleteInnerBlock(colIdx, childIdx)
+                                        }
+                                        className="w-full px-1.5 py-1 rounded-md text-left flex items-center gap-1.5 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/50"
+                                      >
+                                        <Trash2 className="w-3 h-3" />
+                                        <span>Delete</span>
+                                      </button>
+                                    </div>
+                                  </div>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        )}
+
+                        <div className="flex-1 min-w-0 relative">
+                          {child.type === 'divider' ? (
+                            <div className="py-2.5">
+                              <hr className="border-slate-200 dark:border-slate-800" />
+                            </div>
+                          ) : child.type === 'code' ? (
+                            <Suspense fallback={BlockLoadingFallback}>
+                              <CodeBlock
+                                code={child.text}
+                                language={child.language || 'auto'}
+                                readOnly={readOnly}
+                                fontSize={fontSize}
+                                lineHeight={lineHeight}
+                                textareaRef={(el) => {
+                                  childInputRefs.current[child.id] = el;
+                                }}
+                                onFocus={() => onFocusParentBlock()}
+                                onChangeCode={(nextCode) =>
+                                  updateInnerBlock(colIdx, child.id, {
+                                    text: nextCode,
+                                  })
+                                }
+                                onChangeLanguage={(nextLang) =>
+                                  updateInnerBlock(colIdx, child.id, {
+                                    language: nextLang,
+                                  })
+                                }
+                                onExitBelow={() =>
+                                  insertInnerBlockAfter(
+                                    colIdx,
+                                    childIdx,
+                                    'paragraph',
+                                    false
+                                  )
+                                }
+                              />
+                            </Suspense>
+                          ) : child.type === 'math' ? (
+                            <Suspense fallback={BlockLoadingFallback}>
+                              <LatexBlock
+                                value={child.text}
+                                readOnly={readOnly}
+                                compact
+                                textareaRef={(el) => {
+                                  childInputRefs.current[child.id] = el;
+                                }}
+                                onFocus={() => onFocusParentBlock()}
+                                onChangeValue={(nextVal) =>
+                                  updateInnerBlock(colIdx, child.id, {
+                                    text: nextVal,
+                                  })
+                                }
+                                onExitBelow={() =>
+                                  insertInnerBlockAfter(
+                                    colIdx,
+                                    childIdx,
+                                    'paragraph',
+                                    false
+                                  )
+                                }
+                              />
+                            </Suspense>
+                          ) : child.type === 'table' ? (
+                            <Suspense fallback={BlockLoadingFallback}>
+                              <TableSheetBlock
+                                rows={
+                                  child.rows && child.rows.length > 0
+                                    ? child.rows
+                                    : DEFAULT_COL_TABLE_ROWS
+                                }
+                                meta={child.tableMeta}
+                                readOnly={readOnly}
+                                onChange={(nextRows, nextMeta) =>
+                                  updateInnerBlock(colIdx, child.id, {
+                                    rows: nextRows,
+                                    tableMeta: nextMeta,
+                                  })
+                                }
+                              />
+                            </Suspense>
+                          ) : child.type === 'callout' ? (
+                            <div className="my-0.5 p-2 rounded-lg border border-slate-200/90 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-800/50 flex items-start gap-2">
+                              <button
+                                type="button"
+                                disabled={readOnly}
+                                onClick={() => {
+                                  const nextKind =
+                                    child.calloutKind === 'tip'
+                                      ? 'info'
+                                      : child.calloutKind === 'info'
+                                        ? 'warn'
+                                        : 'tip';
+                                  updateInnerBlock(colIdx, child.id, {
+                                    calloutKind: nextKind,
+                                  });
+                                }}
+                                className="mt-0.5 shrink-0"
+                              >
+                                {child.calloutKind === 'warn' ? (
+                                  <AlertCircle className="w-3.5 h-3.5 text-amber-500" />
+                                ) : child.calloutKind === 'info' ? (
+                                  <Info className="w-3.5 h-3.5 text-sky-500" />
+                                ) : (
+                                  <Lightbulb className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                                )}
+                              </button>
+                              <RichTextBlock
+                                readOnly={readOnly}
+                                isEditable={isChildEditable}
+                                onRequestEdit={() => {
+                                  onFocusParentBlock();
+                                  onSetEditingBlockKey(childEditKey);
+                                }}
+                                blockRef={(el) => {
+                                  childInputRefs.current[child.id] = el;
+                                  if (colIdx === 0 && childIdx === 0) {
+                                    onRegisterInputRef(`${block.id}:col0`, el);
+                                  }
+                                }}
+                                value={child.text}
+                                onFocus={() => onFocusParentBlock()}
+                                onSelectionActivity={onSelectionActivity}
+                                onRequestInlineMath={onRequestInlineMath}
+                                onChangeValue={(val) =>
+                                  handleInnerTextChange(colIdx, child, val)
+                                }
+                                onKeyDown={(e) =>
+                                  handleInnerKeyDown(e, colIdx, child, childIdx)
+                                }
+                                placeholder="Callout…"
+                                style={{
+                                  fontSize: `${fontSize}px`,
+                                  lineHeight,
+                                  textAlign,
+                                }}
+                                className="flex-1 bg-transparent border-none text-slate-800 dark:text-slate-200"
+                              />
+                            </div>
+                          ) : (
+                            <div className="flex items-start gap-1.5">
+                              {child.type === 'todo' && (
+                                <input
+                                  type="checkbox"
+                                  disabled={readOnly}
+                                  checked={Boolean(child.checked)}
+                                  onChange={(e) =>
+                                    updateInnerBlock(colIdx, child.id, {
+                                      checked: e.target.checked,
+                                    })
+                                  }
+                                  className="mt-1.5 h-3.5 w-3.5 accent-emerald-600 shrink-0"
+                                />
+                              )}
+                              {child.type === 'bullet' && (
+                                <span className="mt-1.5 w-3.5 text-center text-slate-500 dark:text-slate-400 select-none shrink-0 leading-none">
+                                  {formatBulletMarker(
+                                    (child.listStyle &&
+                                    VALID_BULLET_STYLES.has(child.listStyle)
+                                      ? child.listStyle
+                                      : 'disc') as BulletListStyle
+                                  )}
+                                </span>
+                              )}
+                              {child.type === 'numbered' && (
+                                <span className="mt-1 text-xs font-semibold text-slate-500 dark:text-slate-400 tabular-nums min-w-4 text-right select-none shrink-0">
+                                  {formatNumberedMarker(
+                                    childNum,
+                                    (child.listStyle &&
+                                    VALID_NUMBERED_STYLES.has(child.listStyle)
+                                      ? child.listStyle
+                                      : 'decimal') as NumberedListStyle
+                                  )}
+                                </span>
+                              )}
+
+                              <RichTextBlock
+                                readOnly={readOnly}
+                                isEditable={isChildEditable}
+                                onRequestEdit={() => {
+                                  onFocusParentBlock();
+                                  onSetEditingBlockKey(childEditKey);
+                                }}
+                                blockRef={(el) => {
+                                  childInputRefs.current[child.id] = el;
+                                  if (colIdx === 0 && childIdx === 0) {
+                                    onRegisterInputRef(`${block.id}:col0`, el);
+                                  }
+                                }}
+                                value={child.text}
+                                onFocus={() => onFocusParentBlock()}
+                                onSelectionActivity={onSelectionActivity}
+                                onRequestInlineMath={onRequestInlineMath}
+                                onChangeValue={(val) =>
+                                  handleInnerTextChange(colIdx, child, val)
+                                }
+                                onKeyDown={(e) =>
+                                  handleInnerKeyDown(e, colIdx, child, childIdx)
+                                }
+                                placeholder={
+                                  readOnly
+                                    ? ''
+                                    : childIdx === 0 && colList.length === 1
+                                      ? `Column ${colIdx + 1} · type '/'`
+                                      : child.type.startsWith('h')
+                                        ? `Heading ${child.type.slice(1)}`
+                                        : child.type === 'todo'
+                                          ? 'To-do…'
+                                          : child.type === 'quote'
+                                            ? 'Quote…'
+                                            : "Type '/'"
+                                }
+                                style={{
+                                  fontSize:
+                                    child.type === 'h1'
+                                      ? `${Math.round(fontSize * 1.45)}px`
+                                      : child.type === 'h2'
+                                        ? `${Math.round(fontSize * 1.25)}px`
+                                        : child.type === 'h3'
+                                          ? `${Math.round(fontSize * 1.12)}px`
+                                          : child.type === 'h4'
+                                            ? `${Math.round(fontSize * 1.04)}px`
+                                            : `${fontSize}px`,
+                                  lineHeight: child.type.startsWith('h')
+                                    ? 1.3
+                                    : lineHeight,
+                                  textAlign,
+                                }}
+                                className={`w-full bg-transparent border-none py-0.5 ${
+                                  child.type.startsWith('h')
+                                    ? 'font-display font-bold text-slate-900 dark:text-slate-100'
+                                    : child.type === 'quote'
+                                      ? 'px-2.5 py-1 rounded-md bg-slate-50 dark:bg-slate-800/55 border border-slate-200 dark:border-slate-800 italic text-slate-600 dark:text-slate-300'
+                                      : child.type === 'todo' && child.checked
+                                        ? 'line-through text-slate-400 dark:text-slate-500'
+                                        : 'text-slate-800 dark:text-slate-200'
+                                }`}
+                              />
+                            </div>
+                          )}
+
+                          {isSlashHere && (
+                            <div
+                              data-col-slash-menu="true"
+                              className="absolute left-0 top-full mt-1 w-60 max-w-[82vw] rounded-xl border border-slate-200 dark:border-slate-700 bg-white/98 dark:bg-slate-900/98 backdrop-blur-md shadow-xl p-1 z-50 max-h-56 overflow-y-auto grid grid-cols-2 gap-0.5"
+                            >
+                              {filteredChildSlash.length === 0 ? (
+                                <p className="col-span-2 px-2 py-1.5 text-[11px] text-slate-400">
+                                  No match
+                                </p>
+                              ) : (
+                                filteredChildSlash.map((cmd, cmdIdx) => {
+                                  const Icon = cmd.icon;
+                                  const active =
+                                    cmdIdx === activeChildSlash.activeIndex;
+                                  return (
+                                    <button
+                                      key={cmd.type}
+                                      type="button"
+                                      onMouseDown={(e) => {
+                                        e.preventDefault();
+                                        convertInnerBlockType(
+                                          colIdx,
+                                          child.id,
+                                          cmd.type,
+                                          true
+                                        );
+                                      }}
+                                      className={`px-1.5 py-1 rounded-lg text-left flex items-center gap-1.5 text-[11px] transition-colors ${
+                                        active
+                                          ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 font-semibold'
+                                          : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
+                                      }`}
+                                    >
+                                      <Icon
+                                        className="w-3 h-3 shrink-0"
+                                        style={{ color: cmd.color }}
+                                      />
+                                      <span className="truncate">{cmd.label}</span>
+                                    </button>
+                                  );
+                                })
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {/* Subtle per-column hover add block action */}
+                {!readOnly && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      insertInnerBlockAfter(
+                        colIdx,
+                        colList.length - 1,
+                        'paragraph',
+                        false
+                      )
+                    }
+                    className="mt-0.5 w-full py-0.5 rounded text-[10.5px] text-slate-400 hover:text-slate-600 dark:hover:text-slate-300 hover:bg-slate-100/60 dark:hover:bg-slate-800/40 flex items-center justify-center gap-1 opacity-0 group-hover/col:opacity-100 transition-opacity"
+                  >
+                    <Plus className="w-2.5 h-2.5" />
+                    <span>Add block</span>
+                  </button>
+                )}
+              </div>
+
+              {/* Draggable Vertical Column Divider (Desktop/Tablet) */}
+              {colIdx < count - 1 && (
+                <div
+                  role="separator"
+                  aria-orientation="vertical"
+                  title={
+                    readOnly
+                      ? undefined
+                      : 'Drag to resize columns · Double-click to equalize'
+                  }
+                  onPointerDown={(e) => startDividerResize(e, colIdx)}
+                  onDoubleClick={(e) => {
+                    if (readOnly) return;
+                    e.stopPropagation();
+                    handleEqualizeWidths();
+                  }}
+                  className={`hidden sm:flex relative w-3 shrink-0 items-stretch justify-center select-none group/div ${
+                    readOnly ? '' : 'cursor-col-resize'
+                  }`}
+                >
+                  <div
+                    className={`w-[2px] my-1 rounded-full transition-colors ${
+                      resizingDividerIdx === colIdx
+                        ? 'bg-emerald-500'
+                        : 'bg-slate-200/40 dark:bg-slate-800/50 opacity-0 group-hover/cols:opacity-100 group-hover/div:!opacity-100 group-hover/div:bg-emerald-500/80'
+                    }`}
+                  />
+                  {resizingDividerIdx === colIdx && (
+                    <div className="pointer-events-none absolute top-1/2 -translate-y-1/2 left-1/2 -translate-x-1/2 px-1.5 py-0.5 rounded-md bg-slate-900/90 dark:bg-slate-100 text-white dark:text-slate-900 text-[10px] font-mono font-semibold whitespace-nowrap shadow-md z-30 tabular-nums">
+                      {Math.round(activeWidths[colIdx])}% ·{' '}
+                      {Math.round(activeWidths[colIdx + 1])}%
+                    </div>
+                  )}
+                </div>
+              )}
+            </Fragment>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+export interface BlockEditorHandle {
+  applyFontSize: (sizePx: number) => boolean;
+  applyInlineMark: (kind: InlineMarkKind) => boolean;
+  applyTextColor: (color: EditorColorId | null) => boolean;
+  applyHighlightColor: (color: EditorColorId | null) => boolean;
+  focusHeadingText: (plainText: string) => boolean;
+  getLinkContext: () => {
+    href: string;
+    text: string;
+    noteId: string | null;
+    hasExistingLink: boolean;
+  };
+  upsertLink: (opts: { href: string; text?: string }) => boolean;
+  removeLink: () => boolean;
+  openInlineMath: () => boolean;
+  clearInlineFormatting: () => boolean;
+  insertTextAtCursor: (text: string) => boolean;
+}
+
+export interface LinkableNoteSummary {
+  id: string;
+  title: string;
+  body?: string;
+  content?: string;
+  notebookId: string | null;
+  updatedAt: string;
+  pinned?: boolean;
+}
+
+interface Props {
+  noteId: string;
+  markdown: string;
+  readOnly?: boolean;
+  fontSize?: number;
+  lineHeight?: number;
+  textAlign?: 'left' | 'center' | 'right';
+  allNotes?: LinkableNoteSummary[];
+  onOpenLinkedNote?: (noteId: string) => void;
+  onRequestEditLink?: (info: {
+    href: string;
+    text: string;
+    noteId: string | null;
+    tab: 'web' | 'note';
+  }) => void;
+  onChangeMarkdown: (nextMarkdown: string) => void;
+  insertBlockRequest?: {
+    type: BlockType;
+    listStyle?: ListStyleOption;
+    nonce: number;
+  } | null;
+  onActiveFontSizeChange?: (sizePx: number) => void;
+  onActiveColorsChange?: (colors: {
+    textColor: EditorColorId | null;
+    highlightColor: EditorColorId | null;
+  }) => void;
+  onActiveMarksChange?: (marks: Partial<Record<InlineMarkKind, boolean>>) => void;
+}
+
+export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
+  function BlockEditor(
+    {
+      noteId,
+      markdown,
+      readOnly = false,
+      fontSize = 15,
+      lineHeight = 1.6,
+      textAlign = 'left',
+      allNotes = [],
+      onOpenLinkedNote,
+      onRequestEditLink,
+      onChangeMarkdown,
+      insertBlockRequest,
+      onActiveFontSizeChange,
+      onActiveColorsChange,
+      onActiveMarksChange,
+    },
+    ref
+  ) {
+  const [blocks, setBlocks] = useState<EditorBlock[]>(() =>
+    parseMarkdownToBlocks(markdown)
+  );
+  const [focusedBlockId, setFocusedBlockId] = useState<string | null>(null);
+  const [editingBlockKey, setEditingBlockKey] = useState<string | null>(null);
+  const editingBlockKeyRef = useRef<string | null>(null);
+  editingBlockKeyRef.current = editingBlockKey;
+  const lastPointerTypeRef = useRef<'touch' | 'mouse' | 'pen'>('mouse');
+  const [slashMenu, setSlashMenu] = useState<{
+    blockId: string;
+    query: string;
+    activeIndex: number;
+    openedByButton?: boolean;
+    placement?: 'up' | 'down';
+    maxHeight?: number;
+    rect?: { top: number; bottom: number; left: number };
+  } | null>(null);
+  const [blockMenuId, setBlockMenuId] = useState<string | null>(null);
+  const [blockMenuPoint, setBlockMenuPoint] = useState<{
+    x: number;
+    y: number;
+  } | null>(null);
+  const [selectedBlockIds, setSelectedBlockIds] = useState<string[]>([]);
+  const [selectionAnchorId, setSelectionAnchorId] = useState<string | null>(null);
+  const [nativeSelectionInfo, setNativeSelectionInfo] = useState<{
+    startBlockId: string;
+    endBlockId: string;
+    isMultiBlock: boolean;
+  } | null>(null);
+  const [selectionCopied, setSelectionCopied] = useState(false);
+  const [flashBlockId, setFlashBlockId] = useState<string | null>(null);
+  const [linkCopiedBlockId, setLinkCopiedBlockId] = useState<string | null>(null);
+  const [draggedId, setDraggedId] = useState<string | null>(null);
+  const [dropInsertSlot, setDropInsertSlot] = useState<number | null>(null);
+  const [dropColumnTarget, setDropColumnTarget] =
+    useState<DropColumnTarget | null>(null);
+  const [dragGhost, setDragGhost] = useState<{
+    y: number;
+    label: string;
+  } | null>(null);
+  const [activeLinkBar, setActiveLinkBar] = useState<{
+    anchorEl: HTMLAnchorElement;
+    richEl: HTMLDivElement;
+    href: string;
+    text: string;
+    noteId: string | null;
+    top: number;
+    left: number;
+  } | null>(null);
+  const [linkBarCopied, setLinkBarCopied] = useState(false);
+  const editingLinkAnchorRef = useRef<HTMLAnchorElement | null>(null);
+  const [inlineMathPopover, setInlineMathPopover] = useState<{
+    richEl: HTMLDivElement;
+    spanEl: HTMLSpanElement | null;
+    tex: string;
+    top: number;
+    left: number;
+  } | null>(null);
+
+  const lastSerializedRef = useRef<string>(markdown);
+  const lastNoteIdRef = useRef<string>(noteId);
+  const inputRefs = useRef<
+    Record<string, HTMLDivElement | HTMLTextAreaElement | HTMLInputElement | null>
+  >({});
+  const blockRowRefs = useRef<Record<string, HTMLDivElement | null>>({});
+  const menuTriggerRefs = useRef<Record<string, HTMLButtonElement | null>>({});
+  const activeRichElRef = useRef<HTMLDivElement | null>(null);
+  const savedRangeRef = useRef<Range | null>(null);
+  const pendingFontSizeRef = useRef<number | null>(null);
+  const blocksRef = useRef<EditorBlock[]>(blocks);
+  blocksRef.current = blocks;
+  const selectedBlockIdsRef = useRef<string[]>(selectedBlockIds);
+  selectedBlockIdsRef.current = selectedBlockIds;
+  const suppressNextGripClickRef = useRef<string | null>(null);
+  const suppressGripContextMenuUntilRef = useRef<number>(0);
+  const suppressNextSelectionSyncRef = useRef(false);
+  const copyFeedbackTimerRef = useRef<number | null>(null);
+  const cleanupDragRef = useRef<(() => void) | null>(null);
+  const cleanupCrossSelectRef = useRef<(() => void) | null>(null);
+  const editorContainerRef = useRef<HTMLDivElement | null>(null);
+
+  const disableAllRichEditingHosts = () => {
+    const container = editorContainerRef.current;
+    if (container) {
+      container
+        .querySelectorAll<HTMLElement>('[data-rich-block="true"][contenteditable="true"]')
+        .forEach((nodeEl) => {
+          nodeEl.contentEditable = 'false';
+        });
+    }
+    if (editingBlockKeyRef.current !== null) {
+      editingBlockKeyRef.current = null;
+      setEditingBlockKey(null);
+    }
+  };
+
+  useEffect(() => {
+    if (readOnly) {
+      editingBlockKeyRef.current = null;
+      setEditingBlockKey(null);
+      setActiveLinkBar(null);
+    }
+  }, [readOnly]);
+
+  useEffect(() => {
+    if (!activeLinkBar) return;
+    const closeIfOutside = (e: Event) => {
+      const target = e.target instanceof Element ? e.target : null;
+      if (target?.closest('[data-link-action-bar="true"]')) return;
+      if (target && activeLinkBar.anchorEl.contains(target)) return;
+      setActiveLinkBar(null);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setActiveLinkBar(null);
+    };
+    const onScroll = () => setActiveLinkBar(null);
+    window.addEventListener('pointerdown', closeIfOutside, true);
+    window.addEventListener('keydown', onKey);
+    window.addEventListener('scroll', onScroll, true);
+    return () => {
+      window.removeEventListener('pointerdown', closeIfOutside, true);
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('scroll', onScroll, true);
+    };
+  }, [activeLinkBar]);
+
+  const captureSelectionFromEl = (el: HTMLDivElement) => {
+    activeRichElRef.current = el;
+    const sel = window.getSelection();
+    if (sel && sel.rangeCount > 0) {
+      const r = sel.getRangeAt(0);
+      if (el.contains(r.commonAncestorContainer)) {
+        savedRangeRef.current = r.cloneRange();
+        const detected = readSelectionFontSize(el, fontSize);
+        onActiveFontSizeChange?.(detected);
+        onActiveColorsChange?.(readSelectionInlineColors(el));
+        onActiveMarksChange?.(readSelectionInlineMarks(el));
+      }
+    }
+  };
+
+  useEffect(() => {
+    const resolveBlockIdFromNode = (node: Node | null): string | null => {
+      if (!node) return null;
+      const el =
+        node.nodeType === Node.ELEMENT_NODE
+          ? (node as HTMLElement)
+          : node.parentElement;
+      return el?.closest<HTMLElement>('[data-block-id]')?.dataset.blockId ?? null;
+    };
+
+    const onSelChange = () => {
+      if (suppressNextSelectionSyncRef.current) return;
+      const sel = window.getSelection();
+      const container = editorContainerRef.current;
+      if (!sel || sel.rangeCount === 0) {
+        setNativeSelectionInfo(null);
+        return;
+      }
+      const r = sel.getRangeAt(0);
+      const node = r.commonAncestorContainer;
+      const host = (
+        node.nodeType === Node.ELEMENT_NODE
+          ? (node as HTMLElement)
+          : node.parentElement
+      )?.closest<HTMLDivElement>('[data-rich-block="true"]');
+      if (host && container?.contains(host)) {
+        activeRichElRef.current = host;
+        savedRangeRef.current = r.cloneRange();
+        const detected = readSelectionFontSize(host, fontSize);
+        onActiveFontSizeChange?.(detected);
+        onActiveColorsChange?.(readSelectionInlineColors(host));
+        onActiveMarksChange?.(readSelectionInlineMarks(host));
+      }
+
+      if (sel.isCollapsed || !container) {
+        setNativeSelectionInfo(null);
+        return;
+      }
+
+      const startInside = container.contains(r.startContainer);
+      const endInside = container.contains(r.endContainer);
+      if (!startInside && !endInside) {
+        setNativeSelectionInfo(null);
+        return;
+      }
+
+      const startBlockId = resolveBlockIdFromNode(r.startContainer);
+      const endBlockId = resolveBlockIdFromNode(r.endContainer);
+
+      // CRITICAL FOR MOBILE (Android/iOS):
+      // The moment a touch user selects a word (even while actively typing inside a contentEditable block),
+      // remove the contentEditable="true" editing-host wall while keeping the exact DOM Range intact.
+      // This lets Android's native green teardrop handles AND native "Select all" glide freely across ALL blocks!
+      const isTouchDevice =
+        lastPointerTypeRef.current === 'touch' ||
+        (typeof window !== 'undefined' &&
+          window.matchMedia?.('(pointer: coarse)').matches);
+
+      if (!readOnly && isTouchDevice && editingBlockKeyRef.current !== null) {
+        const savedStartContainer = r.startContainer;
+        const savedStartOffset = r.startOffset;
+        const savedEndContainer = r.endContainer;
+        const savedEndOffset = r.endOffset;
+        suppressNextSelectionSyncRef.current = true;
+        disableAllRichEditingHosts();
+        const restoreExactRange = () => {
+          try {
+            const liveSel = window.getSelection();
+            if (
+              liveSel &&
+              document.contains(savedStartContainer) &&
+              document.contains(savedEndContainer)
+            ) {
+              const nextRange = document.createRange();
+              nextRange.setStart(savedStartContainer, savedStartOffset);
+              nextRange.setEnd(savedEndContainer, savedEndOffset);
+              liveSel.removeAllRanges();
+              liveSel.addRange(nextRange);
+            }
+          } catch {
+            // Ignore detached range errors
+          }
+        };
+        restoreExactRange();
+        window.requestAnimationFrame(() => {
+          const liveSel = window.getSelection();
+          if (!liveSel || liveSel.isCollapsed) {
+            restoreExactRange();
+          }
+          window.setTimeout(() => {
+            suppressNextSelectionSyncRef.current = false;
+          }, 40);
+        });
+      }
+
+      if (startBlockId && endBlockId) {
+        setNativeSelectionInfo({
+          startBlockId,
+          endBlockId,
+          isMultiBlock: startBlockId !== endBlockId,
+        });
+      } else {
+        // E.g. Android native "Select all" started slightly before first block or ended after last block
+        const cur = blocksRef.current;
+        if (cur.length > 0) {
+          const intersecting = cur.filter((b) => {
+            const row = blockRowRefs.current[b.id];
+            if (!row) return false;
+            try {
+              return r.intersectsNode(row);
+            } catch {
+              return false;
+            }
+          });
+          if (intersecting.length > 0) {
+            setNativeSelectionInfo({
+              startBlockId: intersecting[0].id,
+              endBlockId: intersecting[intersecting.length - 1].id,
+              isMultiBlock: intersecting.length > 1,
+            });
+            return;
+          }
+        }
+        setNativeSelectionInfo(null);
+      }
+    };
+    document.addEventListener('selectionchange', onSelChange);
+    return () => document.removeEventListener('selectionchange', onSelChange);
+  }, [readOnly, fontSize, onActiveFontSizeChange, onActiveColorsChange, onActiveMarksChange]);
+
+  const openInlineMathPopoverForEl = useCallback(
+    (richEl: HTMLDivElement) => {
+      if (readOnly) return;
+      activeRichElRef.current = richEl;
+      const sel = window.getSelection();
+      let selectedText = '';
+      let anchorRect: DOMRect | null = null;
+      if (sel && sel.rangeCount > 0 && richEl.contains(sel.anchorNode)) {
+        const range = sel.getRangeAt(0);
+        savedRangeRef.current = range.cloneRange();
+        selectedText = range.toString().replace(/\u200B/g, '').trim();
+        const rects = range.getClientRects();
+        anchorRect =
+          rects.length > 0 ? rects[0] : range.getBoundingClientRect();
+      }
+      if (!anchorRect || (anchorRect.width === 0 && anchorRect.height === 0)) {
+        anchorRect = richEl.getBoundingClientRect();
+      }
+      const popW = 320;
+      const clampedLeft = Math.max(
+        12,
+        Math.min(window.innerWidth - popW - 12, anchorRect.left)
+      );
+      const top =
+        anchorRect.top > 190 ? anchorRect.top - 168 : anchorRect.bottom + 8;
+      setActiveLinkBar(null);
+      setInlineMathPopover({
+        richEl,
+        spanEl: null,
+        tex: selectedText,
+        top,
+        left: clampedLeft,
+      });
+    },
+    [readOnly]
+  );
+
+  useEffect(() => {
+    if (!inlineMathPopover) return;
+    const onPointerDown = (e: PointerEvent) => {
+      const target = e.target instanceof Element ? e.target : null;
+      if (target?.closest('[data-inline-math-popover="true"]')) return;
+      if (
+        inlineMathPopover.spanEl &&
+        target?.closest('[data-inline-math]') === inlineMathPopover.spanEl
+      ) {
+        return;
+      }
+      setInlineMathPopover(null);
+    };
+    window.addEventListener('pointerdown', onPointerDown);
+    return () => window.removeEventListener('pointerdown', onPointerDown);
+  }, [inlineMathPopover]);
+
+  useImperativeHandle(
+    ref,
+    () => {
+      const resolveActiveRichEl = (): HTMLDivElement | null => {
+        let targetEl = activeRichElRef.current;
+        if (!targetEl || !document.contains(targetEl)) {
+          const candidate = focusedBlockId
+            ? inputRefs.current[focusedBlockId]
+            : Object.values(inputRefs.current).find(
+                (el) => el instanceof HTMLDivElement && el.dataset.richBlock === 'true'
+              );
+          if (candidate instanceof HTMLDivElement && candidate.dataset.richBlock === 'true') {
+            targetEl = candidate;
+          }
+        }
+        if (targetEl && document.contains(targetEl)) {
+          if (!readOnly && targetEl.contentEditable !== 'true') {
+            targetEl.contentEditable = 'true';
+            const ownerBlockId =
+              targetEl.closest<HTMLElement>('[data-block-id]')?.dataset.blockId ??
+              null;
+            if (ownerBlockId && editingBlockKeyRef.current !== ownerBlockId) {
+              editingBlockKeyRef.current = ownerBlockId;
+              setEditingBlockKey(ownerBlockId);
+            }
+          }
+          return targetEl;
+        }
+        return null;
+      };
+
+      const syncAfterInlineMutation = (targetEl: HTMLDivElement) => {
+        activeRichElRef.current = targetEl;
+        const sel = window.getSelection();
+        if (sel && sel.rangeCount > 0) {
+          savedRangeRef.current = sel.getRangeAt(0).cloneRange();
+        }
+        targetEl.dispatchEvent(new Event('input', { bubbles: true }));
+        onActiveFontSizeChange?.(readSelectionFontSize(targetEl, fontSize));
+        onActiveColorsChange?.(readSelectionInlineColors(targetEl));
+        onActiveMarksChange?.(readSelectionInlineMarks(targetEl));
+      };
+
+      return {
+        applyFontSize(sizePx: number): boolean {
+          if (readOnly) return false;
+          const targetEl = resolveActiveRichEl();
+          if (!targetEl) {
+            pendingFontSizeRef.current = sizePx;
+            onActiveFontSizeChange?.(sizePx);
+            return false;
+          }
+
+          const applied = applyFontSizeAtSelection(
+            targetEl,
+            sizePx,
+            savedRangeRef.current
+          );
+          if (applied) {
+            syncAfterInlineMutation(targetEl);
+            onActiveFontSizeChange?.(sizePx);
+          }
+          return applied;
+        },
+
+        applyInlineMark(kind: InlineMarkKind): boolean {
+          if (readOnly) return false;
+          const targetEl = resolveActiveRichEl();
+          if (!targetEl) return false;
+          const applied = applyInlineMarkAtSelection(
+            targetEl,
+            kind,
+            savedRangeRef.current
+          );
+          if (applied) {
+            syncAfterInlineMutation(targetEl);
+          }
+          return applied;
+        },
+
+        applyTextColor(color: EditorColorId | null): boolean {
+          if (readOnly) return false;
+          const targetEl = resolveActiveRichEl();
+          if (!targetEl) return false;
+          const applied = applyTextColorAtSelection(
+            targetEl,
+            color,
+            savedRangeRef.current
+          );
+          if (applied) {
+            syncAfterInlineMutation(targetEl);
+          }
+          return applied;
+        },
+
+        applyHighlightColor(color: EditorColorId | null): boolean {
+          if (readOnly) return false;
+          const targetEl = resolveActiveRichEl();
+          if (!targetEl) return false;
+          const applied = applyHighlightColorAtSelection(
+            targetEl,
+            color,
+            savedRangeRef.current
+          );
+          if (applied) {
+            syncAfterInlineMutation(targetEl);
+          }
+          return applied;
+        },
+
+        focusHeadingText(plainText: string): boolean {
+          const needle = plainText.trim();
+          for (const el of Object.values(inputRefs.current)) {
+            if (!el) continue;
+            const content =
+              el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement
+                ? el.value.trim()
+                : (el.textContent || '').replace(/\u200B/g, '').trim();
+            if (content === needle) {
+              el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+              el.focus();
+              return true;
+            }
+          }
+          return false;
+        },
+
+        getLinkContext() {
+          const targetEl = resolveActiveRichEl();
+          if (!targetEl) {
+            return { href: '', text: '', noteId: null, hasExistingLink: false };
+          }
+          const explicitAnchor =
+            editingLinkAnchorRef.current &&
+            targetEl.contains(editingLinkAnchorRef.current)
+              ? editingLinkAnchorRef.current
+              : null;
+          if (explicitAnchor) {
+            const href = explicitAnchor.getAttribute('href') || '';
+            return {
+              href,
+              text: (explicitAnchor.textContent || '').replace(/\u200B/g, ''),
+              noteId: extractNoteLinkId(href),
+              hasExistingLink: true,
+            };
+          }
+          const info = getLinkInfoAtSelection(targetEl, savedRangeRef.current);
+          if (info.anchorEl) {
+            editingLinkAnchorRef.current = info.anchorEl;
+          }
+          return {
+            href: info.href,
+            text: info.text,
+            noteId: info.noteId,
+            hasExistingLink: Boolean(info.anchorEl),
+          };
+        },
+
+        upsertLink(opts: { href: string; text?: string }): boolean {
+          if (readOnly) return false;
+          const targetEl = resolveActiveRichEl();
+          if (!targetEl) return false;
+          const anchorEl =
+            editingLinkAnchorRef.current &&
+            targetEl.contains(editingLinkAnchorRef.current)
+              ? editingLinkAnchorRef.current
+              : null;
+          const applied = upsertLinkAtSelection(
+            targetEl,
+            { href: opts.href, text: opts.text, anchorEl },
+            savedRangeRef.current
+          );
+          editingLinkAnchorRef.current = null;
+          setActiveLinkBar(null);
+          if (applied) {
+            syncAfterInlineMutation(targetEl);
+          }
+          return applied;
+        },
+
+        removeLink(): boolean {
+          if (readOnly) return false;
+          const targetEl = resolveActiveRichEl();
+          if (!targetEl) return false;
+          const anchorEl =
+            editingLinkAnchorRef.current &&
+            targetEl.contains(editingLinkAnchorRef.current)
+              ? editingLinkAnchorRef.current
+              : null;
+          const removed = removeLinkAtSelection(
+            targetEl,
+            anchorEl,
+            savedRangeRef.current
+          );
+          editingLinkAnchorRef.current = null;
+          setActiveLinkBar(null);
+          if (removed) {
+            syncAfterInlineMutation(targetEl);
+          }
+          return removed;
+        },
+
+        openInlineMath(): boolean {
+          if (readOnly) return false;
+          const targetEl = resolveActiveRichEl();
+          if (!targetEl) return false;
+          openInlineMathPopoverForEl(targetEl);
+          return true;
+        },
+
+        clearInlineFormatting(): boolean {
+          if (readOnly) return false;
+          const targetEl = resolveActiveRichEl();
+          if (!targetEl) return false;
+          const sel = window.getSelection();
+          if (savedRangeRef.current && sel) {
+            try {
+              sel.removeAllRanges();
+              sel.addRange(savedRangeRef.current);
+            } catch {
+              // ignore
+            }
+          }
+          if (sel && sel.rangeCount > 0 && !sel.isCollapsed && targetEl.contains(sel.anchorNode)) {
+            const range = sel.getRangeAt(0);
+            const plain = range.toString().replace(/\u200B/g, '');
+            range.deleteContents();
+            const textNode = document.createTextNode(plain);
+            range.insertNode(textNode);
+            range.selectNodeContents(textNode);
+            sel.removeAllRanges();
+            sel.addRange(range);
+          } else {
+            const plainAll = (targetEl.textContent || '').replace(/\u200B/g, '');
+            targetEl.textContent = plainAll;
+          }
+          syncAfterInlineMutation(targetEl);
+          return true;
+        },
+
+        insertTextAtCursor(text: string): boolean {
+          if (readOnly || !text) return false;
+          const targetEl = resolveActiveRichEl();
+          if (!targetEl) return false;
+          if (targetEl.contentEditable !== 'true') {
+            targetEl.contentEditable = 'true';
+          }
+          targetEl.focus();
+          const sel = window.getSelection();
+          if (savedRangeRef.current && sel && targetEl.contains(savedRangeRef.current.startContainer)) {
+            try {
+              sel.removeAllRanges();
+              sel.addRange(savedRangeRef.current);
+            } catch {
+              // ignore
+            }
+          }
+          if (sel && sel.rangeCount > 0 && targetEl.contains(sel.anchorNode)) {
+            const range = sel.getRangeAt(0);
+            range.deleteContents();
+            const tn = document.createTextNode(text);
+            range.insertNode(tn);
+            range.setStartAfter(tn);
+            range.collapse(true);
+            sel.removeAllRanges();
+            sel.addRange(range);
+          } else {
+            targetEl.appendChild(document.createTextNode(text));
+          }
+          syncAfterInlineMutation(targetEl);
+          return true;
+        },
+      };
+    },
+    [readOnly, focusedBlockId, onActiveFontSizeChange, onActiveColorsChange]
+  );
+
+  useEffect(() => {
+    if (
+      noteId !== lastNoteIdRef.current ||
+      markdown !== lastSerializedRef.current
+    ) {
+      const switchedNote = noteId !== lastNoteIdRef.current;
+      lastNoteIdRef.current = noteId;
+      lastSerializedRef.current = markdown;
+      setBlocks(parseMarkdownToBlocks(markdown));
+      setSlashMenu(null);
+      setBlockMenuId(null);
+      setSelectedBlockIds([]);
+      setSelectionAnchorId(null);
+      setNativeSelectionInfo(null);
+      if (switchedNote) {
+        editingBlockKeyRef.current = null;
+        setEditingBlockKey(null);
+      }
+    }
+  }, [noteId, markdown]);
+
+  const readOnlyRef = useRef(readOnly);
+  readOnlyRef.current = readOnly;
+  const onChangeMarkdownRef = useRef(onChangeMarkdown);
+  onChangeMarkdownRef.current = onChangeMarkdown;
+
+  const commitBlocks = useCallback((next: EditorBlock[]) => {
+    if (readOnlyRef.current) return;
+    const safeNext =
+      next.length > 0
+        ? next
+        : [{ id: makeId(), type: 'paragraph' as BlockType, text: '' }];
+    setBlocks(safeNext);
+    const md = serializeBlocksToMarkdown(safeNext);
+    lastSerializedRef.current = md;
+    onChangeMarkdownRef.current(md);
+  }, []);
+
+  const focusBlock = (id: string) => {
+    setFocusedBlockId(id);
+    if (!readOnly) {
+      editingBlockKeyRef.current = id;
+      setEditingBlockKey(id);
+    }
+    window.requestAnimationFrame(() => {
+      const el = inputRefs.current[id] ?? inputRefs.current[`${id}:col0`];
+      if (!el) return;
+      if (el instanceof HTMLDivElement && el.dataset.richBlock === 'true' && !readOnly) {
+        el.contentEditable = 'true';
+      }
+      el.focus();
+      if (el instanceof HTMLTextAreaElement || el instanceof HTMLInputElement) {
+        const len = el.value.length;
+        el.setSelectionRange(len, len);
+      } else {
+        const sel = window.getSelection();
+        if (sel) {
+          const r = document.createRange();
+          r.selectNodeContents(el);
+          r.collapse(false);
+          sel.removeAllRanges();
+          sel.addRange(r);
+          activeRichElRef.current = el;
+          savedRangeRef.current = r.cloneRange();
+        }
+      }
+    });
+  };
+
+  const createBlockOfType = (
+    type: BlockType,
+    text = '',
+    listStyle?: ListStyleOption
+  ): EditorBlock => {
+    if (type === 'table') {
+      return {
+        id: makeId(),
+        type: 'table',
+        text: '',
+        rows: [
+          ['Column 1', 'Column 2', 'Column 3'],
+          ['', '', ''],
+        ],
+      };
+    }
+    if (type === 'expense') {
+      return {
+        id: makeId(),
+        type: 'expense',
+        text: '',
+        expenseCurrency: '₹',
+        expenseRows: [
+          { id: makeId(), text: text || 'Groceries - ₹450', checked: false },
+          { id: makeId(), text: 'Utilities - ₹1200', checked: false },
+        ],
+      };
+    }
+    if (type === 'sketch') {
+      return { id: makeId(), type: 'sketch', text: '', strokes: [] };
+    }
+    if (type === 'voice') {
+      return { id: makeId(), type: 'voice', text: 'Voice Memo' };
+    }
+    if (type === 'video') {
+      return { id: makeId(), type: 'video', text: '' };
+    }
+    if (type === 'mindmap') {
+      return {
+        id: makeId(),
+        type: 'mindmap',
+        text: JSON.stringify(createDefaultMindMapRoot()),
+      };
+    }
+    if (type === 'chart') {
+      return {
+        id: makeId(),
+        type: 'chart',
+        text: JSON.stringify(createDefaultChartPayload()),
+      };
+    }
+    if (type === 'toc') {
+      return { id: makeId(), type: 'toc', text: '' };
+    }
+    if (type === 'bookmark') {
+      return { id: makeId(), type: 'bookmark', text: '' };
+    }
+    if (type === 'embed') {
+      return { id: makeId(), type: 'embed', text: '' };
+    }
+    if (type === 'mermaid') {
+      return {
+        id: makeId(),
+        type: 'mermaid',
+        text: 'graph LR\n  A[Idea] --> B[Action]\n  B --> C[Done]',
+      };
+    }
+    if (type === 'pdf') {
+      return {
+        id: makeId(),
+        type: 'pdf',
+        text: JSON.stringify({ title: 'Document.pdf', url: '' }),
+      };
+    }
+    if (type === 'include') {
+      return {
+        id: makeId(),
+        type: 'include',
+        text: JSON.stringify({ noteId: '', heading: '' }),
+      };
+    }
+    if (type === 'tabs') {
+      return {
+        id: makeId(),
+        type: 'tabs',
+        text: JSON.stringify(createDefaultTabsPayload()),
+      };
+    }
+    if (type === 'canvas') {
+      return {
+        id: makeId(),
+        type: 'canvas',
+        text: JSON.stringify(createDefaultCanvasPayload()),
+      };
+    }
+    if (type === 'columns') {
+      return {
+        id: makeId(),
+        type: 'columns',
+        text: '',
+        columnCount: 2,
+        columnTexts: [text || '', ''],
+        columnWidths: [50, 50],
+      };
+    }
+    if (type === 'math') {
+      return {
+        id: makeId(),
+        type: 'math',
+        text: text || 'E = mc^2',
+      };
+    }
+    if (type === 'callout') {
+      return { id: makeId(), type: 'callout', calloutKind: 'tip', text };
+    }
+    if (
+      type === 'toggle' ||
+      type === 'toggle_h1' ||
+      type === 'toggle_h2' ||
+      type === 'toggle_h3'
+    ) {
+      return { id: makeId(), type, open: true, text, childrenText: '' };
+    }
+    if (type === 'code') {
+      return { id: makeId(), type: 'code', language: 'auto', text };
+    }
+    if (type === 'todo') {
+      return { id: makeId(), type: 'todo', checked: false, text };
+    }
+    if (type === 'bullet' || type === 'numbered') {
+      return { id: makeId(), type, text, ...(listStyle ? { listStyle } : {}) };
+    }
+    return { id: makeId(), type, text };
+  };
+
+  const lastNonceRef = useRef<number>(0);
+  useEffect(() => {
+    if (
+      readOnly ||
+      !insertBlockRequest ||
+      insertBlockRequest.nonce === lastNonceRef.current
+    ) {
+      return;
+    }
+    lastNonceRef.current = insertBlockRequest.nonce;
+    const reqType = insertBlockRequest.type;
+    const reqStyle = insertBlockRequest.listStyle;
+    setSlashMenu(null);
+    setBlockMenuId(null);
+    const targetIdx = focusedBlockId
+      ? blocks.findIndex((b) => b.id === focusedBlockId)
+      : blocks.length - 1;
+    const focusedBlock = targetIdx >= 0 ? blocks[targetIdx] : null;
+
+    // For bullet/numbered list commands, intelligently update the focused list run in place
+    if (
+      (reqType === 'bullet' || reqType === 'numbered') &&
+      focusedBlock &&
+      (focusedBlock.type === 'bullet' || focusedBlock.type === 'numbered')
+    ) {
+      const runType = focusedBlock.type;
+      let startIdx = targetIdx;
+      let endIdx = targetIdx;
+      while (startIdx > 0 && blocks[startIdx - 1].type === runType) {
+        startIdx -= 1;
+      }
+      while (
+        endIdx < blocks.length - 1 &&
+        blocks[endIdx + 1].type === runType
+      ) {
+        endIdx += 1;
+      }
+      const next = blocks.map((b, idx) =>
+        idx >= startIdx && idx <= endIdx
+          ? { ...b, type: reqType, listStyle: reqStyle }
+          : b
+      );
+      commitBlocks(next);
+      focusBlock(focusedBlock.id);
+      return;
+    }
+
+    // If the currently focused block is an empty paragraph, convert it IN PLACE
+    // instead of leaving an empty "Type '/' for commands" line above the inserted block!
+    if (
+      focusedBlock &&
+      focusedBlock.type === 'paragraph' &&
+      stripInlineFormatting(focusedBlock.text).trim() === ''
+    ) {
+      const converted = {
+        ...createBlockOfType(reqType, '', reqStyle),
+        id: focusedBlock.id,
+        blockColor: focusedBlock.blockColor ?? null,
+        blockBg: focusedBlock.blockBg ?? null,
+      };
+      const next = blocks.map((b, idx) => (idx === targetIdx ? converted : b));
+      commitBlocks(next);
+      focusBlock(converted.id);
+      return;
+    }
+
+    const newBlk = createBlockOfType(reqType, '', reqStyle);
+    const insertAt = targetIdx >= 0 ? targetIdx + 1 : blocks.length;
+    const next = [...blocks];
+    next.splice(insertAt, 0, newBlk);
+    commitBlocks(next);
+    focusBlock(newBlk.id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [insertBlockRequest]);
+
+  useEffect(() => {
+    if (!blockMenuId && !slashMenu) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setBlockMenuId(null);
+        setSlashMenu(null);
+      }
+    };
+    const onPointerDown = (e: PointerEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (blockMenuId && !target?.closest('[data-block-menu-root="true"]')) {
+        setBlockMenuId(null);
+      }
+      if (
+        slashMenu &&
+        !target?.closest('[data-slash-menu="true"], [data-slash-trigger="true"]')
+      ) {
+        setSlashMenu(null);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    window.addEventListener('pointerdown', onPointerDown, true);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('pointerdown', onPointerDown, true);
+    };
+  }, [blockMenuId, slashMenu]);
+
+  const selectBlockRange = (anchorId: string, targetId: string) => {
+    const cur = blocksRef.current;
+    const aIdx = cur.findIndex((b) => b.id === anchorId);
+    const tIdx = cur.findIndex((b) => b.id === targetId);
+    if (aIdx < 0 || tIdx < 0) return;
+    const lo = Math.min(aIdx, tIdx);
+    const hi = Math.max(aIdx, tIdx);
+    setSelectedBlockIds(cur.slice(lo, hi + 1).map((b) => b.id));
+  };
+
+  const getTargetedBlocks = (fallbackBlockId: string): EditorBlock[] => {
+    if (selectedBlockIds.includes(fallbackBlockId) && selectedBlockIds.length > 0) {
+      const set = new Set(selectedBlockIds);
+      return blocks.filter((b) => set.has(b.id));
+    }
+    const single = blocks.find((b) => b.id === fallbackBlockId);
+    return single ? [single] : [];
+  };
+
+  const updateBlock = useCallback(
+    (id: string, patch: Partial<EditorBlock>) => {
+      commitBlocks(
+        blocksRef.current.map((b) => (b.id === id ? { ...b, ...patch } : b))
+      );
+    },
+    [commitBlocks]
+  );
+
+  const setBlocksColorOrBg = (
+    targetIds: string[],
+    colorId: EditorColorId | null,
+    mode: 'text' | 'bg' | 'default'
+  ) => {
+    if (readOnly || targetIds.length === 0) return;
+    const set = new Set(targetIds);
+    commitBlocks(
+      blocks.map((b) => {
+        if (!set.has(b.id)) return b;
+        if (mode === 'default') {
+          return { ...b, blockColor: null, blockBg: null };
+        }
+        if (mode === 'text') {
+          return { ...b, blockColor: colorId };
+        }
+        return { ...b, blockBg: colorId };
+      })
+    );
+    setBlockMenuId(null);
+  };
+
+  const openSlashMenuForBlock = (blockId: string, query: string, openedByButton: boolean) => {
+    const rowEl = blockRowRefs.current[blockId];
+    const r = rowEl?.getBoundingClientRect();
+    const editorRect = editorContainerRef.current?.getBoundingClientRect();
+    const scrollPane = rowEl?.closest('.overflow-y-auto') as HTMLElement | null;
+    const scrollRect = scrollPane?.getBoundingClientRect();
+    const winH =
+      typeof window !== 'undefined'
+        ? window.visualViewport?.height ?? window.innerHeight
+        : 800;
+
+    // Respect the top of the editor container and sticky toolbars so upward placement never clips at the start of a note
+    const visibleTop = Math.max(
+      scrollRect ? scrollRect.top + 8 : 0,
+      editorRect ? editorRect.top + 4 : 0,
+      164
+    );
+    const spaceAbove = r ? Math.max(0, r.top - visibleTop) : 0;
+    const spaceBelow = r ? Math.max(0, winH - r.bottom - 14) : 400;
+    const blockIdx = blocksRef.current.findIndex((b) => b.id === blockId);
+
+    const placement: 'up' | 'down' =
+      r &&
+      blockIdx > 1 &&
+      spaceBelow < 235 &&
+      spaceAbove >= 225 &&
+      spaceAbove > spaceBelow
+        ? 'up'
+        : 'down';
+
+    const availableSpace = placement === 'up' ? spaceAbove : spaceBelow;
+    const maxHeight = Math.max(176, Math.min(276, availableSpace - 6));
+
+    setSlashMenu({
+      blockId,
+      query,
+      activeIndex: 0,
+      openedByButton,
+      placement,
+      maxHeight,
+      rect: r ? { top: r.top, bottom: r.bottom, left: r.left } : undefined,
+    });
+  };
+
+  const convertBlockType = (
+    id: string,
+    nextType: BlockType,
+    stripSlash = false,
+    targetIdsOverride?: string[]
+  ) => {
+    const targetSet = new Set(
+      targetIdsOverride && targetIdsOverride.length > 0 ? targetIdsOverride : [id]
+    );
+    const next = blocks.map((b) => {
+      if (!targetSet.has(b.id)) return b;
+      const cleanedText = stripSlash
+        ? b.text
+            .replace(/[\/\\][^\s<]*(<\/span>)?$/i, '$1')
+            .replace(/<span style="font-size:\d+px"><\/span>$/i, '')
+            .trimEnd()
+        : b.text;
+      // Structured blocks (mindmap, pdf, mermaid, toc, tabs, canvas) use their own default payload when empty
+      const textArg =
+        nextType === 'pdf' ||
+        nextType === 'mindmap' ||
+        nextType === 'mermaid' ||
+        nextType === 'toc' ||
+        nextType === 'tabs' ||
+        nextType === 'canvas'
+          ? ''
+          : cleanedText;
+      const base = createBlockOfType(nextType, textArg);
+      return {
+        ...base,
+        id: b.id,
+        blockColor: b.blockColor ?? null,
+        blockBg: b.blockBg ?? null,
+      };
+    });
+    commitBlocks(next);
+    setSlashMenu(null);
+    setBlockMenuId(null);
+    if (
+      targetSet.size === 1 &&
+      ![
+        'divider',
+        'table',
+        'expense',
+        'sketch',
+        'voice',
+        'video',
+        'mindmap',
+        'toc',
+        'bookmark',
+        'embed',
+        'mermaid',
+        'pdf',
+        'tabs',
+        'canvas',
+      ].includes(nextType)
+    ) {
+      focusBlock(id);
+    }
+  };
+
+  const insertBlockAfter = (
+    index: number,
+    type: BlockType = 'paragraph',
+    openSlash = false,
+    listStyle?: ListStyleOption
+  ) => {
+    if (readOnly) return;
+    // Always start with a clean empty block — never pre-fill a literal '/' or '\' character
+    const fresh = createBlockOfType(type, '', listStyle);
+    const next = [...blocks];
+    next.splice(index + 1, 0, fresh);
+    commitBlocks(next);
+    focusBlock(fresh.id);
+    if (openSlash) {
+      window.requestAnimationFrame(() => {
+        openSlashMenuForBlock(fresh.id, '', true);
+      });
+    }
+  };
+
+  const cloneBlockFresh = (src: EditorBlock): EditorBlock => ({
+    ...src,
+    id: makeId(),
+    rows: src.rows ? src.rows.map((r) => [...r]) : undefined,
+    expenseRows: src.expenseRows
+      ? src.expenseRows.map((r) => ({ ...r, id: makeId() }))
+      : undefined,
+    strokes: src.strokes
+      ? sanitizeSketchStrokes(src.strokes).map((s) => ({
+          ...s,
+          points: s.points.map((pt) => ({ ...pt })),
+        }))
+      : undefined,
+    columnTexts: src.columnTexts ? [...src.columnTexts] : undefined,
+    columnWidths: src.columnWidths ? [...src.columnWidths] : undefined,
+  });
+
+  const duplicateBlock = (index: number, targetIdsOverride?: string[]) => {
+    if (readOnly) return;
+    if (targetIdsOverride && targetIdsOverride.length > 1) {
+      const set = new Set(targetIdsOverride);
+      const selectedList = blocks.filter((b) => set.has(b.id));
+      const lastIdx = blocks.reduce(
+        (acc, b, idx) => (set.has(b.id) ? idx : acc),
+        index
+      );
+      const clones = selectedList.map(cloneBlockFresh);
+      const next = [...blocks];
+      next.splice(lastIdx + 1, 0, ...clones);
+      commitBlocks(next);
+      setBlockMenuId(null);
+      setSelectedBlockIds(clones.map((c) => c.id));
+      return;
+    }
+
+    const src = blocks[index];
+    if (!src) return;
+    const copy = cloneBlockFresh(src);
+    const next = [...blocks];
+    next.splice(index + 1, 0, copy);
+    commitBlocks(next);
+    setBlockMenuId(null);
+    focusBlock(copy.id);
+  };
+
+  const deleteBlock = (index: number, targetIdsOverride?: string[]) => {
+    if (readOnly) return;
+    if (targetIdsOverride && targetIdsOverride.length > 1) {
+      const set = new Set(targetIdsOverride);
+      const remaining = blocks.filter((b) => !set.has(b.id));
+      const next =
+        remaining.length > 0
+          ? remaining
+          : [{ id: makeId(), type: 'paragraph' as BlockType, text: '' }];
+      commitBlocks(next);
+      setBlockMenuId(null);
+      setSelectedBlockIds([]);
+      focusBlock(next[Math.min(index, next.length - 1)].id);
+      return;
+    }
+
+    if (blocks.length === 1) {
+      commitBlocks([{ id: blocks[0].id, type: 'paragraph', text: '' }]);
+      setBlockMenuId(null);
+      return;
+    }
+    const prevId = blocks[Math.max(0, index - 1)]?.id;
+    const next = blocks.filter((_, idx) => idx !== index);
+    commitBlocks(next);
+    setBlockMenuId(null);
+    setSelectedBlockIds([]);
+    if (prevId) focusBlock(prevId);
+  };
+
+  const insertStructuredBlocksAfterIndex = (
+    index: number,
+    incoming: EditorBlock[],
+    replaceCurrentIfEmptyOrSelected = false
+  ) => {
+    if (readOnly || incoming.length === 0) return;
+    const clones = incoming.map(cloneBlockFresh);
+
+    if (selectedBlockIds.length > 0) {
+      const set = new Set(selectedBlockIds);
+      const firstSelectedIdx = blocks.findIndex((b) => set.has(b.id));
+      const remaining = blocks.filter((b) => !set.has(b.id));
+      const insertAt = Math.max(0, Math.min(firstSelectedIdx, remaining.length));
+      remaining.splice(insertAt, 0, ...clones);
+      commitBlocks(remaining);
+      setSelectedBlockIds(clones.map((c) => c.id));
+      return;
+    }
+
+    const cur = blocks[index];
+    const shouldReplaceCurrent =
+      replaceCurrentIfEmptyOrSelected &&
+      cur &&
+      stripInlineFormatting(cur.text).trim() === '' &&
+      cur.type === 'paragraph';
+
+    const next = [...blocks];
+    if (shouldReplaceCurrent) {
+      next.splice(index, 1, ...clones);
+    } else {
+      next.splice(index + 1, 0, ...clones);
+    }
+    commitBlocks(next);
+    const lastClone = clones[clones.length - 1];
+    if (lastClone) focusBlock(lastClone.id);
+  };
+
+  const insertPastedClipboardBlocksAt = (
+    index: number,
+    pasted: PastedClipboardBlock[]
+  ) => {
+    const newBlocks: EditorBlock[] = pasted.map((pb) => {
+      const created = createBlockOfType(pb.type as BlockType, pb.text);
+      if (pb.type === 'todo' && typeof pb.checked === 'boolean') {
+        created.checked = pb.checked;
+      }
+      return created;
+    });
+    insertStructuredBlocksAfterIndex(index, newBlocks, true);
+  };
+
+  const serializeBlocksToClipboardPayload = (targetBlocks: EditorBlock[]) => {
+    const htmlParts = targetBlocks.map((b) => {
+      const inner = storedInlineTextToClipboardHtml(b.text || '');
+      if (b.type === 'h1') return `<h1>${inner}</h1>`;
+      if (b.type === 'h2') return `<h2>${inner}</h2>`;
+      if (b.type === 'h3') return `<h3>${inner}</h3>`;
+      if (b.type === 'h4') return `<h4>${inner}</h4>`;
+      if (b.type === 'h5') return `<h5>${inner}</h5>`;
+      if (b.type === 'h6') return `<h6>${inner}</h6>`;
+      if (b.type === 'bullet') return `<ul><li>${inner}</li></ul>`;
+      if (b.type === 'numbered') return `<ol><li>${inner}</li></ol>`;
+      if (b.type === 'quote') return `<blockquote>${inner}</blockquote>`;
+      if (b.type === 'code') return `<pre><code>${b.text}</code></pre>`;
+      if (b.type === 'divider') return `<hr>`;
+      return `<p>${inner}</p>`;
+    });
+    const plain =
+      targetBlocks
+        .map((b) => stripInlineFormatting(b.text || ''))
+        .filter((t, idx, arr) => t.length > 0 || arr.length === 1)
+        .join('\n') || serializeBlocksToMarkdown(targetBlocks);
+    return {
+      json: JSON.stringify(targetBlocks),
+      html: htmlParts.join(''),
+      plain,
+    };
+  };
+
+  const extractRangeBlocksPayload = (
+    range: Range
+  ): {
+    blocks: EditorBlock[];
+    json: string;
+    html: string;
+    plain: string;
+  } | null => {
+    const cur = blocksRef.current;
+    const extracted: EditorBlock[] = [];
+    for (const b of cur) {
+      const row = blockRowRefs.current[b.id];
+      if (!row) continue;
+      let intersects = false;
+      try {
+        intersects = range.intersectsNode(row);
+      } catch {
+        intersects = false;
+      }
+      if (!intersects) continue;
+
+      const richEl = inputRefs.current[b.id];
+      if (richEl instanceof HTMLDivElement && richEl.dataset.richBlock === 'true') {
+        try {
+          const subRange = document.createRange();
+          subRange.selectNodeContents(richEl);
+          if (range.compareBoundaryPoints(Range.START_TO_START, subRange) > 0) {
+            subRange.setStart(range.startContainer, range.startOffset);
+          }
+          if (range.compareBoundaryPoints(Range.END_TO_END, subRange) < 0) {
+            subRange.setEnd(range.endContainer, range.endOffset);
+          }
+          const tmp = document.createElement('div');
+          tmp.appendChild(subRange.cloneContents());
+          const partialStored = domElementToStoredInlineText(tmp).replace(
+            /\u200B/g,
+            ''
+          );
+          extracted.push({
+            ...cloneBlockFresh(b),
+            text: partialStored,
+          });
+        } catch {
+          extracted.push(cloneBlockFresh(b));
+        }
+      } else {
+        extracted.push(cloneBlockFresh(b));
+      }
+    }
+    if (extracted.length === 0) return null;
+    const serialized = serializeBlocksToClipboardPayload(extracted);
+    return { blocks: extracted, ...serialized };
+  };
+
+  const copyBlocksToClipboard = (
+    clipboardData: DataTransfer,
+    targetBlocks: EditorBlock[]
+  ) => {
+    if (targetBlocks.length === 0) return;
+    const { json, html, plain } = serializeBlocksToClipboardPayload(targetBlocks);
+    clipboardData.setData('application/x-jivanlekh-blocks', json);
+    clipboardData.setData('text/html', html);
+    clipboardData.setData('text/plain', plain);
+    lastInternalRichClipboard = {
+      plainText: plain,
+      normalizedPlain: normalizeClipboardPlain(plain),
+      blocks: targetBlocks.map(cloneBlockFresh),
+      copiedAt: Date.now(),
+    };
+  };
+
+  const deleteActiveNativeSelection = (): boolean => {
+    if (readOnly) return false;
+    const sel = window.getSelection();
+    const container = editorContainerRef.current;
+    if (!sel || sel.rangeCount === 0 || sel.isCollapsed || !container) return false;
+    const range = sel.getRangeAt(0);
+    if (!container.contains(range.startContainer) && !container.contains(range.endContainer)) {
+      return false;
+    }
+
+    const cur = blocksRef.current;
+    const coveredIndices: number[] = [];
+    for (let i = 0; i < cur.length; i += 1) {
+      const row = blockRowRefs.current[cur[i].id];
+      if (!row) continue;
+      try {
+        if (range.intersectsNode(row)) coveredIndices.push(i);
+      } catch {
+        // ignore
+      }
+    }
+    if (coveredIndices.length === 0) return false;
+
+    const firstIdx = coveredIndices[0];
+    const lastIdx = coveredIndices[coveredIndices.length - 1];
+    const startBlock = cur[firstIdx];
+    const endBlock = cur[lastIdx];
+
+    if (firstIdx === lastIdx) {
+      const host = inputRefs.current[startBlock.id];
+      if (host instanceof HTMLDivElement && host.dataset.richBlock === 'true') {
+        range.deleteContents();
+        const nextStored = domElementToStoredInlineText(host).replace(/\u200B/g, '');
+        updateBlock(startBlock.id, { text: nextStored });
+        setNativeSelectionInfo(null);
+        focusBlock(startBlock.id);
+        return true;
+      }
+      return false;
+    }
+
+    const startHost = inputRefs.current[startBlock.id];
+    const endHost = inputRefs.current[endBlock.id];
+
+    let prefixStored = '';
+    if (startHost instanceof HTMLDivElement && startHost.dataset.richBlock === 'true') {
+      try {
+        const preRange = document.createRange();
+        preRange.selectNodeContents(startHost);
+        if (range.compareBoundaryPoints(Range.START_TO_START, preRange) > 0) {
+          preRange.setEnd(range.startContainer, range.startOffset);
+          const tmp = document.createElement('div');
+          tmp.appendChild(preRange.cloneContents());
+          prefixStored = domElementToStoredInlineText(tmp).replace(/\u200B/g, '');
+        }
+      } catch {
+        prefixStored = '';
+      }
+    }
+
+    let suffixStored = '';
+    if (endHost instanceof HTMLDivElement && endHost.dataset.richBlock === 'true') {
+      try {
+        const postRange = document.createRange();
+        postRange.selectNodeContents(endHost);
+        if (range.compareBoundaryPoints(Range.END_TO_END, postRange) < 0) {
+          postRange.setStart(range.endContainer, range.endOffset);
+          const tmp = document.createElement('div');
+          tmp.appendChild(postRange.cloneContents());
+          suffixStored = domElementToStoredInlineText(tmp).replace(/\u200B/g, '');
+        }
+      } catch {
+        suffixStored = '';
+      }
+    }
+
+    const mergedBlock: EditorBlock =
+      startHost instanceof HTMLDivElement && startHost.dataset.richBlock === 'true'
+        ? { ...startBlock, text: `${prefixStored}${suffixStored}` }
+        : {
+            id: makeId(),
+            type: 'paragraph',
+            text: `${prefixStored}${suffixStored}`,
+          };
+
+    const nextBlocks = [...cur];
+    nextBlocks.splice(firstIdx, lastIdx - firstIdx + 1, mergedBlock);
+    commitBlocks(nextBlocks);
+    setSelectedBlockIds([]);
+    setSelectionAnchorId(null);
+    setNativeSelectionInfo(null);
+    try {
+      sel.removeAllRanges();
+    } catch {
+      // ignore
+    }
+    focusBlock(mergedBlock.id);
+    return true;
+  };
+
+  const docClipboardHandlersRef = useRef({
+    extractRangeBlocksPayload,
+    deleteActiveNativeSelection,
+    readOnly,
+  });
+  docClipboardHandlersRef.current = {
+    extractRangeBlocksPayload,
+    deleteActiveNativeSelection,
+    readOnly,
+  };
+
+  useEffect(() => {
+    const onDocumentCopyOrCut = (e: ClipboardEvent, isCut: boolean) => {
+      if (e.defaultPrevented || !e.clipboardData) return;
+      const container = editorContainerRef.current;
+      if (!container) return;
+      const sel = window.getSelection();
+      if (!sel || sel.rangeCount === 0 || sel.isCollapsed) return;
+      const range = sel.getRangeAt(0);
+      let intersectsEditor = false;
+      try {
+        intersectsEditor =
+          container.contains(range.startContainer) ||
+          container.contains(range.endContainer) ||
+          range.intersectsNode(container);
+      } catch {
+        intersectsEditor = false;
+      }
+      if (!intersectsEditor) return;
+
+      const {
+        extractRangeBlocksPayload: extractFn,
+        deleteActiveNativeSelection: deleteFn,
+        readOnly: isReadOnly,
+      } = docClipboardHandlersRef.current;
+
+      const extracted = extractFn(range);
+      if (!extracted || extracted.blocks.length === 0) return;
+
+      e.preventDefault();
+      e.clipboardData.setData('application/x-jivanlekh-blocks', extracted.json);
+      e.clipboardData.setData('text/html', extracted.html);
+      e.clipboardData.setData('text/plain', extracted.plain);
+      lastInternalRichClipboard = {
+        plainText: extracted.plain,
+        normalizedPlain: normalizeClipboardPlain(extracted.plain),
+        blocks: extracted.blocks,
+        copiedAt: Date.now(),
+      };
+      if (isCut && !isReadOnly) {
+        deleteFn();
+      }
+    };
+
+    const onDocumentCopy = (e: ClipboardEvent) => onDocumentCopyOrCut(e, false);
+    const onDocumentCut = (e: ClipboardEvent) => onDocumentCopyOrCut(e, true);
+    const onDocumentKeyDown = (e: KeyboardEvent) => {
+      const { deleteActiveNativeSelection: deleteFn, readOnly: isReadOnly } =
+        docClipboardHandlersRef.current;
+      if (isReadOnly || selectedBlockIdsRef.current.length > 0) return;
+      if (e.key !== 'Backspace' && e.key !== 'Delete') return;
+      const activeEl = document.activeElement as HTMLElement | null;
+      if (
+        activeEl &&
+        (activeEl.tagName === 'INPUT' || activeEl.tagName === 'TEXTAREA') &&
+        !editorContainerRef.current?.contains(activeEl)
+      ) {
+        return;
+      }
+      const container = editorContainerRef.current;
+      const sel = window.getSelection();
+      if (!container || !sel || sel.rangeCount === 0 || sel.isCollapsed) return;
+      const range = sel.getRangeAt(0);
+      if (
+        !container.contains(range.startContainer) &&
+        !container.contains(range.endContainer)
+      ) {
+        return;
+      }
+      const startRow = (
+        range.startContainer.nodeType === Node.ELEMENT_NODE
+          ? (range.startContainer as HTMLElement)
+          : range.startContainer.parentElement
+      )?.closest<HTMLElement>('[data-block-id]');
+      const endRow = (
+        range.endContainer.nodeType === Node.ELEMENT_NODE
+          ? (range.endContainer as HTMLElement)
+          : range.endContainer.parentElement
+      )?.closest<HTMLElement>('[data-block-id]');
+      if (startRow && endRow && startRow !== endRow) {
+        e.preventDefault();
+        deleteFn();
+      }
+    };
+
+    document.addEventListener('copy', onDocumentCopy);
+    document.addEventListener('cut', onDocumentCut);
+    document.addEventListener('keydown', onDocumentKeyDown);
+    return () => {
+      document.removeEventListener('copy', onDocumentCopy);
+      document.removeEventListener('cut', onDocumentCut);
+      document.removeEventListener('keydown', onDocumentKeyDown);
+    };
+  }, []);
+
+  const handleCopyLinkToBlock = async (blockId: string) => {
+    const url = `${window.location.origin}${window.location.pathname}#block-${blockId}`;
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(url);
+      }
+    } catch {
+      // Clipboard may be restricted in non-HTTPS contexts
+    }
+    try {
+      window.history.replaceState(null, '', `#block-${blockId}`);
+    } catch {
+      // Ignore history errors
+    }
+    setLinkCopiedBlockId(blockId);
+    setFlashBlockId(blockId);
+    blockRowRefs.current[blockId]?.scrollIntoView({
+      behavior: 'smooth',
+      block: 'center',
+    });
+    window.setTimeout(() => {
+      setLinkCopiedBlockId((cur) => (cur === blockId ? null : cur));
+    }, 1500);
+    window.setTimeout(() => {
+      setFlashBlockId((cur) => (cur === blockId ? null : cur));
+    }, 1450);
+  };
+
+  const moveBlock = (fromIdx: number, toIdx: number) => {
+    const curBlocks = blocksRef.current;
+    if (readOnly || toIdx < 0 || toIdx >= curBlocks.length || fromIdx === toIdx)
+      return;
+    const next = [...curBlocks];
+    const [moved] = next.splice(fromIdx, 1);
+    next.splice(toIdx, 0, moved);
+    commitBlocks(next);
+    setBlockMenuId(null);
+  };
+  const moveBlockRef = useRef(moveBlock);
+  moveBlockRef.current = moveBlock;
+
+  useEffect(() => {
+    return () => {
+      cleanupDragRef.current?.();
+      cleanupCrossSelectRef.current?.();
+      if (copyFeedbackTimerRef.current !== null) {
+        window.clearTimeout(copyFeedbackTimerRef.current);
+      }
+    };
+  }, []);
+
+  const triggerSelectionHaptic = (durationMs = 8) => {
+    if (
+      typeof navigator !== 'undefined' &&
+      typeof navigator.vibrate === 'function'
+    ) {
+      try {
+        navigator.vibrate(durationMs);
+      } catch {
+        // Ignore vibrate errors on restricted browsers
+      }
+    }
+  };
+
+  // Sync a real native DOM Range across selected blocks so mobile Android/iOS
+  // selection handles can drag freely across multiple blocks & native Copy works.
+  const syncNativeRangeForBlocks = (blockIds: string[]) => {
+    if (blockIds.length === 0) return;
+    disableAllRichEditingHosts();
+    const firstId = blockIds[0];
+    const lastId = blockIds[blockIds.length - 1];
+    window.requestAnimationFrame(() => {
+      const resolveHost = (id: string): HTMLElement | null => {
+        const refEl = inputRefs.current[id];
+        if (refEl instanceof HTMLDivElement) return refEl;
+        const row = blockRowRefs.current[id];
+        return (
+          row?.querySelector<HTMLElement>('[data-block-content="true"]') ??
+          row ??
+          null
+        );
+      };
+      const startHost = resolveHost(firstId);
+      const endHost = resolveHost(lastId);
+      if (!startHost || !endHost) return;
+      const sel = window.getSelection();
+      if (!sel) return;
+      try {
+        suppressNextSelectionSyncRef.current = true;
+        const range = document.createRange();
+        range.setStart(startHost, 0);
+        range.setEnd(endHost, endHost.childNodes.length);
+        sel.removeAllRanges();
+        sel.addRange(range);
+      } catch {
+        // Ignore range errors if DOM changed mid-frame
+      } finally {
+        window.setTimeout(() => {
+          suppressNextSelectionSyncRef.current = false;
+        }, 70);
+      }
+    });
+  };
+
+  const clearAllBlockSelections = () => {
+    setSelectedBlockIds([]);
+    setSelectionAnchorId(null);
+    setNativeSelectionInfo(null);
+    try {
+      window.getSelection()?.removeAllRanges();
+    } catch {
+      // Ignore selection clear errors
+    }
+  };
+
+  const expandSelectionDirection = (direction: 'up' | 'down') => {
+    const cur = blocksRef.current;
+    if (cur.length === 0) return;
+    triggerSelectionHaptic(8);
+    if (selectedBlockIds.length === 0) {
+      const baseId =
+        nativeSelectionInfo?.startBlockId || focusedBlockId || cur[0].id;
+      const baseIdx = Math.max(
+        0,
+        cur.findIndex((b) => b.id === baseId)
+      );
+      const nextIdx =
+        direction === 'up'
+          ? Math.max(0, baseIdx - 1)
+          : Math.min(cur.length - 1, baseIdx + 1);
+      const lo = Math.min(baseIdx, nextIdx);
+      const hi = Math.max(baseIdx, nextIdx);
+      const nextIds = cur.slice(lo, hi + 1).map((b) => b.id);
+      setSelectionAnchorId(cur[baseIdx].id);
+      setSelectedBlockIds(nextIds);
+      syncNativeRangeForBlocks(nextIds);
+      blockRowRefs.current[cur[nextIdx].id]?.scrollIntoView({
+        block: 'nearest',
+        behavior: 'smooth',
+      });
+      return;
+    }
+
+    const selectedSet = new Set(selectedBlockIds);
+    let lo = cur.findIndex((b) => selectedSet.has(b.id));
+    let hi = lo;
+    for (let i = cur.length - 1; i >= 0; i -= 1) {
+      if (selectedSet.has(cur[i].id)) {
+        hi = i;
+        break;
+      }
+    }
+    if (lo < 0) return;
+    const nextLo = direction === 'up' ? Math.max(0, lo - 1) : lo;
+    const nextHi = direction === 'down' ? Math.min(cur.length - 1, hi + 1) : hi;
+    const nextIds = cur.slice(nextLo, nextHi + 1).map((b) => b.id);
+    setSelectedBlockIds(nextIds);
+    syncNativeRangeForBlocks(nextIds);
+    const focusEdgeIdx = direction === 'up' ? nextLo : nextHi;
+    blockRowRefs.current[cur[focusEdgeIdx].id]?.scrollIntoView({
+      block: 'nearest',
+      behavior: 'smooth',
+    });
+  };
+
+  const selectAllNoteBlocks = () => {
+    const cur = blocksRef.current;
+    if (cur.length === 0) return;
+    triggerSelectionHaptic(10);
+    const allIds = cur.map((b) => b.id);
+    setSelectionAnchorId(allIds[0]);
+    setSelectedBlockIds(allIds);
+    syncNativeRangeForBlocks(allIds);
+  };
+
+  const copySelectedBlocksOrText = async () => {
+    triggerSelectionHaptic(8);
+    let plainText = '';
+    let htmlText = '';
+    let blocksForCache: EditorBlock[] | undefined;
+    let inlineForCache: string | undefined;
+
+    if (selectedBlockIds.length > 0) {
+      const set = new Set(selectedBlockIds);
+      const selBlocks = blocksRef.current.filter((b) => set.has(b.id));
+      const serialized = serializeBlocksToClipboardPayload(selBlocks);
+      plainText = serialized.plain;
+      htmlText = serialized.html;
+      blocksForCache = selBlocks.map(cloneBlockFresh);
+    } else {
+      const sel = window.getSelection();
+      if (sel && sel.rangeCount > 0 && !sel.isCollapsed) {
+        const range = sel.getRangeAt(0);
+        const extracted = extractRangeBlocksPayload(range);
+        if (extracted && extracted.blocks.length > 1) {
+          plainText = extracted.plain;
+          htmlText = extracted.html;
+          blocksForCache = extracted.blocks;
+        } else {
+          const payload = extractFragmentClipboardPayload(range.cloneContents());
+          plainText = payload.plainText || sel.toString();
+          htmlText = payload.html;
+          inlineForCache = payload.storedText;
+        }
+      }
+    }
+
+    if (!plainText && !htmlText) return;
+    lastInternalRichClipboard = {
+      plainText,
+      normalizedPlain: normalizeClipboardPlain(plainText),
+      blocks: blocksForCache,
+      inlineStoredText: inlineForCache,
+      copiedAt: Date.now(),
+    };
+
+    let copied = false;
+    try {
+      if (
+        htmlText &&
+        typeof ClipboardItem !== 'undefined' &&
+        navigator.clipboard?.write
+      ) {
+        await navigator.clipboard.write([
+          new ClipboardItem({
+            'text/plain': new Blob([plainText], { type: 'text/plain' }),
+            'text/html': new Blob([htmlText], { type: 'text/html' }),
+          }),
+        ]);
+        copied = true;
+      } else if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(plainText);
+        copied = true;
+      }
+    } catch {
+      try {
+        await navigator.clipboard?.writeText?.(plainText);
+        copied = true;
+      } catch {
+        // Fallback below
+      }
+    }
+
+    if (!copied) {
+      try {
+        document.execCommand('copy');
+        copied = true;
+      } catch {
+        // Ignore clipboard restrictions
+      }
+    }
+
+    if (copied) {
+      setSelectionCopied(true);
+      if (copyFeedbackTimerRef.current !== null) {
+        window.clearTimeout(copyFeedbackTimerRef.current);
+      }
+      copyFeedbackTimerRef.current = window.setTimeout(() => {
+        setSelectionCopied(false);
+        copyFeedbackTimerRef.current = null;
+      }, 1200);
+    }
+  };
+
+  // Cross-block desktop mouse drag-selection: selects exact words across multiple blocks cleanly
+  const handleBlockMouseDownCapture = (
+    e: React.PointerEvent<HTMLDivElement>,
+    startBlockId: string
+  ) => {
+    if (e.pointerType === 'touch') return;
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    const targetEl = e.target instanceof Element ? e.target : null;
+    if (
+      targetEl?.closest(
+        'button, input, textarea, select, canvas, svg, [data-sketchpad-root="true"], [data-block-menu-root="true"], [data-selection-bar="true"], [data-slash-menu="true"]'
+      )
+    ) {
+      return;
+    }
+
+    cleanupCrossSelectRef.current?.();
+
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const pointerId = e.pointerId;
+    const startRowRect =
+      blockRowRefs.current[startBlockId]?.getBoundingClientRect() ?? null;
+    const anchorPt = getCaretPointFromXY(e.clientX, e.clientY);
+    let crossWordActive = false;
+
+    const onMove = (ev: PointerEvent) => {
+      if (ev.pointerId !== pointerId) return;
+      if (Math.hypot(ev.clientX - startX, ev.clientY - startY) < 6) return;
+
+      const leftStartRow =
+        startRowRect &&
+        (ev.clientY < startRowRect.top - 2 || ev.clientY > startRowRect.bottom + 2);
+
+      if (leftStartRow || crossWordActive) {
+        if (!crossWordActive) {
+          crossWordActive = true;
+          disableAllRichEditingHosts();
+        }
+        const focusPt = getCaretPointFromXY(ev.clientX, ev.clientY);
+        const sel = window.getSelection();
+        if (sel && anchorPt && focusPt) {
+          try {
+            if (typeof sel.setBaseAndExtent === 'function') {
+              sel.setBaseAndExtent(
+                anchorPt.node,
+                anchorPt.offset,
+                focusPt.node,
+                focusPt.offset
+              );
+            }
+          } catch {
+            // Ignore cross-boundary selection errors
+          }
+        }
+      }
+    };
+
+    const onUp = (ev: PointerEvent) => {
+      if (ev.pointerId !== pointerId) return;
+      if (!crossWordActive && selectedBlockIdsRef.current.length > 0) {
+        setSelectedBlockIds([]);
+        setSelectionAnchorId(null);
+      }
+      cleanup();
+    };
+
+    const cleanup = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+      cleanupCrossSelectRef.current = null;
+    };
+
+    cleanupCrossSelectRef.current = cleanup;
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
+  };
+
+  const handleGripPointerDown = (
+    e: React.PointerEvent<HTMLElement>,
+    blockId: string,
+    options?: { holdOnly?: boolean }
+  ) => {
+    if (readOnly) return;
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    e.stopPropagation();
+
+    cleanupDragRef.current?.();
+
+    const triggerEl = e.currentTarget;
+    const startX = e.clientX;
+    const startY = e.clientY;
+    let lastClientX = e.clientX;
+    let lastClientY = e.clientY;
+    const pointerId = e.pointerId;
+    const isTouchPointer = e.pointerType === 'touch' || e.pointerType === 'pen';
+    const holdOnly = Boolean(options?.holdOnly);
+    let armed = false;
+    let currentInsertSlot: number | null = null;
+    let currentColTarget: DropColumnTarget | null = null;
+    let autoScrollRaf: number | null = null;
+    const prevUserSelect = document.body.style.userSelect;
+
+    if (!holdOnly) {
+      try {
+        triggerEl.setPointerCapture(pointerId);
+      } catch {
+        // Ignore if pointer capture is unavailable
+      }
+    }
+
+    const findScrollContainer = (): HTMLElement | null => {
+      let node: HTMLElement | null = editorContainerRef.current;
+      while (node && node !== document.body) {
+        const style = window.getComputedStyle(node);
+        const overflowY = style.overflowY;
+        if (
+          (overflowY === 'auto' || overflowY === 'scroll') &&
+          node.scrollHeight > node.clientHeight + 8
+        ) {
+          return node;
+        }
+        node = node.parentElement;
+      }
+      return document.scrollingElement instanceof HTMLElement
+        ? document.scrollingElement
+        : null;
+    };
+    const scrollContainer = findScrollContainer();
+
+    const computeInsertSlot = (clientY: number): number => {
+      const curBlocks = blocksRef.current;
+      for (let i = 0; i < curBlocks.length; i += 1) {
+        const el = blockRowRefs.current[curBlocks[i].id];
+        if (!el) continue;
+        const rect = el.getBoundingClientRect();
+        const midY = (rect.top + rect.bottom) / 2;
+        if (clientY < midY) return i;
+      }
+      return curBlocks.length;
+    };
+
+    const computeColTarget = (
+      clientX: number,
+      clientY: number
+    ): DropColumnTarget | null => {
+      const curBlocks = blocksRef.current;
+      const draggedBlk = curBlocks.find((b) => b.id === blockId);
+      if (!draggedBlk || draggedBlk.type === 'columns') return null;
+
+      for (let i = 0; i < curBlocks.length; i += 1) {
+        const b = curBlocks[i];
+        if (b.id === blockId) continue;
+        const el = blockRowRefs.current[b.id];
+        if (!el) continue;
+        const rect = el.getBoundingClientRect();
+        if (clientY < rect.top + 4 || clientY > rect.bottom - 4) continue;
+
+        if (b.type === 'columns') {
+          const cnt = b.columnCount || 2;
+          if (cnt < 5) {
+            if (clientX <= rect.left + 32) {
+              return { blockId: b.id, action: 'add-col-edge', side: 'left' };
+            }
+            if (clientX >= rect.right - 32) {
+              return { blockId: b.id, action: 'add-col-edge', side: 'right' };
+            }
+          }
+          const panes = el.querySelectorAll<HTMLElement>(
+            `[data-col-pane-block="${b.id}"]`
+          );
+          for (const pane of Array.from(panes)) {
+            const pr = pane.getBoundingClientRect();
+            if (clientX >= pr.left && clientX <= pr.right) {
+              const colIdx = Number(pane.dataset.colPaneIdx);
+              if (Number.isFinite(colIdx)) {
+                return { blockId: b.id, action: 'into-col', colIdx };
+              }
+            }
+          }
+          return null;
+        }
+
+        const edgeW = Math.min(96, Math.max(44, rect.width * 0.24));
+        if (clientX <= rect.left + edgeW) {
+          return { blockId: b.id, action: 'split-side', side: 'left' };
+        }
+        if (clientX >= rect.right - edgeW) {
+          return { blockId: b.id, action: 'split-side', side: 'right' };
+        }
+      }
+      return null;
+    };
+
+    const getBlockDragLabel = (id: string): string => {
+      const blk = blocksRef.current.find((b) => b.id === id);
+      if (!blk) return 'Moving block';
+      const typeLabel =
+        SLASH_COMMANDS.find((c) => c.type === blk.type)?.label ||
+        blk.type.charAt(0).toUpperCase() + blk.type.slice(1);
+      const preview = stripInlineFormatting(blk.text || '')
+        .replace(/\s+/g, ' ')
+        .trim();
+      if (!preview) return typeLabel;
+      return preview.length > 26 ? `${preview.slice(0, 26)}…` : preview;
+    };
+
+    const updateDropIndicators = (cx: number, cy: number) => {
+      const colTarget = computeColTarget(cx, cy);
+      currentColTarget = colTarget;
+      setDropColumnTarget(colTarget);
+      if (colTarget) {
+        currentInsertSlot = null;
+        setDropInsertSlot(null);
+        const hint =
+          colTarget.action === 'split-side'
+            ? 'Split into columns'
+            : colTarget.action === 'add-col-edge'
+              ? 'Add new column'
+              : `Add to column ${(colTarget.colIdx ?? 0) + 1}`;
+        setDragGhost({ y: cy, label: hint });
+      } else {
+        const slot = computeInsertSlot(cy);
+        currentInsertSlot = slot;
+        setDropInsertSlot(slot);
+        setDragGhost({ y: cy, label: getBlockDragLabel(blockId) });
+      }
+    };
+
+    const runAutoScroll = () => {
+      if (!armed) {
+        autoScrollRaf = null;
+        return;
+      }
+      if (scrollContainer) {
+        const rect =
+          scrollContainer === document.scrollingElement
+            ? { top: 0, bottom: window.innerHeight }
+            : scrollContainer.getBoundingClientRect();
+        const edgeZone = 76;
+        let delta = 0;
+        if (lastClientY < rect.top + edgeZone) {
+          const ratio = Math.min(1, (rect.top + edgeZone - lastClientY) / edgeZone);
+          delta = -Math.ceil(4 + ratio * 14);
+        } else if (lastClientY > rect.bottom - edgeZone) {
+          const ratio = Math.min(1, (lastClientY - (rect.bottom - edgeZone)) / edgeZone);
+          delta = Math.ceil(4 + ratio * 14);
+        }
+        if (delta !== 0) {
+          scrollContainer.scrollTop += delta;
+          updateDropIndicators(lastClientX, lastClientY);
+        }
+      }
+      autoScrollRaf = window.requestAnimationFrame(runAutoScroll);
+    };
+
+    const armDrag = (clientX: number, clientY: number) => {
+      if (armed) return;
+      armed = true;
+      window.clearTimeout(holdTimer);
+      lastClientX = clientX;
+      lastClientY = clientY;
+      suppressNextGripClickRef.current = blockId;
+      suppressGripContextMenuUntilRef.current = performance.now() + 900;
+      setBlockMenuId(null);
+      setSlashMenu(null);
+      if (holdOnly) {
+        try {
+          triggerEl.setPointerCapture(pointerId);
+        } catch {
+          // Ignore if pointer capture is unavailable
+        }
+      }
+      try {
+        window.getSelection()?.removeAllRanges();
+      } catch {
+        // ignore
+      }
+      setDraggedId(blockId);
+      updateDropIndicators(clientX, clientY);
+      document.body.style.userSelect = 'none';
+      if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
+        try {
+          navigator.vibrate(14);
+        } catch {
+          // Ignore vibrate errors on restricted browsers
+        }
+      }
+      if (autoScrollRaf === null) {
+        autoScrollRaf = window.requestAnimationFrame(runAutoScroll);
+      }
+    };
+
+    const holdTimer = window.setTimeout(() => {
+      armDrag(lastClientX, lastClientY);
+    }, holdOnly ? 210 : 160);
+
+    const onPointerMove = (ev: PointerEvent) => {
+      if (ev.pointerId !== pointerId) return;
+      lastClientX = ev.clientX;
+      lastClientY = ev.clientY;
+      const dist = Math.hypot(ev.clientX - startX, ev.clientY - startY);
+      if (!armed) {
+        if (holdOnly) {
+          if (dist > 12) {
+            cleanup();
+          }
+          return;
+        }
+        // On the dedicated 6-dot handle, dragging >= 6px immediately starts reordering!
+        if (dist >= 6) {
+          armDrag(ev.clientX, ev.clientY);
+        } else {
+          return;
+        }
+      }
+      if (ev.cancelable) ev.preventDefault();
+      updateDropIndicators(ev.clientX, ev.clientY);
+    };
+
+    const onTouchMove = (ev: TouchEvent) => {
+      // Prevent Android/iOS browser scrolling or pull-to-refresh from stealing the 6-dot drag
+      if ((!holdOnly || armed) && ev.cancelable) {
+        ev.preventDefault();
+      }
+      if (armed && ev.touches.length === 1) {
+        const x = ev.touches[0].clientX;
+        const y = ev.touches[0].clientY;
+        lastClientX = x;
+        lastClientY = y;
+        updateDropIndicators(x, y);
+      }
+    };
+
+    const onWindowContextMenu = (ev: MouseEvent) => {
+      if (isTouchPointer || armed) {
+        ev.preventDefault();
+        ev.stopPropagation();
+      }
+    };
+
+    const finishDrop = () => {
+      if (armed && currentColTarget !== null) {
+        suppressGripContextMenuUntilRef.current = performance.now() + 450;
+        const curBlocks = blocksRef.current;
+        const draggedBlk = curBlocks.find((b) => b.id === blockId);
+        const targetBlk = curBlocks.find(
+          (b) => b.id === currentColTarget?.blockId
+        );
+        if (draggedBlk && targetBlk && draggedBlk.id !== targetBlk.id) {
+          const draggedMd = serializeBlocksToMarkdown([draggedBlk]).trim();
+          const withoutDragged = curBlocks.filter((b) => b.id !== blockId);
+
+          if (currentColTarget.action === 'split-side') {
+            const targetMd = serializeBlocksToMarkdown([targetBlk]).trim();
+            const cols =
+              currentColTarget.side === 'left'
+                ? [draggedMd, targetMd]
+                : [targetMd, draggedMd];
+            const next = withoutDragged.map((b) =>
+              b.id === targetBlk.id
+                ? {
+                    id: targetBlk.id,
+                    type: 'columns' as BlockType,
+                    text: '',
+                    columnCount: 2 as const,
+                    columnTexts: cols,
+                    columnWidths: [50, 50],
+                  }
+                : b
+            );
+            commitBlocks(next);
+          } else if (
+            currentColTarget.action === 'add-col-edge' &&
+            targetBlk.type === 'columns'
+          ) {
+            const curCount = targetBlk.columnCount || 2;
+            if (curCount < 5) {
+              const curCols = Array.from(
+                { length: curCount },
+                (_, idx) => targetBlk.columnTexts?.[idx] ?? ''
+              );
+              const nextCols =
+                currentColTarget.side === 'left'
+                  ? [draggedMd, ...curCols]
+                  : [...curCols, draggedMd];
+              const nextCount = nextCols.length as 2 | 3 | 4 | 5;
+              const next = withoutDragged.map((b) =>
+                b.id === targetBlk.id
+                  ? {
+                      ...b,
+                      columnCount: nextCount,
+                      columnTexts: nextCols,
+                      columnWidths: normalizeColumnWidths(nextCount),
+                    }
+                  : b
+              );
+              commitBlocks(next);
+            }
+          } else if (
+            currentColTarget.action === 'into-col' &&
+            targetBlk.type === 'columns'
+          ) {
+            const colIdx = currentColTarget.colIdx ?? 0;
+            const curCount = targetBlk.columnCount || 2;
+            const nextCols = Array.from({ length: curCount }, (_, idx) => {
+              const existing = (targetBlk.columnTexts?.[idx] ?? '').trim();
+              if (idx !== colIdx) return existing;
+              return existing ? `${existing}\n\n${draggedMd}` : draggedMd;
+            });
+            const next = withoutDragged.map((b) =>
+              b.id === targetBlk.id ? { ...b, columnTexts: nextCols } : b
+            );
+            commitBlocks(next);
+          }
+
+          if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
+            try {
+              navigator.vibrate(8);
+            } catch {
+              // ignore
+            }
+          }
+        }
+        window.setTimeout(() => {
+          if (suppressNextGripClickRef.current === blockId) {
+            suppressNextGripClickRef.current = null;
+          }
+        }, 120);
+      } else if (armed && currentInsertSlot !== null) {
+        suppressGripContextMenuUntilRef.current = performance.now() + 450;
+        const curBlocks = blocksRef.current;
+        const fromIdx = curBlocks.findIndex((b) => b.id === blockId);
+        if (fromIdx >= 0) {
+          const finalToIdx =
+            currentInsertSlot > fromIdx
+              ? currentInsertSlot - 1
+              : currentInsertSlot;
+          if (finalToIdx !== fromIdx) {
+            moveBlockRef.current(fromIdx, finalToIdx);
+            if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
+              try {
+                navigator.vibrate(8);
+              } catch {
+                // ignore
+              }
+            }
+          }
+        }
+        window.setTimeout(() => {
+          if (suppressNextGripClickRef.current === blockId) {
+            suppressNextGripClickRef.current = null;
+          }
+        }, 120);
+      }
+      cleanup();
+    };
+
+    const onPointerEnd = (ev: PointerEvent) => {
+      if (ev.pointerId !== pointerId) return;
+      finishDrop();
+    };
+
+    const onTouchEnd = () => {
+      if (armed) finishDrop();
+    };
+
+    const cleanup = () => {
+      window.clearTimeout(holdTimer);
+      if (autoScrollRaf !== null) {
+        window.cancelAnimationFrame(autoScrollRaf);
+        autoScrollRaf = null;
+      }
+      try {
+        if (triggerEl.hasPointerCapture?.(pointerId)) {
+          triggerEl.releasePointerCapture(pointerId);
+        }
+      } catch {
+        // Ignore release errors
+      }
+      window.removeEventListener('pointermove', onPointerMove);
+      window.removeEventListener('pointerup', onPointerEnd);
+      window.removeEventListener('pointercancel', onPointerEnd);
+      window.removeEventListener('touchmove', onTouchMove);
+      window.removeEventListener('touchend', onTouchEnd);
+      window.removeEventListener('contextmenu', onWindowContextMenu, true);
+      document.body.style.userSelect = prevUserSelect;
+      setDraggedId(null);
+      setDropInsertSlot(null);
+      setDropColumnTarget(null);
+      setDragGhost(null);
+      cleanupDragRef.current = null;
+    };
+
+    cleanupDragRef.current = cleanup;
+    window.addEventListener('pointermove', onPointerMove, { passive: false });
+    window.addEventListener('pointerup', onPointerEnd);
+    window.addEventListener('pointercancel', onPointerEnd);
+    window.addEventListener('touchmove', onTouchMove, { passive: false });
+    window.addEventListener('touchend', onTouchEnd, { passive: true });
+    window.addEventListener('contextmenu', onWindowContextMenu, true);
+  };
+
+  const filteredSlashCommands = useMemo(() => {
+    if (!slashMenu) return [];
+    const q = slashMenu.query.trim().toLowerCase();
+    if (!q) return SLASH_COMMANDS;
+    return SLASH_COMMANDS.filter(
+      (cmd) =>
+        cmd.label.toLowerCase().includes(q) ||
+        cmd.description.toLowerCase().includes(q) ||
+        cmd.keywords.some((k) => k.includes(q))
+    );
+  }, [slashMenu]);
+
+  const handleTextChange = (block: EditorBlock, value: string) => {
+    if (readOnly) return;
+    const plain = stripInlineFormatting(value);
+    if (block.type === 'paragraph') {
+      if (plain === '# ') return updateBlock(block.id, { type: 'h1', text: '' });
+      if (plain === '## ') return updateBlock(block.id, { type: 'h2', text: '' });
+      if (plain === '### ') return updateBlock(block.id, { type: 'h3', text: '' });
+      if (plain === '#### ') return updateBlock(block.id, { type: 'h4', text: '' });
+      if (plain === '##### ') return updateBlock(block.id, { type: 'h5', text: '' });
+      if (plain === '###### ') return updateBlock(block.id, { type: 'h6', text: '' });
+      if (plain === '- ' || plain === '* ')
+        return updateBlock(block.id, { type: 'bullet', text: '' });
+      if (plain === '1. ')
+        return updateBlock(block.id, { type: 'numbered', text: '' });
+      if (plain === '[] ' || plain === '- [ ] ')
+        return updateBlock(block.id, { type: 'todo', checked: false, text: '' });
+      if (plain === '> ')
+        return updateBlock(block.id, { type: 'quote', text: '' });
+      if (plain === '---') {
+        const idx = blocks.findIndex((b) => b.id === block.id);
+        const next = blocks.map((b) =>
+          b.id === block.id
+            ? { ...b, type: 'divider' as BlockType, text: '' }
+            : b
+        );
+        const after = createBlockOfType('paragraph', '');
+        next.splice(idx + 1, 0, after);
+        commitBlocks(next);
+        focusBlock(after.id);
+        return;
+      }
+      const fenceMatch = /^```([a-z0-9#+-]*)\s$/i.exec(plain);
+      if (plain === '```' || fenceMatch) {
+        const lang = fenceMatch?.[1]
+          ? normalizeCodeLanguage(fenceMatch[1])
+          : 'auto';
+        return updateBlock(block.id, {
+          type: 'code',
+          language: lang,
+          text: '',
+        });
+      }
+      if (plain === '$$')
+        return updateBlock(block.id, { type: 'math', text: '' });
+    }
+
+    updateBlock(block.id, { text: value });
+
+    const slashMatch = /(?:^|\s)[\/\\]([a-z0-9_-]*)$/i.exec(plain);
+    if (slashMatch && block.type !== 'code' && block.type !== 'math') {
+      openSlashMenuForBlock(block.id, slashMatch[1] || '', false);
+    } else if (slashMenu?.blockId === block.id) {
+      // If user clicked '+' to open menu and starts typing regular text, close menu cleanly
+      setSlashMenu(null);
+    }
+  };
+
+  const handleKeyDown = (
+    e: React.KeyboardEvent<HTMLDivElement | HTMLTextAreaElement | HTMLInputElement>,
+    block: EditorBlock,
+    index: number
+  ) => {
+    // Copy link to block shortcut: Alt + Shift + L
+    if (e.altKey && e.shiftKey && e.key.toLowerCase() === 'l') {
+      e.preventDefault();
+      void handleCopyLinkToBlock(block.id);
+      return;
+    }
+
+    if (readOnly) return;
+
+    // Duplicate block shortcut: Ctrl/Cmd + D
+    if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'd') {
+      e.preventDefault();
+      duplicateBlock(index, selectedBlockIds);
+      return;
+    }
+
+    // Multi-block Ctrl/Cmd + A:
+    // First Ctrl+A selects current block text; second Ctrl+A (when full block selected) selects ALL blocks!
+    if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'a') {
+      const target = e.currentTarget;
+      const sel = window.getSelection();
+      if (target instanceof HTMLDivElement && sel && sel.rangeCount > 0) {
+        const blockPlain = (target.textContent || '').replace(/\u200B/g, '');
+        const selPlain = sel.toString().replace(/\u200B/g, '');
+        if (blockPlain.length === 0 || selPlain.length >= blockPlain.length) {
+          e.preventDefault();
+          sel.removeAllRanges();
+          setSelectionAnchorId(blocks[0]?.id ?? block.id);
+          setSelectedBlockIds(blocks.map((b) => b.id));
+          editorContainerRef.current?.focus();
+          return;
+        }
+      }
+    }
+
+    // Shift + ArrowUp / ArrowDown across blocks switches cleanly into multi-block selection
+    if (e.shiftKey && !e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+      const sel = window.getSelection();
+      const target = e.currentTarget;
+      if (target instanceof HTMLDivElement && sel && sel.rangeCount > 0) {
+        const range = sel.getRangeAt(0);
+        const textLen = (target.textContent || '').replace(/\u200B/g, '').length;
+        const nextIdx = e.key === 'ArrowDown' ? index + 1 : index - 1;
+        if (nextIdx >= 0 && nextIdx < blocks.length) {
+          const pre = document.createRange();
+          pre.selectNodeContents(target);
+          pre.setEnd(range.endContainer, range.endOffset);
+          const atEnd = pre.toString().replace(/\u200B/g, '').length >= textLen;
+          const preStart = document.createRange();
+          preStart.selectNodeContents(target);
+          preStart.setEnd(range.startContainer, range.startOffset);
+          const atStart = preStart.toString().replace(/\u200B/g, '').length === 0;
+
+          if ((e.key === 'ArrowDown' && atEnd) || (e.key === 'ArrowUp' && atStart)) {
+            e.preventDefault();
+            sel.removeAllRanges();
+            const anchor = selectionAnchorId || block.id;
+            setSelectionAnchorId(anchor);
+            selectBlockRange(anchor, blocks[nextIdx].id);
+            editorContainerRef.current?.focus();
+            return;
+          }
+        }
+      }
+    }
+
+    // Shortcut: Ctrl/Cmd + Alt + Shift + C inserts/converts to Code Block
+    if (
+      (e.ctrlKey || e.metaKey) &&
+      e.altKey &&
+      e.shiftKey &&
+      e.key.toLowerCase() === 'c'
+    ) {
+      e.preventDefault();
+      if (block.type === 'paragraph') {
+        updateBlock(block.id, {
+          type: 'code',
+          language: 'auto',
+          text: stripInlineFormatting(block.text),
+        });
+        focusBlock(block.id);
+      } else {
+        insertBlockAfter(index, 'code', false);
+      }
+      return;
+    }
+
+    if (slashMenu && slashMenu.blockId === block.id) {
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        setSlashMenu((s) =>
+          s
+            ? {
+                ...s,
+                activeIndex:
+                  filteredSlashCommands.length > 0
+                    ? (s.activeIndex + 1) % filteredSlashCommands.length
+                    : 0,
+              }
+            : null
+        );
+        return;
+      }
+      if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        setSlashMenu((s) =>
+          s
+            ? {
+                ...s,
+                activeIndex:
+                  filteredSlashCommands.length > 0
+                    ? (s.activeIndex - 1 + filteredSlashCommands.length) %
+                      filteredSlashCommands.length
+                    : 0,
+              }
+            : null
+        );
+        return;
+      }
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        const chosen = filteredSlashCommands[slashMenu.activeIndex];
+        if (chosen) {
+          convertBlockType(block.id, chosen.type, true);
+        } else {
+          setSlashMenu(null);
+        }
+        return;
+      }
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setSlashMenu(null);
+        return;
+      }
+    }
+
+    if (
+      e.key === 'Enter' &&
+      !e.shiftKey &&
+      block.type !== 'code' &&
+      block.type !== 'math'
+    ) {
+      e.preventDefault();
+      const plainText = stripInlineFormatting(block.text);
+      if (
+        (block.type === 'bullet' ||
+          block.type === 'numbered' ||
+          block.type === 'todo') &&
+        plainText.trim() === ''
+      ) {
+        updateBlock(block.id, { type: 'paragraph', checked: false });
+        return;
+      }
+      const nextType: BlockType =
+        block.type === 'bullet' ||
+        block.type === 'numbered' ||
+        block.type === 'todo'
+          ? block.type
+          : 'paragraph';
+      insertBlockAfter(
+        index,
+        nextType,
+        false,
+        nextType === 'bullet' || nextType === 'numbered'
+          ? block.listStyle
+          : undefined
+      );
+      return;
+    }
+
+    const plainText = stripInlineFormatting(block.text);
+    if (e.key === 'Backspace' && plainText === '' && blocks.length > 1) {
+      if (block.type !== 'paragraph') {
+        e.preventDefault();
+        updateBlock(block.id, { type: 'paragraph', checked: false });
+        return;
+      }
+      e.preventDefault();
+      deleteBlock(index);
+    }
+  };
+
+  let runNumber = 0;
+  let lastRunNumStyle: NumberedListStyle | null = null;
+
+  return (
+    <div
+      ref={editorContainerRef}
+      tabIndex={-1}
+      data-block-editor="true"
+      onPointerDownCapture={(e) => {
+        if (e.pointerType === 'touch' || e.pointerType === 'pen' || e.pointerType === 'mouse') {
+          lastPointerTypeRef.current = e.pointerType;
+        }
+      }}
+      onTouchStartCapture={() => {
+        lastPointerTypeRef.current = 'touch';
+      }}
+      onClick={(e) => {
+        const target = e.target instanceof Element ? e.target : null;
+        if (
+          !target ||
+          target.closest('[data-link-action-bar="true"]') ||
+          target.closest('[data-inline-math-popover="true"]')
+        ) {
+          return;
+        }
+
+        // Inline KaTeX Equation chip click -> open Floating Inline Equation Popover
+        const mathSpan = target.closest('[data-inline-math]') as HTMLSpanElement | null;
+        if (mathSpan && !readOnly) {
+          const richEl = mathSpan.closest<HTMLDivElement>('[data-rich-block="true"]');
+          if (richEl && editorContainerRef.current?.contains(richEl)) {
+            e.preventDefault();
+            e.stopPropagation();
+            if (richEl.contentEditable !== 'true') {
+              richEl.contentEditable = 'true';
+            }
+            activeRichElRef.current = richEl;
+            const rect = mathSpan.getBoundingClientRect();
+            const popW = 320;
+            const clampedLeft = Math.max(
+              12,
+              Math.min(window.innerWidth - popW - 12, rect.left)
+            );
+            const top = rect.top > 190 ? rect.top - 168 : rect.bottom + 8;
+            setActiveLinkBar(null);
+            setInlineMathPopover({
+              richEl,
+              spanEl: mathSpan,
+              tex: mathSpan.getAttribute('data-inline-math') || '',
+              top,
+              left: clampedLeft,
+            });
+            return;
+          }
+        }
+
+        const anchor = target.closest('a') as HTMLAnchorElement | null;
+        if (!anchor) return;
+        const richEl = anchor.closest<HTMLDivElement>('[data-rich-block="true"]');
+        if (!richEl || !editorContainerRef.current?.contains(richEl)) return;
+
+        const sel = window.getSelection();
+        if (sel && !sel.isCollapsed) return;
+
+        const rawHref = anchor.getAttribute('href') || '';
+        const safeHref = sanitizeHref(rawHref);
+        const linkedNoteId =
+          anchor.getAttribute('data-note-link') || extractNoteLinkId(rawHref);
+
+        if (readOnly || e.metaKey || e.ctrlKey) {
+          if (linkedNoteId) {
+            e.preventDefault();
+            e.stopPropagation();
+            onOpenLinkedNote?.(linkedNoteId);
+            return;
+          }
+          if (!safeHref) {
+            e.preventDefault();
+          }
+          // Native <a target="_blank" rel="noopener noreferrer"> opens web links cleanly
+          return;
+        }
+
+        // Edit mode: show sleek Floating Link Action Bar
+        e.preventDefault();
+        e.stopPropagation();
+        activeRichElRef.current = richEl;
+        editingLinkAnchorRef.current = anchor;
+        const rect = anchor.getBoundingClientRect();
+        const barWidth = 280;
+        const clampedLeft = Math.max(
+          12,
+          Math.min(window.innerWidth - barWidth - 12, rect.left)
+        );
+        const showAbove = rect.top > 110;
+        const top = showAbove ? rect.top - 48 : rect.bottom + 8;
+        setLinkBarCopied(false);
+        setActiveLinkBar({
+          anchorEl: anchor,
+          richEl,
+          href: safeHref || rawHref,
+          text: (anchor.textContent || '').replace(/\u200B/g, ''),
+          noteId: linkedNoteId,
+          top,
+          left: clampedLeft,
+        });
+      }}
+      onCopy={(e) => {
+        if (selectedBlockIds.length > 0) {
+          const set = new Set(selectedBlockIds);
+          const selBlocks = blocks.filter((b) => set.has(b.id));
+          if (selBlocks.length === 0) return;
+          e.preventDefault();
+          copyBlocksToClipboard(e.clipboardData, selBlocks);
+          return;
+        }
+        const sel = window.getSelection();
+        if (!sel || sel.rangeCount === 0 || sel.isCollapsed) return;
+        const range = sel.getRangeAt(0);
+        const extracted = extractRangeBlocksPayload(range);
+        if (extracted && extracted.blocks.length > 1) {
+          e.preventDefault();
+          e.clipboardData.setData('application/x-jivanlekh-blocks', extracted.json);
+          e.clipboardData.setData('text/html', extracted.html);
+          e.clipboardData.setData('text/plain', extracted.plain);
+          lastInternalRichClipboard = {
+            plainText: extracted.plain,
+            normalizedPlain: normalizeClipboardPlain(extracted.plain),
+            blocks: extracted.blocks,
+            copiedAt: Date.now(),
+          };
+        }
+      }}
+      onCut={(e) => {
+        if (readOnly) return;
+        if (selectedBlockIds.length > 0) {
+          const set = new Set(selectedBlockIds);
+          const selBlocks = blocks.filter((b) => set.has(b.id));
+          if (selBlocks.length === 0) return;
+          e.preventDefault();
+          copyBlocksToClipboard(e.clipboardData, selBlocks);
+          const firstIdx = blocks.findIndex((b) => set.has(b.id));
+          deleteBlock(Math.max(0, firstIdx), selectedBlockIds);
+          return;
+        }
+        const sel = window.getSelection();
+        if (!sel || sel.rangeCount === 0 || sel.isCollapsed) return;
+        const range = sel.getRangeAt(0);
+        const extracted = extractRangeBlocksPayload(range);
+        if (extracted && extracted.blocks.length > 1) {
+          e.preventDefault();
+          e.clipboardData.setData('application/x-jivanlekh-blocks', extracted.json);
+          e.clipboardData.setData('text/html', extracted.html);
+          e.clipboardData.setData('text/plain', extracted.plain);
+          lastInternalRichClipboard = {
+            plainText: extracted.plain,
+            normalizedPlain: normalizeClipboardPlain(extracted.plain),
+            blocks: extracted.blocks,
+            copiedAt: Date.now(),
+          };
+          deleteActiveNativeSelection();
+        }
+      }}
+      onPaste={(e) => {
+        if (readOnly || selectedBlockIds.length === 0) return;
+        e.preventDefault();
+        const set = new Set(selectedBlockIds);
+        const firstIdx = Math.max(
+          0,
+          blocks.findIndex((b) => set.has(b.id))
+        );
+        const blocksJson = e.clipboardData.getData('application/x-jivanlekh-blocks');
+        if (blocksJson) {
+          try {
+            const parsed = JSON.parse(blocksJson);
+            if (Array.isArray(parsed) && parsed.length > 0) {
+              insertStructuredBlocksAfterIndex(firstIdx, parsed as EditorBlock[], true);
+              return;
+            }
+          } catch {
+            // Fall through
+          }
+        }
+        const html = e.clipboardData.getData('text/html');
+        if (html) {
+          const parsedBlocks = clipboardHtmlToStoredBlocks(html);
+          if (parsedBlocks.length > 0) {
+            insertPastedClipboardBlocksAt(firstIdx, parsedBlocks);
+            return;
+          }
+        }
+        const plain = e.clipboardData.getData('text/plain');
+        if (plain) {
+          const normPlain = normalizeClipboardPlain(plain);
+          if (
+            normPlain &&
+            lastInternalRichClipboard &&
+            Date.now() - lastInternalRichClipboard.copiedAt < 15 * 60 * 1000 &&
+            lastInternalRichClipboard.normalizedPlain === normPlain &&
+            lastInternalRichClipboard.blocks &&
+            lastInternalRichClipboard.blocks.length > 0
+          ) {
+            insertStructuredBlocksAfterIndex(
+              firstIdx,
+              lastInternalRichClipboard.blocks,
+              true
+            );
+            return;
+          }
+          const lines = plain.replace(/\r\n/g, '\n').split('\n').filter((l) => l.length > 0);
+          insertPastedClipboardBlocksAt(
+            firstIdx,
+            (lines.length > 0 ? lines : [plain]).map((l) => ({
+              type: 'paragraph',
+              text: l,
+            }))
+          );
+        }
+      }}
+      onKeyDown={(e) => {
+        if (selectedBlockIds.length === 0) {
+          if (
+            !readOnly &&
+            nativeSelectionInfo?.isMultiBlock &&
+            (e.key === 'Backspace' || e.key === 'Delete')
+          ) {
+            e.preventDefault();
+            deleteActiveNativeSelection();
+          }
+          return;
+        }
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          setSelectedBlockIds([]);
+          setSelectionAnchorId(null);
+          return;
+        }
+        if (e.altKey && e.shiftKey && e.key.toLowerCase() === 'l') {
+          e.preventDefault();
+          void handleCopyLinkToBlock(selectedBlockIds[0]);
+          return;
+        }
+        if (readOnly) return;
+        if (e.key === 'Backspace' || e.key === 'Delete') {
+          e.preventDefault();
+          const set = new Set(selectedBlockIds);
+          const firstIdx = Math.max(
+            0,
+            blocks.findIndex((b) => set.has(b.id))
+          );
+          deleteBlock(firstIdx, selectedBlockIds);
+          return;
+        }
+        if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'd') {
+          e.preventDefault();
+          duplicateBlock(0, selectedBlockIds);
+          return;
+        }
+        if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') {
+          e.preventDefault();
+          setSelectedBlockIds(blocks.map((b) => b.id));
+          return;
+        }
+        if (e.shiftKey && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+          e.preventDefault();
+          const anchor = selectionAnchorId || selectedBlockIds[0];
+          const edgeId =
+            selectedBlockIds[e.key === 'ArrowDown' ? selectedBlockIds.length - 1 : 0];
+          const edgeIdx = blocks.findIndex((b) => b.id === edgeId);
+          if (edgeIdx >= 0) {
+            const nextIdx =
+              e.key === 'ArrowDown'
+                ? Math.min(blocks.length - 1, edgeIdx + 1)
+                : Math.max(0, edgeIdx - 1);
+            selectBlockRange(anchor, blocks[nextIdx].id);
+          }
+        }
+      }}
+      className="flex-1 flex flex-col space-y-1.5 pb-6 outline-none select-text"
+    >
+
+      {blocks.map((block, index) => {
+        if (block.type === 'numbered') {
+          const curNumStyle: NumberedListStyle =
+            block.listStyle && VALID_NUMBERED_STYLES.has(block.listStyle)
+              ? (block.listStyle as NumberedListStyle)
+              : 'decimal';
+          if (lastRunNumStyle !== curNumStyle) {
+            runNumber = 1;
+            lastRunNumStyle = curNumStyle;
+          } else {
+            runNumber += 1;
+          }
+        } else {
+          runNumber = 0;
+          lastRunNumStyle = null;
+        }
+        const displayNumber = runNumber;
+
+        const isSlashHere = !readOnly && slashMenu?.blockId === block.id;
+        const isMenuOpen = !readOnly && blockMenuId === block.id;
+        const isBlockSelected = selectedBlockIds.includes(block.id);
+        const isToggleHeading =
+          block.type === 'toggle_h1' ||
+          block.type === 'toggle_h2' ||
+          block.type === 'toggle_h3';
+        const toggleHeadingLevel =
+          block.type === 'toggle_h1'
+            ? 1
+            : block.type === 'toggle_h2'
+              ? 2
+              : block.type === 'toggle_h3'
+                ? 3
+                : null;
+
+        const isTextualBlock =
+          block.type === 'paragraph' ||
+          block.type === 'h1' ||
+          block.type === 'h2' ||
+          block.type === 'h3' ||
+          block.type === 'h4' ||
+          block.type === 'h5' ||
+          block.type === 'h6' ||
+          block.type === 'bullet' ||
+          block.type === 'numbered' ||
+          block.type === 'todo' ||
+          block.type === 'quote' ||
+          block.type === 'toggle' ||
+          isToggleHeading;
+        const isEmptyBlock =
+          isTextualBlock &&
+          stripInlineFormatting(block.text).trim() === '' &&
+          (block.childrenText ?? '').trim() === '';
+
+        const draggedFromIdx = draggedId
+          ? blocks.findIndex((b) => b.id === draggedId)
+          : -1;
+        const showTopDropLine =
+          draggedId !== null &&
+          dropInsertSlot === index &&
+          draggedFromIdx !== index &&
+          draggedFromIdx !== index - 1;
+        const showBottomDropLine =
+          draggedId !== null &&
+          index === blocks.length - 1 &&
+          dropInsertSlot === blocks.length &&
+          draggedFromIdx !== blocks.length - 1;
+
+        let menuWords = 0;
+        let menuChars = 0;
+        let blockTypeDisplayLabel = '';
+        if (isMenuOpen) {
+          const targetBlocksForMenu = getTargetedBlocks(block.id);
+          const targetedPlain = targetBlocksForMenu
+            .map((b) =>
+              stripInlineFormatting(
+                `${b.text || ''} ${b.childrenText || ''}`.trim()
+              )
+            )
+            .filter(Boolean)
+            .join(' ');
+          menuWords = targetedPlain.trim()
+            ? targetedPlain.trim().split(/\s+/).length
+            : 0;
+          menuChars = targetedPlain.length;
+          blockTypeDisplayLabel =
+            SLASH_COMMANDS.find((c) => c.type === block.type)?.label ||
+            block.type.toUpperCase();
+        }
+
+        return (
+          <div
+            key={block.id}
+            id={`block-${block.id}`}
+            ref={(el) => {
+              blockRowRefs.current[block.id] = el;
+            }}
+            data-block-id={block.id}
+            data-block-type={block.type}
+            data-block-color={block.blockColor || undefined}
+            data-block-bg={block.blockBg || undefined}
+            onPointerDownCapture={(e) => handleBlockMouseDownCapture(e, block.id)}
+            onClick={(e) => {
+              if (selectedBlockIds.length === 0) return;
+              const target = e.target as HTMLElement | null;
+              if (
+                target?.closest(
+                  'button, input, textarea, select, [data-block-menu-root="true"]'
+                )
+              ) {
+                return;
+              }
+              const sel = window.getSelection();
+              if (!sel || sel.isCollapsed) {
+                setSelectedBlockIds([]);
+                setSelectionAnchorId(null);
+                setNativeSelectionInfo(null);
+                if (!readOnly) {
+                  focusBlock(block.id);
+                }
+              }
+            }}
+            onContextMenu={(e) => {
+              if (readOnly) return;
+              if (selectedBlockIds.length > 0 && isBlockSelected) {
+                e.preventDefault();
+                e.stopPropagation();
+                setBlockMenuPoint({ x: e.clientX, y: e.clientY });
+                setBlockMenuId(block.id);
+              }
+            }}
+            className={`group relative flex items-start gap-1 rounded-lg px-1 -mx-1 transition-all ${
+              draggedId === block.id
+                ? 'opacity-65 bg-emerald-50/75 dark:bg-emerald-950/35 ring-1 ring-emerald-400/80 shadow-sm'
+                : isBlockSelected
+                  ? 'bg-sky-500/12 dark:bg-sky-400/15 ring-1 ring-sky-400/50'
+                  : flashBlockId === block.id
+                    ? 'jl-block-anchor-flash'
+                    : ''
+            }`}
+          >
+            {showTopDropLine && (
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute -top-1 left-6 sm:left-5 right-0 h-[3px] rounded-full bg-emerald-500 z-30 shadow-xs"
+              >
+                <span className="absolute -left-1.5 -top-[3px] w-2.5 h-2.5 rounded-full bg-emerald-500 ring-2 ring-white dark:ring-slate-900" />
+              </div>
+            )}
+            {showBottomDropLine && (
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute -bottom-1 left-6 sm:left-5 right-0 h-[3px] rounded-full bg-emerald-500 z-30 shadow-xs"
+              >
+                <span className="absolute -left-1.5 -top-[3px] w-2.5 h-2.5 rounded-full bg-emerald-500 ring-2 ring-white dark:ring-slate-900" />
+              </div>
+            )}
+            {draggedId !== null &&
+              dropColumnTarget?.blockId === block.id &&
+              (dropColumnTarget.action === 'split-side' ||
+                dropColumnTarget.action === 'add-col-edge') && (
+                <div
+                  aria-hidden="true"
+                  className={`pointer-events-none absolute top-0 bottom-0 w-[3.5px] rounded-full bg-emerald-500 z-30 shadow-xs ${
+                    dropColumnTarget.side === 'left'
+                      ? 'left-6 sm:left-5'
+                      : 'right-0'
+                  }`}
+                >
+                  <span className="absolute -left-[3px] -top-1 w-2.5 h-2.5 rounded-full bg-emerald-500 ring-2 ring-white dark:ring-slate-900" />
+                </div>
+              )}
+
+            {/* Compact Single-Slot Block Gutter: [+] on empty lines, [⋮⋮] once written */}
+            {!readOnly && (() => {
+              const blockFontPx =
+                block.type === 'h1' || block.type === 'toggle_h1'
+                  ? Math.round(fontSize * 1.65)
+                  : block.type === 'h2' || block.type === 'toggle_h2'
+                    ? Math.round(fontSize * 1.38)
+                    : block.type === 'h3' || block.type === 'toggle_h3'
+                      ? Math.round(fontSize * 1.2)
+                      : block.type === 'h4'
+                        ? Math.round(fontSize * 1.08)
+                        : block.type === 'h5'
+                          ? Math.round(fontSize * 0.96)
+                          : block.type === 'h6'
+                            ? Math.max(11, Math.round(fontSize * 0.85))
+                            : fontSize;
+              const blockLh = block.type.startsWith('h') || block.type.startsWith('toggle_h') ? 1.3 : lineHeight;
+              const gutterLineHeightPx = Math.max(20, Math.round(blockFontPx * blockLh) + 4);
+              const gutterTopOffsetPx =
+                block.type === 'h1'
+                  ? 8
+                  : block.type === 'h2'
+                    ? 6
+                    : block.type === 'h3'
+                      ? 4
+                      : block.type === 'h4'
+                        ? 2
+                        : block.type === 'quote'
+                          ? 4
+                          : 0;
+              return (
+              <div
+                data-block-gutter="true"
+                style={{
+                  height: `${gutterLineHeightPx}px`,
+                  marginTop: gutterTopOffsetPx ? `${gutterTopOffsetPx}px` : undefined,
+                }}
+                className={`w-6 sm:w-5 -ml-0.5 sm:ml-0 flex items-center justify-center shrink-0 select-none transition-opacity ${
+                  isMenuOpen
+                    ? 'opacity-100'
+                    : isEmptyBlock ||
+                        isSlashHere ||
+                        isBlockSelected ||
+                        draggedId === block.id
+                      ? 'opacity-85 group-hover:opacity-100 group-focus-within:opacity-100'
+                      : 'opacity-65 sm:opacity-0 group-hover:opacity-100 group-focus-within:opacity-100'
+                }`}
+              >
+                {isEmptyBlock ? (
+                  <button
+                    ref={(el) => {
+                      menuTriggerRefs.current[block.id] = el;
+                    }}
+                    type="button"
+                    data-slash-trigger="true"
+                    title="Insert block on this line (/) · Right-click for block menu"
+                    aria-label="Insert block on empty line"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onContextMenu={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      setSlashMenu(null);
+                      setBlockMenuPoint(null);
+                      setBlockMenuId(block.id);
+                    }}
+                    onClick={() => {
+                      if (isSlashHere) {
+                        setSlashMenu(null);
+                      } else {
+                        if (lastPointerTypeRef.current !== 'touch') {
+                          focusBlock(block.id);
+                        }
+                        openSlashMenuForBlock(block.id, '', true);
+                      }
+                    }}
+                    className={`w-6 h-6 sm:w-5 sm:h-5 rounded-md flex items-center justify-center transition-colors ${
+                      isSlashHere
+                        ? 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300'
+                        : 'text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
+                    }`}
+                  >
+                    <Plus className="w-3.5 h-3.5 pointer-events-none" />
+                  </button>
+                ) : (
+                  <div className="relative" data-block-menu-root="true">
+                    <button
+                      ref={(el) => {
+                        menuTriggerRefs.current[block.id] = el;
+                      }}
+                      type="button"
+                      data-block-drag-handle="true"
+                      style={{ WebkitTouchCallout: 'none', touchAction: 'none' }}
+                      title="Tap or right-click for menu · Hold or drag to reorder · Shift+Click to multi-select"
+                      aria-label="Open block menu or drag to reorder"
+                      onPointerDown={(e) => handleGripPointerDown(e, block.id)}
+                      onContextMenu={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        // On touch devices, holding the 6-dot handle is for dragging — tap opens menu
+                        if (
+                          lastPointerTypeRef.current === 'touch' ||
+                          draggedId === block.id ||
+                          performance.now() < suppressGripContextMenuUntilRef.current
+                        ) {
+                          return;
+                        }
+                        setSlashMenu(null);
+                        setBlockMenuPoint(null);
+                        setBlockMenuId((cur) =>
+                          cur === block.id ? null : block.id
+                        );
+                      }}
+                      onClick={(e) => {
+                        if (suppressNextGripClickRef.current === block.id) {
+                          suppressNextGripClickRef.current = null;
+                          return;
+                        }
+                        if (e.shiftKey) {
+                          const anchor = selectionAnchorId || focusedBlockId || block.id;
+                          setSelectionAnchorId(anchor);
+                          selectBlockRange(anchor, block.id);
+                          setBlockMenuId(null);
+                          return;
+                        }
+                        if (e.ctrlKey || e.metaKey) {
+                          setSelectionAnchorId(block.id);
+                          setSelectedBlockIds((prev) =>
+                            prev.includes(block.id)
+                              ? prev.filter((id) => id !== block.id)
+                              : [...prev, block.id]
+                          );
+                          setBlockMenuId(null);
+                          return;
+                        }
+                        setBlockMenuPoint(null);
+                        setBlockMenuId((cur) =>
+                          cur === block.id ? null : block.id
+                        );
+                      }}
+                      className={`w-6 h-6 sm:w-5 sm:h-5 rounded-md flex items-center justify-center touch-none select-none transition-colors ${
+                        draggedId === block.id
+                          ? 'bg-emerald-600 text-white cursor-grabbing scale-110 shadow-sm'
+                          : isMenuOpen || isBlockSelected
+                            ? 'bg-sky-100 dark:bg-sky-900/50 text-sky-700 dark:text-sky-300'
+                            : 'text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-grab active:cursor-grabbing'
+                      }`}
+                    >
+                      <GripVertical className="w-3.5 h-3.5 pointer-events-none" />
+                    </button>
+                  </div>
+                )}
+
+                {isMenuOpen && (
+                  <BlockActionMenu
+                    anchorEl={
+                      menuTriggerRefs.current[block.id] ??
+                      blockRowRefs.current[block.id] ??
+                      null
+                    }
+                    anchorPoint={blockMenuPoint}
+                    blockTypeLabel={blockTypeDisplayLabel}
+                    currentBlockType={block.type}
+                    currentColor={block.blockColor ?? null}
+                    currentBg={block.blockBg ?? null}
+                    selectedCount={isBlockSelected ? selectedBlockIds.length : 1}
+                    wordCount={menuWords}
+                    charCount={menuChars}
+                    canMoveUp={index > 0}
+                    canMoveDown={index < blocks.length - 1}
+                    linkCopied={linkCopiedBlockId === block.id}
+                    turnIntoOptions={SLASH_COMMANDS.filter(
+                      (c) => c.type !== 'divider'
+                    ).map((c) => ({
+                      type: c.type,
+                      label: c.label,
+                      color: c.color,
+                      icon: c.icon,
+                    }))}
+                    onTurnInto={(nextType) =>
+                      convertBlockType(
+                        block.id,
+                        nextType as BlockType,
+                        false,
+                        isBlockSelected ? selectedBlockIds : undefined
+                      )
+                    }
+                    onSetBlockColor={(color, mode) =>
+                      setBlocksColorOrBg(
+                        isBlockSelected && selectedBlockIds.length > 0
+                          ? selectedBlockIds
+                          : [block.id],
+                        color,
+                        mode
+                      )
+                    }
+                    onCopyLinkToBlock={() => {
+                      void handleCopyLinkToBlock(block.id);
+                    }}
+                    onDuplicate={() =>
+                      duplicateBlock(
+                        index,
+                        isBlockSelected ? selectedBlockIds : undefined
+                      )
+                    }
+                    onAddBelow={() => {
+                      setBlockMenuId(null);
+                      insertBlockAfter(index, 'paragraph', true);
+                    }}
+                    onMoveUp={() => moveBlock(index, index - 1)}
+                    onMoveDown={() => moveBlock(index, index + 1)}
+                    onDelete={() =>
+                      deleteBlock(
+                        index,
+                        isBlockSelected ? selectedBlockIds : undefined
+                      )
+                    }
+                  />
+                )}
+              </div>
+              );
+            })()}
+
+            {/* Block Content Body */}
+            <div data-block-content="true" className="flex-1 min-w-0 relative">
+              {block.type === 'divider' ? (
+                <div className="py-3">
+                  <hr className="border-slate-200 dark:border-slate-800" />
+                </div>
+              ) : block.type === 'expense' ? (
+                <BlockErrorBoundary label="Expense Checklist">
+                  <Suspense fallback={BlockLoadingFallback}>
+                    <ExpenseChecklistBlock
+                      currency={block.expenseCurrency || '₹'}
+                      rows={block.expenseRows || []}
+                      readOnly={readOnly}
+                      onChange={(nextCurrency, nextRows) =>
+                        updateBlock(block.id, {
+                          expenseCurrency: nextCurrency,
+                          expenseRows: nextRows,
+                        })
+                      }
+                    />
+                  </Suspense>
+                </BlockErrorBoundary>
+              ) : block.type === 'sketch' ? (
+                <BlockErrorBoundary
+                  label="Vector Sketchpad"
+                  onResetBlock={
+                    readOnly ? undefined : () => updateBlock(block.id, { strokes: [] })
+                  }
+                >
+                  <Suspense fallback={BlockLoadingFallback}>
+                    <SketchpadBlock
+                      strokes={block.strokes || []}
+                      readOnly={readOnly}
+                      onChange={(nextStrokes) =>
+                        updateBlock(block.id, {
+                          strokes: sanitizeSketchStrokes(nextStrokes),
+                        })
+                      }
+                    />
+                  </Suspense>
+                </BlockErrorBoundary>
+              ) : block.type === 'voice' ? (
+                <BlockErrorBoundary label="Voice Memo">
+                  <Suspense fallback={BlockLoadingFallback}>
+                    <VoiceMemoBlock
+                      label={block.text || 'Voice Memo'}
+                      audioDataUrl={block.audioDataUrl}
+                      durationSec={block.audioDurationSec}
+                      readOnly={readOnly}
+                      onSaveAudio={({ label, audioDataUrl, durationSec }) =>
+                        updateBlock(block.id, {
+                          text: label,
+                          audioDataUrl,
+                          audioDurationSec: durationSec,
+                        })
+                      }
+                    />
+                  </Suspense>
+                </BlockErrorBoundary>
+              ) : block.type === 'video' ? (
+                <BlockErrorBoundary
+                  label="Embedded Video"
+                  onResetBlock={
+                    readOnly ? undefined : () => updateBlock(block.id, { text: '' })
+                  }
+                >
+                  <Suspense fallback={BlockLoadingFallback}>
+                    <VideoEmbedBlock
+                      rawText={block.text}
+                      readOnly={readOnly}
+                      onFocus={() => setFocusedBlockId(block.id)}
+                      onChangeRawText={(nextRaw) =>
+                        updateBlock(block.id, { text: nextRaw })
+                      }
+                    />
+                  </Suspense>
+                </BlockErrorBoundary>
+              ) : block.type === 'mindmap' ? (
+                <BlockErrorBoundary
+                  label="Mind Map"
+                  onResetBlock={
+                    readOnly
+                      ? undefined
+                      : () =>
+                          updateBlock(block.id, {
+                            text: JSON.stringify(createDefaultMindMapRoot()),
+                          })
+                  }
+                >
+                  <Suspense fallback={BlockLoadingFallback}>
+                    <MindMapBlock
+                      rawPayload={block.text}
+                      readOnly={readOnly}
+                      onChangePayload={(nextJson) =>
+                        updateBlock(block.id, { text: nextJson })
+                      }
+                    />
+                  </Suspense>
+                </BlockErrorBoundary>
+              ) : block.type === 'toc' ? (
+                <Suspense fallback={BlockLoadingFallback}>
+                  <InlineTocBlock
+                    headings={blocks
+                      .filter((b) =>
+                        ['h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'toggle_h1', 'toggle_h2', 'toggle_h3'].includes(
+                          b.type
+                        )
+                      )
+                      .map((b) => ({
+                        id: b.id,
+                        level: b.type.startsWith('toggle_h')
+                          ? Number(b.type.replace('toggle_h', ''))
+                          : Number(b.type.slice(1)),
+                        text: stripInlineFormatting(b.text),
+                      }))}
+                    onSelectHeading={(headingText) => {
+                      const targetBlk = blocks.find(
+                        (b) =>
+                          stripInlineFormatting(b.text).trim() ===
+                          headingText.trim()
+                      );
+                      if (targetBlk) {
+                        const rowEl = blockRowRefs.current[targetBlk.id];
+                        rowEl?.scrollIntoView({
+                          behavior: 'smooth',
+                          block: 'center',
+                        });
+                      }
+                    }}
+                  />
+                </Suspense>
+              ) : block.type === 'bookmark' ? (
+                <Suspense fallback={BlockLoadingFallback}>
+                  <BookmarkCardBlock
+                    rawPayload={block.text}
+                    readOnly={readOnly}
+                    onChangePayload={(next) =>
+                      updateBlock(block.id, { text: next })
+                    }
+                  />
+                </Suspense>
+              ) : block.type === 'embed' ? (
+                <Suspense fallback={BlockLoadingFallback}>
+                  <UniversalEmbedBlock
+                    rawPayload={block.text}
+                    readOnly={readOnly}
+                    onChangePayload={(next) =>
+                      updateBlock(block.id, { text: next })
+                    }
+                  />
+                </Suspense>
+              ) : block.type === 'mermaid' ? (
+                <Suspense fallback={BlockLoadingFallback}>
+                  <MermaidDiagramBlock
+                    rawPayload={block.text}
+                    readOnly={readOnly}
+                    onChangePayload={(next) =>
+                      updateBlock(block.id, { text: next })
+                    }
+                  />
+                </Suspense>
+              ) : block.type === 'chart' ? (
+                <BlockErrorBoundary
+                  label="Interactive Chart"
+                  onResetBlock={
+                    readOnly
+                      ? undefined
+                      : () =>
+                          updateBlock(block.id, {
+                            text: JSON.stringify(createDefaultChartPayload()),
+                          })
+                  }
+                >
+                  <Suspense fallback={BlockLoadingFallback}>
+                    <ChartBlock
+                      rawPayload={block.text}
+                      readOnly={readOnly}
+                      onChangePayload={(nextJson) =>
+                        updateBlock(block.id, { text: nextJson })
+                      }
+                    />
+                  </Suspense>
+                </BlockErrorBoundary>
+              ) : block.type === 'include' ? (
+                <Suspense fallback={BlockLoadingFallback}>
+                  <NoteTransclusionBlock
+                    rawPayload={block.text}
+                    availableNotes={allNotes
+                      .filter((n) => n.id !== noteId)
+                      .map((n) => ({
+                        id: n.id,
+                        title: n.title,
+                        body: n.body || n.content || '',
+                      }))}
+                    readOnly={readOnly}
+                    onChangePayload={(next) =>
+                      updateBlock(block.id, { text: next })
+                    }
+                    onOpenNote={(targetId, heading) => {
+                      onOpenLinkedNote?.(
+                        heading ? `${targetId}#${heading}` : targetId
+                      );
+                    }}
+                  />
+                </Suspense>
+              ) : block.type === 'tabs' ? (
+                <BlockErrorBoundary
+                  label="Tabs Container"
+                  onResetBlock={
+                    readOnly
+                      ? undefined
+                      : () =>
+                          updateBlock(block.id, {
+                            text: JSON.stringify(createDefaultTabsPayload()),
+                          })
+                  }
+                >
+                  <Suspense fallback={BlockLoadingFallback}>
+                    <TabsBlock
+                      rawPayload={block.text}
+                      readOnly={readOnly}
+                      onChangePayload={(nextJson) =>
+                        updateBlock(block.id, { text: nextJson })
+                      }
+                    />
+                  </Suspense>
+                </BlockErrorBoundary>
+              ) : block.type === 'canvas' ? (
+                <BlockErrorBoundary
+                  label="Infinite Spatial Canvas"
+                  onResetBlock={
+                    readOnly
+                      ? undefined
+                      : () =>
+                          updateBlock(block.id, {
+                            text: JSON.stringify(createDefaultCanvasPayload()),
+                          })
+                  }
+                >
+                  <Suspense fallback={BlockLoadingFallback}>
+                    <CanvasBlock
+                      rawPayload={block.text}
+                      availableNotes={allNotes
+                        .filter((n) => n.id !== noteId)
+                        .map((n) => ({
+                          id: n.id,
+                          title: n.title,
+                          body: n.body || n.content || '',
+                        }))}
+                      readOnly={readOnly}
+                      onChangePayload={(nextJson) =>
+                        updateBlock(block.id, { text: nextJson })
+                      }
+                      onOpenNote={(targetId) => onOpenLinkedNote?.(targetId)}
+                    />
+                  </Suspense>
+                </BlockErrorBoundary>
+              ) : block.type === 'pdf' ? (
+                <Suspense fallback={BlockLoadingFallback}>
+                  <PdfExternalBlock
+                    rawPayload={block.text}
+                    readOnly={readOnly}
+                    onChangePayload={(next) =>
+                      updateBlock(block.id, { text: next })
+                    }
+                  />
+                </Suspense>
+              ) : block.type === 'columns' ? (
+                <ColumnsBlock
+                  block={block}
+                  readOnly={readOnly}
+                  fontSize={fontSize}
+                  lineHeight={lineHeight}
+                  textAlign={textAlign}
+                  editingBlockKey={editingBlockKey}
+                  hasSelection={selectedBlockIds.length > 0}
+                  dropTarget={dropColumnTarget}
+                  onSetEditingBlockKey={(nextKey) => {
+                    editingBlockKeyRef.current = nextKey;
+                    setEditingBlockKey(nextKey);
+                  }}
+                  onFocusParentBlock={() => setFocusedBlockId(block.id)}
+                  onSelectionActivity={captureSelectionFromEl}
+                  onRequestInlineMath={openInlineMathPopoverForEl}
+                  onRegisterInputRef={(key, el) => {
+                    inputRefs.current[key] = el;
+                  }}
+                  onUpdateColumns={(patch) => updateBlock(block.id, patch)}
+                  onUnwrapColumns={(extracted) => {
+                    const next = [...blocksRef.current];
+                    const idx = next.findIndex((b) => b.id === block.id);
+                    if (idx >= 0) {
+                      next.splice(idx, 1, ...extracted);
+                      commitBlocks(next);
+                      if (extracted[0]) focusBlock(extracted[0].id);
+                    }
+                  }}
+                  onPopOutBlock={(extracted, direction) => {
+                    const next = [...blocksRef.current];
+                    const idx = next.findIndex((b) => b.id === block.id);
+                    if (idx >= 0) {
+                      next.splice(
+                        direction === 'above' ? idx : idx + 1,
+                        0,
+                        extracted
+                      );
+                      commitBlocks(next);
+                      focusBlock(extracted.id);
+                    }
+                  }}
+                />
+              ) : block.type === 'math' ? (
+                <Suspense fallback={BlockLoadingFallback}>
+                  <LatexBlock
+                    value={block.text}
+                    readOnly={readOnly}
+                    textareaRef={(el) => {
+                      inputRefs.current[block.id] = el;
+                    }}
+                    onFocus={() => setFocusedBlockId(block.id)}
+                    onChangeValue={(nextVal) =>
+                      updateBlock(block.id, { text: nextVal })
+                    }
+                    onExitBelow={() => insertBlockAfter(index, 'paragraph', false)}
+                  />
+                </Suspense>
+              ) : block.type === 'code' ? (
+                <Suspense fallback={BlockLoadingFallback}>
+                  <CodeBlock
+                    code={block.text}
+                    language={block.language || 'auto'}
+                    readOnly={readOnly}
+                    fontSize={fontSize}
+                    lineHeight={lineHeight}
+                    textareaRef={(el) => {
+                      inputRefs.current[block.id] = el;
+                    }}
+                    onFocus={() => setFocusedBlockId(block.id)}
+                    onChangeCode={(nextCode) =>
+                      updateBlock(block.id, { text: nextCode })
+                    }
+                    onChangeLanguage={(nextLang) =>
+                      updateBlock(block.id, { language: nextLang })
+                    }
+                    onExitBelow={() => insertBlockAfter(index, 'paragraph', false)}
+                    onDragHeaderPointerDown={(e) =>
+                      handleGripPointerDown(e, block.id, { holdOnly: true })
+                    }
+                  />
+                </Suspense>
+              ) : block.type === 'callout' ? (
+                <div className="my-1 p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/90 dark:bg-slate-800/60 flex items-start gap-2.5">
+                  <button
+                    type="button"
+                    disabled={readOnly}
+                    title="Cycle callout icon (Tip / Info / Warning)"
+                    onClick={() => {
+                      const nextKind =
+                        block.calloutKind === 'tip'
+                          ? 'info'
+                          : block.calloutKind === 'info'
+                            ? 'warn'
+                            : 'tip';
+                      updateBlock(block.id, { calloutKind: nextKind });
+                    }}
+                    className="mt-0.5 shrink-0 text-emerald-600 dark:text-emerald-400"
+                  >
+                    {block.calloutKind === 'warn' ? (
+                      <AlertCircle className="w-4 h-4 text-amber-500" />
+                    ) : block.calloutKind === 'info' ? (
+                      <Info className="w-4 h-4 text-sky-500" />
+                    ) : (
+                      <Lightbulb className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+                    )}
+                  </button>
+                  <RichTextBlock
+                    readOnly={readOnly}
+                    isEditable={
+                      selectedBlockIds.length === 0 && editingBlockKey === block.id
+                    }
+                    onRequestEdit={() => {
+                      editingBlockKeyRef.current = block.id;
+                      setEditingBlockKey(block.id);
+                    }}
+                    blockRef={(el) => {
+                      inputRefs.current[block.id] = el;
+                    }}
+                    value={block.text}
+                    onFocus={() => {
+                      setFocusedBlockId(block.id);
+                      const el = inputRefs.current[block.id];
+                      if (
+                        el instanceof HTMLDivElement &&
+                        pendingFontSizeRef.current !== null
+                      ) {
+                        const pending = pendingFontSizeRef.current;
+                        pendingFontSizeRef.current = null;
+                        applyFontSizeAtSelection(el, pending);
+                      }
+                    }}
+                    onSelectionActivity={captureSelectionFromEl}
+                    onRequestInlineMath={openInlineMathPopoverForEl}
+                    onChangeValue={(val) => handleTextChange(block, val)}
+                    onKeyDown={(e) => handleKeyDown(e, block, index)}
+                    onPasteStructuredBlocks={(incoming) =>
+                      insertStructuredBlocksAfterIndex(index, incoming, true)
+                    }
+                    onPasteClipboardBlocks={(incoming) =>
+                      insertPastedClipboardBlocksAt(index, incoming)
+                    }
+                    placeholder="Callout text… type / for commands"
+                    style={{ fontSize: `${fontSize}px`, lineHeight, textAlign }}
+                    className="flex-1 bg-transparent border-none text-slate-800 dark:text-slate-200"
+                  />
+                </div>
+              ) : block.type === 'toggle' || isToggleHeading ? (
+                <div className="my-1 rounded-lg border border-slate-200/80 dark:border-slate-800 px-2.5 py-2 space-y-1.5">
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setBlocks((prev) =>
+                          prev.map((b) =>
+                            b.id === block.id ? { ...b, open: !b.open } : b
+                          )
+                        )
+                      }
+                      aria-label="Toggle section"
+                      className="w-5 h-5 rounded hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center shrink-0"
+                      style={{
+                        color: toggleHeadingLevel
+                          ? HEADING_LEVEL_COLORS[toggleHeadingLevel]
+                          : undefined,
+                      }}
+                    >
+                      {block.open ? (
+                        <ChevronDown className="w-3.5 h-3.5" />
+                      ) : (
+                        <ChevronRight className="w-3.5 h-3.5" />
+                      )}
+                    </button>
+                    <RichTextBlock
+                      readOnly={readOnly}
+                      isEditable={
+                        selectedBlockIds.length === 0 && editingBlockKey === block.id
+                      }
+                      onRequestEdit={() => {
+                        editingBlockKeyRef.current = block.id;
+                        setEditingBlockKey(block.id);
+                      }}
+                      blockRef={(el) => {
+                        inputRefs.current[block.id] = el;
+                      }}
+                      value={block.text}
+                      onFocus={() => setFocusedBlockId(block.id)}
+                      onSelectionActivity={captureSelectionFromEl}
+                      onRequestInlineMath={openInlineMathPopoverForEl}
+                      onChangeValue={(val) => handleTextChange(block, val)}
+                      onKeyDown={(e) => handleKeyDown(e, block, index)}
+                      onPasteStructuredBlocks={(incoming) =>
+                        insertStructuredBlocksAfterIndex(index, incoming, true)
+                      }
+                      onPasteClipboardBlocks={(incoming) =>
+                        insertPastedClipboardBlocksAt(index, incoming)
+                      }
+                      placeholder={
+                        toggleHeadingLevel
+                          ? `Toggle Heading ${toggleHeadingLevel}…`
+                          : 'Toggle heading…'
+                      }
+                      style={{
+                        fontSize:
+                          block.type === 'toggle_h1'
+                            ? `${Math.round(fontSize * 1.5)}px`
+                            : block.type === 'toggle_h2'
+                              ? `${Math.round(fontSize * 1.3)}px`
+                              : block.type === 'toggle_h3'
+                                ? `${Math.round(fontSize * 1.15)}px`
+                                : `${fontSize}px`,
+                        textAlign,
+                      }}
+                      className={`flex-1 bg-transparent border-none ${
+                        block.type === 'toggle_h1'
+                          ? 'font-display font-bold text-slate-900 dark:text-slate-100'
+                          : block.type === 'toggle_h2'
+                            ? 'font-display font-bold text-slate-900 dark:text-slate-100'
+                            : block.type === 'toggle_h3'
+                              ? 'font-display font-semibold text-slate-900 dark:text-slate-100'
+                              : 'font-semibold text-slate-900 dark:text-slate-100'
+                      }`}
+                    />
+                  </div>
+                  {block.open && (
+                    <RichTextBlock
+                      readOnly={readOnly}
+                      isEditable={
+                        selectedBlockIds.length === 0 &&
+                        editingBlockKey === `${block.id}:children`
+                      }
+                      onRequestEdit={() => {
+                        editingBlockKeyRef.current = `${block.id}:children`;
+                        setEditingBlockKey(`${block.id}:children`);
+                      }}
+                      value={block.childrenText || ''}
+                      onSelectionActivity={captureSelectionFromEl}
+                      onRequestInlineMath={openInlineMathPopoverForEl}
+                      onChangeValue={(val) =>
+                        updateBlock(block.id, { childrenText: val })
+                      }
+                      placeholder="Collapsible details…"
+                      style={{ fontSize: `${fontSize}px`, lineHeight, textAlign }}
+                      className="w-full pl-6.5 bg-transparent border-none text-slate-700 dark:text-slate-300"
+                    />
+                  )}
+                </div>
+              ) : block.type === 'table' ? (
+                <BlockErrorBoundary label="Table / Sheet">
+                  <Suspense fallback={BlockLoadingFallback}>
+                    <TableSheetBlock
+                      rows={
+                        block.rows && block.rows.length > 0
+                          ? block.rows
+                          : DEFAULT_MAIN_TABLE_ROWS
+                      }
+                      meta={block.tableMeta}
+                      readOnly={readOnly}
+                      onChange={(nextRows, nextMeta) =>
+                        updateBlock(block.id, {
+                          rows: nextRows,
+                          tableMeta: nextMeta,
+                        })
+                      }
+                    />
+                  </Suspense>
+                </BlockErrorBoundary>
+              ) : (
+                <div className="flex items-start gap-2">
+                  {block.type === 'todo' && (
+                    <span
+                      style={{
+                        height: `${Math.max(20, Math.round(fontSize * lineHeight) + 4)}px`,
+                      }}
+                      className="flex items-center shrink-0"
+                    >
+                      <input
+                        type="checkbox"
+                        disabled={readOnly}
+                        checked={Boolean(block.checked)}
+                        onChange={(e) =>
+                          updateBlock(block.id, { checked: e.target.checked })
+                        }
+                        className="h-4 w-4 accent-emerald-600 shrink-0"
+                      />
+                    </span>
+                  )}
+                  {block.type === 'bullet' && (
+                    <span
+                      style={{
+                        height: `${Math.max(20, Math.round(fontSize * lineHeight) + 4)}px`,
+                      }}
+                      className="w-4 flex items-center justify-center text-slate-500 dark:text-slate-400 select-none shrink-0 leading-none"
+                    >
+                      {formatBulletMarker(
+                        (block.listStyle && VALID_BULLET_STYLES.has(block.listStyle)
+                          ? block.listStyle
+                          : 'disc') as BulletListStyle
+                      )}
+                    </span>
+                  )}
+                  {block.type === 'numbered' && (
+                    <span
+                      style={{
+                        height: `${Math.max(20, Math.round(fontSize * lineHeight) + 4)}px`,
+                      }}
+                      className="text-xs font-semibold text-slate-500 dark:text-slate-400 tabular-nums min-w-5 flex items-center justify-end select-none shrink-0"
+                    >
+                      {formatNumberedMarker(
+                        displayNumber,
+                        (block.listStyle &&
+                        VALID_NUMBERED_STYLES.has(block.listStyle)
+                          ? block.listStyle
+                          : 'decimal') as NumberedListStyle
+                      )}
+                    </span>
+                  )}
+
+                  <RichTextBlock
+                    readOnly={readOnly}
+                    isEditable={
+                      selectedBlockIds.length === 0 && editingBlockKey === block.id
+                    }
+                    onRequestEdit={() => {
+                      editingBlockKeyRef.current = block.id;
+                      setEditingBlockKey(block.id);
+                    }}
+                    blockRef={(el) => {
+                      inputRefs.current[block.id] = el;
+                    }}
+                    value={block.text}
+                    onFocus={() => {
+                      setFocusedBlockId(block.id);
+                      const el = inputRefs.current[block.id];
+                      if (
+                        el instanceof HTMLDivElement &&
+                        pendingFontSizeRef.current !== null
+                      ) {
+                        const pending = pendingFontSizeRef.current;
+                        pendingFontSizeRef.current = null;
+                        applyFontSizeAtSelection(el, pending);
+                      }
+                    }}
+                    onSelectionActivity={captureSelectionFromEl}
+                    onRequestInlineMath={openInlineMathPopoverForEl}
+                    onChangeValue={(val) => handleTextChange(block, val)}
+                    onKeyDown={(e) => handleKeyDown(e, block, index)}
+                    onPasteStructuredBlocks={(incoming) =>
+                      insertStructuredBlocksAfterIndex(index, incoming, true)
+                    }
+                    onPasteClipboardBlocks={(incoming) =>
+                      insertPastedClipboardBlocksAt(index, incoming)
+                    }
+                    placeholder={
+                      readOnly
+                        ? ''
+                        : index === 0 && blocks.length === 1
+                          ? "Type '/' for slash commands, or start writing…"
+                          : block.type.startsWith('h')
+                            ? `Heading ${block.type.slice(1)}`
+                            : block.type === 'todo'
+                              ? 'To-do item…'
+                              : block.type === 'quote'
+                                ? 'Quote…'
+                                : "Type '/' for commands"
+                    }
+                    style={{
+                      fontSize:
+                        block.type === 'h1'
+                          ? `${Math.round(fontSize * 1.65)}px`
+                          : block.type === 'h2'
+                            ? `${Math.round(fontSize * 1.38)}px`
+                            : block.type === 'h3'
+                              ? `${Math.round(fontSize * 1.2)}px`
+                              : block.type === 'h4'
+                                ? `${Math.round(fontSize * 1.08)}px`
+                                : block.type === 'h5'
+                                  ? `${Math.round(fontSize * 0.96)}px`
+                                  : block.type === 'h6'
+                                    ? `${Math.max(11, Math.round(fontSize * 0.85))}px`
+                                    : `${fontSize}px`,
+                      lineHeight: block.type.startsWith('h') ? 1.3 : lineHeight,
+                      textAlign,
+                    }}
+                    className={`w-full bg-transparent border-none py-0.5 ${
+                      block.type === 'h1'
+                        ? `font-display font-bold ${block.blockColor ? '' : 'text-slate-900 dark:text-slate-100'} pt-2`
+                        : block.type === 'h2'
+                          ? `font-display font-bold ${block.blockColor ? '' : 'text-slate-900 dark:text-slate-100'} pt-1.5`
+                          : block.type === 'h3'
+                            ? `font-display font-semibold ${block.blockColor ? '' : 'text-slate-900 dark:text-slate-100'} pt-1`
+                            : block.type === 'h4'
+                              ? `font-display font-semibold ${block.blockColor ? '' : 'text-slate-900 dark:text-slate-100'} pt-0.5`
+                              : block.type === 'h5'
+                                ? `font-display font-semibold ${block.blockColor ? '' : 'text-slate-900 dark:text-slate-100'}`
+                                : block.type === 'h6'
+                                  ? `font-display font-semibold ${block.blockColor ? '' : 'text-slate-900 dark:text-slate-100'}`
+                                  : block.type === 'quote'
+                                    ? `px-3 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-800 italic ${block.blockColor ? '' : 'text-slate-600 dark:text-slate-300'}`
+                                    : block.type === 'todo' && block.checked
+                                      ? 'line-through text-slate-400 dark:text-slate-500'
+                                      : block.blockColor
+                                        ? ''
+                                        : 'text-slate-800 dark:text-slate-200'
+                    }`}
+                  />
+                </div>
+              )}
+
+              {/* Floating Sectioned "/" Slash Command Palette (Smart Up/Down Placement + Compact 2-Column Grid) */}
+              {isSlashHere && (
+                <div
+                  data-slash-menu="true"
+                  style={
+                    slashMenu.maxHeight
+                      ? { maxHeight: `${slashMenu.maxHeight}px` }
+                      : undefined
+                  }
+                  className={`absolute left-0 ${
+                    slashMenu.placement === 'up'
+                      ? 'bottom-full mb-1.5'
+                      : 'top-full mt-1.5'
+                  } w-[308px] sm:w-[372px] max-w-[calc(100vw-24px)] rounded-2xl border border-slate-200 dark:border-slate-700 bg-white/98 dark:bg-slate-900/98 backdrop-blur-md shadow-2xl py-1.5 z-50 max-h-68 overflow-y-auto`}
+                >
+                  <div className="px-3 py-1 flex items-center justify-between border-b border-slate-100 dark:border-slate-800">
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                      Insert Block
+                    </span>
+                    <span className="text-[10px] font-mono text-emerald-600 dark:text-emerald-400">
+                      /{slashMenu.query}
+                    </span>
+                  </div>
+                  {filteredSlashCommands.length === 0 ? (
+                    <p className="px-3 py-2 text-xs text-slate-500">
+                      No matching block for “/{slashMenu.query}”
+                    </p>
+                  ) : (
+                    <div className="px-1.5 pb-1 grid grid-cols-2 gap-0.5">
+                      {filteredSlashCommands.map((cmd, cmdIdx) => {
+                        const Icon = cmd.icon;
+                        const active = cmdIdx === slashMenu.activeIndex;
+                        const showSection =
+                          cmd.section !==
+                          filteredSlashCommands[cmdIdx - 1]?.section;
+                        return (
+                          <Fragment key={cmd.type}>
+                            {showSection && (
+                              <div className="col-span-2 px-1.5 pt-1.5 pb-0.5 text-[9.5px] font-bold uppercase tracking-wider text-slate-400">
+                                {cmd.section}
+                              </div>
+                            )}
+                            <button
+                              type="button"
+                              onMouseDown={(e) => {
+                                e.preventDefault();
+                                convertBlockType(block.id, cmd.type, true);
+                              }}
+                              className={`w-full px-2 py-1.5 rounded-lg text-left flex items-center gap-2 transition-colors ${
+                                active
+                                  ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300'
+                                  : 'text-slate-800 dark:text-slate-200 hover:bg-slate-100/80 dark:hover:bg-slate-800/80'
+                              }`}
+                            >
+                              <div className="w-6 h-6 rounded-md border border-slate-200/90 dark:border-slate-700 bg-white dark:bg-slate-800 flex items-center justify-center shrink-0">
+                                {cmd.isExpense ? (
+                                  <svg
+                                    width="13"
+                                    height="13"
+                                    viewBox="0 0 24 24"
+                                    fill="none"
+                                    strokeWidth="1.9"
+                                    strokeLinecap="round"
+                                    strokeLinejoin="round"
+                                    aria-hidden="true"
+                                  >
+                                    <path
+                                      d="M21 11v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2"
+                                      stroke="#2563eb"
+                                    />
+                                    <path
+                                      d="M13 6.5H8l2.5 2.5L8 11.5h5"
+                                      stroke="#dc2626"
+                                    />
+                                    <path
+                                      d="m6.5 15 3.5 3.5 13.5-13"
+                                      stroke="#2563eb"
+                                    />
+                                  </svg>
+                                ) : cmd.isToggle ? (
+                                  <span
+                                    className="inline-flex items-center"
+                                    style={{ color: cmd.color }}
+                                  >
+                                    <ChevronRight className="w-2.5 h-2.5 -mr-0.5" />
+                                    <Icon className="w-3 h-3" />
+                                  </span>
+                                ) : (
+                                  <Icon
+                                    className="w-3.5 h-3.5"
+                                    style={{ color: cmd.color }}
+                                  />
+                                )}
+                              </div>
+                              <div className="min-w-0 flex-1">
+                                <p className="text-[11.5px] font-semibold truncate leading-tight">
+                                  {cmd.label}
+                                </p>
+                                <p className="text-[9.5px] text-slate-400 dark:text-slate-500 truncate leading-tight">
+                                  {cmd.description}
+                                </p>
+                              </div>
+                            </button>
+                          </Fragment>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
+        );
+      })}
+
+      {/* Quick click-to-append clean empty block at bottom — ONLY shown when the last block is NOT already an empty paragraph (prevents duplicate stacked + buttons!) */}
+      {!readOnly &&
+        (() => {
+          const last = blocks[blocks.length - 1];
+          const lastIsEmptyParagraph =
+            last &&
+            last.type === 'paragraph' &&
+            stripInlineFormatting(last.text).trim() === '';
+          if (lastIsEmptyParagraph) return null;
+          return (
+            <button
+              type="button"
+              data-slash-trigger="true"
+              onClick={() => {
+                insertBlockAfter(blocks.length - 1, 'paragraph', false);
+              }}
+              className="mt-1.5 px-0.5 py-1 rounded-lg text-xs text-slate-400 hover:text-slate-700 dark:hover:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800/60 inline-flex items-center gap-1.5 transition-colors select-none"
+            >
+              <span className="w-5 flex items-center justify-center shrink-0">
+                <Plus className="w-3.5 h-3.5" />
+              </span>
+              <span>Add block or type “/”</span>
+            </button>
+          );
+        })()}
+
+      {/* Bottom-Floating Selection Actions Bar (never obscured by Android's top Cut/Copy/Paste popup) */}
+      {(selectedBlockIds.length > 0 || nativeSelectionInfo?.isMultiBlock) && (
+        <div
+          data-selection-bar="true"
+          onPointerDown={(e) => e.preventDefault()}
+          onMouseDown={(e) => e.preventDefault()}
+          className="sticky bottom-2 z-30 mt-3 px-2.5 py-1.5 rounded-2xl bg-sky-50/95 dark:bg-sky-950/95 border border-sky-200 dark:border-sky-800/80 text-xs text-sky-900 dark:text-sky-100 flex items-center justify-between gap-1.5 shadow-lg backdrop-blur-sm select-none"
+        >
+          <span className="font-semibold tabular-nums truncate pl-1 text-[11px]">
+            {selectedBlockIds.length > 0
+              ? `${selectedBlockIds.length} block${selectedBlockIds.length === 1 ? '' : 's'}`
+              : 'Selected'}
+          </span>
+          <div className="flex items-center gap-1 shrink-0">
+            {selectedBlockIds.length > 0 && (
+              <>
+                <button
+                  type="button"
+                  title="Extend selection up 1 block"
+                  aria-label="Extend selection up"
+                  onPointerDown={(e) => e.preventDefault()}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => expandSelectionDirection('up')}
+                  className="h-7 w-7 rounded-lg border border-sky-200/90 dark:border-sky-800 bg-white/85 dark:bg-sky-900/50 hover:bg-sky-100 dark:hover:bg-sky-900 flex items-center justify-center transition-colors"
+                >
+                  <ArrowUp className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  title="Extend selection down 1 block"
+                  aria-label="Extend selection down"
+                  onPointerDown={(e) => e.preventDefault()}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => expandSelectionDirection('down')}
+                  className="h-7 w-7 rounded-lg border border-sky-200/90 dark:border-sky-800 bg-white/85 dark:bg-sky-900/50 hover:bg-sky-100 dark:hover:bg-sky-900 flex items-center justify-center transition-colors"
+                >
+                  <ArrowDown className="w-3.5 h-3.5" />
+                </button>
+              </>
+            )}
+            <button
+              type="button"
+              title="Select all blocks in note"
+              onPointerDown={(e) => e.preventDefault()}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={selectAllNoteBlocks}
+              className="h-7 px-2 rounded-lg border border-sky-200/90 dark:border-sky-800 bg-white/85 dark:bg-sky-900/50 hover:bg-sky-100 dark:hover:bg-sky-900 text-[11px] font-semibold transition-colors"
+            >
+              All
+            </button>
+            <button
+              type="button"
+              title="Copy selected content"
+              onPointerDown={(e) => e.preventDefault()}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => void copySelectedBlocksOrText()}
+              className="h-7 px-2 rounded-lg border border-sky-200/90 dark:border-sky-800 bg-white/85 dark:bg-sky-900/50 hover:bg-sky-100 dark:hover:bg-sky-900 text-[11px] font-semibold inline-flex items-center gap-1 transition-colors"
+            >
+              {selectionCopied ? (
+                <>
+                  <Check className="w-3 h-3 text-emerald-600 dark:text-emerald-400" />
+                  <span>Copied</span>
+                </>
+              ) : (
+                <>
+                  <Copy className="w-3 h-3" />
+                  <span>Copy</span>
+                </>
+              )}
+            </button>
+            {!readOnly && (
+              <>
+                <button
+                  type="button"
+                  title="Cut selected content"
+                  aria-label="Cut selected content"
+                  onPointerDown={(e) => e.preventDefault()}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={async () => {
+                    await copySelectedBlocksOrText();
+                    if (selectedBlockIds.length > 0) {
+                      const set = new Set(selectedBlockIds);
+                      const firstIdx = Math.max(
+                        0,
+                        blocks.findIndex((b) => set.has(b.id))
+                      );
+                      deleteBlock(firstIdx, selectedBlockIds);
+                      setNativeSelectionInfo(null);
+                    } else {
+                      deleteActiveNativeSelection();
+                    }
+                  }}
+                  className="h-7 w-7 rounded-lg border border-sky-200/90 dark:border-sky-800 bg-white/85 dark:bg-sky-900/50 hover:bg-sky-100 dark:hover:bg-sky-900 flex items-center justify-center transition-colors"
+                >
+                  <Scissors className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  title="Delete selected content"
+                  aria-label="Delete selected content"
+                  onPointerDown={(e) => e.preventDefault()}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => {
+                    triggerSelectionHaptic(10);
+                    if (selectedBlockIds.length > 0) {
+                      const set = new Set(selectedBlockIds);
+                      const firstIdx = Math.max(
+                        0,
+                        blocks.findIndex((b) => set.has(b.id))
+                      );
+                      deleteBlock(firstIdx, selectedBlockIds);
+                      setNativeSelectionInfo(null);
+                    } else {
+                      deleteActiveNativeSelection();
+                    }
+                  }}
+                  className="h-7 w-7 rounded-lg border border-rose-200/90 dark:border-rose-800/80 bg-white/85 dark:bg-rose-950/50 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-900/50 flex items-center justify-center transition-colors"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                </button>
+              </>
+            )}
+            <button
+              type="button"
+              title="Clear selection"
+              aria-label="Clear selection"
+              onPointerDown={(e) => e.preventDefault()}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={clearAllBlockSelections}
+              className="h-7 w-7 rounded-lg border border-sky-200/90 dark:border-sky-800 hover:bg-sky-100 dark:hover:bg-sky-900 flex items-center justify-center transition-colors"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {draggedId && dragGhost && (
+        <div
+          aria-hidden="true"
+          style={{
+            top: `${Math.max(56, Math.min(window.innerHeight - 64, dragGhost.y - 50))}px`,
+          }}
+          className="fixed left-1/2 -translate-x-1/2 z-50 pointer-events-none px-3 py-1.5 rounded-xl bg-slate-900/92 dark:bg-slate-100/95 text-white dark:text-slate-900 shadow-lg border border-emerald-500/40 flex items-center gap-2 text-xs font-medium max-w-[78vw] animate-in fade-in duration-75"
+        >
+          <GripVertical className="w-3.5 h-3.5 text-emerald-400 dark:text-emerald-600 shrink-0" />
+          <span className="truncate">{dragGhost.label}</span>
+        </div>
+      )}
+
+      {/* Floating Link Preview / Action Bar */}
+      {activeLinkBar && (
+        <div
+          data-link-action-bar="true"
+          style={{
+            top: `${Math.max(56, Math.min(window.innerHeight - 60, activeLinkBar.top))}px`,
+            left: `${activeLinkBar.left}px`,
+          }}
+          className="fixed z-50 max-w-[calc(100vw-24px)] rounded-xl border border-slate-200/90 dark:border-slate-700 bg-white/98 dark:bg-slate-900/98 backdrop-blur-md shadow-xl px-2 py-1.5 flex items-center gap-1.5 text-xs"
+        >
+          {activeLinkBar.noteId ? (
+            <button
+              type="button"
+              onClick={() => {
+                const targetId = activeLinkBar.noteId;
+                setActiveLinkBar(null);
+                if (targetId) onOpenLinkedNote?.(targetId);
+              }}
+              title="Open linked note"
+              className="flex items-center gap-1.5 px-2 py-1 rounded-lg bg-sky-50 dark:bg-sky-950/60 text-sky-700 dark:text-sky-300 hover:bg-sky-100 dark:hover:bg-sky-900/70 font-medium max-w-[165px] transition-colors"
+            >
+              <FileText className="w-3.5 h-3.5 shrink-0" />
+              <span className="truncate">
+                {allNotes.find((n) => n.id === activeLinkBar.noteId?.split('#')[0])?.title ||
+                  activeLinkBar.text ||
+                  'Open note'}
+              </span>
+            </button>
+          ) : (
+            <a
+              href={sanitizeHref(activeLinkBar.href) || '#'}
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={(e) => {
+                if (!sanitizeHref(activeLinkBar.href)) {
+                  e.preventDefault();
+                } else {
+                  setActiveLinkBar(null);
+                }
+              }}
+              title={`Open ${activeLinkBar.href}`}
+              className="flex items-center gap-1.5 px-2 py-1 rounded-lg bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/70 font-medium max-w-[165px] transition-colors"
+            >
+              <ExternalLink className="w-3.5 h-3.5 shrink-0" />
+              <span className="truncate">
+                {activeLinkBar.href.replace(/^https?:\/\/(www\.)?/i, '')}
+              </span>
+            </a>
+          )}
+
+          <div className="w-px h-4 bg-slate-200 dark:bg-slate-700 shrink-0" />
+
+          {!activeLinkBar.noteId && (
+            <button
+              type="button"
+              title="Copy link URL"
+              aria-label="Copy link URL"
+              onClick={() => {
+                void navigator.clipboard?.writeText?.(activeLinkBar.href);
+                setLinkBarCopied(true);
+                window.setTimeout(() => setLinkBarCopied(false), 1100);
+              }}
+              className="w-7 h-7 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 flex items-center justify-center transition-colors"
+            >
+              {linkBarCopied ? (
+                <Check className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+              ) : (
+                <Copy className="w-3.5 h-3.5" />
+              )}
+            </button>
+          )}
+
+          <button
+            type="button"
+            title="Edit link"
+            aria-label="Edit link"
+            onClick={() => {
+              const info = {
+                href: activeLinkBar.href,
+                text: activeLinkBar.text,
+                noteId: activeLinkBar.noteId,
+                tab: (activeLinkBar.noteId ? 'note' : 'web') as 'web' | 'note',
+              };
+              activeRichElRef.current = activeLinkBar.richEl;
+              editingLinkAnchorRef.current = activeLinkBar.anchorEl;
+              setActiveLinkBar(null);
+              onRequestEditLink?.(info);
+            }}
+            className="w-7 h-7 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 flex items-center justify-center transition-colors"
+          >
+            <Pencil className="w-3.5 h-3.5" />
+          </button>
+
+          <button
+            type="button"
+            title="Remove link"
+            aria-label="Remove link"
+            onClick={() => {
+              const { richEl, anchorEl } = activeLinkBar;
+              const removed = removeLinkAtSelection(richEl, anchorEl, savedRangeRef.current);
+              editingLinkAnchorRef.current = null;
+              setActiveLinkBar(null);
+              if (removed) {
+                richEl.dispatchEvent(new Event('input', { bubbles: true }));
+              }
+            }}
+            className="w-7 h-7 rounded-lg hover:bg-rose-50 dark:hover:bg-rose-950/60 text-slate-500 hover:text-rose-600 dark:text-slate-400 dark:hover:text-rose-400 flex items-center justify-center transition-colors"
+          >
+            <Unlink className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+
+      {/* Floating Inline KaTeX Equation Popover (lazy-loaded so KaTeX isn't in initial bundle) */}
+      {inlineMathPopover && (
+        <Suspense fallback={null}>
+          <InlineMathPopover
+            tex={inlineMathPopover.tex}
+            hasSpan={Boolean(inlineMathPopover.spanEl)}
+            top={inlineMathPopover.top}
+            left={inlineMathPopover.left}
+            onChangeTex={(nextTex) =>
+              setInlineMathPopover((p) => (p ? { ...p, tex: nextTex } : null))
+            }
+            onCommit={() => {
+              const { richEl, spanEl, tex } = inlineMathPopover;
+              if (richEl.contentEditable !== 'true') {
+                richEl.contentEditable = 'true';
+              }
+              richEl.focus();
+              upsertInlineMathAtSelection(richEl, tex, spanEl, savedRangeRef.current);
+              setInlineMathPopover(null);
+              richEl.dispatchEvent(new Event('input', { bubbles: true }));
+            }}
+            onClose={() => setInlineMathPopover(null)}
+            onRemoveToPlain={() => {
+              const { richEl, spanEl } = inlineMathPopover;
+              if (spanEl && removeInlineMathSpan(richEl, spanEl, true)) {
+                setInlineMathPopover(null);
+                richEl.dispatchEvent(new Event('input', { bubbles: true }));
+              }
+            }}
+            onRemoveCompletely={() => {
+              const { richEl, spanEl } = inlineMathPopover;
+              if (spanEl && removeInlineMathSpan(richEl, spanEl, false)) {
+                setInlineMathPopover(null);
+                richEl.dispatchEvent(new Event('input', { bubbles: true }));
+              }
+            }}
+          />
+        </Suspense>
+      )}
+    </div>
+  );
+});

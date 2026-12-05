@@ -2,16 +2,16 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Bell,
   BookOpen,
+  Calendar,
   Check,
   ChevronDown,
+  ChevronRight,
   ChevronUp,
   FileText,
-  Hash,
   Home,
-  Lock,
   Moon,
   MoreHorizontal,
-  Palette,
+  Network,
   PanelLeftClose,
   Pencil,
   Pin,
@@ -23,7 +23,8 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import type { ThemePalette } from '../lib/themePresets';
+import { resolveNotebookColorPreset } from '../lib/notebookIcons';
+import { NotebookCoverArt } from '../lib/notebookCovers';
 import { stripInlineFormatting } from '../lib/inlineRichText';
 import type {
   ActiveNavSection,
@@ -33,16 +34,23 @@ import type {
   TagItem,
   WorkspaceSpaceItem,
 } from '../types/jivanlekh';
-import { JivanlekhLogo } from './JivanlekhLogo';
+import { JivanlekhLogo, useAppLogo } from './JivanlekhLogo';
+import { M3Shape } from './M3Shape';
 
-export const NOTE_COLORS: { id: NoteColorId; label: string; dotClass: string }[] = [
-  { id: 'red', label: 'Red', dotClass: 'bg-rose-500' },
-  { id: 'orange', label: 'Orange', dotClass: 'bg-amber-500' },
-  { id: 'yellow', label: 'Yellow', dotClass: 'bg-yellow-400' },
-  { id: 'green', label: 'Green', dotClass: 'bg-emerald-500' },
-  { id: 'blue', label: 'Blue', dotClass: 'bg-sky-500' },
-  { id: 'purple', label: 'Purple', dotClass: 'bg-violet-500' },
-  { id: 'gray', label: 'Gray', dotClass: 'bg-slate-400' },
+export const NOTE_COLORS: {
+  id: NoteColorId;
+  label: string;
+  dotClass: string;
+  fillClass: string;
+  textClass: string;
+}[] = [
+  { id: 'red', label: 'Red', dotClass: 'bg-rose-500', fillClass: 'text-rose-500', textClass: 'text-white' },
+  { id: 'orange', label: 'Orange', dotClass: 'bg-orange-500', fillClass: 'text-orange-500', textClass: 'text-white' },
+  { id: 'yellow', label: 'Yellow', dotClass: 'bg-yellow-400', fillClass: 'text-yellow-400', textClass: 'text-amber-950' },
+  { id: 'green', label: 'Green', dotClass: 'bg-emerald-500', fillClass: 'text-emerald-500', textClass: 'text-white' },
+  { id: 'blue', label: 'Blue', dotClass: 'bg-sky-500', fillClass: 'text-sky-500', textClass: 'text-white' },
+  { id: 'purple', label: 'Purple', dotClass: 'bg-violet-500', fillClass: 'text-violet-500', textClass: 'text-white' },
+  { id: 'gray', label: 'Gray', dotClass: 'bg-slate-400', fillClass: 'text-slate-400', textClass: 'text-white' },
 ];
 
 interface Props {
@@ -56,18 +64,21 @@ interface Props {
   allNotesCount: number;
   favoritesCount: number;
   remindersCount: number;
-  binCount: number;
   notebooks: NotebookItem[];
   notebookCounts: Record<string, number>;
+  notebookViewMode?: 'covers' | 'icons';
   tags: TagItem[];
+  tagCounts: Record<string, number>;
+  colorCounts: Partial<Record<NoteColorId, number>>;
   pinnedNotes: NoteItem[];
+  favoriteNotes?: NoteItem[];
   activeSyncLabel: string;
   theme: 'light' | 'dark';
-  activePalette: ThemePalette;
-  readOnlyByDefault: boolean;
   onSelectAllNotes: () => void;
   onSelectFavorites: () => void;
   onSelectReminders: () => void;
+  onSelectDayNotes?: () => void;
+  onSelectKnowledgeGraph?: () => void;
   onSelectNotebook: (id: string) => void;
   onSelectTag: (name: string) => void;
   onSelectColor: (color: NoteColorId) => void;
@@ -75,11 +86,9 @@ interface Props {
   onSelectBin: () => void;
   onSelectSyncBackup: () => void;
   onSelectSettings: () => void;
-  onCreateNotebook: (name: string) => void;
-  onSoftDeleteNotebook: (id: string) => void;
+  onOpenNotebooksManager: () => void;
+  onOpenTagsManager: () => void;
   onToggleTheme: () => void;
-  onOpenThemePicker: () => void;
-  onToggleReadOnlyByDefault: () => void;
   workspaces: WorkspaceSpaceItem[];
   activeWorkspaceId: string;
   workspaceNoteCounts: Record<string, number>;
@@ -100,18 +109,21 @@ export function Sidebar({
   allNotesCount,
   favoritesCount,
   remindersCount,
-  binCount,
   notebooks,
   notebookCounts,
+  notebookViewMode = 'covers',
   tags,
+  tagCounts,
+  colorCounts,
   pinnedNotes,
+  favoriteNotes = [],
   activeSyncLabel,
   theme,
-  activePalette,
-  readOnlyByDefault,
   onSelectAllNotes,
   onSelectFavorites,
   onSelectReminders,
+  onSelectDayNotes,
+  onSelectKnowledgeGraph,
   onSelectNotebook,
   onSelectTag,
   onSelectColor,
@@ -119,11 +131,9 @@ export function Sidebar({
   onSelectBin,
   onSelectSyncBackup,
   onSelectSettings,
-  onCreateNotebook,
-  onSoftDeleteNotebook,
+  onOpenNotebooksManager,
+  onOpenTagsManager,
   onToggleTheme,
-  onOpenThemePicker,
-  onToggleReadOnlyByDefault,
   workspaces,
   activeWorkspaceId,
   workspaceNoteCounts,
@@ -132,10 +142,15 @@ export function Sidebar({
   onRenameWorkspace,
   onRequestDeleteWorkspace,
 }: Props) {
-  const [addingNotebook, setAddingNotebook] = useState(false);
-  const [notebookDraft, setNotebookDraft] = useState('');
+  const activeLogo = useAppLogo();
   const [stackIndex, setStackIndex] = useState(0);
+  const [stackPulse, setStackPulse] = useState(false);
+  const stackPulseTimerRef = useRef<number | null>(null);
   const stackTouchStartYRef = useRef<number | null>(null);
+  const [favStackIndex, setFavStackIndex] = useState(0);
+  const [favStackPulse, setFavStackPulse] = useState(false);
+  const favStackPulseTimerRef = useRef<number | null>(null);
+  const favStackTouchStartYRef = useRef<number | null>(null);
   const [wsDropdownOpen, setWsDropdownOpen] = useState(false);
   const [wsMenuOpenId, setWsMenuOpenId] = useState<string | null>(null);
   const [renamingWsId, setRenamingWsId] = useState<string | null>(null);
@@ -179,24 +194,107 @@ export function Sidebar({
     }
   }, [pinnedNotes.length, stackIndex]);
 
+  useEffect(() => {
+    if (favStackIndex >= favoriteNotes.length) {
+      setFavStackIndex(0);
+    }
+  }, [favoriteNotes.length, favStackIndex]);
+
+  useEffect(() => {
+    return () => {
+      if (stackPulseTimerRef.current !== null) {
+        window.clearTimeout(stackPulseTimerRef.current);
+      }
+      if (favStackPulseTimerRef.current !== null) {
+        window.clearTimeout(favStackPulseTimerRef.current);
+      }
+    };
+  }, []);
+
+  const triggerPinnedStackHaptic = useCallback((durationMs = 10) => {
+    if (
+      typeof navigator !== 'undefined' &&
+      typeof navigator.vibrate === 'function'
+    ) {
+      try {
+        navigator.vibrate(durationMs);
+      } catch {
+        // Ignore vibrate errors on restricted browsers
+      }
+    }
+    setStackPulse(true);
+    if (stackPulseTimerRef.current !== null) {
+      window.clearTimeout(stackPulseTimerRef.current);
+    }
+    stackPulseTimerRef.current = window.setTimeout(() => {
+      setStackPulse(false);
+      stackPulseTimerRef.current = null;
+    }, 115);
+  }, []);
+
+  const triggerFavStackHaptic = useCallback((durationMs = 10) => {
+    if (
+      typeof navigator !== 'undefined' &&
+      typeof navigator.vibrate === 'function'
+    ) {
+      try {
+        navigator.vibrate(durationMs);
+      } catch {
+        // Ignore vibrate errors on restricted browsers
+      }
+    }
+    setFavStackPulse(true);
+    if (favStackPulseTimerRef.current !== null) {
+      window.clearTimeout(favStackPulseTimerRef.current);
+    }
+    favStackPulseTimerRef.current = window.setTimeout(() => {
+      setFavStackPulse(false);
+      favStackPulseTimerRef.current = null;
+    }, 115);
+  }, []);
+
   const cycleStackNext = useCallback(
     (e?: React.MouseEvent) => {
       if (e) e.stopPropagation();
       if (pinnedNotes.length <= 1) return;
+      triggerPinnedStackHaptic(10);
       setStackIndex((prev) => (prev + 1) % pinnedNotes.length);
     },
-    [pinnedNotes.length]
+    [pinnedNotes.length, triggerPinnedStackHaptic]
   );
 
   const cycleStackPrev = useCallback(
     (e?: React.MouseEvent) => {
       if (e) e.stopPropagation();
       if (pinnedNotes.length <= 1) return;
+      triggerPinnedStackHaptic(10);
       setStackIndex(
         (prev) => (prev - 1 + pinnedNotes.length) % pinnedNotes.length
       );
     },
-    [pinnedNotes.length]
+    [pinnedNotes.length, triggerPinnedStackHaptic]
+  );
+
+  const cycleFavStackNext = useCallback(
+    (e?: React.MouseEvent) => {
+      if (e) e.stopPropagation();
+      if (favoriteNotes.length <= 1) return;
+      triggerFavStackHaptic(10);
+      setFavStackIndex((prev) => (prev + 1) % favoriteNotes.length);
+    },
+    [favoriteNotes.length, triggerFavStackHaptic]
+  );
+
+  const cycleFavStackPrev = useCallback(
+    (e?: React.MouseEvent) => {
+      if (e) e.stopPropagation();
+      if (favoriteNotes.length <= 1) return;
+      triggerFavStackHaptic(10);
+      setFavStackIndex(
+        (prev) => (prev - 1 + favoriteNotes.length) % favoriteNotes.length
+      );
+    },
+    [favoriteNotes.length, triggerFavStackHaptic]
   );
 
   const safeStackIndex =
@@ -212,14 +310,18 @@ export function Sidebar({
           .trim() || 'Empty note · Tap to open'
     : '';
 
-  const handleAddNotebook = (e: React.FormEvent) => {
-    e.preventDefault();
-    const cleaned = notebookDraft.trim();
-    if (!cleaned) return;
-    onCreateNotebook(cleaned);
-    setNotebookDraft('');
-    setAddingNotebook(false);
-  };
+  const safeFavStackIndex =
+    favoriteNotes.length > 0 ? favStackIndex % favoriteNotes.length : 0;
+  const currentFavoriteNote = favoriteNotes[safeFavStackIndex] ?? null;
+
+  const favoriteSnippet = currentFavoriteNote
+    ? currentFavoriteNote.locked
+      ? 'Locked in Vault · Tap to unlock'
+      : stripInlineFormatting(currentFavoriteNote.content)
+          .replace(/^#+\s*/gm, '')
+          .replace(/\s+/g, ' ')
+          .trim() || 'Empty note · Tap to open'
+    : '';
 
   const navigateAndClose = (action: () => void) => {
     action();
@@ -228,16 +330,13 @@ export function Sidebar({
 
   return (
     <>
-      {/* JivanOS Dedicated Left-Edge Swipe & Click Sensor Strip */}
+      {/* JivanOS Dedicated Left-Edge Swipe Sensor Strip (desktop hover/drag only; mobile uses pure edge swipe so block '+' buttons are never hijacked) */}
       <div
         data-drawer-edge-sensor="true"
         aria-hidden="true"
-        onClick={() => {
-          if (!isOpen) onOpen();
-        }}
-        title="Swipe right or click to open Left Panel (Ctrl+B)"
-        className={`fixed top-12 bottom-0 left-0 z-[35] w-3.5 sm:w-4 touch-pan-y select-none ${
-          isOpen ? 'pointer-events-none' : 'pointer-events-auto cursor-pointer'
+        title="Swipe right to open Left Panel (Ctrl+B)"
+        className={`hidden sm:block fixed top-12 bottom-0 left-0 z-[35] w-2.5 touch-pan-y select-none ${
+          isOpen ? 'pointer-events-none' : 'pointer-events-auto'
         }`}
       />
 
@@ -259,22 +358,25 @@ export function Sidebar({
       >
         <div className="flex flex-col h-full min-h-0 p-2.5 sm:p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] gap-2 overflow-hidden">
           {/* 1. JIVANOS TOP HEADER CARD: Brand Emblem + Reminders Bell + PanelLeftClose */}
-          <div className="flex items-center justify-between gap-2 px-2.5 py-2 rounded-[22px] bg-white dark:bg-zinc-900/95 jl-surface border border-slate-200/80 dark:border-zinc-800/80 jl-border shadow-2xs shrink-0">
+          <div className="flex items-center justify-between gap-1.5 px-2 py-2 rounded-[22px] bg-white dark:bg-zinc-900/95 jl-surface border border-slate-200/80 dark:border-zinc-800/80 jl-border shadow-2xs shrink-0">
             <button
               type="button"
               id="btn-sidebar-profile"
               onClick={() => navigateAndClose(onSelectSyncBackup)}
               title="Sync & Account Overview"
-              className="flex items-center gap-2.5 min-w-0 flex-1 text-left group rounded-xl p-0.5 hover:opacity-95 transition"
+              className="flex items-center gap-2 min-w-0 flex-1 text-left group rounded-xl p-0.5 hover:opacity-95 transition"
             >
-              <JivanlekhLogo variant="tile" className="w-9 h-9" />
+              <JivanlekhLogo variant="tile" className="w-10 h-10" />
               <div className="min-w-0 flex-1">
-                <div className="font-display font-extrabold text-[15px] tracking-tight text-slate-900 dark:text-zinc-100 leading-tight truncate">
-                  Jivan<span className="text-[#f27f29]">Lekh</span>
+                <div className="font-display font-extrabold text-[21px] tracking-tight text-slate-900 dark:text-zinc-100 leading-tight truncate">
+                  Jivan
+                  <span style={{ color: activeLogo.accent }}>Lekh</span>
                 </div>
-                <div className="text-[11px] font-medium text-slate-500 dark:text-zinc-400 truncate">
-                  {activeSyncLabel === 'Off' ? 'Local Vault' : `Sync · ${activeSyncLabel}`}
-                </div>
+                {activeSyncLabel !== 'Off' && (
+                  <div className="text-[11px] font-medium text-slate-500 dark:text-zinc-400 truncate">
+                    Sync · {activeSyncLabel}
+                  </div>
+                )}
               </div>
             </button>
 
@@ -558,419 +660,555 @@ export function Sidebar({
             )}
           </div>
 
-          {/* 2. SCROLLABLE MATERIAL 3 EXPRESSIVE BODY */}
-          <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain no-scrollbar space-y-2 pr-0.5">
-            {/* M3 EXPRESSIVE 2-IN-A-ROW SPLIT-PILL NAVIGATION GRID */}
-            <div className="space-y-1.5">
-              {/* Row 1: All Notes | Favorites */}
-              <div className="grid grid-cols-2 gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => navigateAndClose(onSelectAllNotes)}
-                  className={`flex items-center justify-between gap-1.5 px-2.5 py-2.5 min-h-[46px] rounded-l-[20px] rounded-r-[10px] text-[12.5px] transition-all duration-150 active:scale-[0.97] border whitespace-nowrap ${
-                    activeSection === 'all_notes'
-                      ? 'bg-emerald-600 text-white border-emerald-600 font-bold shadow-xs'
-                      : 'bg-white dark:bg-zinc-900/95 jl-surface hover:bg-emerald-50/70 dark:hover:bg-zinc-800 text-slate-800 dark:text-zinc-100 border-slate-200/80 dark:border-zinc-800/80 jl-border font-semibold'
+          {/* 2. FIXED PINNED NOTES & FAVORITES CARDS (Always visible in fixed position; shows "Nil" when empty) */}
+          <div className="shrink-0 space-y-1.5">
+            {/* JivanOS-Style Stackable Pinned Notes Card */}
+            <div
+              data-no-drawer-swipe="true"
+              onTouchStart={(e) => {
+                if (pinnedNotes.length > 1 && e.touches.length === 1) {
+                  stackTouchStartYRef.current = e.touches[0].clientY;
+                }
+              }}
+              onTouchEnd={(e) => {
+                if (
+                  pinnedNotes.length <= 1 ||
+                  stackTouchStartYRef.current === null ||
+                  e.changedTouches.length === 0
+                ) {
+                  return;
+                }
+                const dy =
+                  e.changedTouches[0].clientY - stackTouchStartYRef.current;
+                stackTouchStartYRef.current = null;
+                if (Math.abs(dy) >= 18) {
+                  if (dy < 0) cycleStackNext();
+                  else cycleStackPrev();
+                }
+              }}
+              onClick={() => {
+                if (!currentPinnedNote) return;
+                triggerPinnedStackHaptic(8);
+                navigateAndClose(() => onOpenPinnedNote(currentPinnedNote.id));
+              }}
+              title={
+                pinnedNotes.length > 1
+                  ? 'Swipe up/down or tap arrows to cycle pinned notes'
+                  : currentPinnedNote
+                    ? 'Open pinned note'
+                    : 'No pinned notes'
+              }
+              className={`relative group select-none pt-0.5 ${
+                currentPinnedNote ? 'cursor-pointer' : 'cursor-default'
+              } ${
+                pinnedNotes.length > 2
+                  ? 'pb-2'
+                  : pinnedNotes.length > 1
+                    ? 'pb-1.5'
+                    : 'pb-0.5'
+              }`}
+            >
+              {/* Stacked Deck Layer Illusion Behind Card when multiple pinned notes exist */}
+              {pinnedNotes.length > 2 && (
+                <div
+                  aria-hidden="true"
+                  className={`absolute inset-x-4 bottom-0 h-3 rounded-b-[16px] bg-white/60 dark:bg-zinc-800/60 jl-surface border border-slate-200/65 dark:border-zinc-700/65 jl-border z-0 transition-transform duration-150 ${
+                    stackPulse ? 'translate-y-0.5' : ''
                   }`}
+                />
+              )}
+              {pinnedNotes.length > 1 && (
+                <div
+                  aria-hidden="true"
+                  className={`absolute inset-x-2 bottom-0.5 h-3 rounded-b-[18px] bg-white/85 dark:bg-zinc-800/85 jl-surface border border-slate-200/85 dark:border-zinc-700/80 jl-border z-0 transition-transform duration-150 ${
+                    stackPulse ? 'translate-y-0.5' : ''
+                  }`}
+                />
+              )}
+
+              <div
+                className={`relative z-10 px-3 py-2 rounded-[22px] bg-white dark:bg-zinc-900/95 jl-surface border border-slate-200/85 dark:border-zinc-800/90 jl-border shadow-2xs flex items-center justify-between gap-2.5 m3-spring ${
+                  currentPinnedNote
+                    ? 'hover:border-emerald-300 dark:hover:border-emerald-800 active:scale-[0.975]'
+                    : ''
+                } ${stackPulse ? 'scale-[0.985]' : ''}`}
+              >
+                <M3Shape
+                  shape="cookie"
+                  className="w-8 h-8 shrink-0 m3-shape-interactive"
+                  fillClassName="text-emerald-100 dark:text-emerald-950/90"
                 >
-                  <span className="flex items-center gap-2 min-w-0">
-                    <span
-                      className={`w-7 h-7 rounded-xl flex items-center justify-center shrink-0 ${
-                        activeSection === 'all_notes'
-                          ? 'bg-white/20 text-white'
-                          : 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400'
-                      }`}
+                  <Pin className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                </M3Shape>
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-[10px] font-extrabold uppercase tracking-wider text-emerald-700 dark:text-emerald-400 truncate">
+                      Pinned Notes ({pinnedNotes.length})
+                    </span>
+                  </div>
+                  {currentPinnedNote ? (
+                    <>
+                      <div className="text-xs font-bold text-slate-900 dark:text-zinc-100 truncate mt-0.5">
+                        {currentPinnedNote.title || 'Untitled Note'}
+                      </div>
+                      <div className="text-[10.5px] text-slate-500 dark:text-zinc-400 truncate">
+                        {pinnedSnippet}
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      <div className="text-xs font-bold text-slate-400 dark:text-zinc-500 truncate mt-0.5">
+                        Nil
+                      </div>
+                      <div className="text-[10.5px] text-slate-400/80 dark:text-zinc-500/80 truncate">
+                        No pinned notes yet
+                      </div>
+                    </>
+                  )}
+                </div>
+
+                {/* Stack Counter & Vertical Swipe / Cycle Buttons */}
+                {pinnedNotes.length > 1 && (
+                  <div
+                    onClick={(e) => e.stopPropagation()}
+                    className="flex flex-col items-center justify-center gap-0.5 pl-2 border-l border-slate-200/80 dark:border-zinc-800 shrink-0"
+                  >
+                    <button
+                      type="button"
+                      onClick={cycleStackPrev}
+                      aria-label="Previous pinned note"
+                      title="Previous pinned note"
+                      className="p-0.5 rounded-full hover:bg-slate-100 dark:hover:bg-zinc-800 text-slate-500 dark:text-zinc-400 m3-spring cursor-pointer"
                     >
-                      <FileText className="w-3.5 h-3.5" />
+                      <ChevronUp className="w-3 h-3" />
+                    </button>
+                    <span className="text-[9.5px] font-mono font-black tabular-nums leading-none text-slate-600 dark:text-zinc-300">
+                      {safeStackIndex + 1}/{pinnedNotes.length}
                     </span>
-                    <span className="truncate">Notes</span>
-                  </span>
-                  <span
-                    className={`text-[11px] font-bold tabular-nums shrink-0 ${
-                      activeSection === 'all_notes'
-                        ? 'text-white/90'
-                        : 'text-slate-400 dark:text-zinc-500'
-                    }`}
-                  >
-                    {allNotesCount}
-                  </span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => navigateAndClose(onSelectFavorites)}
-                  className={`flex items-center justify-between gap-1.5 px-2.5 py-2.5 min-h-[46px] rounded-r-[20px] rounded-l-[10px] text-[12.5px] transition-all duration-150 active:scale-[0.97] border whitespace-nowrap ${
-                    activeSection === 'favorites'
-                      ? 'bg-emerald-600 text-white border-emerald-600 font-bold shadow-xs'
-                      : 'bg-white dark:bg-zinc-900/95 jl-surface hover:bg-amber-50/70 dark:hover:bg-zinc-800 text-slate-800 dark:text-zinc-100 border-slate-200/80 dark:border-zinc-800/80 jl-border font-semibold'
-                  }`}
-                >
-                  <span className="flex items-center gap-2 min-w-0">
-                    <span
-                      className={`w-7 h-7 rounded-xl flex items-center justify-center shrink-0 ${
-                        activeSection === 'favorites'
-                          ? 'bg-white/20 text-white'
-                          : 'bg-amber-50 dark:bg-amber-950/60 text-amber-600 dark:text-amber-400'
-                      }`}
+                    <button
+                      type="button"
+                      onClick={cycleStackNext}
+                      aria-label="Next pinned note"
+                      title="Next pinned note"
+                      className="p-0.5 rounded-full hover:bg-slate-100 dark:hover:bg-zinc-800 text-slate-500 dark:text-zinc-400 m3-spring cursor-pointer"
                     >
-                      <Star className="w-3.5 h-3.5" />
-                    </span>
-                    <span className="truncate">Favorites</span>
-                  </span>
-                  <span
-                    className={`text-[11px] font-bold tabular-nums shrink-0 ${
-                      activeSection === 'favorites'
-                        ? 'text-white/90'
-                        : 'text-slate-400 dark:text-zinc-500'
-                    }`}
-                  >
-                    {favoritesCount}
-                  </span>
-                </button>
-              </div>
-
-              {/* Row 2: Sync & Backup | Themes */}
-              <div className="grid grid-cols-2 gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => navigateAndClose(onSelectSyncBackup)}
-                  className={`flex items-center gap-2 px-2.5 py-2.5 min-h-[46px] rounded-l-[20px] rounded-r-[10px] text-[12.5px] transition-all duration-150 active:scale-[0.97] border whitespace-nowrap ${
-                    activeSection === 'sync_backup'
-                      ? 'bg-emerald-600 text-white border-emerald-600 font-bold shadow-xs'
-                      : 'bg-white dark:bg-zinc-900/95 jl-surface hover:bg-sky-50/70 dark:hover:bg-zinc-800 text-slate-800 dark:text-zinc-100 border-slate-200/80 dark:border-zinc-800/80 jl-border font-semibold'
-                  }`}
-                >
-                  <span
-                    className={`w-7 h-7 rounded-xl flex items-center justify-center shrink-0 ${
-                      activeSection === 'sync_backup'
-                        ? 'bg-white/20 text-white'
-                        : 'bg-sky-50 dark:bg-sky-950/60 text-sky-600 dark:text-sky-400'
-                    }`}
-                  >
-                    <RefreshCw className="w-3.5 h-3.5" />
-                  </span>
-                  <span className="truncate">Sync</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => navigateAndClose(onOpenThemePicker)}
-                  title={`Theme palette: ${activePalette.name}`}
-                  className="flex items-center justify-between gap-1.5 px-2.5 py-2.5 min-h-[46px] rounded-r-[20px] rounded-l-[10px] text-[12.5px] font-semibold transition-all duration-150 active:scale-[0.97] border bg-white dark:bg-zinc-900/95 jl-surface hover:bg-violet-50/70 dark:hover:bg-zinc-800 text-slate-800 dark:text-zinc-100 border-slate-200/80 dark:border-zinc-800/80 jl-border whitespace-nowrap"
-                >
-                  <span className="flex items-center gap-2 min-w-0">
-                    <span className="w-7 h-7 rounded-xl flex items-center justify-center shrink-0 bg-violet-50 dark:bg-violet-950/60 text-violet-600 dark:text-violet-400">
-                      <Palette className="w-3.5 h-3.5" />
-                    </span>
-                    <span className="truncate">Themes</span>
-                  </span>
-                  <span
-                    className="w-3 h-3 rounded-full border border-black/15 shrink-0"
-                    style={{ backgroundColor: activePalette.accent }}
-                  />
-                </button>
+                      <ChevronDown className="w-3 h-3" />
+                    </button>
+                  </div>
+                )}
               </div>
             </div>
 
-            {/* Read-Only Default Lock Expressive Card */}
-            <button
-              type="button"
-              onClick={onToggleReadOnlyByDefault}
-              className="w-full px-3 py-2.5 rounded-[18px] bg-white dark:bg-zinc-900/95 jl-surface hover:bg-slate-50 dark:hover:bg-zinc-800 border border-slate-200/80 dark:border-zinc-800/80 jl-border shadow-2xs flex items-center justify-between gap-2 transition active:scale-[0.98]"
+            {/* JivanOS-Style Stackable Favorites Card */}
+            <div
+              data-no-drawer-swipe="true"
+              onTouchStart={(e) => {
+                if (favoriteNotes.length > 1 && e.touches.length === 1) {
+                  favStackTouchStartYRef.current = e.touches[0].clientY;
+                }
+              }}
+              onTouchEnd={(e) => {
+                if (
+                  favoriteNotes.length <= 1 ||
+                  favStackTouchStartYRef.current === null ||
+                  e.changedTouches.length === 0
+                ) {
+                  return;
+                }
+                const dy =
+                  e.changedTouches[0].clientY - favStackTouchStartYRef.current;
+                favStackTouchStartYRef.current = null;
+                if (Math.abs(dy) >= 18) {
+                  if (dy < 0) cycleFavStackNext();
+                  else cycleFavStackPrev();
+                }
+              }}
+              onClick={() => {
+                if (!currentFavoriteNote) return;
+                triggerFavStackHaptic(8);
+                navigateAndClose(() => onOpenPinnedNote(currentFavoriteNote.id));
+              }}
+              title={
+                favoriteNotes.length > 1
+                  ? 'Swipe up/down or tap arrows to cycle favorite notes'
+                  : currentFavoriteNote
+                    ? 'Open favorite note'
+                    : 'No favorite notes'
+              }
+              className={`relative group select-none pt-0.5 ${
+                currentFavoriteNote ? 'cursor-pointer' : 'cursor-default'
+              } ${
+                favoriteNotes.length > 2
+                  ? 'pb-2'
+                  : favoriteNotes.length > 1
+                    ? 'pb-1.5'
+                    : 'pb-0.5'
+              }`}
             >
-              <span className="flex items-center gap-2.5 min-w-0">
-                <span
-                  className={`w-7 h-7 rounded-xl flex items-center justify-center shrink-0 ${
-                    readOnlyByDefault
-                      ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400'
-                      : 'bg-slate-100 dark:bg-zinc-800 text-slate-500 dark:text-zinc-400'
+              {/* Stacked Deck Layer Illusion Behind Card when multiple favorite notes exist */}
+              {favoriteNotes.length > 2 && (
+                <div
+                  aria-hidden="true"
+                  className={`absolute inset-x-4 bottom-0 h-3 rounded-b-[16px] bg-white/60 dark:bg-zinc-800/60 jl-surface border border-slate-200/65 dark:border-zinc-700/65 jl-border z-0 transition-transform duration-150 ${
+                    favStackPulse ? 'translate-y-0.5' : ''
                   }`}
-                >
-                  <Lock className="w-3.5 h-3.5" />
-                </span>
-                <span className="text-xs font-semibold text-slate-800 dark:text-zinc-100 truncate">
-                  Default Note Lock
-                </span>
-              </span>
-              <span
-                className={`text-[11px] font-bold shrink-0 ${
-                  readOnlyByDefault
-                    ? 'text-emerald-600 dark:text-emerald-400'
-                    : 'text-slate-400 dark:text-zinc-500'
-                }`}
-              >
-                {readOnlyByDefault ? 'ON' : 'OFF'}
-              </span>
-            </button>
-
-            {/* JivanOS-Style Stackable Pinned Notes Card (Swipe Up/Down or Cycle Arrows) */}
-            {currentPinnedNote && (
-              <div
-                data-no-drawer-swipe="true"
-                onTouchStart={(e) => {
-                  if (e.touches.length === 1) {
-                    stackTouchStartYRef.current = e.touches[0].clientY;
-                  }
-                }}
-                onTouchEnd={(e) => {
-                  if (
-                    stackTouchStartYRef.current === null ||
-                    e.changedTouches.length === 0
-                  ) {
-                    return;
-                  }
-                  const dy =
-                    e.changedTouches[0].clientY - stackTouchStartYRef.current;
-                  stackTouchStartYRef.current = null;
-                  if (Math.abs(dy) >= 18) {
-                    if (dy < 0) cycleStackNext();
-                    else cycleStackPrev();
-                  }
-                }}
-                onClick={() =>
-                  navigateAndClose(() => onOpenPinnedNote(currentPinnedNote.id))
-                }
-                title={
-                  pinnedNotes.length > 1
-                    ? 'Swipe up/down or tap arrows to cycle pinned notes'
-                    : 'Open pinned note'
-                }
-                className={`relative group cursor-pointer select-none pt-0.5 ${
-                  pinnedNotes.length > 2
-                    ? 'pb-2'
-                    : pinnedNotes.length > 1
-                      ? 'pb-1.5'
-                      : 'pb-0.5'
-                }`}
-              >
-                {/* Stacked Deck Layer Illusion Behind Card when multiple pinned notes exist */}
-                {pinnedNotes.length > 2 && (
-                  <div
-                    aria-hidden="true"
-                    className="absolute inset-x-4 bottom-0 h-3 rounded-b-[16px] bg-white/60 dark:bg-zinc-800/60 jl-surface border border-slate-200/65 dark:border-zinc-700/65 jl-border z-0 transition-transform"
-                  />
-                )}
-                {pinnedNotes.length > 1 && (
-                  <div
-                    aria-hidden="true"
-                    className="absolute inset-x-2 bottom-0.5 h-3 rounded-b-[18px] bg-white/85 dark:bg-zinc-800/85 jl-surface border border-slate-200/85 dark:border-zinc-700/80 jl-border z-0 transition-transform"
-                  />
-                )}
-
-                <div className="relative z-10 px-3 py-2.5 rounded-[18px] bg-white dark:bg-zinc-900/95 jl-surface border border-slate-200/90 dark:border-zinc-800/90 jl-border shadow-2xs flex items-center justify-between gap-2 transition hover:border-emerald-300 dark:hover:border-emerald-800">
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-1.5">
-                      <Pin className="w-3 h-3 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                      <span className="text-[10px] font-extrabold uppercase tracking-wider text-emerald-700 dark:text-emerald-400 truncate">
-                        Pinned Notes ({pinnedNotes.length})
-                      </span>
-                    </div>
-                    <div className="text-xs font-bold text-slate-900 dark:text-zinc-100 truncate mt-0.5">
-                      {currentPinnedNote.title || 'Untitled Note'}
-                    </div>
-                    <div className="text-[10.5px] text-slate-500 dark:text-zinc-400 truncate">
-                      {pinnedSnippet}
-                    </div>
-                  </div>
-
-                  {/* Stack Counter & Vertical Swipe / Cycle Buttons */}
-                  {pinnedNotes.length > 1 && (
-                    <div
-                      onClick={(e) => e.stopPropagation()}
-                      className="flex flex-col items-center justify-center gap-0.5 pl-2 border-l border-slate-200/80 dark:border-zinc-800 shrink-0"
-                    >
-                      <button
-                        type="button"
-                        onClick={cycleStackPrev}
-                        aria-label="Previous pinned note"
-                        title="Previous pinned note"
-                        className="p-0.5 rounded hover:bg-slate-100 dark:hover:bg-zinc-800 text-slate-500 dark:text-zinc-400 transition cursor-pointer"
-                      >
-                        <ChevronUp className="w-3 h-3" />
-                      </button>
-                      <span className="text-[9.5px] font-mono font-black tabular-nums leading-none text-slate-600 dark:text-zinc-300">
-                        {safeStackIndex + 1}/{pinnedNotes.length}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={cycleStackNext}
-                        aria-label="Next pinned note"
-                        title="Next pinned note"
-                        className="p-0.5 rounded hover:bg-slate-100 dark:hover:bg-zinc-800 text-slate-500 dark:text-zinc-400 transition cursor-pointer"
-                      >
-                        <ChevronDown className="w-3 h-3" />
-                      </button>
-                    </div>
-                  )}
-                </div>
-              </div>
-            )}
-
-            {/* Notebooks Card */}
-            <div className="p-2.5 rounded-[20px] bg-white dark:bg-zinc-900/95 jl-surface border border-slate-200/80 dark:border-zinc-800/80 jl-border shadow-2xs space-y-1.5">
-              <div className="px-1.5 flex items-center justify-between">
-                <span className="text-[11px] font-bold text-slate-500 dark:text-zinc-400">
-                  Notebooks
-                </span>
-                <button
-                  type="button"
-                  aria-label="New Notebook"
-                  onClick={() => setAddingNotebook((v) => !v)}
-                  className="w-6 h-6 rounded-lg bg-[#eef2fb] dark:bg-zinc-800 text-slate-600 dark:text-zinc-300 hover:bg-emerald-100/70 dark:hover:bg-zinc-700 flex items-center justify-center transition"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                </button>
-              </div>
-
-              {addingNotebook && (
-                <form onSubmit={handleAddNotebook} className="px-0.5 pb-1 flex gap-1.5">
-                  <input
-                    type="text"
-                    autoFocus
-                    value={notebookDraft}
-                    onChange={(e) => setNotebookDraft(e.target.value)}
-                    placeholder="Notebook title…"
-                    className="flex-1 min-w-0 h-8 px-2.5 rounded-xl border border-slate-200 dark:border-zinc-700 bg-slate-50 dark:bg-zinc-800 text-xs text-slate-900 dark:text-zinc-100"
-                  />
-                  <button
-                    type="submit"
-                    className="h-8 px-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold shrink-0"
-                  >
-                    Add
-                  </button>
-                </form>
+                />
+              )}
+              {favoriteNotes.length > 1 && (
+                <div
+                  aria-hidden="true"
+                  className={`absolute inset-x-2 bottom-0.5 h-3 rounded-b-[18px] bg-white/85 dark:bg-zinc-800/85 jl-surface border border-slate-200/85 dark:border-zinc-700/80 jl-border z-0 transition-transform duration-150 ${
+                    favStackPulse ? 'translate-y-0.5' : ''
+                  }`}
+                />
               )}
 
-              <div className="space-y-0.5">
+              <div
+                className={`relative z-10 px-3 py-2 rounded-[22px] bg-white dark:bg-zinc-900/95 jl-surface border border-slate-200/85 dark:border-zinc-800/90 jl-border shadow-2xs flex items-center justify-between gap-2.5 m3-spring ${
+                  currentFavoriteNote
+                    ? 'hover:border-amber-300 dark:hover:border-amber-800 active:scale-[0.975]'
+                    : ''
+                } ${favStackPulse ? 'scale-[0.985]' : ''}`}
+              >
+                <M3Shape
+                  shape="flower"
+                  className="w-8 h-8 shrink-0 m3-shape-interactive"
+                  fillClassName="text-amber-100 dark:text-amber-950/90"
+                >
+                  <Star className="w-3.5 h-3.5 text-amber-500 fill-amber-500" />
+                </M3Shape>
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-[10px] font-extrabold uppercase tracking-wider text-amber-600 dark:text-amber-400 truncate">
+                      Favorites ({favoriteNotes.length})
+                    </span>
+                  </div>
+                  {currentFavoriteNote ? (
+                    <>
+                      <div className="text-xs font-bold text-slate-900 dark:text-zinc-100 truncate mt-0.5">
+                        {currentFavoriteNote.title || 'Untitled Note'}
+                      </div>
+                      <div className="text-[10.5px] text-slate-500 dark:text-zinc-400 truncate">
+                        {favoriteSnippet}
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      <div className="text-xs font-bold text-slate-400 dark:text-zinc-500 truncate mt-0.5">
+                        Nil
+                      </div>
+                      <div className="text-[10.5px] text-slate-400/80 dark:text-zinc-500/80 truncate">
+                        No favorite notes yet
+                      </div>
+                    </>
+                  )}
+                </div>
+
+                {/* Stack Counter & Vertical Swipe / Cycle Buttons */}
+                {favoriteNotes.length > 1 && (
+                  <div
+                    onClick={(e) => e.stopPropagation()}
+                    className="flex flex-col items-center justify-center gap-0.5 pl-2 border-l border-slate-200/80 dark:border-zinc-800 shrink-0"
+                  >
+                    <button
+                      type="button"
+                      onClick={cycleFavStackPrev}
+                      aria-label="Previous favorite note"
+                      title="Previous favorite note"
+                      className="p-0.5 rounded-full hover:bg-slate-100 dark:hover:bg-zinc-800 text-slate-500 dark:text-zinc-400 m3-spring cursor-pointer"
+                    >
+                      <ChevronUp className="w-3 h-3" />
+                    </button>
+                    <span className="text-[9.5px] font-mono font-black tabular-nums leading-none text-slate-600 dark:text-zinc-300">
+                      {safeFavStackIndex + 1}/{favoriteNotes.length}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={cycleFavStackNext}
+                      aria-label="Next favorite note"
+                      title="Next favorite note"
+                      className="p-0.5 rounded-full hover:bg-slate-100 dark:hover:bg-zinc-800 text-slate-500 dark:text-zinc-400 m3-spring cursor-pointer"
+                    >
+                      <ChevronDown className="w-3 h-3" />
+                    </button>
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+
+          {/* 3. SCROLLABLE MATERIAL 3 EXPRESSIVE BODY */}
+          <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain no-scrollbar space-y-2 pr-0.5">
+
+            {/* Quick Views: Day Notes (Daily Journal) & Knowledge Graph — M3 Expressive Shape Tiles */}
+            <div className="grid grid-cols-2 gap-1.5">
+              <button
+                type="button"
+                onClick={() =>
+                  onSelectDayNotes && navigateAndClose(onSelectDayNotes)
+                }
+                title="Automated Calendar Day Notes (Year → Month → Day Journal)"
+                className={`group px-2.5 py-2 rounded-[22px] border text-left flex items-center gap-2 m3-spring active:scale-[0.96] shadow-2xs ${
+                  activeSection === 'day_notes'
+                    ? 'bg-emerald-600 text-white border-emerald-600 rounded-full'
+                    : 'bg-white dark:bg-zinc-900/95 jl-surface hover:bg-emerald-50/75 dark:hover:bg-zinc-800 text-slate-800 dark:text-zinc-200 border-slate-200/80 dark:border-zinc-800/80 jl-border'
+                }`}
+              >
+                <M3Shape
+                  shape="arch"
+                  className="w-7.5 h-7.5 shrink-0 m3-shape-interactive"
+                  fillClassName={
+                    activeSection === 'day_notes'
+                      ? 'text-white/20'
+                      : 'text-emerald-100 dark:text-emerald-950/90'
+                  }
+                >
+                  <Calendar
+                    className={`w-3.5 h-3.5 shrink-0 ${
+                      activeSection === 'day_notes'
+                        ? 'text-white'
+                        : 'text-emerald-600 dark:text-emerald-400'
+                    }`}
+                  />
+                </M3Shape>
+                <div className="min-w-0">
+                  <div className="text-[11.5px] font-bold truncate leading-tight">
+                    Day Notes
+                  </div>
+                  <div
+                    className={`text-[9.5px] truncate ${
+                      activeSection === 'day_notes'
+                        ? 'text-emerald-100'
+                        : 'text-slate-400 dark:text-zinc-500'
+                    }`}
+                  >
+                    Daily Journal
+                  </div>
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() =>
+                  onSelectKnowledgeGraph &&
+                  navigateAndClose(onSelectKnowledgeGraph)
+                }
+                title="Interactive Knowledge Graph & Link / Relation Map"
+                className={`group px-2.5 py-2 rounded-[22px] border text-left flex items-center gap-2 m3-spring active:scale-[0.96] shadow-2xs ${
+                  activeSection === 'knowledge_graph'
+                    ? 'bg-indigo-600 text-white border-indigo-600 rounded-full'
+                    : 'bg-white dark:bg-zinc-900/95 jl-surface hover:bg-indigo-50/75 dark:hover:bg-zinc-800 text-slate-800 dark:text-zinc-200 border-slate-200/80 dark:border-zinc-800/80 jl-border'
+                }`}
+              >
+                <M3Shape
+                  shape="clover"
+                  className="w-7.5 h-7.5 shrink-0 m3-shape-interactive"
+                  fillClassName={
+                    activeSection === 'knowledge_graph'
+                      ? 'text-white/20'
+                      : 'text-indigo-100 dark:text-indigo-950/90'
+                  }
+                >
+                  <Network
+                    className={`w-3.5 h-3.5 shrink-0 ${
+                      activeSection === 'knowledge_graph'
+                        ? 'text-white'
+                        : 'text-indigo-600 dark:text-indigo-400'
+                    }`}
+                  />
+                </M3Shape>
+                <div className="min-w-0">
+                  <div className="text-[11.5px] font-bold truncate leading-tight">
+                    Graph Map
+                  </div>
+                  <div
+                    className={`text-[9.5px] truncate ${
+                      activeSection === 'knowledge_graph'
+                        ? 'text-indigo-100'
+                        : 'text-slate-400 dark:text-zinc-500'
+                    }`}
+                  >
+                    Links & Tags
+                  </div>
+                </div>
+              </button>
+            </div>
+
+            {/* Notebooks Card */}
+            <div className="p-2.5 rounded-[24px] bg-white dark:bg-zinc-900/95 jl-surface border border-slate-200/80 dark:border-zinc-800/80 jl-border shadow-2xs space-y-1.5">
+              <div className="px-1 flex items-center justify-between gap-1">
+                <button
+                  type="button"
+                  onClick={() => navigateAndClose(onOpenNotebooksManager)}
+                  title="Open Notebooks Manager"
+                  className={`group inline-flex items-center gap-1.5 px-1.5 py-0.5 rounded-lg text-[11px] font-bold transition ${
+                    activeSection === 'notebooks_manager'
+                      ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300'
+                      : 'text-slate-500 dark:text-zinc-400 hover:text-emerald-600 dark:hover:text-emerald-400 hover:bg-slate-100/80 dark:hover:bg-zinc-800/80'
+                  }`}
+                >
+                  <BookOpen
+                    className={`w-3.5 h-3.5 shrink-0 ${
+                      activeSection === 'notebooks_manager'
+                        ? 'text-emerald-600 dark:text-emerald-400'
+                        : 'text-slate-400 dark:text-zinc-500 group-hover:text-emerald-600 dark:group-hover:text-emerald-400'
+                    }`}
+                  />
+                  <span>Notebooks</span>
+                  <ChevronRight className="w-3 h-3 opacity-50 group-hover:opacity-100 group-hover:translate-x-0.5 transition-all" />
+                </button>
+                <span className="w-6 text-center text-[11px] font-bold text-slate-400 dark:text-zinc-500 tabular-nums shrink-0">
+                  {notebooks.length}
+                </span>
+              </div>
+
+              <div className="space-y-0.5 max-h-[112px] overflow-y-auto overscroll-contain pr-0.5">
                 {notebooks.map((nb) => {
                   const selected =
                     activeSection === 'notebook' && selectedNotebookId === nb.id;
+                  const nbColor = resolveNotebookColorPreset(nb);
+                  const count = notebookCounts[nb.id] ?? 0;
                   return (
-                    <div
+                    <button
                       key={nb.id}
-                      className={`group flex items-center justify-between rounded-xl pr-1 transition-colors ${
+                      type="button"
+                      onClick={() => navigateAndClose(() => onSelectNotebook(nb.id))}
+                      style={
                         selected
-                          ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 font-semibold'
-                          : 'text-slate-700 dark:text-zinc-200 hover:bg-slate-100/90 dark:hover:bg-zinc-800/80'
+                          ? {
+                              backgroundColor: `${nbColor.hex}1f`,
+                              boxShadow: `inset 0 0 0 1px ${nbColor.hex}45`,
+                            }
+                          : undefined
+                      }
+                      className={`w-full h-9 pl-2 pr-1.5 rounded-xl text-left text-xs flex items-center justify-between gap-2 transition-colors ${
+                        selected
+                          ? 'font-bold'
+                          : 'font-medium hover:bg-slate-100/90 dark:hover:bg-zinc-800/80'
                       }`}
                     >
-                      <button
-                        type="button"
-                        onClick={() => navigateAndClose(() => onSelectNotebook(nb.id))}
-                        className="flex-1 min-w-0 px-2 py-1.5 text-left text-xs font-medium flex items-center justify-between gap-2"
-                      >
-                        <span className="flex items-center gap-2 min-w-0">
-                          <BookOpen className="w-3.5 h-3.5 shrink-0 opacity-80" />
-                          <span className="truncate">{nb.name}</span>
+                      <span className="flex items-center gap-2 min-w-0">
+                        <NotebookCoverArt
+                          notebook={nb}
+                          size="xs"
+                          className="shadow-2xs"
+                        />
+                        <span
+                          className="truncate font-semibold"
+                          style={{ color: nbColor.hex }}
+                        >
+                          {nb.name}
                         </span>
-                        <span className="text-[11px] text-slate-400 dark:text-zinc-500 tabular-nums shrink-0">
-                          {notebookCounts[nb.id] ?? 0}
-                        </span>
-                      </button>
-                      <button
-                        type="button"
-                        aria-label={`Move ${nb.name} to Bin`}
-                        onClick={() => onSoftDeleteNotebook(nb.id)}
-                        className="opacity-0 group-hover:opacity-100 focus:opacity-100 p-1 rounded-lg text-slate-400 hover:text-rose-600 transition-opacity"
+                      </span>
+                      <span
+                        className="min-w-[20px] h-5 px-1.5 rounded-md text-[10.5px] font-bold tabular-nums inline-flex items-center justify-center shrink-0"
+                        style={{
+                          backgroundColor: `${nbColor.hex}18`,
+                          color: nbColor.hex,
+                        }}
                       >
-                        <Trash2 className="w-3 h-3" />
-                      </button>
-                    </div>
+                        {count}
+                      </span>
+                    </button>
                   );
                 })}
                 {notebooks.length === 0 && (
                   <p className="px-2 py-1 text-[11px] text-slate-400 dark:text-zinc-500">
-                    Tap + to create a notebook
+                    Tap Notebooks to create one
                   </p>
                 )}
               </div>
             </div>
 
-            {/* Colors & Tags Card */}
-            <div className="p-2.5 rounded-[20px] bg-white dark:bg-zinc-900/95 jl-surface border border-slate-200/80 dark:border-zinc-800/80 jl-border shadow-2xs space-y-2.5">
+            {/* Colors Card */}
+            <div className="p-2.5 rounded-[24px] bg-white dark:bg-zinc-900/95 jl-surface border border-slate-200/80 dark:border-zinc-800/80 jl-border shadow-2xs">
               <div className="space-y-1.5">
                 <div className="px-1.5">
                   <span className="text-[11px] font-bold text-slate-500 dark:text-zinc-400">
                     Colors
                   </span>
                 </div>
-                <div className="px-1.5 flex items-center gap-2 flex-wrap">
+                <div className="px-1 flex items-center justify-between gap-1">
                   {NOTE_COLORS.map((c) => {
                     const selected =
                       activeSection === 'color' && selectedColor === c.id;
+                    const count = colorCounts[c.id] ?? 0;
                     return (
                       <button
                         key={c.id}
                         type="button"
-                        title={c.label}
-                        aria-label={`Filter by ${c.label}`}
+                        title={`${c.label} (${count} ${count === 1 ? 'note' : 'notes'})`}
+                        aria-label={`Filter by ${c.label} (${count} notes)`}
                         onClick={() => navigateAndClose(() => onSelectColor(c.id))}
-                        className={`w-6 h-6 rounded-full flex items-center justify-center transition-transform ${
-                          selected
-                            ? 'ring-2 ring-offset-2 ring-emerald-500 dark:ring-offset-zinc-900 scale-110'
-                            : 'hover:scale-110'
-                        }`}
+                        className="flex items-center justify-center transition-transform duration-150 hover:scale-110 active:scale-95"
                       >
-                        <span className={`w-4 h-4 rounded-full ${c.dotClass}`} />
+                        {selected ? (
+                          <M3Shape
+                            shape="flower"
+                            className="w-[30px] h-[30px]"
+                            fillClassName={c.fillClass}
+                          >
+                            <span
+                              className={`text-[10.5px] font-extrabold leading-none tabular-nums ${c.textClass}`}
+                            >
+                              {count > 99 ? '99' : count}
+                            </span>
+                          </M3Shape>
+                        ) : (
+                          <span
+                            className={`w-[26px] h-[26px] rounded-full ${c.dotClass} ${c.textClass} flex items-center justify-center shadow-2xs`}
+                          >
+                            <span
+                              className={`text-[10.5px] font-bold leading-none tabular-nums ${
+                                count > 0 ? 'opacity-100' : 'opacity-70'
+                              }`}
+                            >
+                              {count > 99 ? '99' : count}
+                            </span>
+                          </span>
+                        )}
                       </button>
                     );
                   })}
                 </div>
               </div>
-
-              {tags.length > 0 && (
-                <div className="pt-2 border-t border-slate-100 dark:border-zinc-800/80 space-y-1">
-                  <div className="px-1.5">
-                    <span className="text-[11px] font-bold text-slate-500 dark:text-zinc-400">
-                      Tags
-                    </span>
-                  </div>
-                  <div className="space-y-0.5">
-                    {tags.map((tag) => {
-                      const selected =
-                        activeSection === 'tag' && selectedTagName === tag.name;
-                      return (
-                        <button
-                          key={tag.id}
-                          type="button"
-                          onClick={() => navigateAndClose(() => onSelectTag(tag.name))}
-                          className={`w-full px-2 py-1.5 rounded-xl text-left text-xs font-medium flex items-center gap-2 transition-colors ${
-                            selected
-                              ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 font-semibold'
-                              : 'text-slate-700 dark:text-zinc-200 hover:bg-slate-100/90 dark:hover:bg-zinc-800/80'
-                          }`}
-                        >
-                          <Hash className="w-3.5 h-3.5 shrink-0 opacity-70" />
-                          <span className="truncate">{tag.name}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
             </div>
           </div>
 
-          {/* 3. JIVANOS PINNED BOTTOM CONTROLS: Theme Toggle | Settings | Tiny Bin */}
+          {/* 3. M3 EXPRESSIVE CONNECTED BOTTOM CONTROLS: Sync | Theme Toggle | Settings | Bin */}
           <div className="pt-1.5 border-t border-slate-200/80 dark:border-zinc-800/80 jl-border shrink-0">
-            <div className="flex items-center gap-1.5">
+            <div className="flex items-center gap-[3px]">
+              <button
+                type="button"
+                id="btn-sidebar-sync"
+                onClick={() => navigateAndClose(onSelectSyncBackup)}
+                title={
+                  activeSyncLabel !== 'Off'
+                    ? `Sync & Backup (${activeSyncLabel})`
+                    : 'Sync & Backup'
+                }
+                aria-label="Sync & Backup"
+                className={`w-10.5 min-h-[44px] shrink-0 flex items-center justify-center m3-spring active:scale-[0.94] border shadow-2xs ${
+                  activeSection === 'sync_backup'
+                    ? 'rounded-full bg-emerald-600 text-white border-emerald-600'
+                    : 'rounded-l-full rounded-r-[9px] bg-white dark:bg-zinc-900/95 jl-surface hover:bg-sky-50 dark:hover:bg-zinc-800 text-sky-600 dark:text-sky-400 border-slate-200/80 dark:border-zinc-800/80 jl-border'
+                }`}
+              >
+                <RefreshCw className="w-4 h-4" />
+              </button>
+
               <button
                 type="button"
                 id="btn-sidebar-theme-toggle"
                 onClick={onToggleTheme}
                 title={`Switch to ${theme === 'dark' ? 'Light' : 'Dark'} Mode`}
-                className="flex-1 min-w-0 py-2.5 px-2.5 min-h-[44px] rounded-l-[18px] rounded-r-[10px] flex items-center justify-center gap-1.5 text-xs font-bold transition-all duration-150 active:scale-[0.97] border bg-white dark:bg-zinc-900/95 jl-surface hover:bg-slate-100 dark:hover:bg-zinc-800 text-slate-800 dark:text-zinc-200 border-slate-200/80 dark:border-zinc-800/80 jl-border shadow-2xs whitespace-nowrap"
+                aria-label={`Switch to ${theme === 'dark' ? 'Light' : 'Dark'} Mode`}
+                className="w-10.5 min-h-[44px] shrink-0 rounded-[9px] flex items-center justify-center m3-spring active:scale-[0.96] border bg-white dark:bg-zinc-900/95 jl-surface hover:bg-slate-100 dark:hover:bg-zinc-800 text-slate-800 dark:text-zinc-200 border-slate-200/80 dark:border-zinc-800/80 jl-border shadow-2xs"
               >
                 {theme === 'dark' ? (
-                  <>
-                    <Sun className="w-4 h-4 text-amber-500 shrink-0" />
-                    <span>Light</span>
-                  </>
+                  <Sun className="w-4 h-4 text-amber-500" />
                 ) : (
-                  <>
-                    <Moon className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                    <span>Dark</span>
-                  </>
+                  <Moon className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
                 )}
               </button>
 
@@ -979,10 +1217,10 @@ export function Sidebar({
                 id="btn-sidebar-settings"
                 onClick={() => navigateAndClose(onSelectSettings)}
                 title="Open Settings"
-                className={`flex-1 min-w-0 py-2.5 px-2.5 min-h-[44px] rounded-[10px] flex items-center justify-center gap-1.5 text-xs font-bold transition-all duration-150 active:scale-[0.97] border whitespace-nowrap ${
+                className={`flex-1 min-w-0 py-2.5 px-2.5 min-h-[44px] flex items-center justify-center gap-1.5 text-xs font-bold m3-spring active:scale-[0.96] border whitespace-nowrap ${
                   activeSection === 'settings'
-                    ? 'bg-emerald-600 text-white border-emerald-600 shadow-xs'
-                    : 'bg-white dark:bg-zinc-900/95 jl-surface hover:bg-slate-100 dark:hover:bg-zinc-800 text-slate-800 dark:text-zinc-200 border-slate-200/80 dark:border-zinc-800/80 jl-border shadow-2xs'
+                    ? 'rounded-full bg-emerald-600 text-white border-emerald-600 shadow-xs'
+                    : 'rounded-[9px] bg-white dark:bg-zinc-900/95 jl-surface hover:bg-slate-100 dark:hover:bg-zinc-800 text-slate-800 dark:text-zinc-200 border-slate-200/80 dark:border-zinc-800/80 jl-border shadow-2xs'
                 }`}
               >
                 <Settings
@@ -999,24 +1237,15 @@ export function Sidebar({
                 type="button"
                 id="btn-sidebar-bin"
                 onClick={() => navigateAndClose(onSelectBin)}
-                title={
-                  binCount > 0
-                    ? `Bin (${binCount} deleted item${binCount === 1 ? '' : 's'} · kept 30 days)`
-                    : 'Bin (30-day deleted items)'
-                }
+                title="Bin (30-day deleted items)"
                 aria-label="Open Bin"
-                className={`relative w-11 min-h-[44px] shrink-0 rounded-r-[18px] rounded-l-[10px] flex items-center justify-center transition-all duration-150 active:scale-[0.97] border shadow-2xs ${
+                className={`relative w-10.5 min-h-[44px] shrink-0 flex items-center justify-center m3-spring active:scale-[0.94] border shadow-2xs ${
                   activeSection === 'bin'
-                    ? 'bg-rose-600 text-white border-rose-600'
-                    : 'bg-white dark:bg-zinc-900/95 jl-surface hover:bg-rose-50 dark:hover:bg-rose-950/40 text-slate-600 dark:text-zinc-300 hover:text-rose-600 dark:hover:text-rose-400 border-slate-200/80 dark:border-zinc-800/80 jl-border'
+                    ? 'rounded-full bg-rose-600 text-white border-rose-600'
+                    : 'rounded-r-full rounded-l-[9px] bg-white dark:bg-zinc-900/95 jl-surface hover:bg-rose-50 dark:hover:bg-rose-950/40 text-slate-600 dark:text-zinc-300 hover:text-rose-600 dark:hover:text-rose-400 border-slate-200/80 dark:border-zinc-800/80 jl-border'
                 }`}
               >
                 <Trash2 className="w-4 h-4" />
-                {binCount > 0 && activeSection !== 'bin' && (
-                  <span className="absolute -top-1 -right-1 min-w-[16px] h-[16px] px-1 rounded-full bg-rose-600 text-white text-[9.5px] font-bold flex items-center justify-center tabular-nums leading-none">
-                    {binCount > 99 ? '99+' : binCount}
-                  </span>
-                )}
               </button>
             </div>
           </div>

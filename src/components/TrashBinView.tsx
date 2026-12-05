@@ -31,34 +31,21 @@ export function TrashBinView({
   onBack,
 }: Props) {
   const [confirmEmpty, setConfirmEmpty] = useState(false);
+  const [pendingForeverDelete, setPendingForeverDelete] = useState<{
+    kind: 'note' | 'notebook' | 'reminder';
+    id: string;
+    title: string;
+  } | null>(null);
   const totalCount =
     deletedNotes.length + deletedNotebooks.length + deletedReminders.length;
 
   return (
     <div className="flex-1 overflow-y-auto bg-slate-50 dark:bg-slate-950 p-4 sm:p-6">
       <div className="max-w-3xl mx-auto space-y-5">
-        <div className="flex items-start sm:items-center justify-between gap-3 flex-wrap">
-          <div className="space-y-1">
-            <div className="flex items-center gap-2">
-              {onBack && (
-                <button
-                  type="button"
-                  onClick={onBack}
-                  aria-label="Back to notes"
-                  title="Back"
-                  className="w-8 h-8 -ml-1.5 rounded-full hover:bg-slate-200/75 dark:hover:bg-slate-800 text-slate-800 dark:text-slate-100 inline-flex items-center justify-center transition active:scale-95 shrink-0"
-                >
-                  <ArrowLeft className="w-4.5 h-4.5" />
-                </button>
-              )}
-              <h1 className="text-lg sm:text-xl font-bold text-slate-900 dark:text-slate-100">
-                Bin · 30-Day Recovery
-              </h1>
-            </div>
-            <p className="text-xs text-slate-500 dark:text-slate-400">
-              Deleted notes and notebooks remain recoverable for 30 days across synced devices before auto-purging.
-            </p>
-          </div>
+        <div className="flex items-center justify-between gap-3 flex-wrap">
+          <p className="text-xs text-slate-500 dark:text-slate-400">
+            Deleted notes and notebooks remain recoverable for 30 days across synced devices before auto-purging.
+          </p>
 
           {totalCount > 0 && (
             <div className="flex items-center gap-2 shrink-0">
@@ -141,7 +128,13 @@ export function TrashBinView({
                     </button>
                     <button
                       type="button"
-                      onClick={() => onHardDeleteNotebook(nb.id)}
+                      onClick={() =>
+                        setPendingForeverDelete({
+                          kind: 'notebook',
+                          id: nb.id,
+                          title: nb.name || 'Untitled Notebook',
+                        })
+                      }
                       className="h-7.5 px-3 rounded-lg border border-slate-200 dark:border-slate-700 hover:border-rose-300 hover:text-rose-600 text-xs font-semibold text-slate-700 dark:text-slate-300 whitespace-nowrap"
                     >
                       Delete Forever
@@ -194,7 +187,13 @@ export function TrashBinView({
                     </button>
                     <button
                       type="button"
-                      onClick={() => onHardDeleteNote(note.id)}
+                      onClick={() =>
+                        setPendingForeverDelete({
+                          kind: 'note',
+                          id: note.id,
+                          title: note.title || 'Untitled Note',
+                        })
+                      }
                       className="h-7.5 px-3 rounded-lg border border-slate-200 dark:border-slate-700 hover:border-rose-300 hover:text-rose-600 text-xs font-semibold text-slate-700 dark:text-slate-300 whitespace-nowrap"
                     >
                       Delete Forever
@@ -237,7 +236,13 @@ export function TrashBinView({
                     </button>
                     <button
                       type="button"
-                      onClick={() => onHardDeleteReminder(rem.id)}
+                      onClick={() =>
+                        setPendingForeverDelete({
+                          kind: 'reminder',
+                          id: rem.id,
+                          title: rem.title || 'Untitled Reminder',
+                        })
+                      }
                       className="h-7.5 px-3 rounded-lg border border-slate-200 dark:border-slate-700 hover:border-rose-300 hover:text-rose-600 text-xs font-semibold text-slate-700 dark:text-slate-300 whitespace-nowrap"
                     >
                       Delete Forever
@@ -249,6 +254,62 @@ export function TrashBinView({
           </div>
         )}
       </div>
+
+      {/* Permanent Delete Confirmation Modal */}
+      {pendingForeverDelete && (
+        <div
+          className="fixed inset-0 z-[100] bg-slate-950/55 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => setPendingForeverDelete(null)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            role="dialog"
+            aria-modal="true"
+            className="w-full max-w-sm rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 shadow-2xl space-y-3.5"
+          >
+            <div className="flex items-start gap-3">
+              <div className="w-9 h-9 rounded-xl bg-rose-50 dark:bg-rose-950/50 border border-rose-200/70 dark:border-rose-900/60 text-rose-600 dark:text-rose-400 flex items-center justify-center shrink-0">
+                <Trash2 className="w-4 h-4" />
+              </div>
+              <div className="min-w-0 flex-1 space-y-1">
+                <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100 leading-snug break-words">
+                  Permanently delete &ldquo;{pendingForeverDelete.title}&rdquo;?
+                </h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
+                  This action cannot be undone and the {pendingForeverDelete.kind} will be permanently removed.
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setPendingForeverDelete(null)}
+                className="h-8 px-3 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                autoFocus
+                onClick={() => {
+                  if (pendingForeverDelete.kind === 'note') {
+                    onHardDeleteNote(pendingForeverDelete.id);
+                  } else if (pendingForeverDelete.kind === 'notebook') {
+                    onHardDeleteNotebook(pendingForeverDelete.id);
+                  } else {
+                    onHardDeleteReminder(pendingForeverDelete.id);
+                  }
+                  setPendingForeverDelete(null);
+                }}
+                className="h-8 px-3.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold shadow-2xs transition-colors"
+              >
+                Delete Forever
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

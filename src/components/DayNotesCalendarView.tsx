@@ -1,0 +1,345 @@
+import React, { useMemo, useState } from 'react';
+import {
+  ArrowLeft,
+  Calendar,
+  CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
+  Clock,
+  FileText,
+  Plus,
+  Sparkles,
+} from 'lucide-react';
+import type { NoteItem, ReminderItem } from '../types/jivanlekh';
+
+interface Props {
+  notes: NoteItem[];
+  reminders: ReminderItem[];
+  onOpenOrCreateDayNote: (isoDate: string) => void;
+  onOpenNote: (noteId: string) => void;
+  onBack: () => void;
+}
+
+const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const MONTHS = [
+  'January',
+  'February',
+  'March',
+  'April',
+  'May',
+  'June',
+  'July',
+  'August',
+  'September',
+  'October',
+  'November',
+  'December',
+];
+
+export function formatIsoDateLocal(d: Date): string {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+export function DayNotesCalendarView({
+  notes,
+  reminders,
+  onOpenOrCreateDayNote,
+  onOpenNote,
+  onBack,
+}: Props) {
+  const todayIso = useMemo(() => formatIsoDateLocal(new Date()), []);
+  const [cursorDate, setCursorDate] = useState(() => new Date());
+  const [selectedIso, setSelectedIso] = useState<string>(todayIso);
+
+  const year = cursorDate.getFullYear();
+  const month = cursorDate.getMonth();
+
+  // Map YYYY-MM-DD -> Day Note & Notes created/updated on that date
+  const { dayNoteByIso, notesByIso, remindersByIso } = useMemo(() => {
+    const dayMap = new Map<string, NoteItem>();
+    const activityMap = new Map<string, NoteItem[]>();
+    const remMap = new Map<string, ReminderItem[]>();
+
+    for (const n of notes) {
+      if (n.deletedAt) continue;
+      if (n.dayDate) {
+        dayMap.set(n.dayDate, n);
+      } else {
+        const titleDate = /^(\d{4}-\d{2}-\d{2})\b/.exec(n.title.trim());
+        if (titleDate) {
+          dayMap.set(titleDate[1], n);
+        }
+      }
+      const createdDay = n.createdAt.slice(0, 10);
+      const list = activityMap.get(createdDay) ?? [];
+      list.push(n);
+      activityMap.set(createdDay, list);
+    }
+
+    for (const r of reminders) {
+      if (r.deletedAt) continue;
+      const dueDay = r.dueAt.slice(0, 10);
+      const list = remMap.get(dueDay) ?? [];
+      list.push(r);
+      remMap.set(dueDay, list);
+    }
+
+    return {
+      dayNoteByIso: dayMap,
+      notesByIso: activityMap,
+      remindersByIso: remMap,
+    };
+  }, [notes, reminders]);
+
+  const calendarCells = useMemo(() => {
+    const firstDay = new Date(year, month, 1).getDay();
+    const daysInMonth = new Date(year, month + 1, 0).getDate();
+    const cells: { iso: string | null; dayNum: number | null }[] = [];
+    for (let i = 0; i < firstDay; i++) {
+      cells.push({ iso: null, dayNum: null });
+    }
+    for (let d = 1; d <= daysInMonth; d++) {
+      const iso = `${year}-${String(month + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+      cells.push({ iso, dayNum: d });
+    }
+    return cells;
+  }, [year, month]);
+
+  const selectedDayNote = dayNoteByIso.get(selectedIso) ?? null;
+  const selectedDayNotes = notesByIso.get(selectedIso) ?? [];
+  const selectedDayReminders = remindersByIso.get(selectedIso) ?? [];
+
+  return (
+    <div className="flex-1 flex flex-col min-w-0 h-full bg-slate-50 dark:bg-slate-950 overflow-y-auto">
+      {/* Sub-header action bar */}
+      <div className="px-4 py-2.5 bg-white dark:bg-slate-900 border-b border-slate-200/80 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
+          <Calendar className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+          <span>Select any date on the calendar to view or write that day&apos;s journal entry.</span>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => onOpenOrCreateDayNote(todayIso)}
+          className="h-8 px-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 shadow-2xs"
+        >
+          <Sparkles className="w-3.5 h-3.5" />
+          <span>Open Today&apos;s Note ({todayIso})</span>
+        </button>
+      </div>
+
+      {/* Main Content Grid */}
+      <div className="p-4 sm:p-6 max-w-5xl w-full mx-auto grid grid-cols-1 lg:grid-cols-12 gap-5">
+        {/* Calendar Month Card */}
+        <div className="lg:col-span-7 rounded-2xl border border-slate-200/90 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 shadow-2xs space-y-4">
+          <div className="flex items-center justify-between">
+            <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
+              {MONTHS[month]} {year}
+            </h3>
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => setCursorDate(new Date(year, month - 1, 1))}
+                className="w-7 h-7 rounded-lg border border-slate-200 dark:border-slate-700 flex items-center justify-center hover:bg-slate-100 dark:hover:bg-slate-800"
+              >
+                <ChevronLeft className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const now = new Date();
+                  setCursorDate(now);
+                  setSelectedIso(todayIso);
+                }}
+                className="h-7 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-800"
+              >
+                Today
+              </button>
+              <button
+                type="button"
+                onClick={() => setCursorDate(new Date(year, month + 1, 1))}
+                className="w-7 h-7 rounded-lg border border-slate-200 dark:border-slate-700 flex items-center justify-center hover:bg-slate-100 dark:hover:bg-slate-800"
+              >
+                <ChevronRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-7 gap-1 text-center text-[11px] font-bold text-slate-400">
+            {WEEKDAYS.map((w) => (
+              <div key={w} className="py-1">
+                {w}
+              </div>
+            ))}
+          </div>
+
+          <div className="grid grid-cols-7 gap-1.5">
+            {calendarCells.map((cell, idx) => {
+              if (!cell.iso || !cell.dayNum) {
+                return <div key={`empty_${idx}`} className="h-12" />;
+              }
+              const hasDayNote = dayNoteByIso.has(cell.iso);
+              const activityCount = (notesByIso.get(cell.iso) ?? []).length;
+              const remCount = (remindersByIso.get(cell.iso) ?? []).length;
+              const isToday = cell.iso === todayIso;
+              const isSelected = cell.iso === selectedIso;
+
+              return (
+                <button
+                  key={cell.iso}
+                  type="button"
+                  onClick={() => setSelectedIso(cell.iso!)}
+                  onDoubleClick={() => onOpenOrCreateDayNote(cell.iso!)}
+                  className={`h-12 rounded-xl border p-1.5 flex flex-col items-center justify-between transition-all ${
+                    isSelected
+                      ? 'border-emerald-500 bg-emerald-50/80 dark:bg-emerald-950/50 text-emerald-800 dark:text-emerald-200 ring-1 ring-emerald-500/40'
+                      : isToday
+                        ? 'border-amber-400 bg-amber-50/50 dark:bg-amber-950/30 text-amber-800 dark:text-amber-200'
+                        : 'border-slate-200/70 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800/70 text-slate-700 dark:text-slate-200'
+                  }`}
+                >
+                  <span className="text-xs font-bold tabular-nums">
+                    {cell.dayNum}
+                  </span>
+                  <div className="flex items-center gap-1">
+                    {hasDayNote && (
+                      <span
+                        title="Day Note exists"
+                        className="w-1.5 h-1.5 rounded-full bg-emerald-500"
+                      />
+                    )}
+                    {activityCount > 0 && (
+                      <span
+                        title={`${activityCount} note(s)`}
+                        className="w-1.5 h-1.5 rounded-full bg-sky-500"
+                      />
+                    )}
+                    {remCount > 0 && (
+                      <span
+                        title={`${remCount} reminder(s)`}
+                        className="w-1.5 h-1.5 rounded-full bg-[#f27f29]"
+                      />
+                    )}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Selected Date Detail Card */}
+        <div className="lg:col-span-5 rounded-2xl border border-slate-200/90 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 shadow-2xs space-y-4">
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-600 dark:text-emerald-400">
+                Selected Date
+              </span>
+              <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100 mt-0.5">
+                {selectedIso}
+              </h3>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => onOpenOrCreateDayNote(selectedIso)}
+              className="h-8 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold inline-flex items-center gap-1.5"
+            >
+              {selectedDayNote ? (
+                <>
+                  <FileText className="w-3.5 h-3.5" />
+                  <span>Open Day Note</span>
+                </>
+              ) : (
+                <>
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Create Day Note</span>
+                </>
+              )}
+            </button>
+          </div>
+
+          {selectedDayNote ? (
+            <div className="p-3 rounded-xl bg-emerald-50/60 dark:bg-emerald-950/30 border border-emerald-200/70 dark:border-emerald-900/50 space-y-1.5">
+              <div className="text-xs font-bold text-emerald-900 dark:text-emerald-200">
+                {selectedDayNote.title}
+              </div>
+              <p className="text-xs text-slate-600 dark:text-slate-300 line-clamp-4 whitespace-pre-line">
+                {selectedDayNote.content.slice(0, 240) || 'Empty day note'}
+              </p>
+            </div>
+          ) : (
+            <p className="text-xs text-slate-400">
+              No dedicated Day Note created for {selectedIso} yet. Click
+              &ldquo;Create Day Note&rdquo; to generate a structured daily
+              template with tasks and logs.
+            </p>
+          )}
+
+          {/* Reminders due on this date */}
+          {selectedDayReminders.length > 0 && (
+            <div className="space-y-1.5 pt-2 border-t border-slate-100 dark:border-slate-800">
+              <div className="text-[10.5px] font-bold uppercase tracking-wider text-slate-400">
+                Reminders Due ({selectedDayReminders.length})
+              </div>
+              {selectedDayReminders.map((r) => (
+                <div
+                  key={r.id}
+                  className="px-2.5 py-1.5 rounded-lg bg-amber-50/60 dark:bg-amber-950/30 border border-amber-200/70 dark:border-amber-900/50 flex items-center justify-between gap-2 text-xs"
+                >
+                  <span className="inline-flex items-center gap-1.5 truncate">
+                    {r.completed ? (
+                      <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                    ) : (
+                      <Clock className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                    )}
+                    <span
+                      className={
+                        r.completed
+                          ? 'line-through text-slate-400'
+                          : 'font-medium text-slate-800 dark:text-slate-200'
+                      }
+                    >
+                      {r.title}
+                    </span>
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {/* Notes created on this date */}
+          <div className="space-y-1.5 pt-2 border-t border-slate-100 dark:border-slate-800">
+            <div className="text-[10.5px] font-bold uppercase tracking-wider text-slate-400">
+              Notes Created on {selectedIso} ({selectedDayNotes.length})
+            </div>
+            {selectedDayNotes.length === 0 ? (
+              <p className="text-xs text-slate-400">No notes created on this day.</p>
+            ) : (
+              selectedDayNotes.map((n) => (
+                <button
+                  key={n.id}
+                  type="button"
+                  onClick={() => onOpenNote(n.id)}
+                  className="w-full px-2.5 py-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 text-left text-xs flex items-center justify-between gap-2"
+                >
+                  <span className="font-medium text-slate-700 dark:text-slate-200 truncate">
+                    {n.title || 'Untitled Note'}
+                  </span>
+                  <span className="text-[10px] font-mono text-slate-400 shrink-0">
+                    {new Date(n.createdAt).toLocaleTimeString([], {
+                      hour: '2-digit',
+                      minute: '2-digit',
+                    })}
+                  </span>
+                </button>
+              ))
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

@@ -1,60 +1,65 @@
-import React from 'react';
+import React, { createContext, useContext } from 'react';
+import type { AppLogoId } from '../types/jivanlekh';
+import {
+  DEFAULT_APP_LOGO_ID,
+  getAppLogoOption,
+  type AppLogoOption,
+} from '../lib/appLogos';
+
+const AppLogoContext = createContext<AppLogoId>(DEFAULT_APP_LOGO_ID);
+
+export function AppLogoProvider({
+  logoId,
+  children,
+}: {
+  logoId?: AppLogoId;
+  children: React.ReactNode;
+}) {
+  return (
+    <AppLogoContext.Provider value={logoId ?? DEFAULT_APP_LOGO_ID}>
+      {children}
+    </AppLogoContext.Provider>
+  );
+}
+
+export function useAppLogo(): AppLogoOption {
+  const logoId = useContext(AppLogoContext);
+  return getAppLogoOption(logoId);
+}
 
 interface JivanlekhLogoProps {
   className?: string;
   variant?: 'tile' | 'mark';
+  logoId?: AppLogoId;
 }
 
 /**
- * Official JivanLekh orange quill emblem (#F27F29 on #FCF4E9 warm tile).
+ * Official JivanLekh App Logo — Orange Cream by default, with user-selectable
+ * variants configured in Settings -> Display & Appearance.
  */
 export function JivanlekhLogo({
   className = 'w-9 h-9',
   variant = 'tile',
+  logoId,
 }: JivanlekhLogoProps) {
-  if (variant === 'mark') {
-    return (
-      <svg
-        viewBox="0 0 64 64"
-        fill="none"
-        aria-hidden="true"
-        className={className}
-      >
-        <path
-          d="M49.5 11.2c-9.8.3-19.6 5.2-26.2 12.8l3.6 1.2-5.4 2.1c-3.9 5.1-6.5 11.2-7.3 17.5-.1.7.5 1.1 1.1.8 1.5-.8 3.2-2.2 4.8-3.8l19.3-19.4c.6-.6 1.5.2.9.9L21 42.6c-.8.8-1.5 1.6-2.2 2.4-2.5 2.7-4.5 5.4-6.1 8.1-.5.9.2 2 1.2 1.8 1.3-.3 2.5-1.1 3.3-2.4 1.3-2.1 2.9-4.3 4.8-6.4 5.9-.3 11.5-2.1 16.2-5.1l-3.8-1.2 6.2-1.8c3.6-3.1 6.4-7 8.1-11.5l-4.2-.8 5.3-2.4c1.3-3.7 1.8-7.5 1.4-10.7-.1-.8-.8-1.4-1.7-1.4Z"
-          fill="#F27F29"
-        />
-        <path
-          d="M23.5 50.8h18.5"
-          stroke="#F27F29"
-          strokeWidth="3.2"
-          strokeLinecap="round"
-        />
-      </svg>
-    );
-  }
+  const contextLogoId = useContext(AppLogoContext);
+  const option = getAppLogoOption(logoId ?? contextLogoId);
+
+  const shapeClass =
+    variant === 'mark'
+      ? 'rounded-[24%] shadow-2xs'
+      : 'rounded-[24%] shadow-xs ring-1 ring-black/5 dark:ring-white/10';
 
   return (
     <div
-      className={`rounded-2xl bg-[#FCF4E9] dark:bg-[#2a1f16] border border-[#f27f29]/25 dark:border-[#f27f29]/35 flex items-center justify-center shrink-0 shadow-2xs overflow-hidden ${className}`}
+      className={`inline-flex items-center justify-center shrink-0 overflow-hidden select-none ${shapeClass} ${className}`}
     >
-      <svg
-        viewBox="0 0 64 64"
-        fill="none"
-        aria-hidden="true"
-        className="w-[82%] h-[82%]"
-      >
-        <path
-          d="M49.5 11.2c-9.8.3-19.6 5.2-26.2 12.8l3.6 1.2-5.4 2.1c-3.9 5.1-6.5 11.2-7.3 17.5-.1.7.5 1.1 1.1.8 1.5-.8 3.2-2.2 4.8-3.8l19.3-19.4c.6-.6 1.5.2.9.9L21 42.6c-.8.8-1.5 1.6-2.2 2.4-2.5 2.7-4.5 5.4-6.1 8.1-.5.9.2 2 1.2 1.8 1.3-.3 2.5-1.1 3.3-2.4 1.3-2.1 2.9-4.3 4.8-6.4 5.9-.3 11.5-2.1 16.2-5.1l-3.8-1.2 6.2-1.8c3.6-3.1 6.4-7 8.1-11.5l-4.2-.8 5.3-2.4c1.3-3.7 1.8-7.5 1.4-10.7-.1-.8-.8-1.4-1.7-1.4Z"
-          fill="#F27F29"
-        />
-        <path
-          d="M23.5 50.8h18.5"
-          stroke="#F27F29"
-          strokeWidth="3.2"
-          strokeLinecap="round"
-        />
-      </svg>
+      <img
+        src={option.src}
+        alt={`JivanLekh ${option.name} logo`}
+        draggable={false}
+        className="w-full h-full object-cover scale-[1.03]"
+      />
     </div>
   );
 }

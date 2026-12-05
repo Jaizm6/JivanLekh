@@ -8,7 +8,8 @@ import type {
   NetworkPreference,
   ProviderConnectionState,
 } from '../types/jivanlekh';
-import { PROVIDER_CATALOG } from '../lib/providers';
+import { PROVIDER_CATALOG } from '../lib/providerCatalog';
+import { saveLocalDirectoryHandle } from '../lib/localFolderStore';
 import { computeNextBackupAt } from '../lib/storage';
 import { ProviderLogo } from './ProviderLogos';
 
@@ -57,12 +58,13 @@ export function BackupRulesModal({
     try {
       const picker = (
         window as unknown as {
-          showDirectoryPicker?: () => Promise<{ name: string }>;
+          showDirectoryPicker?: () => Promise<FileSystemDirectoryHandle>;
         }
       ).showDirectoryPicker;
       if (picker) {
         const handle = await picker();
         if (handle?.name) {
+          await saveLocalDirectoryHandle('backup_local_device', handle);
           setDraft((prev) => ({
             ...prev,
             localFolderPath: `${handle.name}/Jivanlekh/Backups`,
@@ -118,7 +120,7 @@ export function BackupRulesModal({
                 Scheduled Snapshot Destinations
               </label>
               <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                Keeps last 4 snapshots each
+                Keeps last 5 snapshots each
               </span>
             </div>
 

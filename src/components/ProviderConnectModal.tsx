@@ -1,10 +1,11 @@
 import React, { useState } from 'react';
-import { FolderOpen, X } from 'lucide-react';
+import { FolderOpen, Loader2, X } from 'lucide-react';
 import type {
   ConcreteProviderId,
   ProviderCredentials,
 } from '../types/jivanlekh';
-import { getProviderName } from '../lib/providers';
+import { getProviderName } from '../lib/providerCatalog';
+import { saveLocalDirectoryHandle } from '../lib/localFolderStore';
 import { ProviderLogo } from './ProviderLogos';
 
 interface Props {
@@ -23,8 +24,6 @@ export function ProviderConnectModal({
   onConfirmConnect,
 }: Props) {
   const [accountLabel, setAccountLabel] = useState('');
-  const [botToken, setBotToken] = useState('');
-  const [chatId, setChatId] = useState('');
   const [webdavUrl, setWebdavUrl] = useState('https://cloud.example.com/remote.php/dav/files/user/Jivanlekh');
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
@@ -35,6 +34,8 @@ export function ProviderConnectModal({
   const [region, setRegion] = useState('ap-south-1');
   const [accessKeyId, setAccessKeyId] = useState('');
   const [secretAccessKey, setSecretAccessKey] = useState('');
+  const [verifying, setVerifying] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   if (!providerId) return null;
 
@@ -44,12 +45,13 @@ export function ProviderConnectModal({
     try {
       const picker = (
         window as unknown as {
-          showDirectoryPicker?: () => Promise<{ name: string }>;
+          showDirectoryPicker?: () => Promise<FileSystemDirectoryHandle>;
         }
       ).showDirectoryPicker;
       if (picker) {
         const dir = await picker();
         if (dir?.name) {
+          await saveLocalDirectoryHandle('sync_local_folder', dir);
           setFolderName(dir.name);
         }
       }
@@ -58,42 +60,50 @@ export function ProviderConnectModal({
     }
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    setErrorMsg(null);
     let label = accountLabel.trim();
     const creds: ProviderCredentials = {};
 
-    if (providerId === 'telegram') {
-      creds.botToken = botToken.trim();
-      creds.chatId = chatId.trim();
-      label = label || `Chat ${chatId.trim() || 'Saved Messages'}`;
-    } else if (providerId === 'webdav') {
-      creds.webdavUrl = webdavUrl.trim();
-      creds.username = username.trim();
-      creds.password = password;
-      label = label || username.trim() || webdavUrl.trim();
-    } else if (providerId === 'dropbox') {
-      creds.accessToken = accessToken.trim();
-      label = label || 'Dropbox App Folder';
-    } else if (providerId === 'local_folder') {
-      creds.folderName = folderName.trim();
-      label = label || folderName.trim() || 'Syncthing Folder';
-    } else if (providerId === 'mega') {
-      creds.username = username.trim();
-      creds.password = password;
-      label = label || username.trim() || 'MEGA Drive';
-    } else if (providerId === 's3') {
-      creds.endpoint = endpoint.trim();
-      creds.bucket = bucket.trim();
-      creds.region = region.trim();
-      creds.accessKeyId = accessKeyId.trim();
-      creds.secretAccessKey = secretAccessKey;
-      label = label || `${bucket.trim()} (${region.trim()})`;
-    }
+    try {
+      if (providerId === 'webdav') {
+        creds.webdavUrl = webdavUrl.trim();
+        creds.username = username.trim();
+        creds.password = password;
+        label = label || username.trim() || webdavUrl.trim();
+      } else if (providerId === 'dropbox') {
+        setVerifying(true);
+        const { verifyDropboxToken } = await import('../lib/providers');
+        const info = await verifyDropboxToken(accessToken);
+        creds.accessToken = accessToken.trim();
+        label = label || info.email || info.name || 'Dropbox App Folder';
+      } else if (providerId === 'local_folder') {
+        creds.folderName = folderName.trim();
+        label = label || folderName.trim() || 'Syncthing Folder';
+      } else if (providerId === 'mega') {
+        creds.username = username.trim();
+        creds.password = password;
+        label = label || username.trim() || 'MEGA Drive';
+      } else if (providerId === 's3') {
+        creds.endpoint = endpoint.trim();
+        creds.bucket = bucket.trim();
+        creds.region = region.trim();
+        creds.accessKeyId = accessKeyId.trim();
+        creds.secretAccessKey = secretAccessKey;
+        label = label || `${bucket.trim()} (${region.trim()})`;
+      }
 
-    creds.accountLabel = label;
-    onConfirmConnect(providerId, label, creds);
-    onClose();
+      creds.accountLabel = label;
+      onConfirmConnect(providerId, label, creds);
+      onClose();
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : `Failed to verify ${providerName} credentials.`
+      );
+    } finally {
+      setVerifying(false);
+    }
   };
 
   return (
@@ -117,43 +127,9 @@ export function ProviderConnectModal({
         </div>
 
         <form
-          onSubmit={handleSubmit}
+          onSubmit={(e) => void handleSubmit(e)}
           className="p-4 sm:p-5 space-y-3.5 overflow-y-auto flex-1"
         >
-          {providerId === 'telegram' && (
-            <>
-              <div className="space-y-1">
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
-                  Telegram Bot Token
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={botToken}
-                  onChange={(e) => setBotToken(e.target.value)}
-                  placeholder="123456789:AAH..."
-                  className="w-full h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-mono text-slate-900 dark:text-slate-100"
-                />
-              </div>
-              <div className="space-y-1">
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
-                  Target Chat ID / Private Channel ID
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={chatId}
-                  onChange={(e) => setChatId(e.target.value)}
-                  placeholder="-1001234567890"
-                  className="w-full h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-mono text-slate-900 dark:text-slate-100"
-                />
-              </div>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                Sends encrypted sync states and rotating JSON snapshots via Telegram Bot API sendDocument.
-              </p>
-            </>
-          )}
-
           {providerId === 'dropbox' && (
             <>
               <div className="space-y-1">
@@ -171,13 +147,13 @@ export function ProviderConnectModal({
               </div>
               <div className="space-y-1">
                 <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
-                  Account Display Label
+                  Account Display Label (optional)
                 </label>
                 <input
                   type="text"
                   value={accountLabel}
                   onChange={(e) => setAccountLabel(e.target.value)}
-                  placeholder="you@example.com"
+                  placeholder="Auto-detected from Dropbox"
                   className="w-full h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs text-slate-900 dark:text-slate-100"
                 />
               </div>
@@ -351,6 +327,12 @@ export function ProviderConnectModal({
             </>
           )}
 
+          {errorMsg && (
+            <p className="text-xs text-rose-600 dark:text-rose-400 bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-900/50 rounded-lg px-3 py-2">
+              {errorMsg}
+            </p>
+          )}
+
           <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
             <button
               type="button"
@@ -361,9 +343,11 @@ export function ProviderConnectModal({
             </button>
             <button
               type="submit"
-              className="h-8.5 px-4 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold transition-colors"
+              disabled={verifying}
+              className="h-8.5 px-4 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold transition-colors inline-flex items-center gap-1.5 disabled:opacity-60"
             >
-              Connect {providerName}
+              {verifying && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+              {verifying ? 'Verifying…' : `Connect ${providerName}`}
             </button>
           </div>
         </form>

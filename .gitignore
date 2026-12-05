@@ -13,3 +13,9 @@ node_modules.backup
 .nx
 /*.patch
 .taskcache
+public/assets/aistudio/*.mp4
+public/assets/aistudio/*.mov
+public/assets/aistudio/*.webm
+public/assets/aistudio/Record_*
+public/assets/aistudio/Screenshot_*
+public/assets/aistudio/image_*

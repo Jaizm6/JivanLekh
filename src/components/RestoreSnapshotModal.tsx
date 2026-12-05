@@ -11,7 +11,7 @@ import {
   getProviderName,
   listBackupSnapshotsForDestination,
   parseImportedBackupFile,
-} from '../lib/providers';
+} from '../lib/providerCatalog';
 
 interface Props {
   destinationId: BackupDestinationId | null;
@@ -193,10 +193,10 @@ export function RestoreSnapshotModal({
           <div className="space-y-2">
             <div className="flex items-center justify-between">
               <h4 className="text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
-                Rotating Snapshots (Last 4)
+                Rotating Snapshots (Last 5)
               </h4>
               <span className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
-                {snapshots.length} / 4 stored
+                {snapshots.length} / 5 stored
               </span>
             </div>
 

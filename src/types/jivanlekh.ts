@@ -2,7 +2,6 @@ export type SyncProviderId =
   | 'jivanlekh_cloud'
   | 'gdrive'
   | 'dropbox'
-  | 'telegram'
   | 'webdav'
   | 'local_folder'
   | 'mega'
@@ -29,12 +28,47 @@ export interface NoteRevision {
 }
 
 export interface EncryptedVaultEnvelope {
-  alg: 'AES-256-GCM';
-  kdf: 'PBKDF2-SHA256';
-  iterations: number;
+  v?: 1 | 2;
+  alg: 'XCHACHA20-POLY1305' | 'AES-256-GCM';
+  kdf: 'PBKDF2-SHA256' | 'HKDF-SHA256';
+  iterations?: number;
   salt: string;
   iv: string;
+  aad?: string;
   ciphertext: string;
+}
+
+export interface SensitiveNotePayload {
+  title: string;
+  content: string;
+  tags: string[];
+  attributes?: NoteAttribute[];
+  revisions?: NoteRevision[];
+}
+
+export type NotePaperStyle =
+  | 'plain'
+  | 'ruled'
+  | 'cornell'
+  | 'legal'
+  | 'dots'
+  | 'grid'
+  | 'engineering'
+  | 'isometric';
+
+export interface NoteAttribute {
+  id: string;
+  kind: 'label' | 'relation';
+  key: string;
+  value: string;
+  promoted?: boolean;
+  fieldType?: 'text' | 'number' | 'date' | 'checkbox' | 'url' | 'relation';
+}
+
+export interface SavedSearchItem {
+  id: string;
+  label: string;
+  query: string;
 }
 
 export interface NoteItem {
@@ -42,14 +76,23 @@ export interface NoteItem {
   title: string;
   content: string;
   notebookId: string | null;
+  clonedNotebookIds?: string[];
+  attributes?: NoteAttribute[];
+  vimMode?: boolean;
+  dayDate?: string | null;
   workspaceId?: string | null;
   tags: string[];
   pinned: boolean;
   favorite?: boolean;
   color?: NoteColorId | null;
+  paperStyle?: NotePaperStyle;
+  wordGoal?: number | null;
   locked?: boolean;
   encryptedContent?: EncryptedVaultEnvelope | null;
+  encryptedPayload?: EncryptedVaultEnvelope | null;
+  contentDigest?: string | null;
   revisions?: NoteRevision[];
+  sortIndex?: number;
   createdAt: string;
   updatedAt: string;
   deletedAt?: string | null;
@@ -71,7 +114,11 @@ export interface NotebookItem {
   id: string;
   name: string;
   description: string;
+  iconId?: string;
+  iconColor?: string;
+  coverId?: string | null;
   workspaceId?: string | null;
+  isDefault?: boolean;
   createdAt: string;
   updatedAt: string;
   deletedAt?: string | null;
@@ -88,6 +135,9 @@ export interface WorkspaceSpaceItem {
 export interface TagItem {
   id: string;
   name: string;
+  color?: string;
+  iconId?: string;
+  pinned?: boolean;
   createdAt: string;
   updatedAt: string;
   deletedAt?: string | null;
@@ -114,12 +164,22 @@ export interface AttachmentMeta {
   deletedAt?: string | null;
 }
 
+export type AppLogoId =
+  | 'orange-cream'
+  | 'dark-mode'
+  | 'emerald-green'
+  | 'ocean-teal'
+  | 'royal-blue'
+  | 'ruby-crimson';
+
 export interface WorkspaceSettings {
   id: string;
   theme: 'light' | 'dark';
   themePresetId?: string;
+  appLogoId?: AppLogoId;
   activeWorkspaceId?: string;
   compactNoteList?: boolean;
+  notebookViewMode?: 'covers' | 'icons';
   readOnlyByDefault?: boolean;
   autoRelockSeconds?: number;
   defaultHomepage?: 'all_notes' | 'favorites' | 'reminders';
@@ -131,13 +191,18 @@ export interface WorkspaceSettings {
   editorFontSize?: number;
   editorLineHeight?: number;
   editorTextAlign?: 'left' | 'center' | 'right';
+  focusDimUnfocused?: boolean;
   spellCheck?: boolean;
+  vimModeEnabled?: boolean;
   customDictionary?: string[];
   hideNoteTitle?: boolean;
   privacyMode?: boolean;
   notificationsEnabled?: boolean;
   appLockEnabled?: boolean;
   appLockPin?: string;
+  maxRevisionHistory?: number;
+  pdfOpenMode?: 'ask' | 'system_default' | 'android_intent' | 'google_viewer';
+  savedSearches?: SavedSearchItem[];
   autoPurgeDays: number;
   updatedAt: string;
 }
@@ -172,6 +237,8 @@ export interface SyncRulesConfig {
   autoSyncOnEdit: boolean;
   intervalMinutes: SyncIntervalMinutes;
   network: NetworkPreference;
+  syncEncryptionEnabled?: boolean;
+  syncPassphraseHint?: string;
 }
 
 export interface BackupRulesConfig {
@@ -192,8 +259,6 @@ export interface BackupRulesConfig {
 export interface ProviderCredentials {
   accountLabel?: string;
   accessToken?: string;
-  botToken?: string;
-  chatId?: string;
   webdavUrl?: string;
   username?: string;
   password?: string;
@@ -260,6 +325,10 @@ export type ActiveNavSection =
   | 'notebook'
   | 'tag'
   | 'color'
+  | 'notebooks_manager'
+  | 'tags_manager'
+  | 'knowledge_graph'
+  | 'day_notes'
   | 'bin'
   | 'sync_backup'
   | 'settings';

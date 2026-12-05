@@ -1,6 +1,21 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, Lock, Menu, RefreshCw, Settings } from 'lucide-react';
-import { onAuthStateChanged } from 'firebase/auth';
+import React, { Suspense, lazy, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ArrowLeft,
+  Bell,
+  BookOpen,
+  Calendar,
+  FileText,
+  Lock,
+  Menu,
+  Network,
+  Plus,
+  RefreshCw,
+  Search,
+  Settings,
+  Tag,
+  Trash2,
+  X,
+} from 'lucide-react';
 import type {
   ActiveNavSection,
   AttachmentMeta,
@@ -19,24 +34,11 @@ import type {
   TagItem,
   WorkspaceSpaceItem,
 } from './types/jivanlekh';
-import {
-  auth,
-  connectGoogleDriveIsolated,
-  disconnectGoogleDriveIsolated,
-  gdriveAuth,
-  signInJivanlekhCloud,
-  signOutJivanlekhCloud,
-} from './lib/firebase';
-import {
-  computeWorkspaceHash,
-  createBackupSnapshotForDestination,
-  getProviderName,
-  pullWorkspaceFromProvider,
-  pushWorkspaceToProvider,
-} from './lib/providers';
+import { getProviderName } from './lib/providerCatalog';
 import {
   DEFAULT_WORKSPACE_ID,
   computeNextBackupAt,
+  createDefaultGeneralNotebook,
   loadBackupRules,
   loadProviderStates,
   loadSyncRules,
@@ -52,24 +54,86 @@ import { useDrawerSwipe } from './hooks/useDrawerSwipe';
 import { UnifiedSyncBackupCoordinator } from './components/UnifiedSyncBackupCoordinator';
 import { NOTE_COLORS, Sidebar } from './components/Sidebar';
 import { NoteList, type NoteSortOrder } from './components/NoteList';
-import { NoteEditor } from './components/NoteEditor';
-import { RemindersView } from './components/RemindersView';
-import { TrashBinView } from './components/TrashBinView';
-import { SyncBackupPanel } from './components/SyncBackupPanel';
-import { SyncRulesModal } from './components/SyncRulesModal';
-import { BackupRulesModal } from './components/BackupRulesModal';
-import { ProviderConnectModal } from './components/ProviderConnectModal';
-import { RestoreSnapshotModal } from './components/RestoreSnapshotModal';
-import { JivanlekhPaymentModal } from './components/JivanlekhPaymentModal';
-import { ThemePickerModal } from './components/ThemePickerModal';
-import { DeleteWorkspaceModal } from './components/DeleteWorkspaceModal';
-import { SettingsView } from './components/SettingsView';
-import { JivanlekhLogo } from './components/JivanlekhLogo';
+import { AppLogoProvider, JivanlekhLogo } from './components/JivanlekhLogo';
+import { applyAppLogoFavicon } from './lib/appLogos';
+import { M3Shape } from './components/M3Shape';
+import type { ParsedImportedNote } from './lib/notesImporter';
+
+const NoteEditor = lazy(() =>
+  import('./components/NoteEditor').then((m) => ({ default: m.NoteEditor }))
+);
+
+const RemindersView = lazy(() =>
+  import('./components/RemindersView').then((m) => ({ default: m.RemindersView }))
+);
+const TrashBinView = lazy(() =>
+  import('./components/TrashBinView').then((m) => ({ default: m.TrashBinView }))
+);
+const SyncBackupPanel = lazy(() =>
+  import('./components/SyncBackupPanel').then((m) => ({ default: m.SyncBackupPanel }))
+);
+const SyncRulesModal = lazy(() =>
+  import('./components/SyncRulesModal').then((m) => ({ default: m.SyncRulesModal }))
+);
+const BackupRulesModal = lazy(() =>
+  import('./components/BackupRulesModal').then((m) => ({ default: m.BackupRulesModal }))
+);
+const ProviderConnectModal = lazy(() =>
+  import('./components/ProviderConnectModal').then((m) => ({ default: m.ProviderConnectModal }))
+);
+const RestoreSnapshotModal = lazy(() =>
+  import('./components/RestoreSnapshotModal').then((m) => ({ default: m.RestoreSnapshotModal }))
+);
+const JivanlekhPaymentModal = lazy(() =>
+  import('./components/JivanlekhPaymentModal').then((m) => ({ default: m.JivanlekhPaymentModal }))
+);
+const ThemePickerModal = lazy(() =>
+  import('./components/ThemePickerModal').then((m) => ({ default: m.ThemePickerModal }))
+);
+const DeleteWorkspaceModal = lazy(() =>
+  import('./components/DeleteWorkspaceModal').then((m) => ({ default: m.DeleteWorkspaceModal }))
+);
+const SettingsView = lazy(() =>
+  import('./components/SettingsView').then((m) => ({ default: m.SettingsView }))
+);
+const NotebooksTagsManagerView = lazy(() =>
+  import('./components/NotebooksTagsManagerView').then((m) => ({
+    default: m.NotebooksTagsManagerView,
+  }))
+);
+const KnowledgeGraphView = lazy(() =>
+  import('./components/KnowledgeGraphView').then((m) => ({
+    default: m.KnowledgeGraphView,
+  }))
+);
+const DayNotesCalendarView = lazy(() =>
+  import('./components/DayNotesCalendarView').then((m) => ({
+    default: m.DayNotesCalendarView,
+  }))
+);
 import {
   applyThemePaletteToDocument,
   getThemePaletteById,
   type ThemePalette,
 } from './lib/themePresets';
+
+function hasRealNoteChange(base: NoteItem, patch: Partial<NoteItem>): boolean {
+  for (const key of Object.keys(patch) as (keyof NoteItem)[]) {
+    const nextVal = patch[key];
+    const prevVal = base[key];
+    if (Array.isArray(nextVal) && Array.isArray(prevVal)) {
+      if (
+        nextVal.length !== prevVal.length ||
+        nextVal.some((item, idx) => item !== prevVal[idx])
+      ) {
+        return true;
+      }
+    } else if (nextVal !== prevVal) {
+      return true;
+    }
+  }
+  return false;
+}
 
 async function checkNetworkAllowed(pref: 'any' | 'wifi_only'): Promise<boolean> {
   if (typeof navigator !== 'undefined' && !navigator.onLine) return false;
@@ -102,8 +166,14 @@ async function checkChargingAllowed(onlyCharging: boolean): Promise<boolean> {
 }
 
 export default function App() {
-  const [workspace, setWorkspace] = useState<JivanlekhWorkspaceData>(() =>
-    loadWorkspaceData()
+  const initialWorkspaceRef = useRef<JivanlekhWorkspaceData | null>(null);
+  if (initialWorkspaceRef.current === null) {
+    initialWorkspaceRef.current = loadWorkspaceData();
+  }
+  const initialWorkspace = initialWorkspaceRef.current;
+
+  const [workspace, setWorkspace] = useState<JivanlekhWorkspaceData>(
+    () => initialWorkspace
   );
   const [syncRules, setSyncRules] = useState<SyncRulesConfig>(() =>
     loadSyncRules()
@@ -115,15 +185,24 @@ export default function App() {
     Record<ConcreteProviderId, ProviderConnectionState>
   >(() => loadProviderStates());
   const [backupRuntimePassword, setBackupRuntimePassword] = useState('');
+  const [syncRuntimePassword, setSyncRuntimePassword] = useState<string>(() => {
+    try {
+      return sessionStorage.getItem('jivanlekh_sync_passphrase_v1') || '';
+    } catch {
+      return '';
+    }
+  });
+  const syncRuntimePasswordRef = useRef(syncRuntimePassword);
+  syncRuntimePasswordRef.current = syncRuntimePassword;
 
   // Navigation & Responsive states
   const [activeSection, setActiveSection] = useState<ActiveNavSection>(
-    () => loadWorkspaceData().settings?.defaultHomepage ?? 'all_notes'
+    () => initialWorkspace.settings?.defaultHomepage ?? 'all_notes'
   );
   const [appLocked, setAppLocked] = useState<boolean>(() =>
     Boolean(
-      loadWorkspaceData().settings?.appLockEnabled &&
-        loadWorkspaceData().settings?.appLockPin
+      initialWorkspace.settings?.appLockEnabled &&
+        initialWorkspace.settings?.appLockPin
     )
   );
   const [unlockPinDraft, setUnlockPinDraft] = useState('');
@@ -134,8 +213,15 @@ export default function App() {
   const [selectedTagName, setSelectedTagName] = useState<string | null>(null);
   const [selectedColor, setSelectedColor] = useState<NoteColorId | null>(null);
   const [selectedNoteId, setSelectedNoteId] = useState<string | null>(
-    () => loadWorkspaceData().notes.find((n) => !n.deletedAt)?.id ?? null
+    () => initialWorkspace.notes.find((n) => !n.deletedAt)?.id ?? null
   );
+  const [openTabNoteIds, setOpenTabNoteIds] = useState<string[]>(() => {
+    const first = initialWorkspace.notes.find((n) => !n.deletedAt)?.id;
+    return first ? [first] : [];
+  });
+  const [draftNote, setDraftNote] = useState<NoteItem | null>(null);
+  const draftNoteRef = useRef<NoteItem | null>(null);
+  draftNoteRef.current = draftNote;
   const [newlyCreatedNoteId, setNewlyCreatedNoteId] = useState<string | null>(
     null
   );
@@ -144,6 +230,7 @@ export default function App() {
   const [mobileShowEditor, setMobileShowEditor] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
 
   // Sync / Backup runtime UI states
   const [runtimeStatus, setRuntimeStatus] = useState<SyncRuntimeStatus>('idle');
@@ -165,6 +252,9 @@ export default function App() {
   const [themePickerOpen, setThemePickerOpen] = useState(false);
   const [deleteWorkspaceTarget, setDeleteWorkspaceTarget] =
     useState<WorkspaceSpaceItem | null>(null);
+  const [pendingDeleteNoteIds, setPendingDeleteNoteIds] = useState<
+    string[] | null
+  >(null);
   const [editorHeaderSlotEl, setEditorHeaderSlotEl] =
     useState<HTMLDivElement | null>(null);
 
@@ -177,7 +267,8 @@ export default function App() {
       restoreDestId ||
       paymentModalOpen ||
       themePickerOpen ||
-      deleteWorkspaceTarget
+      deleteWorkspaceTarget ||
+      pendingDeleteNoteIds
   );
 
   useDrawerSwipe({
@@ -196,28 +287,194 @@ export default function App() {
   const providersRef = useRef(providers);
   providersRef.current = providers;
   const syncLockRef = useRef(false);
-  const lastNotesSectionRef = useRef<ActiveNavSection>('all_notes');
+  const lastSyncedHashByProviderRef = useRef<Partial<Record<ConcreteProviderId, string>>>({});
+  const [isDesktopViewport, setIsDesktopViewport] = useState<boolean>(() =>
+    typeof window !== 'undefined'
+      ? window.matchMedia('(min-width: 768px)').matches
+      : true
+  );
 
   useEffect(() => {
-    if (
-      activeSection === 'all_notes' ||
-      activeSection === 'favorites' ||
-      activeSection === 'notebook' ||
-      activeSection === 'tag' ||
-      activeSection === 'color'
-    ) {
-      lastNotesSectionRef.current = activeSection;
-    }
-  }, [activeSection]);
+    if (typeof window === 'undefined' || !window.matchMedia) return;
+    const mq = window.matchMedia('(min-width: 768px)');
+    const update = () => setIsDesktopViewport(mq.matches);
+    update();
+    mq.addEventListener('change', update);
+    return () => mq.removeEventListener('change', update);
+  }, []);
+  interface NavSnapshot {
+    activeSection: ActiveNavSection;
+    selectedNotebookId: string | null;
+    selectedTagName: string | null;
+    selectedColor: NoteColorId | null;
+  }
 
-  const handleBackFromUtilitySection = useCallback(() => {
-    setActiveSection(lastNotesSectionRef.current || 'all_notes');
+  const [navHistory, setNavHistory] = useState<NavSnapshot[]>([]);
+  const [settingsSubSection, setSettingsSubSection] = useState<
+    import('./components/SettingsView').SettingsSectionId | null
+  >(null);
+
+  const isSameSnapshot = (a: NavSnapshot, b: NavSnapshot) =>
+    a.activeSection === b.activeSection &&
+    a.selectedNotebookId === b.selectedNotebookId &&
+    a.selectedTagName === b.selectedTagName &&
+    a.selectedColor === b.selectedColor;
+
+  const discardDraftIfActive = useCallback(() => {
+    const activeDraft = draftNoteRef.current;
+    if (!activeDraft) return;
+    draftNoteRef.current = null;
+    setDraftNote(null);
+    setSelectedNoteId((cur) => (cur === activeDraft.id ? null : cur));
   }, []);
 
-  // Persist workspace & configs
+  const navigateTo = useCallback(
+    (next: Partial<NavSnapshot> & { activeSection: ActiveNavSection }) => {
+      discardDraftIfActive();
+      const current: NavSnapshot = {
+        activeSection,
+        selectedNotebookId,
+        selectedTagName,
+        selectedColor,
+      };
+      const isUtilityTarget =
+        next.activeSection === 'sync_backup' ||
+        next.activeSection === 'settings' ||
+        next.activeSection === 'bin' ||
+        next.activeSection === 'reminders' ||
+        next.activeSection === 'notebooks_manager' ||
+        next.activeSection === 'tags_manager' ||
+        next.activeSection === 'knowledge_graph' ||
+        next.activeSection === 'day_notes';
+
+      const resolved: NavSnapshot = {
+        activeSection: next.activeSection,
+        selectedNotebookId:
+          next.activeSection === 'notebook'
+            ? next.selectedNotebookId ?? null
+            : isUtilityTarget
+              ? selectedNotebookId
+              : null,
+        selectedTagName:
+          next.activeSection === 'tag'
+            ? next.selectedTagName ?? null
+            : isUtilityTarget
+              ? selectedTagName
+              : null,
+        selectedColor:
+          next.activeSection === 'color'
+            ? next.selectedColor ?? null
+            : isUtilityTarget
+              ? selectedColor
+              : null,
+      };
+
+      if (!isSameSnapshot(current, resolved)) {
+        setNavHistory((prev) => {
+          const last = prev[prev.length - 1];
+          if (last && isSameSnapshot(last, current)) return prev;
+          return [...prev.slice(-24), current];
+        });
+      }
+
+      setActiveSection(resolved.activeSection);
+      setSelectedNotebookId(resolved.selectedNotebookId);
+      setSelectedTagName(resolved.selectedTagName);
+      setSelectedColor(resolved.selectedColor);
+      setSettingsSubSection(null);
+      setMobileShowEditor(false);
+    },
+    [
+      activeSection,
+      selectedNotebookId,
+      selectedTagName,
+      selectedColor,
+      discardDraftIfActive,
+    ]
+  );
+
+  const handleNavigateBack = useCallback(() => {
+    discardDraftIfActive();
+    if (activeSection === 'settings' && settingsSubSection !== null) {
+      setSettingsSubSection(null);
+      return;
+    }
+    const current: NavSnapshot = {
+      activeSection,
+      selectedNotebookId,
+      selectedTagName,
+      selectedColor,
+    };
+    const nextStack = [...navHistory];
+    let target: NavSnapshot | undefined;
+    while (nextStack.length > 0) {
+      const candidate = nextStack.pop();
+      if (candidate && !isSameSnapshot(candidate, current)) {
+        target = candidate;
+        break;
+      }
+    }
+
+    if (target) {
+      setNavHistory(nextStack);
+      setActiveSection(target.activeSection);
+      setSelectedNotebookId(target.selectedNotebookId);
+      setSelectedTagName(target.selectedTagName);
+      setSelectedColor(target.selectedColor);
+      setMobileShowEditor(false);
+      return;
+    }
+
+    setNavHistory([]);
+    if (activeSection !== 'all_notes') {
+      setActiveSection('all_notes');
+      setSelectedNotebookId(null);
+      setSelectedTagName(null);
+      setSelectedColor(null);
+      setMobileShowEditor(false);
+    }
+  }, [
+    activeSection,
+    selectedNotebookId,
+    selectedTagName,
+    selectedColor,
+    navHistory,
+    settingsSubSection,
+    discardDraftIfActive,
+  ]);
+
+  // Persist workspace (debounced to prevent synchronous JSON.stringify blocking keystrokes) & flush on background/unload
+  const hasMountedWorkspacePersistRef = useRef(false);
   useEffect(() => {
-    saveWorkspaceData(workspace);
+    if (!hasMountedWorkspacePersistRef.current) {
+      hasMountedWorkspacePersistRef.current = true;
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      saveWorkspaceData(workspaceRef.current);
+    }, 240);
+    return () => window.clearTimeout(timer);
   }, [workspace]);
+
+  useEffect(() => {
+    const flushWorkspace = () => {
+      saveWorkspaceData(workspaceRef.current);
+    };
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        flushWorkspace();
+      }
+    };
+    window.addEventListener('pagehide', flushWorkspace);
+    window.addEventListener('beforeunload', flushWorkspace);
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => {
+      flushWorkspace();
+      window.removeEventListener('pagehide', flushWorkspace);
+      window.removeEventListener('beforeunload', flushWorkspace);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
+  }, []);
 
   useEffect(() => {
     saveSyncRules(syncRules);
@@ -247,58 +504,19 @@ export default function App() {
     applyThemePaletteToDocument(activePalette);
   }, [activePalette]);
 
-  // PRIMARY AUTH LISTENER: Exclusively tracks Jivanlekh Cloud.
-  // Never auto-starts the 14-day free trial on sign-in.
   useEffect(() => {
-    const unsubCloud = onAuthStateChanged(auth, (user) => {
-      if (user) {
-        subscription.markCloudSignedIn();
-        setProviders((prev) => ({
-          ...prev,
-          jivanlekh_cloud: {
-            ...prev.jivanlekh_cloud,
-            connected: true,
-            accountLabel: user.email || user.displayName || 'Cloud Account',
-            lastError: null,
-          },
-        }));
-      } else {
-        subscription.markCloudSignedOut();
-        setProviders((prev) => {
-          if (!prev.jivanlekh_cloud.connected) return prev;
-          return {
-            ...prev,
-            jivanlekh_cloud: {
-              ...prev.jivanlekh_cloud,
-              connected: false,
-            },
-          };
-        });
-      }
-    });
+    applyAppLogoFavicon(workspace.settings?.appLogoId);
+  }, [workspace.settings?.appLogoId]);
 
-    // ISOLATED GOOGLE DRIVE OAUTH LISTENER: Separate gdriveOAuthApp only.
-    const unsubDrive = onAuthStateChanged(gdriveAuth, (driveUser) => {
-      if (driveUser) {
-        setProviders((prev) => ({
-          ...prev,
-          gdrive: {
-            ...prev.gdrive,
-            connected: true,
-            accountLabel:
-              driveUser.email || prev.gdrive.accountLabel || 'Google Drive',
-            lastError: null,
-          },
-        }));
-      }
-    });
-
-    return () => {
-      unsubCloud();
-      unsubDrive();
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  // Keep cloud subscription UI flag aligned with direct Google OAuth connection
+  useEffect(() => {
+    if (
+      providers.jivanlekh_cloud.connected &&
+      !subscription.meta.cloudOptInConnected
+    ) {
+      subscription.markCloudSignedIn();
+    }
+  }, [providers.jivanlekh_cloud.connected, subscription]);
 
   // Helper: Perform Silent LWW Sync on a given provider
   const performProviderSync = useCallback(
@@ -322,19 +540,144 @@ export default function App() {
       setStatusNote(null);
 
       try {
-        const currentLocal = workspaceRef.current;
-        const remote = await pullWorkspaceFromProvider(
-          targetProvider,
-          currentLocal
-        );
+        const [
+          {
+            computeWorkspaceHash,
+            pullWorkspaceFromProvider,
+            pushWorkspaceToProvider,
+          },
+          { ensureGoogleAccessToken, connectGoogleAccount },
+        ] = await Promise.all([
+          import('./lib/providers'),
+          import('./lib/googleAuth'),
+        ]);
 
-        let merged = currentLocal;
-        if (remote) {
-          merged = mergeJivanlekhData(currentLocal, remote);
-          setWorkspace(merged);
+        const isGoogleProvider =
+          providerId === 'gdrive' || providerId === 'jivanlekh_cloud';
+
+        let activeProviderSnapshot = targetProvider;
+        if (isGoogleProvider) {
+          const token = await ensureGoogleAccessToken(
+            isManual,
+            targetProvider.accountLabel
+          );
+          if (!token) {
+            setRuntimeStatus('idle');
+            setStatusNote(
+              `${
+                providerId === 'jivanlekh_cloud'
+                  ? 'Jivanlekh Cloud'
+                  : 'Google Drive'
+              } needs quick re-auth · Click Sync`
+            );
+            setProviders((prev) => ({
+              ...prev,
+              [providerId]: {
+                ...prev[providerId],
+                lastError: null,
+              },
+            }));
+            return;
+          }
+          activeProviderSnapshot = {
+            ...targetProvider,
+            credentials: {
+              ...(targetProvider.credentials ?? {}),
+              accessToken: token,
+            },
+          };
         }
 
-        await pushWorkspaceToProvider(targetProvider, merged);
+        const encryptionEnabled = Boolean(
+          syncRulesRef.current.syncEncryptionEnabled
+        );
+        const runtimePass = syncRuntimePasswordRef.current.trim();
+        if (encryptionEnabled && !runtimePass) {
+          throw new Error(
+            'Enter your Sync Passphrase in Sync Rules before encrypted multi-drive sync.'
+          );
+        }
+        const activeSyncPassphrase = runtimePass || undefined;
+        const pushSyncPassphrase = encryptionEnabled ? runtimePass : undefined;
+
+        const runSyncAttempt = async (providerArg: ProviderConnectionState) => {
+          const currentLocal = workspaceRef.current;
+          const localHash = await computeWorkspaceHash(currentLocal);
+          const remote = await pullWorkspaceFromProvider(
+            providerArg,
+            currentLocal,
+            activeSyncPassphrase
+          );
+
+          let merged = currentLocal;
+          let remoteHash: string | null = null;
+          let remoteChanged = true;
+
+          if (remote) {
+            remoteHash = await computeWorkspaceHash(remote);
+            merged = mergeJivanlekhData(currentLocal, remote);
+            const mergedHash = await computeWorkspaceHash(merged);
+            if (mergedHash !== localHash) {
+              setWorkspace(merged);
+            }
+            remoteChanged = mergedHash !== remoteHash;
+          }
+
+          const finalHash = await computeWorkspaceHash(merged);
+          const alreadySyncedLocally =
+            lastSyncedHashByProviderRef.current[providerId] === finalHash;
+
+          if (!isManual && remote && !remoteChanged) {
+            lastSyncedHashByProviderRef.current[providerId] = finalHash;
+            return;
+          }
+          if (!isManual && alreadySyncedLocally && !remoteChanged) {
+            return;
+          }
+
+          await pushWorkspaceToProvider(providerArg, merged, pushSyncPassphrase);
+          lastSyncedHashByProviderRef.current[providerId] = finalHash;
+        };
+
+        try {
+          await runSyncAttempt(activeProviderSnapshot);
+        } catch (firstErr) {
+          const msg =
+            firstErr instanceof Error ? firstErr.message.toLowerCase() : '';
+          const isGoogleAuthError =
+            isGoogleProvider &&
+            isManual &&
+            (msg.includes('expired') ||
+              msg.includes('re-authorize') ||
+              msg.includes('401') ||
+              msg.includes('sign in with google'));
+          if (!isGoogleAuthError) {
+            throw firstErr;
+          }
+          const refreshed = await connectGoogleAccount(
+            targetProvider.accountLabel
+          );
+          const refreshedProvider: ProviderConnectionState = {
+            ...activeProviderSnapshot,
+            accountLabel: refreshed.email,
+            credentials: {
+              ...(activeProviderSnapshot.credentials ?? {}),
+              accountLabel: refreshed.email,
+              accessToken: refreshed.accessToken,
+            },
+          };
+          setProviders((prev) => ({
+            ...prev,
+            [providerId]: {
+              ...prev[providerId],
+              connected: true,
+              accountLabel: refreshed.email,
+              lastError: null,
+              credentials: refreshedProvider.credentials,
+            },
+          }));
+          await runSyncAttempt(refreshedProvider);
+        }
 
         const syncedAt = new Date().toISOString();
         setProviders((prev) => ({
@@ -383,22 +726,86 @@ export default function App() {
     async (destinationId: BackupDestinationId) => {
       setBackingUpDestId(destinationId);
       try {
+        const [
+          { createBackupSnapshotForDestination },
+          { ensureGoogleAccessToken, connectGoogleAccount },
+        ] = await Promise.all([
+          import('./lib/providers'),
+          import('./lib/googleAuth'),
+        ]);
+
         const rules = backupRulesRef.current;
-        const providerState =
+        const isGoogleDest =
+          destinationId === 'gdrive' || destinationId === 'jivanlekh_cloud';
+        let providerState =
           destinationId !== 'local_device'
             ? providersRef.current[destinationId]
             : undefined;
 
-        const snap = await createBackupSnapshotForDestination(
-          destinationId,
-          workspaceRef.current,
-          {
+        if (isGoogleDest) {
+          const token = await ensureGoogleAccessToken(
+            true,
+            providerState?.accountLabel
+          );
+          if (token && providerState) {
+            providerState = {
+              ...providerState,
+              credentials: {
+                ...(providerState.credentials ?? {}),
+                accessToken: token,
+              },
+            };
+          }
+        }
+
+        const runBackup = (ps?: ProviderConnectionState) =>
+          createBackupSnapshotForDestination(destinationId, workspaceRef.current, {
             encryptionEnabled:
               rules.encryptionEnabled && backupRuntimePassword.length > 0,
             encryptionPassword: backupRuntimePassword,
-            providerState,
+            providerState: ps,
+          });
+
+        let snap;
+        try {
+          snap = await runBackup(providerState);
+        } catch (firstErr) {
+          const msg =
+            firstErr instanceof Error ? firstErr.message.toLowerCase() : '';
+          const isGoogleAuthError =
+            isGoogleDest &&
+            (msg.includes('expired') ||
+              msg.includes('re-authorize') ||
+              msg.includes('401'));
+          if (!isGoogleAuthError) throw firstErr;
+          const refreshed = await connectGoogleAccount(
+            providerState?.accountLabel
+          );
+          const refreshedState: ProviderConnectionState | undefined = providerState
+            ? {
+                ...providerState,
+                accountLabel: refreshed.email,
+                credentials: {
+                  ...(providerState.credentials ?? {}),
+                  accountLabel: refreshed.email,
+                  accessToken: refreshed.accessToken,
+                },
+              }
+            : undefined;
+          if (refreshedState) {
+            setProviders((prev) => ({
+              ...prev,
+              [destinationId]: {
+                ...prev[destinationId],
+                connected: true,
+                accountLabel: refreshed.email,
+                lastError: null,
+                credentials: refreshedState.credentials,
+              },
+            }));
           }
-        );
+          snap = await runBackup(refreshedState);
+        }
 
         const nowIso = snap.createdAt;
         setBackupRules((prev) => ({
@@ -442,6 +849,14 @@ export default function App() {
     const powerOk = await checkChargingAllowed(rules.onlyWhileCharging);
     if (!netOk || !powerOk) return;
 
+    const [
+      { computeWorkspaceHash, createBackupSnapshotForDestination },
+      { getGoogleAccessToken },
+    ] = await Promise.all([
+      import('./lib/providers'),
+      import('./lib/googleAuth'),
+    ]);
+
     const currentHash = await computeWorkspaceHash(workspaceRef.current);
     if (rules.onlyIfChanged && rules.lastContentHash === currentHash) {
       setBackupRules((prev) => ({
@@ -456,6 +871,13 @@ export default function App() {
 
     for (const dest of rules.enabledDestinations) {
       if (dest !== 'local_device' && !providersRef.current[dest]?.connected) {
+        continue;
+      }
+      if (
+        (dest === 'gdrive' || dest === 'jivanlekh_cloud') &&
+        !getGoogleAccessToken()
+      ) {
+        // Silent scheduled backup skips Google destinations if in-memory OAuth token is absent after reload
         continue;
       }
       await createBackupSnapshotForDestination(dest, workspaceRef.current, {
@@ -478,60 +900,44 @@ export default function App() {
 
   // Provider Connection Handlers
   const handleConnectProvider = async (id: ConcreteProviderId) => {
-    if (id === 'jivanlekh_cloud') {
+    if (id === 'jivanlekh_cloud' || id === 'gdrive') {
       try {
-        const user = await signInJivanlekhCloud();
-        subscription.markCloudSignedIn();
+        const { connectGoogleAccount } = await import('./lib/googleAuth');
+        const session = await connectGoogleAccount(
+          providersRef.current[id]?.accountLabel
+        );
+        if (id === 'jivanlekh_cloud') {
+          subscription.markCloudSignedIn();
+        }
+        const label =
+          session.email ||
+          session.displayName ||
+          (id === 'jivanlekh_cloud' ? 'Cloud Account' : 'Google Drive');
         setProviders((prev) => ({
           ...prev,
-          jivanlekh_cloud: {
-            ...prev.jivanlekh_cloud,
+          [id]: {
+            ...prev[id],
             connected: true,
-            accountLabel: user.email || user.displayName || 'Cloud Account',
-            lastError: null,
-          },
-        }));
-        setSyncRules((prev) =>
-          prev.activeProvider === 'none'
-            ? { ...prev, activeProvider: 'jivanlekh_cloud' }
-            : prev
-        );
-      } catch (err) {
-        setStatusNote(
-          err instanceof Error
-            ? err.message
-            : 'Jivanlekh Cloud sign-in cancelled.'
-        );
-      }
-      return;
-    }
-
-    if (id === 'gdrive') {
-      try {
-        const session = await connectGoogleDriveIsolated();
-        setProviders((prev) => ({
-          ...prev,
-          gdrive: {
-            ...prev.gdrive,
-            connected: true,
-            accountLabel: session.email,
+            accountLabel: label,
             lastError: null,
             credentials: {
-              accountLabel: session.email,
-              accessToken: session.accessToken ?? undefined,
+              accountLabel: label,
+              accessToken: session.accessToken,
             },
           },
         }));
         setSyncRules((prev) =>
           prev.activeProvider === 'none'
-            ? { ...prev, activeProvider: 'gdrive' }
+            ? { ...prev, activeProvider: id }
             : prev
         );
       } catch (err) {
+        const raw = err instanceof Error ? err.message : '';
         setStatusNote(
-          err instanceof Error
-            ? err.message
-            : 'Google Drive OAuth cancelled.'
+          raw ||
+            `${
+              id === 'jivanlekh_cloud' ? 'Jivanlekh Cloud' : 'Google Drive'
+            } sign-in cancelled.`
         );
       }
       return;
@@ -563,11 +969,16 @@ export default function App() {
   };
 
   const handleDisconnectProvider = async (id: ConcreteProviderId) => {
-    if (id === 'jivanlekh_cloud') {
-      await signOutJivanlekhCloud();
-      subscription.markCloudSignedOut();
-    } else if (id === 'gdrive') {
-      await disconnectGoogleDriveIsolated();
+    if (id === 'jivanlekh_cloud' || id === 'gdrive') {
+      const otherGoogleId: ConcreteProviderId =
+        id === 'jivanlekh_cloud' ? 'gdrive' : 'jivanlekh_cloud';
+      if (!providersRef.current[otherGoogleId]?.connected) {
+        const { disconnectGoogleAccount } = await import('./lib/googleAuth');
+        await disconnectGoogleAccount();
+      }
+      if (id === 'jivanlekh_cloud') {
+        subscription.markCloudSignedOut();
+      }
     }
 
     setProviders((prev) => ({
@@ -608,6 +1019,31 @@ export default function App() {
     }
     return activeWorkspaces[0]?.id ?? DEFAULT_WORKSPACE_ID;
   }, [workspace.settings?.activeWorkspaceId, activeWorkspaces]);
+
+  // Discard an untouched empty draft whenever the user switches note, workspace, or leaves the notes view
+  useEffect(() => {
+    if (!draftNote) return;
+    const leftNotesView =
+      activeSection === 'bin' ||
+      activeSection === 'sync_backup' ||
+      activeSection === 'reminders' ||
+      activeSection === 'settings' ||
+      activeSection === 'notebooks_manager' ||
+      activeSection === 'tags_manager' ||
+      activeSection === 'knowledge_graph' ||
+      activeSection === 'day_notes';
+    if (
+      selectedNoteId !== draftNote.id ||
+      draftNote.workspaceId !== activeWorkspaceId ||
+      leftNotesView
+    ) {
+      draftNoteRef.current = null;
+      setDraftNote(null);
+      if (selectedNoteId === draftNote.id) {
+        setSelectedNoteId(null);
+      }
+    }
+  }, [draftNote, selectedNoteId, activeWorkspaceId, activeSection]);
 
   const workspaceNoteCounts = useMemo(() => {
     const counts: Record<string, number> = {};
@@ -666,7 +1102,32 @@ export default function App() {
     () =>
       activeNotes
         .filter((n) => n.pinned)
-        .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt)),
+        .sort((a, b) => {
+          if (
+            typeof a.sortIndex === 'number' &&
+            typeof b.sortIndex === 'number' &&
+            a.sortIndex !== b.sortIndex
+          ) {
+            return a.sortIndex - b.sortIndex;
+          }
+          return Date.parse(b.updatedAt) - Date.parse(a.updatedAt);
+        }),
+    [activeNotes]
+  );
+  const favoriteNotes = useMemo(
+    () =>
+      activeNotes
+        .filter((n) => Boolean(n.favorite))
+        .sort((a, b) => {
+          if (
+            typeof a.sortIndex === 'number' &&
+            typeof b.sortIndex === 'number' &&
+            a.sortIndex !== b.sortIndex
+          ) {
+            return a.sortIndex - b.sortIndex;
+          }
+          return Date.parse(b.updatedAt) - Date.parse(a.updatedAt);
+        }),
     [activeNotes]
   );
   const activeReminders = useMemo(
@@ -684,23 +1145,53 @@ export default function App() {
       if (n.notebookId) {
         counts[n.notebookId] = (counts[n.notebookId] ?? 0) + 1;
       }
+      for (const clonedId of n.clonedNotebookIds || []) {
+        if (clonedId && clonedId !== n.notebookId) {
+          counts[clonedId] = (counts[clonedId] ?? 0) + 1;
+        }
+      }
     }
     return counts;
   }, [activeNotes]);
+
+  const tagCounts = useMemo(() => {
+    const counts: Record<string, number> = {};
+    for (const n of activeNotes) {
+      for (const t of n.tags) {
+        counts[t] = (counts[t] ?? 0) + 1;
+      }
+    }
+    return counts;
+  }, [activeNotes]);
+
+  const colorCounts = useMemo(() => {
+    const counts: Partial<Record<NoteColorId, number>> = {};
+    for (const n of activeNotes) {
+      const effectiveColor: NoteColorId = n.color || 'gray';
+      counts[effectiveColor] = (counts[effectiveColor] ?? 0) + 1;
+    }
+    return counts;
+  }, [activeNotes]);
+
+  const deferredSearchQuery = useDeferredValue(searchQuery);
 
   const visibleNotes = useMemo(() => {
     let base = activeNotes;
     if (activeSection === 'favorites') {
       base = base.filter((n) => Boolean(n.favorite));
     } else if (activeSection === 'notebook' && selectedNotebookId) {
-      base = base.filter((n) => n.notebookId === selectedNotebookId);
+      base = base.filter(
+        (n) =>
+          n.notebookId === selectedNotebookId ||
+          (n.clonedNotebookIds || []).includes(selectedNotebookId)
+      );
     } else if (activeSection === 'tag' && selectedTagName) {
       base = base.filter((n) => n.tags.includes(selectedTagName));
     } else if (activeSection === 'color' && selectedColor) {
-      base = base.filter((n) => n.color === selectedColor);
+      base = base.filter((n) => (n.color || 'gray') === selectedColor);
     }
 
-    const q = searchQuery.trim().toLowerCase();
+    const q = deferredSearchQuery.trim().toLowerCase();
     if (q) {
       base = base.filter(
         (n) =>
@@ -712,6 +1203,13 @@ export default function App() {
 
     return [...base].sort((a, b) => {
       if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
+      if (
+        typeof a.sortIndex === 'number' &&
+        typeof b.sortIndex === 'number' &&
+        a.sortIndex !== b.sortIndex
+      ) {
+        return a.sortIndex - b.sortIndex;
+      }
       if (sortBy === 'title') {
         return (a.title || 'Untitled').localeCompare(b.title || 'Untitled');
       }
@@ -726,16 +1224,124 @@ export default function App() {
     selectedNotebookId,
     selectedTagName,
     selectedColor,
-    searchQuery,
+    deferredSearchQuery,
     sortBy,
   ]);
 
-  const currentNote = useMemo(
-    () =>
+  const currentNote = useMemo(() => {
+    if (draftNote && selectedNoteId === draftNote.id) {
+      return draftNote;
+    }
+    return (
       activeNotes.find((n) => n.id === selectedNoteId) ??
       visibleNotes[0] ??
-      null,
-    [activeNotes, selectedNoteId, visibleNotes]
+      null
+    );
+  }, [draftNote, activeNotes, selectedNoteId, visibleNotes]);
+
+  const defaultNotebookForActiveWorkspace = useMemo(
+    () =>
+      activeNotebooks.find((nb) => nb.isDefault) ?? activeNotebooks[0] ?? null,
+    [activeNotebooks]
+  );
+
+  const currentNoteAttachments = useMemo(() => {
+    if (!currentNote?.id) return [];
+    return workspace.attachments.filter(
+      (a) => a.noteId === currentNote.id && !a.deletedAt
+    );
+  }, [workspace.attachments, currentNote?.id]);
+
+  // Keep currentNote in openTabNoteIds
+  useEffect(() => {
+    if (!currentNote?.id) return;
+    setOpenTabNoteIds((prev) => {
+      if (prev.includes(currentNote.id)) return prev;
+      return [...prev.slice(-11), currentNote.id];
+    });
+  }, [currentNote?.id]);
+
+  const handleCloseTab = useCallback(
+    (tabNoteId: string, e?: React.MouseEvent) => {
+      if (e) e.stopPropagation();
+      setOpenTabNoteIds((prev) => {
+        const next = prev.filter((id) => id !== tabNoteId);
+        if (selectedNoteId === tabNoteId) {
+          const fallback = next[next.length - 1] ?? null;
+          setSelectedNoteId(fallback);
+        }
+        return next;
+      });
+    },
+    [selectedNoteId]
+  );
+
+  const handleOpenOrCreateDayNote = useCallback(
+    (isoDate: string) => {
+      const existing = activeNotes.find(
+        (n) =>
+          n.dayDate === isoDate ||
+          n.title.startsWith(isoDate) ||
+          n.tags.includes(`day:${isoDate}`)
+      );
+      if (existing) {
+        setSelectedNoteId(existing.id);
+        setActiveSection('all_notes');
+        setMobileShowEditor(true);
+        return;
+      }
+
+      const nowIso = new Date().toISOString();
+      const [yyyy, mm, dd] = isoDate.split('-');
+      const monthNames = [
+        'Jan',
+        'Feb',
+        'Mar',
+        'Apr',
+        'May',
+        'Jun',
+        'Jul',
+        'Aug',
+        'Sep',
+        'Oct',
+        'Nov',
+        'Dec',
+      ];
+      const monthLabel = monthNames[Math.max(0, Number(mm) - 1)] || mm;
+      const dayNote: NoteItem = {
+        id: `note_day_${isoDate}_${Date.now().toString(36)}`,
+        title: `${isoDate} · Daily Journal (${monthLabel} ${Number(dd)}, ${yyyy})`,
+        content: [
+          `# Daily Journal — ${monthLabel} ${Number(dd)}, ${yyyy}`,
+          '',
+          '## Top Priorities',
+          '- [ ] Key focus for today',
+          '',
+          '## Notes & Log',
+          '- ',
+        ].join('\n'),
+        workspaceId: activeWorkspaceId,
+        notebookId: defaultNotebookForActiveWorkspace?.id ?? null,
+        tags: ['journal', `year-${yyyy}`, `month-${yyyy}-${mm}`],
+        dayDate: isoDate,
+        pinned: false,
+        favorite: false,
+        color: 'green',
+        createdAt: nowIso,
+        updatedAt: nowIso,
+        deletedAt: null,
+      };
+
+      setWorkspace((prev) => ({
+        ...prev,
+        notes: [dayNote, ...prev.notes],
+      }));
+      setSelectedNoteId(dayNote.id);
+      setNewlyCreatedNoteId(dayNote.id);
+      setActiveSection('all_notes');
+      setMobileShowEditor(true);
+    },
+    [activeNotes, activeWorkspaceId, defaultNotebookForActiveWorkspace?.id]
   );
 
   const handleCreateNote = () => {
@@ -745,41 +1351,95 @@ export default function App() {
     const defaultTitle = fmt
       ? fmt
           .replace(/\$date\$/gi, now.toLocaleDateString())
-          .replace(/\$time\$/gi, now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }))
+          .replace(
+            /\$time\$/gi,
+            now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+          )
       : '';
     const newNote: NoteItem = {
       id: `note_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
       title: defaultTitle,
       content: '',
       workspaceId: activeWorkspaceId,
-      notebookId: activeSection === 'notebook' ? selectedNotebookId : null,
+      notebookId:
+        activeSection === 'notebook' && selectedNotebookId
+          ? selectedNotebookId
+          : (defaultNotebookForActiveWorkspace?.id ?? null),
       tags: activeSection === 'tag' && selectedTagName ? [selectedTagName] : [],
       pinned: false,
       favorite: activeSection === 'favorites',
-      color: activeSection === 'color' ? selectedColor : null,
+      color: activeSection === 'color' && selectedColor ? selectedColor : 'gray',
       createdAt: nowIso,
       updatedAt: nowIso,
       deletedAt: null,
     };
-    setWorkspace((prev) => ({
-      ...prev,
-      notes: [newNote, ...prev.notes],
-    }));
+    // Hold as an unsaved draft until the user makes any real edit (title, content, tag, or setting)
+    draftNoteRef.current = newNote;
+    setDraftNote(newNote);
     setSelectedNoteId(newNote.id);
     setNewlyCreatedNoteId(newNote.id);
     if (
       activeSection === 'bin' ||
       activeSection === 'sync_backup' ||
       activeSection === 'reminders' ||
-      activeSection === 'settings'
+      activeSection === 'settings' ||
+      activeSection === 'notebooks_manager' ||
+      activeSection === 'tags_manager'
     ) {
       setActiveSection('all_notes');
     }
     setMobileShowEditor(true);
   };
 
-  const handleUpdateNote = (id: string, patch: Partial<NoteItem>) => {
+  const handleUpdateNote = useCallback((id: string, patch: Partial<NoteItem>) => {
     const nowIso = new Date().toISOString();
+    const activeDraft = draftNoteRef.current;
+
+    if (activeDraft && activeDraft.id === id) {
+      if (!hasRealNoteChange(activeDraft, patch)) {
+        return;
+      }
+      const committedNote: NoteItem = {
+        ...activeDraft,
+        ...patch,
+        updatedAt: nowIso,
+      };
+      draftNoteRef.current = null;
+      setDraftNote(null);
+      setWorkspace((prev) => {
+        let nextTags = prev.tags;
+        const tagsToEnsure = committedNote.tags ?? [];
+        if (tagsToEnsure.length > 0) {
+          const known = new Set(prev.tags.map((t) => t.name));
+          const additions: TagItem[] = [];
+          for (const tName of tagsToEnsure) {
+            if (!known.has(tName)) {
+              known.add(tName);
+              additions.push({
+                id: `tag_${Date.now()}_${tName}`,
+                name: tName,
+                createdAt: nowIso,
+                updatedAt: nowIso,
+                deletedAt: null,
+              });
+            }
+          }
+          if (additions.length > 0) {
+            nextTags = [...prev.tags, ...additions];
+          }
+        }
+        const alreadyExists = prev.notes.some((n) => n.id === id);
+        return {
+          ...prev,
+          tags: nextTags,
+          notes: alreadyExists
+            ? prev.notes.map((n) => (n.id === id ? committedNote : n))
+            : [committedNote, ...prev.notes],
+        };
+      });
+      return;
+    }
+
     setWorkspace((prev) => {
       let nextTags = prev.tags;
       if (patch.tags) {
@@ -809,7 +1469,7 @@ export default function App() {
         ),
       };
     });
-  };
+  }, []);
 
   const handleOpenPinnedNote = (noteId: string) => {
     setActiveSection('all_notes');
@@ -820,18 +1480,29 @@ export default function App() {
     setMobileShowEditor(true);
   };
 
-  const handleSoftDeleteNote = (id: string) => {
+  const executeSoftDeleteNotes = (ids: string[]) => {
+    if (ids.length === 0) return;
+    const idSet = new Set(ids);
+    const activeDraft = draftNoteRef.current;
+    if (activeDraft && idSet.has(activeDraft.id)) {
+      draftNoteRef.current = null;
+      setDraftNote(null);
+    }
     const nowIso = new Date().toISOString();
     setWorkspace((prev) => ({
       ...prev,
       notes: prev.notes.map((n) =>
-        n.id === id ? { ...n, deletedAt: nowIso, updatedAt: nowIso } : n
+        idSet.has(n.id) ? { ...n, deletedAt: nowIso, updatedAt: nowIso } : n
       ),
     }));
-    if (selectedNoteId === id) {
+    if (selectedNoteId && idSet.has(selectedNoteId)) {
       setSelectedNoteId(null);
       setMobileShowEditor(false);
     }
+  };
+
+  const handleSoftDeleteNote = (id: string) => {
+    setPendingDeleteNoteIds([id]);
   };
 
   const handleRestoreNote = (id: string) => {
@@ -852,12 +1523,229 @@ export default function App() {
     }));
   };
 
-  const handleCreateNotebook = (name: string) => {
+  const handleDuplicateNote = (noteId: string) => {
+    const source =
+      draftNoteRef.current && draftNoteRef.current.id === noteId
+        ? draftNoteRef.current
+        : activeNotes.find((n) => n.id === noteId);
+    if (!source) return;
+    const nowIso = new Date().toISOString();
+    const copyNote: NoteItem = {
+      ...source,
+      id: `note_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      title: source.title ? `${source.title} (Copy)` : 'Untitled Note (Copy)',
+      locked: false,
+      encryptedContent: null,
+      revisions: [],
+      createdAt: nowIso,
+      updatedAt: nowIso,
+      deletedAt: null,
+    };
+    setWorkspace((prev) => ({
+      ...prev,
+      notes: [copyNote, ...prev.notes],
+    }));
+    setSelectedNoteId(copyNote.id);
+    setNewlyCreatedNoteId(copyNote.id);
+    setMobileShowEditor(true);
+  };
+
+  const handleBatchDuplicateNotes = (ids: string[]) => {
+    if (ids.length === 0) return;
+    const idSet = new Set(ids);
+    const sources = activeNotes.filter((n) => idSet.has(n.id));
+    if (sources.length === 0) return;
+    const nowIso = new Date().toISOString();
+    const copies: NoteItem[] = sources.map((source, idx) => ({
+      ...source,
+      id: `note_${Date.now()}_${idx}_${Math.random().toString(36).slice(2, 6)}`,
+      title: source.title ? `${source.title} (Copy)` : 'Untitled Note (Copy)',
+      locked: false,
+      encryptedContent: null,
+      revisions: [],
+      createdAt: nowIso,
+      updatedAt: nowIso,
+      deletedAt: null,
+    }));
+    setWorkspace((prev) => ({
+      ...prev,
+      notes: [...copies, ...prev.notes],
+    }));
+    setSelectedNoteId(copies[0].id);
+    setNewlyCreatedNoteId(copies[0].id);
+    setMobileShowEditor(true);
+  };
+
+  const handleCreateNoteFromTemplate = (payload: {
+    title: string;
+    content: string;
+    tags: string[];
+  }) => {
+    const nowIso = new Date().toISOString();
+    const newNote: NoteItem = {
+      id: `note_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      title: payload.title,
+      content: payload.content,
+      workspaceId: activeWorkspaceId,
+      notebookId:
+        activeSection === 'notebook' && selectedNotebookId
+          ? selectedNotebookId
+          : (defaultNotebookForActiveWorkspace?.id ?? null),
+      tags: Array.from(
+        new Set([
+          ...(activeSection === 'tag' && selectedTagName ? [selectedTagName] : []),
+          ...payload.tags,
+        ])
+      ),
+      pinned: false,
+      favorite: activeSection === 'favorites',
+      color: activeSection === 'color' && selectedColor ? selectedColor : 'gray',
+      createdAt: nowIso,
+      updatedAt: nowIso,
+      deletedAt: null,
+    };
+    setWorkspace((prev) => {
+      const known = new Set(prev.tags.map((t) => t.name));
+      const newTags: TagItem[] = [];
+      for (const tName of newNote.tags) {
+        if (!known.has(tName)) {
+          known.add(tName);
+          newTags.push({
+            id: `tag_${Date.now()}_${tName}`,
+            name: tName,
+            createdAt: nowIso,
+            updatedAt: nowIso,
+            deletedAt: null,
+          });
+        }
+      }
+      return {
+        ...prev,
+        tags: newTags.length > 0 ? [...prev.tags, ...newTags] : prev.tags,
+        notes: [newNote, ...prev.notes],
+      };
+    });
+    setSelectedNoteId(newNote.id);
+    setNewlyCreatedNoteId(newNote.id);
+    setMobileShowEditor(true);
+  };
+
+  const handleBatchUpdateNotes = (ids: string[], patch: Partial<NoteItem>) => {
+    if (ids.length === 0) return;
+    const idSet = new Set(ids);
+    const nowIso = new Date().toISOString();
+    setWorkspace((prev) => ({
+      ...prev,
+      notes: prev.notes.map((n) =>
+        idSet.has(n.id) ? { ...n, ...patch, updatedAt: nowIso } : n
+      ),
+    }));
+  };
+
+  const handleBatchSoftDeleteNotes = (ids: string[]) => {
+    if (ids.length === 0) return;
+    setPendingDeleteNoteIds(ids);
+  };
+
+  const handleMoveNotePosition = (
+    id: string,
+    direction: 'up' | 'down' | 'top' | 'bottom'
+  ) => {
+    const target = visibleNotes.find((n) => n.id === id);
+    if (!target) return;
+    const group = visibleNotes.filter((n) => n.pinned === target.pinned);
+    const currentIdx = group.findIndex((n) => n.id === id);
+    if (currentIdx === -1) return;
+
+    let nextIdx = currentIdx;
+    if (direction === 'up') nextIdx = Math.max(0, currentIdx - 1);
+    else if (direction === 'down')
+      nextIdx = Math.min(group.length - 1, currentIdx + 1);
+    else if (direction === 'top') nextIdx = 0;
+    else if (direction === 'bottom') nextIdx = group.length - 1;
+
+    if (nextIdx === currentIdx) return;
+
+    const reordered = [...group];
+    const [moved] = reordered.splice(currentIdx, 1);
+    reordered.splice(nextIdx, 0, moved);
+
+    const nextIndexMap = new Map<string, number>();
+    reordered.forEach((n, idx) => {
+      nextIndexMap.set(n.id, idx);
+    });
+
+    setWorkspace((prev) => ({
+      ...prev,
+      notes: prev.notes.map((n) =>
+        nextIndexMap.has(n.id)
+          ? { ...n, sortIndex: nextIndexMap.get(n.id) }
+          : n
+      ),
+    }));
+  };
+
+  const handleBatchMergeNotes = (ids: string[]) => {
+    if (ids.length < 2) return;
+    const idSet = new Set(ids);
+    const selectedNotes = activeNotes.filter((n) => idSet.has(n.id) && !n.locked);
+    if (selectedNotes.length < 2) return;
+    const nowIso = new Date().toISOString();
+    const primary = selectedNotes[0];
+    const mergedTitle = `${primary.title || 'Merged Note'} (+${selectedNotes.length - 1})`;
+    const mergedContent = selectedNotes
+      .map((n) => `## ${n.title || 'Untitled Note'}\n\n${n.content}`)
+      .join('\n\n---\n\n');
+    const mergedTags = Array.from(
+      new Set(selectedNotes.flatMap((n) => n.tags))
+    );
+    const mergedNote: NoteItem = {
+      id: `note_${Date.now()}_merged`,
+      title: mergedTitle,
+      content: mergedContent,
+      workspaceId: activeWorkspaceId,
+      notebookId: primary.notebookId,
+      tags: mergedTags,
+      pinned: selectedNotes.some((n) => n.pinned),
+      favorite: selectedNotes.some((n) => n.favorite),
+      color: primary.color,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+      deletedAt: null,
+    };
+    setWorkspace((prev) => ({
+      ...prev,
+      notes: [
+        mergedNote,
+        ...prev.notes.map((n) =>
+          idSet.has(n.id) && !n.locked
+            ? { ...n, deletedAt: nowIso, updatedAt: nowIso }
+            : n
+        ),
+      ],
+    }));
+    setSelectedNoteId(mergedNote.id);
+    setNewlyCreatedNoteId(mergedNote.id);
+    setMobileShowEditor(true);
+  };
+
+  const handleCreateNotebook = (
+    name: string,
+    options?: {
+      description?: string;
+      iconId?: string;
+      iconColor?: string;
+      coverId?: string | null;
+    }
+  ) => {
     const nowIso = new Date().toISOString();
     const nb: NotebookItem = {
       id: `nb_${Date.now()}`,
       name,
-      description: '',
+      description: options?.description ?? '',
+      iconId: options?.iconId,
+      iconColor: options?.iconColor,
+      coverId: options?.coverId ?? null,
       workspaceId: activeWorkspaceId,
       createdAt: nowIso,
       updatedAt: nowIso,
@@ -867,6 +1755,191 @@ export default function App() {
       ...prev,
       notebooks: [...prev.notebooks, nb],
     }));
+  };
+
+  const handleUpdateNotebook = (
+    id: string,
+    patch: {
+      name?: string;
+      description?: string;
+      iconId?: string;
+      iconColor?: string;
+      coverId?: string | null;
+    }
+  ) => {
+    const nowIso = new Date().toISOString();
+    setWorkspace((prev) => ({
+      ...prev,
+      notebooks: prev.notebooks.map((nb) =>
+        nb.id === id ? { ...nb, ...patch, updatedAt: nowIso } : nb
+      ),
+    }));
+  };
+
+  const handleCreateTag = (
+    name: string,
+    options?: { color?: string; iconId?: string }
+  ) => {
+    const cleaned = name.trim().replace(/^#+/, '');
+    if (!cleaned) return;
+    const nowIso = new Date().toISOString();
+    setWorkspace((prev) => {
+      const existing = prev.tags.find(
+        (t) => t.name.toLowerCase() === cleaned.toLowerCase()
+      );
+      if (existing) {
+        return {
+          ...prev,
+          tags: prev.tags.map((t) =>
+            t.id === existing.id
+              ? {
+                  ...t,
+                  deletedAt: null,
+                  color: options?.color ?? t.color,
+                  iconId: options?.iconId ?? t.iconId,
+                  updatedAt: nowIso,
+                }
+              : t
+          ),
+        };
+      }
+      const nextTag: TagItem = {
+        id: `tag_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`,
+        name: cleaned,
+        color: options?.color ?? 'emerald',
+        iconId: options?.iconId ?? 'hash',
+        createdAt: nowIso,
+        updatedAt: nowIso,
+        deletedAt: null,
+      };
+      return {
+        ...prev,
+        tags: [...prev.tags, nextTag],
+      };
+    });
+  };
+
+  const handleUpdateTag = (
+    id: string,
+    patch: { name?: string; color?: string; iconId?: string; pinned?: boolean }
+  ) => {
+    const nowIso = new Date().toISOString();
+    const currentTag = workspaceRef.current.tags.find((t) => t.id === id);
+    const oldName = currentTag?.name;
+    const nextName =
+      patch.name !== undefined
+        ? patch.name.trim().replace(/^#+/, '')
+        : undefined;
+
+    const conflictingTarget =
+      oldName && nextName && oldName !== nextName
+        ? workspaceRef.current.tags.find(
+            (t) =>
+              t.id !== id &&
+              !t.deletedAt &&
+              t.name.toLowerCase() === nextName.toLowerCase()
+          )
+        : undefined;
+
+    setWorkspace((prev) => {
+      const targetCanonicalName = conflictingTarget
+        ? conflictingTarget.name
+        : nextName;
+
+      const updatedTags = prev.tags.map((t) => {
+        if (conflictingTarget && t.id === id) {
+          return { ...t, deletedAt: nowIso, updatedAt: nowIso };
+        }
+        if (t.id === id) {
+          return {
+            ...t,
+            ...patch,
+            ...(nextName ? { name: nextName } : {}),
+            updatedAt: nowIso,
+          };
+        }
+        return t;
+      });
+
+      let updatedNotes = prev.notes;
+      if (oldName && targetCanonicalName && oldName !== targetCanonicalName) {
+        updatedNotes = prev.notes.map((n) => {
+          if (!n.tags.includes(oldName)) return n;
+          const replaced = Array.from(
+            new Set(n.tags.map((t) => (t === oldName ? targetCanonicalName : t)))
+          );
+          return { ...n, tags: replaced, updatedAt: nowIso };
+        });
+      }
+
+      return {
+        ...prev,
+        tags: updatedTags,
+        notes: updatedNotes,
+      };
+    });
+
+    if (
+      oldName &&
+      nextName &&
+      oldName !== nextName &&
+      selectedTagName === oldName
+    ) {
+      setSelectedTagName(conflictingTarget ? conflictingTarget.name : nextName);
+    }
+  };
+
+  const handleMergeTags = (sourceId: string, targetTagName: string) => {
+    const nowIso = new Date().toISOString();
+    const sourceTag = workspaceRef.current.tags.find((t) => t.id === sourceId);
+    if (!sourceTag || sourceTag.name === targetTagName) return;
+
+    setWorkspace((prev) => ({
+      ...prev,
+      notes: prev.notes.map((n) => {
+        if (!n.tags.includes(sourceTag.name)) return n;
+        const merged = Array.from(
+          new Set(
+            n.tags.map((t) => (t === sourceTag.name ? targetTagName : t))
+          )
+        );
+        return { ...n, tags: merged, updatedAt: nowIso };
+      }),
+      tags: prev.tags.map((t) =>
+        t.id === sourceId ? { ...t, deletedAt: nowIso, updatedAt: nowIso } : t
+      ),
+    }));
+
+    if (selectedTagName === sourceTag.name) {
+      setSelectedTagName(targetTagName);
+    }
+  };
+
+  const handleDeleteTag = (id: string) => {
+    const nowIso = new Date().toISOString();
+    const targetTag = workspaceRef.current.tags.find((t) => t.id === id);
+    if (!targetTag) return;
+
+    setWorkspace((prev) => ({
+      ...prev,
+      notes: prev.notes.map((n) =>
+        n.tags.includes(targetTag.name)
+          ? {
+              ...n,
+              tags: n.tags.filter((t) => t !== targetTag.name),
+              updatedAt: nowIso,
+            }
+          : n
+      ),
+      tags: prev.tags.map((t) =>
+        t.id === id ? { ...t, deletedAt: nowIso, updatedAt: nowIso } : t
+      ),
+    }));
+
+    if (selectedTagName === targetTag.name) {
+      setActiveSection('all_notes');
+      setSelectedTagName(null);
+    }
   };
 
   // Workspaces Management (Create, Switch, Rename, Safeguarded Move + Delete)
@@ -902,9 +1975,11 @@ export default function App() {
       updatedAt: nowIso,
       deletedAt: null,
     };
+    const defaultGeneralNotebook = createDefaultGeneralNotebook(newWs.id, nowIso);
     setWorkspace((prev) => ({
       ...prev,
       workspaces: [...(prev.workspaces ?? []), newWs],
+      notebooks: [defaultGeneralNotebook, ...prev.notebooks],
       settings: autoSwitch
         ? { ...prev.settings, activeWorkspaceId: newWs.id, updatedAt: nowIso }
         : prev.settings,
@@ -938,27 +2013,40 @@ export default function App() {
   ) => {
     if (fromWorkspaceId === toWorkspaceId) return;
     const nowIso = new Date().toISOString();
-    setWorkspace((prev) => ({
-      ...prev,
-      notes: prev.notes.map((n) =>
-        (n.workspaceId || DEFAULT_WORKSPACE_ID) === fromWorkspaceId
-          ? { ...n, workspaceId: toWorkspaceId, updatedAt: nowIso }
-          : n
-      ),
-      notebooks: prev.notebooks.map((nb) =>
-        (nb.workspaceId || DEFAULT_WORKSPACE_ID) === fromWorkspaceId
-          ? { ...nb, workspaceId: toWorkspaceId, updatedAt: nowIso }
-          : nb
-      ),
-      settings:
-        prev.settings?.activeWorkspaceId === fromWorkspaceId
-          ? {
-              ...prev.settings,
-              activeWorkspaceId: toWorkspaceId,
-              updatedAt: nowIso,
-            }
-          : prev.settings,
-    }));
+    setWorkspace((prev) => {
+      const targetHasDefault = prev.notebooks.some(
+        (nb) =>
+          !nb.deletedAt &&
+          (nb.workspaceId || DEFAULT_WORKSPACE_ID) === toWorkspaceId &&
+          nb.isDefault
+      );
+      return {
+        ...prev,
+        notes: prev.notes.map((n) =>
+          (n.workspaceId || DEFAULT_WORKSPACE_ID) === fromWorkspaceId
+            ? { ...n, workspaceId: toWorkspaceId, updatedAt: nowIso }
+            : n
+        ),
+        notebooks: prev.notebooks.map((nb) =>
+          (nb.workspaceId || DEFAULT_WORKSPACE_ID) === fromWorkspaceId
+            ? {
+                ...nb,
+                workspaceId: toWorkspaceId,
+                isDefault: targetHasDefault ? false : nb.isDefault,
+                updatedAt: nowIso,
+              }
+            : nb
+        ),
+        settings:
+          prev.settings?.activeWorkspaceId === fromWorkspaceId
+            ? {
+                ...prev.settings,
+                activeWorkspaceId: toWorkspaceId,
+                updatedAt: nowIso,
+              }
+            : prev.settings,
+      };
+    });
   };
 
   const handleConfirmDeleteWorkspace = (wsId: string) => {
@@ -966,30 +2054,43 @@ export default function App() {
     const remaining = activeWorkspaces.filter((w) => w.id !== wsId);
     if (remaining.length === 0) return;
     const fallbackId = remaining[0].id;
-    setWorkspace((prev) => ({
-      ...prev,
-      notes: prev.notes.map((n) =>
-        (n.workspaceId || DEFAULT_WORKSPACE_ID) === wsId
-          ? { ...n, workspaceId: fallbackId, updatedAt: nowIso }
-          : n
-      ),
-      notebooks: prev.notebooks.map((nb) =>
-        (nb.workspaceId || DEFAULT_WORKSPACE_ID) === wsId
-          ? { ...nb, workspaceId: fallbackId, updatedAt: nowIso }
-          : nb
-      ),
-      workspaces: (prev.workspaces ?? []).map((w) =>
-        w.id === wsId ? { ...w, deletedAt: nowIso, updatedAt: nowIso } : w
-      ),
-      settings:
-        (prev.settings?.activeWorkspaceId || DEFAULT_WORKSPACE_ID) === wsId
-          ? {
-              ...prev.settings,
-              activeWorkspaceId: fallbackId,
-              updatedAt: nowIso,
-            }
-          : prev.settings,
-    }));
+    setWorkspace((prev) => {
+      const fallbackHasDefault = prev.notebooks.some(
+        (nb) =>
+          !nb.deletedAt &&
+          (nb.workspaceId || DEFAULT_WORKSPACE_ID) === fallbackId &&
+          nb.isDefault
+      );
+      return {
+        ...prev,
+        notes: prev.notes.map((n) =>
+          (n.workspaceId || DEFAULT_WORKSPACE_ID) === wsId
+            ? { ...n, workspaceId: fallbackId, updatedAt: nowIso }
+            : n
+        ),
+        notebooks: prev.notebooks.map((nb) =>
+          (nb.workspaceId || DEFAULT_WORKSPACE_ID) === wsId
+            ? {
+                ...nb,
+                workspaceId: fallbackId,
+                isDefault: fallbackHasDefault ? false : nb.isDefault,
+                updatedAt: nowIso,
+              }
+            : nb
+        ),
+        workspaces: (prev.workspaces ?? []).map((w) =>
+          w.id === wsId ? { ...w, deletedAt: nowIso, updatedAt: nowIso } : w
+        ),
+        settings:
+          (prev.settings?.activeWorkspaceId || DEFAULT_WORKSPACE_ID) === wsId
+            ? {
+                ...prev.settings,
+                activeWorkspaceId: fallbackId,
+                updatedAt: nowIso,
+              }
+            : prev.settings,
+      };
+    });
     if (activeWorkspaceId === wsId) {
       setActiveSection('all_notes');
       setSelectedNotebookId(null);
@@ -1001,13 +2102,38 @@ export default function App() {
   };
 
   const handleSoftDeleteNotebook = (id: string) => {
+    const targetNb = workspace.notebooks.find((nb) => nb.id === id);
+    if (!targetNb || targetNb.isDefault) return;
     const nowIso = new Date().toISOString();
-    setWorkspace((prev) => ({
-      ...prev,
-      notebooks: prev.notebooks.map((nb) =>
-        nb.id === id ? { ...nb, deletedAt: nowIso, updatedAt: nowIso } : nb
-      ),
-    }));
+    const targetWsId = targetNb.workspaceId || DEFAULT_WORKSPACE_ID;
+    setWorkspace((prev) => {
+      const fallbackDefaultId =
+        prev.notebooks.find(
+          (nb) =>
+            !nb.deletedAt &&
+            nb.id !== id &&
+            (nb.workspaceId || DEFAULT_WORKSPACE_ID) === targetWsId &&
+            nb.isDefault
+        )?.id ??
+        prev.notebooks.find(
+          (nb) =>
+            !nb.deletedAt &&
+            nb.id !== id &&
+            (nb.workspaceId || DEFAULT_WORKSPACE_ID) === targetWsId
+        )?.id ??
+        null;
+      return {
+        ...prev,
+        notebooks: prev.notebooks.map((nb) =>
+          nb.id === id ? { ...nb, deletedAt: nowIso, updatedAt: nowIso } : nb
+        ),
+        notes: prev.notes.map((n) =>
+          n.notebookId === id
+            ? { ...n, notebookId: fallbackDefaultId, updatedAt: nowIso }
+            : n
+        ),
+      };
+    });
     if (selectedNotebookId === id) {
       setActiveSection('all_notes');
       setSelectedNotebookId(null);
@@ -1025,10 +2151,14 @@ export default function App() {
   };
 
   const handleHardDeleteNotebook = (id: string) => {
-    setWorkspace((prev) => ({
-      ...prev,
-      notebooks: prev.notebooks.filter((nb) => nb.id !== id),
-    }));
+    setWorkspace((prev) => {
+      const targetNb = prev.notebooks.find((nb) => nb.id === id);
+      if (targetNb?.isDefault) return prev;
+      return {
+        ...prev,
+        notebooks: prev.notebooks.filter((nb) => nb.id !== id),
+      };
+    });
   };
 
   const handleEmptyBin = () => {
@@ -1106,6 +2236,15 @@ export default function App() {
 
   const handleAddAttachmentMeta = (noteId: string, file: File) => {
     const nowIso = new Date().toISOString();
+    const activeDraft = draftNoteRef.current;
+    const promotedDraft =
+      activeDraft && activeDraft.id === noteId
+        ? { ...activeDraft, updatedAt: nowIso }
+        : null;
+    if (promotedDraft) {
+      draftNoteRef.current = null;
+      setDraftNote(null);
+    }
     const meta: AttachmentMeta = {
       id: `att_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
       noteId,
@@ -1118,6 +2257,10 @@ export default function App() {
     };
     setWorkspace((prev) => ({
       ...prev,
+      notes:
+        promotedDraft && !prev.notes.some((n) => n.id === promotedDraft.id)
+          ? [promotedDraft, ...prev.notes]
+          : prev.notes,
       attachments: [...prev.attachments, meta],
     }));
   };
@@ -1171,17 +2314,6 @@ export default function App() {
     }));
   };
 
-  const handleToggleReadOnlyByDefault = () => {
-    const nowIso = new Date().toISOString();
-    setWorkspace((prev) => ({
-      ...prev,
-      settings: {
-        ...prev.settings,
-        readOnlyByDefault: !(prev.settings?.readOnlyByDefault !== false),
-        updatedAt: nowIso,
-      },
-    }));
-  };
 
   const handleUpdateSettings = (
     patch: Partial<JivanlekhWorkspaceData['settings']>
@@ -1206,7 +2338,7 @@ export default function App() {
       title: f.title || 'Imported Note',
       content: f.content,
       workspaceId: activeWorkspaceId,
-      notebookId: null,
+      notebookId: defaultNotebookForActiveWorkspace?.id ?? null,
       tags: ['imported'],
       pinned: false,
       favorite: false,
@@ -1222,6 +2354,117 @@ export default function App() {
     if (newNotes[0]) {
       setSelectedNoteId(newNotes[0].id);
     }
+  };
+
+  const handleImportAppNotes = (
+    importedNotes: ParsedImportedNote[],
+    options: {
+      targetNotebookId: string | null;
+      autoCreateNotebooks: boolean;
+      preserveTags: boolean;
+    }
+  ): { notesCount: number; notebooksCreated: number; tagsCreated: number } => {
+    const nowIso = new Date().toISOString();
+    let notebooksCreated = 0;
+    let tagsCreated = 0;
+    let firstActiveNoteId: string | null = null;
+
+    setWorkspace((prev) => {
+      const nextNotebooks = [...prev.notebooks];
+      const nextTags = [...prev.tags];
+
+      const findOrCreateNotebook = (name: string): string => {
+        const key = name.trim().toLowerCase();
+        const existing = nextNotebooks.find(
+          (nb) =>
+            !nb.deletedAt &&
+            (nb.workspaceId || DEFAULT_WORKSPACE_ID) === activeWorkspaceId &&
+            nb.name.trim().toLowerCase() === key
+        );
+        if (existing) return existing.id;
+
+        const created: NotebookItem = {
+          id: `nb_imp_${Date.now()}_${notebooksCreated}_${Math.random().toString(36).slice(2, 5)}`,
+          name: name.trim(),
+          description: 'Imported notebook',
+          workspaceId: activeWorkspaceId,
+          createdAt: nowIso,
+          updatedAt: nowIso,
+          deletedAt: null,
+        };
+        nextNotebooks.push(created);
+        notebooksCreated += 1;
+        return created.id;
+      };
+
+      const ensureTag = (tagName: string) => {
+        const clean = tagName.trim().toLowerCase();
+        if (!clean) return;
+        const exists = nextTags.some(
+          (t) => !t.deletedAt && t.name.trim().toLowerCase() === clean
+        );
+        if (!exists) {
+          nextTags.push({
+            id: `tag_imp_${Date.now()}_${tagsCreated}_${Math.random().toString(36).slice(2, 5)}`,
+            name: clean,
+            createdAt: nowIso,
+            updatedAt: nowIso,
+            deletedAt: null,
+          });
+          tagsCreated += 1;
+        }
+      };
+
+      const createdNotes: NoteItem[] = importedNotes.map((item, idx) => {
+        let resolvedNotebookId: string | null =
+          options.targetNotebookId ||
+          defaultNotebookForActiveWorkspace?.id ||
+          null;
+        if (options.autoCreateNotebooks && item.notebookName) {
+          resolvedNotebookId = findOrCreateNotebook(item.notebookName);
+        }
+
+        const noteTags = options.preserveTags ? Array.from(new Set(item.tags)) : [];
+        noteTags.forEach(ensureTag);
+
+        const id = `note_imp_${Date.now()}_${idx}_${Math.random().toString(36).slice(2, 6)}`;
+        if (!firstActiveNoteId && !item.deletedAt) {
+          firstActiveNoteId = id;
+        }
+
+        return {
+          id,
+          title: item.title || 'Imported Note',
+          content: item.content,
+          workspaceId: activeWorkspaceId,
+          notebookId: resolvedNotebookId,
+          tags: noteTags,
+          pinned: item.pinned,
+          favorite: item.favorite,
+          color: item.color,
+          createdAt: item.createdAt || nowIso,
+          updatedAt: item.updatedAt || nowIso,
+          deletedAt: item.deletedAt || null,
+        };
+      });
+
+      return {
+        ...prev,
+        notebooks: nextNotebooks,
+        tags: nextTags,
+        notes: [...createdNotes, ...prev.notes],
+      };
+    });
+
+    if (firstActiveNoteId) {
+      setSelectedNoteId(firstActiveNoteId);
+    }
+
+    return {
+      notesCount: importedNotes.length,
+      notebooksCreated,
+      tagsCreated,
+    };
   };
 
   const activeSyncLabel =
@@ -1243,8 +2486,6 @@ export default function App() {
               } Notes`
             : 'All Notes';
 
-  const binCount =
-    deletedNotes.length + deletedNotebooks.length + deletedReminders.length;
   const favoritesCount = activeNotes.filter((n) => n.favorite).length;
   const pendingRemindersCount = activeReminders.filter((r) => !r.completed).length;
 
@@ -1255,7 +2496,50 @@ export default function App() {
     activeSection === 'tag' ||
     activeSection === 'color';
 
+  const prevNavTarget = navHistory[navHistory.length - 1] ?? null;
+  const backTooltip = (() => {
+    if (activeSection === 'settings' && settingsSubSection !== null) {
+      return 'Back to Settings';
+    }
+    if (!prevNavTarget) return 'Back to All Notes';
+    switch (prevNavTarget.activeSection) {
+      case 'favorites':
+        return 'Back to Favorites';
+      case 'notebook': {
+        const nb = activeNotebooks.find(
+          (n) => n.id === prevNavTarget.selectedNotebookId
+        )?.name;
+        return nb ? `Back to ${nb}` : 'Back to Notebook';
+      }
+      case 'tag':
+        return prevNavTarget.selectedTagName
+          ? `Back to #${prevNavTarget.selectedTagName}`
+          : 'Back to Tag';
+      case 'color': {
+        const lbl = NOTE_COLORS.find(
+          (c) => c.id === prevNavTarget.selectedColor
+        )?.label;
+        return lbl ? `Back to ${lbl} Notes` : 'Back to Color';
+      }
+      case 'settings':
+        return 'Back to Settings';
+      case 'sync_backup':
+        return 'Back to Sync & Backup';
+      case 'reminders':
+        return 'Back to Reminders';
+      case 'bin':
+        return 'Back to Bin';
+      case 'notebooks_manager':
+        return 'Back to Notebooks';
+      case 'tags_manager':
+        return 'Back to Tags';
+      default:
+        return 'Back to All Notes';
+    }
+  })();
+
   return (
+    <AppLogoProvider logoId={workspace.settings?.appLogoId}>
     <div className="h-dvh w-full overflow-hidden flex flex-col bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100">
       <UnifiedSyncBackupCoordinator
         workspace={workspace}
@@ -1267,11 +2551,21 @@ export default function App() {
         onWorkspacePurged={(next) => setWorkspace(next)}
       />
 
-      {/* Unified JivanOS Compact Top Navbar (mobile & desktop; hidden in Focus Mode) */}
+      {/* Unified Compact Top Navbar (mobile & desktop; hidden in Focus Mode) */}
       {!focusMode && (
         <header className="sticky top-0 z-40 w-full max-w-full border-b border-slate-200/80 dark:border-zinc-800/90 jl-border bg-[#f3f6fc] dark:bg-zinc-950 jl-surface-secondary transition-colors shrink-0">
-          <div className="px-2.5 sm:px-4 min-h-11 sm:min-h-12 py-1 flex items-center justify-between gap-2 min-w-0">
-            <div className="flex items-center gap-2.5 min-w-0 shrink-0">
+          <div
+            className={`min-h-11 sm:min-h-12 flex items-center justify-between min-w-0 ${
+              isNotesView ? 'px-2.5 md:px-0 py-1 md:py-0' : 'px-2.5 sm:px-4 py-1 gap-2'
+            }`}
+          >
+            <div
+              className={`flex items-center gap-1.5 min-w-0 ${
+                isNotesView
+                  ? 'w-full md:w-76 lg:w-80 md:px-3 md:min-h-12 md:border-r md:border-slate-200 dark:md:border-slate-800 jl-border shrink-0'
+                  : 'shrink-0'
+              }`}
+            >
               <button
                 id="btn-toggle-sidebar"
                 type="button"
@@ -1282,55 +2576,148 @@ export default function App() {
                     : 'Open Left Panel (Ctrl+B or Swipe Right)'
                 }
                 onClick={() => setSidebarOpen((v) => !v)}
-                className="relative w-9 h-9 rounded-[12px] bg-white dark:bg-zinc-900 jl-surface border border-slate-200/80 dark:border-zinc-800/90 jl-border hover:bg-slate-100 dark:hover:bg-zinc-800 text-slate-700 dark:text-zinc-200 flex items-center justify-center active:scale-95 transition shrink-0 shadow-2xs"
+                className="relative w-8.5 h-8.5 rounded-full bg-white dark:bg-zinc-900 jl-surface border border-slate-200/80 dark:border-zinc-800/90 jl-border hover:bg-emerald-50/80 dark:hover:bg-zinc-800 text-slate-700 dark:text-zinc-200 flex items-center justify-center m3-spring active:scale-95 shrink-0 shadow-2xs"
               >
-                <Menu className="w-4.5 h-4.5 stroke-[2.2]" />
+                <Menu className="w-4 h-4 stroke-[2.2]" />
                 {pendingRemindersCount > 0 && (
                   <span className="absolute -top-0.5 -right-0.5 inline-flex rounded-full h-2.5 w-2.5 bg-rose-500 ring-2 ring-white dark:ring-zinc-900" />
                 )}
               </button>
-              {activeSection !== 'all_notes' ? (
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (
-                      activeSection === 'favorites' ||
-                      activeSection === 'notebook' ||
-                      activeSection === 'tag' ||
-                      activeSection === 'color'
-                    ) {
-                      setActiveSection('all_notes');
-                      setSelectedNotebookId(null);
-                      setSelectedTagName(null);
-                      setSelectedColor(null);
-                      setMobileShowEditor(false);
-                    } else {
-                      handleBackFromUtilitySection();
-                    }
-                  }}
-                  title="Back"
-                  aria-label="Back"
-                  className="flex items-center gap-1.5 min-w-0 -ml-0.5 px-1.5 py-1 rounded-xl hover:bg-slate-200/75 dark:hover:bg-zinc-800 text-slate-800 dark:text-zinc-100 active:scale-95 transition"
-                >
-                  <ArrowLeft className="w-4.5 h-4.5 stroke-[2.2] shrink-0" />
-                  <span className="font-display text-sm sm:text-[15px] font-extrabold tracking-tight truncate select-none">
-                    {activeSection === 'sync_backup'
-                      ? 'Sync & Backup'
-                      : activeSection === 'settings'
-                        ? 'Settings'
-                        : activeSection === 'bin'
-                          ? 'Bin (30 days)'
-                          : activeSection === 'reminders'
-                            ? 'Reminders'
-                            : listHeading}
-                  </span>
-                </button>
+
+              {isNotesView ? (
+                <>
+                  <div className="relative flex-1 min-w-0">
+                    <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      ref={searchInputRef}
+                      type="text"
+                      value={searchQuery}
+                      onChange={(e) => setSearchQuery(e.target.value)}
+                      placeholder="Search in Notes"
+                      className="w-full h-8.5 pl-8.5 pr-7 rounded-full border border-slate-200/90 dark:border-zinc-800 bg-white dark:bg-zinc-900 text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500/80 transition shadow-2xs"
+                    />
+                    {searchQuery && (
+                      <button
+                        type="button"
+                        onClick={() => setSearchQuery('')}
+                        aria-label="Clear search"
+                        className="w-5 h-5 rounded-full hover:bg-slate-200 dark:hover:bg-zinc-700 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 flex items-center justify-center absolute right-1.5 top-1/2 -translate-y-1/2"
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleCreateNote}
+                    className="h-8.5 px-3 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1 whitespace-nowrap shrink-0 shadow-xs m3-spring active:scale-95"
+                  >
+                    <Plus className="w-3.5 h-3.5 stroke-[2.4]" />
+                    New
+                  </button>
+                </>
               ) : (
-                <div className="flex items-center gap-1.5 min-w-0">
-                  <JivanlekhLogo variant="mark" className="w-5.5 h-5.5 shrink-0" />
-                  <span className="font-display text-sm sm:text-[15px] font-extrabold tracking-tight text-slate-800 dark:text-zinc-100 truncate select-none">
-                    {listHeading}
-                  </span>
+                <div className="flex items-center gap-2 min-w-0">
+                  <button
+                    type="button"
+                    onClick={handleNavigateBack}
+                    title={backTooltip}
+                    aria-label={backTooltip}
+                    className="w-8 h-8 rounded-full bg-white dark:bg-zinc-900 jl-surface border border-slate-200/80 dark:border-zinc-800/90 jl-border hover:bg-emerald-50 dark:hover:bg-emerald-950/50 text-slate-700 dark:text-zinc-200 hover:text-emerald-700 dark:hover:text-emerald-300 flex items-center justify-center m3-spring active:scale-90 shrink-0 shadow-2xs"
+                  >
+                    <ArrowLeft className="w-4 h-4 stroke-[2.2]" />
+                  </button>
+                  <div className="flex items-center gap-2 min-w-0">
+                    {activeSection === 'sync_backup' && (
+                      <M3Shape
+                        shape="cookie"
+                        className="w-7.5 h-7.5 shrink-0"
+                        fillClassName="text-sky-100 dark:text-sky-950/90"
+                      >
+                        <RefreshCw className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400" />
+                      </M3Shape>
+                    )}
+                    {activeSection === 'settings' && (
+                      <M3Shape
+                        shape="flower"
+                        className="w-7.5 h-7.5 shrink-0"
+                        fillClassName="text-emerald-100 dark:text-emerald-950/90"
+                      >
+                        <Settings className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                      </M3Shape>
+                    )}
+                    {activeSection === 'bin' && (
+                      <M3Shape
+                        shape="gem"
+                        className="w-7.5 h-7.5 shrink-0"
+                        fillClassName="text-rose-100 dark:text-rose-950/90"
+                      >
+                        <Trash2 className="w-3.5 h-3.5 text-rose-500" />
+                      </M3Shape>
+                    )}
+                    {activeSection === 'reminders' && (
+                      <M3Shape
+                        shape="flower"
+                        className="w-7.5 h-7.5 shrink-0"
+                        fillClassName="text-amber-100 dark:text-amber-950/90"
+                      >
+                        <Bell className="w-3.5 h-3.5 text-amber-500" />
+                      </M3Shape>
+                    )}
+                    {activeSection === 'notebooks_manager' && (
+                      <M3Shape
+                        shape="clover"
+                        className="w-7.5 h-7.5 shrink-0"
+                        fillClassName="text-indigo-100 dark:text-indigo-950/90"
+                      >
+                        <BookOpen className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
+                      </M3Shape>
+                    )}
+                    {activeSection === 'tags_manager' && (
+                      <M3Shape
+                        shape="soft-burst"
+                        className="w-7.5 h-7.5 shrink-0"
+                        fillClassName="text-teal-100 dark:text-teal-950/90"
+                      >
+                        <Tag className="w-3.5 h-3.5 text-teal-600 dark:text-teal-400" />
+                      </M3Shape>
+                    )}
+                    {activeSection === 'day_notes' && (
+                      <M3Shape
+                        shape="arch"
+                        className="w-7.5 h-7.5 shrink-0"
+                        fillClassName="text-emerald-100 dark:text-emerald-950/90"
+                      >
+                        <Calendar className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                      </M3Shape>
+                    )}
+                    {activeSection === 'knowledge_graph' && (
+                      <M3Shape
+                        shape="pentagon"
+                        className="w-7.5 h-7.5 shrink-0"
+                        fillClassName="text-indigo-100 dark:text-indigo-950/90"
+                      >
+                        <Network className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
+                      </M3Shape>
+                    )}
+                    <span className="font-display text-sm sm:text-[15px] font-extrabold tracking-tight text-slate-800 dark:text-zinc-100 truncate select-none">
+                      {activeSection === 'sync_backup'
+                        ? 'Sync & Backup'
+                        : activeSection === 'settings'
+                          ? 'Settings'
+                          : activeSection === 'bin'
+                            ? 'Bin (30 days)'
+                            : activeSection === 'notebooks_manager'
+                              ? 'Notebooks Manager'
+                              : activeSection === 'tags_manager'
+                                ? 'Tags Manager'
+                                : activeSection === 'day_notes'
+                                  ? 'Day Notes (Daily Journal)'
+                                  : activeSection === 'knowledge_graph'
+                                    ? 'Knowledge Graph & Relation Map'
+                                    : 'Reminders'}
+                    </span>
+                  </div>
                 </div>
               )}
             </div>
@@ -1338,42 +2725,9 @@ export default function App() {
             {isNotesView && (
               <div
                 ref={setEditorHeaderSlotEl}
-                className="hidden md:flex flex-1 items-center justify-between gap-2 min-w-0 pl-2 pr-1"
+                className="hidden md:flex flex-1 items-center justify-between gap-2 min-w-0 md:px-3"
               />
             )}
-
-            <div className="flex items-center gap-1.5 shrink-0">
-              <button
-                type="button"
-                onClick={() => setActiveSection('sync_backup')}
-                title="Sync & Backup Hub"
-                className={`h-8.5 px-2.5 rounded-[11px] border text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition active:scale-95 ${
-                  activeSection === 'sync_backup'
-                    ? 'bg-emerald-600 text-white border-emerald-600'
-                    : 'bg-white dark:bg-zinc-900 jl-surface border-slate-200/80 dark:border-zinc-800/90 jl-border text-emerald-700 dark:text-emerald-400 hover:bg-slate-100 dark:hover:bg-zinc-800'
-                }`}
-              >
-                <RefreshCw
-                  className={`w-3.5 h-3.5 ${
-                    runtimeStatus === 'syncing' ? 'animate-spin' : ''
-                  }`}
-                />
-                <span>{activeSyncLabel}</span>
-              </button>
-              <button
-                type="button"
-                aria-label="Open Settings"
-                title="Settings"
-                onClick={() => setActiveSection('settings')}
-                className={`w-8.5 h-8.5 rounded-[11px] border flex items-center justify-center shrink-0 transition active:scale-95 ${
-                  activeSection === 'settings'
-                    ? 'bg-emerald-600 text-white border-emerald-600'
-                    : 'bg-white dark:bg-zinc-900 jl-surface border-slate-200/80 dark:border-zinc-800/90 jl-border text-slate-600 dark:text-zinc-300 hover:bg-slate-100 dark:hover:bg-zinc-800'
-                }`}
-              >
-                <Settings className="w-4 h-4" />
-              </button>
-            </div>
           </div>
         </header>
       )}
@@ -1391,72 +2745,41 @@ export default function App() {
             allNotesCount={activeNotes.length}
             favoritesCount={favoritesCount}
             remindersCount={pendingRemindersCount}
-            binCount={binCount}
             notebooks={activeNotebooks}
             notebookCounts={notebookCounts}
+            notebookViewMode={workspace.settings?.notebookViewMode ?? 'covers'}
             tags={activeTags}
+            tagCounts={tagCounts}
+            colorCounts={colorCounts}
             pinnedNotes={pinnedNotes}
+            favoriteNotes={favoriteNotes}
             activeSyncLabel={activeSyncLabel}
             theme={theme}
-            activePalette={activePalette}
-            readOnlyByDefault={readOnlyByDefault}
-            onSelectAllNotes={() => {
-              setActiveSection('all_notes');
-              setSelectedNotebookId(null);
-              setSelectedTagName(null);
-              setSelectedColor(null);
-              setMobileShowEditor(false);
-            }}
-            onSelectFavorites={() => {
-              setActiveSection('favorites');
-              setSelectedNotebookId(null);
-              setSelectedTagName(null);
-              setSelectedColor(null);
-              setMobileShowEditor(false);
-            }}
-            onSelectReminders={() => {
-              setActiveSection('reminders');
-              setMobileShowEditor(false);
-            }}
-            onSelectNotebook={(id) => {
-              setActiveSection('notebook');
-              setSelectedNotebookId(id);
-              setSelectedTagName(null);
-              setSelectedColor(null);
-              setMobileShowEditor(false);
-            }}
-            onSelectTag={(tag) => {
-              setActiveSection('tag');
-              setSelectedTagName(tag);
-              setSelectedNotebookId(null);
-              setSelectedColor(null);
-              setMobileShowEditor(false);
-            }}
-            onSelectColor={(color) => {
-              setActiveSection('color');
-              setSelectedColor(color);
-              setSelectedNotebookId(null);
-              setSelectedTagName(null);
-              setMobileShowEditor(false);
-            }}
+            onSelectAllNotes={() => navigateTo({ activeSection: 'all_notes' })}
+            onSelectFavorites={() => navigateTo({ activeSection: 'favorites' })}
+            onSelectReminders={() => navigateTo({ activeSection: 'reminders' })}
+            onSelectDayNotes={() => navigateTo({ activeSection: 'day_notes' })}
+            onSelectKnowledgeGraph={() =>
+              navigateTo({ activeSection: 'knowledge_graph' })
+            }
+            onSelectNotebook={(id) =>
+              navigateTo({ activeSection: 'notebook', selectedNotebookId: id })
+            }
+            onSelectTag={(tag) =>
+              navigateTo({ activeSection: 'tag', selectedTagName: tag })
+            }
+            onSelectColor={(color) =>
+              navigateTo({ activeSection: 'color', selectedColor: color })
+            }
             onOpenPinnedNote={handleOpenPinnedNote}
-            onSelectBin={() => {
-              setActiveSection('bin');
-              setMobileShowEditor(false);
-            }}
-            onSelectSyncBackup={() => {
-              setActiveSection('sync_backup');
-              setMobileShowEditor(false);
-            }}
-            onSelectSettings={() => {
-              setActiveSection('settings');
-              setMobileShowEditor(false);
-            }}
-            onCreateNotebook={handleCreateNotebook}
-            onSoftDeleteNotebook={handleSoftDeleteNotebook}
+            onSelectBin={() => navigateTo({ activeSection: 'bin' })}
+            onSelectSyncBackup={() => navigateTo({ activeSection: 'sync_backup' })}
+            onSelectSettings={() => navigateTo({ activeSection: 'settings' })}
+            onOpenNotebooksManager={() =>
+              navigateTo({ activeSection: 'notebooks_manager' })
+            }
+            onOpenTagsManager={() => navigateTo({ activeSection: 'tags_manager' })}
             onToggleTheme={handleToggleTheme}
-            onOpenThemePicker={() => setThemePickerOpen(true)}
-            onToggleReadOnlyByDefault={handleToggleReadOnlyByDefault}
             workspaces={activeWorkspaces}
             activeWorkspaceId={activeWorkspaceId}
             workspaceNoteCounts={workspaceNoteCounts}
@@ -1468,89 +2791,215 @@ export default function App() {
         )}
 
         {activeSection === 'sync_backup' ? (
-          <SyncBackupPanel
-            workspace={workspace}
-            syncRules={syncRules}
-            backupRules={backupRules}
-            providers={providers}
-            runtimeStatus={runtimeStatus}
-            lastGlobalSyncAt={lastGlobalSyncAt}
-            statusNote={statusNote}
-            syncingProviderId={syncingProviderId}
-            backingUpDestId={backingUpDestId}
-            cloudMeta={subscription.meta}
-            planLabel={subscription.planLabel}
-            onSyncNow={() => void handleTriggerSyncNow(true)}
-            onOpenSyncRules={() => setSyncRulesOpen(true)}
-            onOpenBackupRules={() => setBackupRulesOpen(true)}
-            onConnectProvider={(id) => void handleConnectProvider(id)}
-            onSyncSingleProvider={(id) => void performProviderSync(id, true)}
-            onBackupDestination={(dest) => void handleBackupDestination(dest)}
-            onOpenRestore={(dest) => setRestoreDestId(dest)}
-            onDisconnectProvider={(id) => void handleDisconnectProvider(id)}
-            onActivateTrial={() => void subscription.activateTrial()}
-            onOpenPaymentModal={() => setPaymentModalOpen(true)}
-            onOpenConflictNote={(noteId) => {
-              setSelectedNoteId(noteId);
-              setActiveSection('all_notes');
-              setMobileShowEditor(true);
-            }}
-            onBack={handleBackFromUtilitySection}
-          />
-        ) : activeSection === 'bin' ? (
-          <TrashBinView
-            deletedNotes={deletedNotes}
-            deletedNotebooks={deletedNotebooks}
-            deletedReminders={deletedReminders}
-            onRestoreNote={handleRestoreNote}
-            onHardDeleteNote={handleHardDeleteNote}
-            onRestoreNotebook={handleRestoreNotebook}
-            onHardDeleteNotebook={handleHardDeleteNotebook}
-            onRestoreReminder={handleRestoreReminder}
-            onHardDeleteReminder={handleHardDeleteReminder}
-            onEmptyBin={handleEmptyBin}
-            onBack={handleBackFromUtilitySection}
-          />
-        ) : activeSection === 'reminders' ? (
-          <RemindersView
-            reminders={activeReminders}
-            notes={activeNotes}
-            onCreateReminder={handleCreateReminder}
-            onToggleReminder={handleToggleReminder}
-            onSoftDeleteReminder={handleSoftDeleteReminder}
-            onOpenLinkedNote={(noteId) => {
-              setSelectedNoteId(noteId);
-              setActiveSection('all_notes');
-              setMobileShowEditor(true);
-            }}
-            onBack={handleBackFromUtilitySection}
-          />
-        ) : activeSection === 'settings' ? (
-          <SettingsView
-            workspace={workspace}
-            settings={workspace.settings}
-            activePalette={activePalette}
-            syncRules={syncRules}
-            backupRules={backupRules}
-            providers={providers}
-            cloudMeta={subscription.meta}
-            planLabel={subscription.planLabel}
-            onUpdateSettings={handleUpdateSettings}
-            onSelectThemePalette={handleSelectThemePalette}
-            onOpenSyncBackupHub={() => setActiveSection('sync_backup')}
-            onOpenSyncRules={() => setSyncRulesOpen(true)}
-            onOpenBackupRules={() => setBackupRulesOpen(true)}
-            onOpenPaymentModal={() => setPaymentModalOpen(true)}
-            onConnectCloud={() => void handleConnectProvider('jivanlekh_cloud')}
-            onDisconnectCloud={() =>
-              void handleDisconnectProvider('jivanlekh_cloud')
+          <Suspense
+            fallback={
+              <div className="flex-1 flex items-center justify-center text-xs text-slate-400">
+                Loading…
+              </div>
             }
-            onActivateTrial={() => void subscription.activateTrial()}
-            onBackupLocalNow={() => void handleBackupDestination('local_device')}
-            onImportWorkspace={handleRestoreWorkspace}
-            onImportMarkdownFiles={handleImportMarkdownFiles}
-            onLockAppNow={() => setAppLocked(true)}
-          />
+          >
+            <SyncBackupPanel
+              workspace={workspace}
+              syncRules={syncRules}
+              backupRules={backupRules}
+              providers={providers}
+              runtimeStatus={runtimeStatus}
+              lastGlobalSyncAt={lastGlobalSyncAt}
+              statusNote={statusNote}
+              syncingProviderId={syncingProviderId}
+              backingUpDestId={backingUpDestId}
+              cloudMeta={subscription.meta}
+              planLabel={subscription.planLabel}
+              onSyncNow={() => void handleTriggerSyncNow(true)}
+              onOpenSyncRules={() => setSyncRulesOpen(true)}
+              onOpenBackupRules={() => setBackupRulesOpen(true)}
+              onConnectProvider={(id) => void handleConnectProvider(id)}
+              onSyncSingleProvider={(id) => void performProviderSync(id, true)}
+              onBackupDestination={(dest) => void handleBackupDestination(dest)}
+              onOpenRestore={(dest) => setRestoreDestId(dest)}
+              onDisconnectProvider={(id) => void handleDisconnectProvider(id)}
+              onActivateTrial={() => void subscription.activateTrial()}
+              onOpenPaymentModal={() => setPaymentModalOpen(true)}
+              onOpenConflictNote={(noteId) => {
+                setSelectedNoteId(noteId);
+                setActiveSection('all_notes');
+                setMobileShowEditor(true);
+              }}
+              onBack={handleNavigateBack}
+            />
+          </Suspense>
+        ) : activeSection === 'bin' ? (
+          <Suspense
+            fallback={
+              <div className="flex-1 flex items-center justify-center text-xs text-slate-400">
+                Loading…
+              </div>
+            }
+          >
+            <TrashBinView
+              deletedNotes={deletedNotes}
+              deletedNotebooks={deletedNotebooks}
+              deletedReminders={deletedReminders}
+              onRestoreNote={handleRestoreNote}
+              onHardDeleteNote={handleHardDeleteNote}
+              onRestoreNotebook={handleRestoreNotebook}
+              onHardDeleteNotebook={handleHardDeleteNotebook}
+              onRestoreReminder={handleRestoreReminder}
+              onHardDeleteReminder={handleHardDeleteReminder}
+              onEmptyBin={handleEmptyBin}
+              onBack={handleNavigateBack}
+            />
+          </Suspense>
+        ) : activeSection === 'reminders' ? (
+          <Suspense
+            fallback={
+              <div className="flex-1 flex items-center justify-center text-xs text-slate-400">
+                Loading…
+              </div>
+            }
+          >
+            <RemindersView
+              reminders={activeReminders}
+              notes={activeNotes}
+              onCreateReminder={handleCreateReminder}
+              onToggleReminder={handleToggleReminder}
+              onSoftDeleteReminder={handleSoftDeleteReminder}
+              onOpenLinkedNote={(noteId) => {
+                setSelectedNoteId(noteId);
+                setActiveSection('all_notes');
+                setMobileShowEditor(true);
+              }}
+              onBack={handleNavigateBack}
+            />
+          </Suspense>
+        ) : activeSection === 'settings' ? (
+          <Suspense
+            fallback={
+              <div className="flex-1 flex items-center justify-center text-xs text-slate-400">
+                Loading…
+              </div>
+            }
+          >
+            <SettingsView
+              workspace={workspace}
+              settings={workspace.settings}
+              activePalette={activePalette}
+              syncRules={syncRules}
+              backupRules={backupRules}
+              providers={providers}
+              cloudMeta={subscription.meta}
+              planLabel={subscription.planLabel}
+              onUpdateSettings={handleUpdateSettings}
+              onSelectThemePalette={handleSelectThemePalette}
+              onOpenSyncBackupHub={() => navigateTo({ activeSection: 'sync_backup' })}
+              onOpenSyncRules={() => setSyncRulesOpen(true)}
+              onOpenBackupRules={() => setBackupRulesOpen(true)}
+              onOpenPaymentModal={() => setPaymentModalOpen(true)}
+              onConnectCloud={() => void handleConnectProvider('jivanlekh_cloud')}
+              onDisconnectCloud={() =>
+                void handleDisconnectProvider('jivanlekh_cloud')
+              }
+              onActivateTrial={() => void subscription.activateTrial()}
+              onBackupLocalNow={() => void handleBackupDestination('local_device')}
+              onImportWorkspace={handleRestoreWorkspace}
+              onImportMarkdownFiles={handleImportMarkdownFiles}
+              onImportParsedNotes={handleImportAppNotes}
+              onLockAppNow={() => setAppLocked(true)}
+              activeSubSection={settingsSubSection}
+              onChangeSubSection={setSettingsSubSection}
+            />
+          </Suspense>
+        ) : activeSection === 'notebooks_manager' ||
+          activeSection === 'tags_manager' ? (
+          <Suspense
+            fallback={
+              <div className="flex-1 flex items-center justify-center text-xs text-slate-400">
+                Loading…
+              </div>
+            }
+          >
+            <NotebooksTagsManagerView
+              initialTab={
+                activeSection === 'tags_manager' ? 'tags' : 'notebooks'
+              }
+              notebooks={activeNotebooks}
+              notes={activeNotes}
+              tags={activeTags}
+              notebookViewMode={workspace.settings?.notebookViewMode ?? 'covers'}
+              onChangeNotebookViewMode={(mode) =>
+                handleUpdateSettings({ notebookViewMode: mode })
+              }
+              onSwitchTab={(tab) =>
+                setActiveSection(
+                  tab === 'tags' ? 'tags_manager' : 'notebooks_manager'
+                )
+              }
+              onOpenNotebook={(id) =>
+                navigateTo({ activeSection: 'notebook', selectedNotebookId: id })
+              }
+              onCreateNotebook={handleCreateNotebook}
+              onUpdateNotebook={handleUpdateNotebook}
+              onSoftDeleteNotebook={handleSoftDeleteNotebook}
+              onOpenTag={(tagName) =>
+                navigateTo({ activeSection: 'tag', selectedTagName: tagName })
+              }
+              onCreateTag={handleCreateTag}
+              onUpdateTag={handleUpdateTag}
+              onMergeTags={handleMergeTags}
+              onDeleteTag={handleDeleteTag}
+              onBack={handleNavigateBack}
+            />
+          </Suspense>
+        ) : activeSection === 'day_notes' ? (
+          <Suspense
+            fallback={
+              <div className="flex-1 flex items-center justify-center text-xs text-slate-400">
+                Loading Day Notes…
+              </div>
+            }
+          >
+            <DayNotesCalendarView
+              notes={activeNotes}
+              reminders={activeReminders}
+              onOpenOrCreateDayNote={handleOpenOrCreateDayNote}
+              onOpenNote={(noteId) => {
+                setSelectedNoteId(noteId);
+                setActiveSection('all_notes');
+                setMobileShowEditor(true);
+              }}
+              onBack={handleNavigateBack}
+            />
+          </Suspense>
+        ) : activeSection === 'knowledge_graph' ? (
+          <Suspense
+            fallback={
+              <div className="flex-1 flex items-center justify-center text-xs text-slate-400">
+                Loading Knowledge Graph…
+              </div>
+            }
+          >
+            <KnowledgeGraphView
+              notes={activeNotes}
+              notebooks={activeNotebooks}
+              tags={activeTags}
+              selectedNoteId={currentNote?.id ?? null}
+              onOpenNote={(noteId) => {
+                setSelectedNoteId(noteId);
+                setActiveSection('all_notes');
+                setMobileShowEditor(true);
+              }}
+              onLinkNotes={(sourceId, targetId) => {
+                const sourceNote = activeNotes.find((n) => n.id === sourceId);
+                const targetNote = activeNotes.find((n) => n.id === targetId);
+                if (!sourceNote || !targetNote) return;
+                const linkSnippet = `\n\nRelated: [${targetNote.title || 'Linked Note'}](note://${targetNote.id})`;
+                handleUpdateNote(sourceNote.id, {
+                  content: `${(sourceNote.content || '').trimEnd()}${linkSnippet}`,
+                });
+              }}
+              onBack={handleNavigateBack}
+            />
+          </Suspense>
         ) : (
           <div className="flex-1 flex min-w-0 min-h-0">
             {!focusMode && (
@@ -1561,32 +3010,136 @@ export default function App() {
               >
                 <NoteList
                   heading={listHeading}
+                  contextKind={
+                    activeSection === 'favorites' ||
+                    activeSection === 'notebook' ||
+                    activeSection === 'tag' ||
+                    activeSection === 'color'
+                      ? activeSection
+                      : 'all_notes'
+                  }
+                  contextColor={selectedColor}
+                  contextNotebook={
+                    activeSection === 'notebook'
+                      ? activeNotebooks.find((n) => n.id === selectedNotebookId) ??
+                        null
+                      : null
+                  }
+                  contextTag={
+                    activeSection === 'tag'
+                      ? activeTags.find((t) => t.name === selectedTagName) ?? null
+                      : null
+                  }
+                  backTooltip={backTooltip}
                   notes={visibleNotes}
                   notebooks={activeNotebooks}
+                  notebookViewMode={
+                    workspace.settings?.notebookViewMode ?? 'covers'
+                  }
                   selectedNoteId={currentNote?.id ?? null}
-                  searchQuery={searchQuery}
                   sortBy={sortBy}
                   compact={compactNoteList}
                   hideNoteTitle={Boolean(workspace.settings?.hideNoteTitle)}
                   privacyMode={Boolean(workspace.settings?.privacyMode)}
                   onToggleCompact={handleToggleCompactNoteList}
-                  onSortChange={setSortBy}
-                  onSearchChange={setSearchQuery}
+                  onSortChange={(nextSort) => {
+                    setSortBy(nextSort);
+                    // Clear manual sortIndex overrides when user explicitly picks a sort order
+                    setWorkspace((prev) => ({
+                      ...prev,
+                      notes: prev.notes.map((n) =>
+                        typeof n.sortIndex === 'number'
+                          ? { ...n, sortIndex: undefined }
+                          : n
+                      ),
+                    }));
+                  }}
                   onSelectNote={(id) => {
                     setSelectedNoteId(id);
                     setMobileShowEditor(true);
                   }}
                   onCreateNote={handleCreateNote}
+                  onDuplicateNote={handleDuplicateNote}
+                  onMoveNotePosition={handleMoveNotePosition}
+                  onTogglePinNote={(id) => {
+                    const target = activeNotes.find((n) => n.id === id);
+                    if (target) {
+                      handleUpdateNote(id, { pinned: !target.pinned });
+                    }
+                  }}
                   onSoftDeleteNote={handleSoftDeleteNote}
+                  onBatchUpdateNotes={handleBatchUpdateNotes}
+                  onBatchDuplicateNotes={handleBatchDuplicateNotes}
+                  onBatchMergeNotes={handleBatchMergeNotes}
+                  onBatchSoftDeleteNotes={handleBatchSoftDeleteNotes}
                   onBack={
-                    activeSection !== 'all_notes'
-                      ? () => {
-                          setActiveSection('all_notes');
-                          setSelectedNotebookId(null);
-                          setSelectedTagName(null);
-                          setSelectedColor(null);
-                        }
-                      : undefined
+                    activeSection !== 'all_notes' ? handleNavigateBack : undefined
+                  }
+                  tags={activeTags}
+                  notebookCounts={notebookCounts}
+                  tagCounts={tagCounts}
+                  colorCounts={colorCounts}
+                  workspaces={activeWorkspaces}
+                  activeWorkspaceId={activeWorkspaceId}
+                  workspaceNoteCounts={workspaceNoteCounts}
+                  pinnedNotes={pinnedNotes}
+                  remindersCount={activeReminders.length}
+                  deletedCount={
+                    deletedNotes.length +
+                    deletedNotebooks.length +
+                    deletedReminders.length
+                  }
+                  theme={theme}
+                  onToggleTheme={handleToggleTheme}
+                  onSelectWorkspace={handleSelectWorkspace}
+                  onCreateWorkspace={(name) => handleCreateWorkspace(name, true)}
+                  onRenameWorkspace={handleRenameWorkspace}
+                  onRequestDeleteWorkspace={(ws) =>
+                    setDeleteWorkspaceTarget(ws)
+                  }
+                  onSelectAllNotes={() =>
+                    navigateTo({ activeSection: 'all_notes' })
+                  }
+                  onSelectFavorites={() =>
+                    navigateTo({ activeSection: 'favorites' })
+                  }
+                  onSelectNotebook={(id) =>
+                    navigateTo({
+                      activeSection: 'notebook',
+                      selectedNotebookId: id,
+                    })
+                  }
+                  onSelectTag={(tag) =>
+                    navigateTo({
+                      activeSection: 'tag',
+                      selectedTagName: tag,
+                    })
+                  }
+                  onSelectColor={(color) =>
+                    navigateTo({
+                      activeSection: 'color',
+                      selectedColor: color,
+                    })
+                  }
+                  onOpenNotebooksManager={() =>
+                    navigateTo({ activeSection: 'notebooks_manager' })
+                  }
+                  onOpenTagsManager={() =>
+                    navigateTo({ activeSection: 'tags_manager' })
+                  }
+                  onSelectDayNotes={() =>
+                    navigateTo({ activeSection: 'day_notes' })
+                  }
+                  onOpenOrCreateDayNote={handleOpenOrCreateDayNote}
+                  onSelectReminders={() =>
+                    navigateTo({ activeSection: 'reminders' })
+                  }
+                  onSelectSyncBackup={() =>
+                    navigateTo({ activeSection: 'sync_backup' })
+                  }
+                  onSelectBin={() => navigateTo({ activeSection: 'bin' })}
+                  onSelectSettings={() =>
+                    navigateTo({ activeSection: 'settings' })
                   }
                 />
               </div>
@@ -1595,134 +3148,310 @@ export default function App() {
             <div
               className={`${
                 mobileShowEditor || focusMode ? 'flex' : 'hidden md:flex'
-              } flex-1 min-w-0 h-full`}
+              } flex-1 flex-col min-w-0 h-full`}
             >
-              <NoteEditor
-                note={currentNote}
-                notebooks={activeNotebooks}
-                attachments={
-                  currentNote
-                    ? workspace.attachments.filter(
-                        (a) => a.noteId === currentNote.id && !a.deletedAt
-                      )
-                    : []
-                }
-                focusMode={focusMode}
-                readOnlyByDefault={readOnlyByDefault}
-                autoRelockSeconds={workspace.settings?.autoRelockSeconds ?? 5}
-                newlyCreatedNoteId={newlyCreatedNoteId}
-                defaultEditorMode={workspace.settings?.defaultEditorMode}
-                editorFontFamily={workspace.settings?.editorFontFamily}
-                editorFontSize={workspace.settings?.editorFontSize}
-                editorLineHeight={workspace.settings?.editorLineHeight}
-                editorTextAlign={workspace.settings?.editorTextAlign ?? 'left'}
-                spellCheck={workspace.settings?.spellCheck}
-                onToggleFocusMode={() => setFocusMode((f) => !f)}
-                onBackMobile={() => setMobileShowEditor(false)}
-                onCreateNote={handleCreateNote}
-                syncLabel={activeSyncLabel}
-                isSyncing={runtimeStatus === 'syncing'}
-                onOpenSyncBackup={() => setActiveSection('sync_backup')}
-                onUpdateNote={handleUpdateNote}
-                onUpdateSettings={handleUpdateSettings}
-                onSoftDeleteNote={handleSoftDeleteNote}
-                onAddAttachmentMeta={handleAddAttachmentMeta}
-                onRemoveAttachmentMeta={handleRemoveAttachmentMeta}
-                desktopHeaderPortalEl={
-                  isNotesView && !focusMode ? editorHeaderSlotEl : null
-                }
-              />
+              {/* Multi-Tab Workspace Bar */}
+              {!focusMode && openTabNoteIds.length > 1 && (
+                <div className="h-8 px-2 border-b border-slate-200/80 dark:border-slate-800/80 bg-slate-50/90 dark:bg-slate-900/90 flex items-center gap-1 overflow-x-auto no-scrollbar shrink-0">
+                  {openTabNoteIds.map((tabId) => {
+                    const tabNote =
+                      (draftNote && draftNote.id === tabId ? draftNote : null) ||
+                      activeNotes.find((n) => n.id === tabId);
+                    if (!tabNote) return null;
+                    const isCurrentTab = currentNote?.id === tabId;
+                    return (
+                      <div
+                        key={tabId}
+                        onClick={() => {
+                          setSelectedNoteId(tabId);
+                          setMobileShowEditor(true);
+                        }}
+                        className={`group h-6 pl-2 pr-1 rounded-md border text-[11px] font-medium inline-flex items-center gap-1.5 cursor-pointer select-none shrink-0 max-w-44 transition-colors ${
+                          isCurrentTab
+                            ? 'bg-white dark:bg-slate-800 border-emerald-300 dark:border-emerald-700 text-emerald-700 dark:text-emerald-300 font-semibold shadow-2xs'
+                            : 'bg-transparent border-transparent hover:bg-slate-200/60 dark:hover:bg-slate-800/60 text-slate-600 dark:text-slate-400'
+                        }`}
+                      >
+                        <FileText className="w-3 h-3 shrink-0 opacity-70" />
+                        <span className="truncate">
+                          {tabNote.title.trim() || 'Untitled'}
+                        </span>
+                        <button
+                          type="button"
+                          aria-label="Close tab"
+                          onClick={(e) => handleCloseTab(tabId, e)}
+                          className="w-4 h-4 rounded hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-400 hover:text-rose-500 flex items-center justify-center shrink-0"
+                        >
+                          <X className="w-2.5 h-2.5" />
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
+              {(isDesktopViewport || mobileShowEditor || focusMode) && (
+                <Suspense
+                  fallback={
+                    <div className="flex-1 flex items-center justify-center text-xs text-slate-400">
+                      Loading editor…
+                    </div>
+                  }
+                >
+                  <NoteEditor
+                    note={currentNote}
+                    allNotes={activeNotes}
+                    notebooks={activeNotebooks}
+                    tags={activeTags}
+                    attachments={currentNoteAttachments}
+                    focusMode={focusMode}
+                    focusDimUnfocused={Boolean(workspace.settings?.focusDimUnfocused)}
+                    readOnlyByDefault={readOnlyByDefault}
+                    autoRelockSeconds={workspace.settings?.autoRelockSeconds ?? 5}
+                    newlyCreatedNoteId={newlyCreatedNoteId}
+                    defaultEditorMode={workspace.settings?.defaultEditorMode}
+                    editorFontFamily={workspace.settings?.editorFontFamily}
+                    editorFontSize={workspace.settings?.editorFontSize}
+                    editorLineHeight={workspace.settings?.editorLineHeight}
+                    editorTextAlign={workspace.settings?.editorTextAlign ?? 'left'}
+                    spellCheck={workspace.settings?.spellCheck}
+                    vimModeEnabled={Boolean(workspace.settings?.vimModeEnabled)}
+                    maxRevisionHistory={workspace.settings?.maxRevisionHistory ?? 50}
+                    pdfOpenMode={workspace.settings?.pdfOpenMode ?? 'ask'}
+                    onToggleFocusMode={() => setFocusMode((f) => !f)}
+                    onBackMobile={() => {
+                      discardDraftIfActive();
+                      setMobileShowEditor(false);
+                    }}
+                    onOpenLinkedNote={(targetNoteId) => {
+                      discardDraftIfActive();
+                      setSelectedNoteId(targetNoteId);
+                      setMobileShowEditor(true);
+                    }}
+                    onCreateNote={handleCreateNote}
+                    onDuplicateNote={handleDuplicateNote}
+                    onCreateNoteFromTemplate={handleCreateNoteFromTemplate}
+                    syncLabel={activeSyncLabel}
+                    isSyncing={runtimeStatus === 'syncing'}
+                    onOpenSyncBackup={() => setActiveSection('sync_backup')}
+                    onUpdateNote={handleUpdateNote}
+                    onUpdateSettings={(patch) => {
+                      const activeDraft = draftNoteRef.current;
+                      if (activeDraft && selectedNoteId === activeDraft.id) {
+                        const nowIso = new Date().toISOString();
+                        const committedNote: NoteItem = {
+                          ...activeDraft,
+                          updatedAt: nowIso,
+                        };
+                        draftNoteRef.current = null;
+                        setDraftNote(null);
+                        setWorkspace((prev) => ({
+                          ...prev,
+                          notes: prev.notes.some((n) => n.id === committedNote.id)
+                            ? prev.notes
+                            : [committedNote, ...prev.notes],
+                          settings: {
+                            ...prev.settings,
+                            ...patch,
+                            updatedAt: nowIso,
+                          },
+                        }));
+                        return;
+                      }
+                      handleUpdateSettings(patch);
+                    }}
+                    onSoftDeleteNote={handleSoftDeleteNote}
+                    onAddAttachmentMeta={handleAddAttachmentMeta}
+                    onRemoveAttachmentMeta={handleRemoveAttachmentMeta}
+                    desktopHeaderPortalEl={
+                      isNotesView && !focusMode ? editorHeaderSlotEl : null
+                    }
+                  />
+                </Suspense>
+              )}
             </div>
           </div>
         )}
       </div>
 
-      {/* Modals */}
-      {syncRulesOpen && (
-        <SyncRulesModal
-          open={syncRulesOpen}
-          rules={syncRules}
-          providers={providers}
-          onClose={() => setSyncRulesOpen(false)}
-          onSave={(next) => setSyncRules(next)}
-        />
-      )}
+      {/* Modals (lazy-loaded on demand) */}
+      <Suspense fallback={null}>
+        {syncRulesOpen && (
+          <SyncRulesModal
+            open={syncRulesOpen}
+            rules={syncRules}
+            runtimePassphrase={syncRuntimePassword}
+            providers={providers}
+            onClose={() => setSyncRulesOpen(false)}
+            onSave={(next, nextPassphrase) => {
+              setSyncRules(next);
+              if (typeof nextPassphrase === 'string') {
+                const trimmed = nextPassphrase.trim();
+                setSyncRuntimePassword(trimmed);
+                try {
+                  if (trimmed && next.syncEncryptionEnabled) {
+                    sessionStorage.setItem(
+                      'jivanlekh_sync_passphrase_v1',
+                      trimmed
+                    );
+                  } else {
+                    sessionStorage.removeItem('jivanlekh_sync_passphrase_v1');
+                  }
+                } catch {
+                  // ignore sessionStorage write errors
+                }
+              }
+            }}
+          />
+        )}
 
-      {backupRulesOpen && (
-        <BackupRulesModal
-          open={backupRulesOpen}
-          rules={backupRules}
-          runtimePassword={backupRuntimePassword}
-          providers={providers}
-          onClose={() => setBackupRulesOpen(false)}
-          onSave={(next, nextPassword) => {
-            setBackupRules(next);
-            setBackupRuntimePassword(nextPassword);
-          }}
-        />
-      )}
+        {backupRulesOpen && (
+          <BackupRulesModal
+            open={backupRulesOpen}
+            rules={backupRules}
+            runtimePassword={backupRuntimePassword}
+            providers={providers}
+            onClose={() => setBackupRulesOpen(false)}
+            onSave={(next, nextPassword) => {
+              setBackupRules(next);
+              setBackupRuntimePassword(nextPassword);
+            }}
+          />
+        )}
 
-      {connectingProvider && (
-        <ProviderConnectModal
-          providerId={connectingProvider}
-          onClose={() => setConnectingProvider(null)}
-          onConfirmConnect={handleConfirmProviderConnect}
-        />
-      )}
+        {connectingProvider && (
+          <ProviderConnectModal
+            providerId={connectingProvider}
+            onClose={() => setConnectingProvider(null)}
+            onConfirmConnect={handleConfirmProviderConnect}
+          />
+        )}
 
-      {restoreDestId && (
-        <RestoreSnapshotModal
-          destinationId={restoreDestId}
-          defaultDecryptPassword={backupRuntimePassword}
-          onClose={() => setRestoreDestId(null)}
-          onRestoreWorkspace={handleRestoreWorkspace}
-          onPullFromCloudProvider={async (dest) => {
-            if (dest !== 'local_device') {
-              await performProviderSync(dest, true);
+        {restoreDestId && (
+          <RestoreSnapshotModal
+            destinationId={restoreDestId}
+            defaultDecryptPassword={backupRuntimePassword}
+            onClose={() => setRestoreDestId(null)}
+            onRestoreWorkspace={handleRestoreWorkspace}
+            onPullFromCloudProvider={async (dest) => {
+              if (dest !== 'local_device') {
+                await performProviderSync(dest, true);
+              }
+            }}
+          />
+        )}
+
+        {paymentModalOpen && (
+          <JivanlekhPaymentModal
+            open={paymentModalOpen}
+            meta={subscription.meta}
+            planLabel={subscription.planLabel}
+            isTrialActive={subscription.isTrialActive}
+            isProPaidActive={subscription.isProPaidActive}
+            onClose={() => setPaymentModalOpen(false)}
+            onActivateTrial={subscription.activateTrial}
+            onActivateReceipt={subscription.activatePaymentReceipt}
+            onUpdateOwnerGateway={subscription.updateOwnerGateway}
+          />
+        )}
+
+        {themePickerOpen && (
+          <ThemePickerModal
+            open={themePickerOpen}
+            activeThemeId={activePalette.id}
+            onSelectTheme={handleSelectThemePalette}
+            onClose={() => setThemePickerOpen(false)}
+          />
+        )}
+
+        {deleteWorkspaceTarget && (
+          <DeleteWorkspaceModal
+            open={Boolean(deleteWorkspaceTarget)}
+            targetWorkspace={
+              activeWorkspaces.find((w) => w.id === deleteWorkspaceTarget.id) ??
+              deleteWorkspaceTarget
             }
-          }}
-        />
-      )}
+            allWorkspaces={activeWorkspaces}
+            workspaceNoteCounts={workspaceNoteCounts}
+            workspaceNotebookCounts={workspaceNotebookCounts}
+            onClose={() => setDeleteWorkspaceTarget(null)}
+            onCreateWorkspace={(name) => handleCreateWorkspace(name, false)}
+            onMoveWorkspaceItems={handleMoveWorkspaceItems}
+            onConfirmDeleteWorkspace={handleConfirmDeleteWorkspace}
+          />
+        )}
+      </Suspense>
 
-      {paymentModalOpen && (
-        <JivanlekhPaymentModal
-          open={paymentModalOpen}
-          meta={subscription.meta}
-          planLabel={subscription.planLabel}
-          isTrialActive={subscription.isTrialActive}
-          isProPaidActive={subscription.isProPaidActive}
-          onClose={() => setPaymentModalOpen(false)}
-          onActivateTrial={subscription.activateTrial}
-          onActivateReceipt={subscription.activatePaymentReceipt}
-          onUpdateOwnerGateway={subscription.updateOwnerGateway}
-        />
-      )}
+      {/* Delete Note(s) Confirmation Modal */}
+      {pendingDeleteNoteIds && pendingDeleteNoteIds.length > 0 && (() => {
+        const isSingle = pendingDeleteNoteIds.length === 1;
+        const singleNote = isSingle
+          ? (draftNote && draftNote.id === pendingDeleteNoteIds[0]
+              ? draftNote
+              : workspace.notes.find((n) => n.id === pendingDeleteNoteIds[0]))
+          : null;
+        const singleTitle = singleNote?.title?.trim() || 'Untitled Note';
 
-      {themePickerOpen && (
-        <ThemePickerModal
-          open={themePickerOpen}
-          activeThemeId={activePalette.id}
-          onSelectTheme={handleSelectThemePalette}
-          onClose={() => setThemePickerOpen(false)}
-        />
-      )}
+        return (
+          <div
+            className="fixed inset-0 z-[100] bg-slate-950/55 backdrop-blur-xs flex items-center justify-center p-4"
+            onClick={() => setPendingDeleteNoteIds(null)}
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="delete-note-confirm-title"
+              className="w-full max-w-sm rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 shadow-2xl space-y-3.5"
+            >
+              <div className="flex items-start gap-3">
+                <div className="w-9 h-9 rounded-xl bg-rose-50 dark:bg-rose-950/50 border border-rose-200/70 dark:border-rose-900/60 text-rose-600 dark:text-rose-400 flex items-center justify-center shrink-0">
+                  <Trash2 className="w-4 h-4" />
+                </div>
+                <div className="min-w-0 flex-1 space-y-1">
+                  <h3
+                    id="delete-note-confirm-title"
+                    className="text-sm font-bold text-slate-900 dark:text-slate-100 leading-snug break-words"
+                  >
+                    {isSingle
+                      ? `Delete "${singleTitle}"?`
+                      : `Delete ${pendingDeleteNoteIds.length} selected notes?`}
+                  </h3>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
+                    {isSingle
+                      ? 'This note will be moved to the 30-day Bin. You can restore it anytime within 30 days.'
+                      : `These ${pendingDeleteNoteIds.length} notes will be moved to the 30-day Bin. You can restore them anytime within 30 days.`}
+                  </p>
+                </div>
+              </div>
 
-      {deleteWorkspaceTarget && (
-        <DeleteWorkspaceModal
-          open={Boolean(deleteWorkspaceTarget)}
-          targetWorkspace={
-            activeWorkspaces.find((w) => w.id === deleteWorkspaceTarget.id) ??
-            deleteWorkspaceTarget
-          }
-          allWorkspaces={activeWorkspaces}
-          workspaceNoteCounts={workspaceNoteCounts}
-          workspaceNotebookCounts={workspaceNotebookCounts}
-          onClose={() => setDeleteWorkspaceTarget(null)}
-          onCreateWorkspace={(name) => handleCreateWorkspace(name, false)}
-          onMoveWorkspaceItems={handleMoveWorkspaceItems}
-          onConfirmDeleteWorkspace={handleConfirmDeleteWorkspace}
-        />
-      )}
+              <div className="flex items-center justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setPendingDeleteNoteIds(null)}
+                  className="h-8 px-3 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  autoFocus
+                  onClick={() => {
+                    const idsToDelete = pendingDeleteNoteIds;
+                    setPendingDeleteNoteIds(null);
+                    executeSoftDeleteNotes(idsToDelete);
+                  }}
+                  className="h-8 px-3.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold shadow-2xs transition-colors"
+                >
+                  {isSingle
+                    ? 'Delete Note'
+                    : `Delete ${pendingDeleteNoteIds.length} Notes`}
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Local App Lock Screen Overlay */}
       {appLocked && workspace.settings?.appLockEnabled && (
@@ -1740,8 +3469,8 @@ export default function App() {
             }}
             className="w-full max-w-xs rounded-2xl border border-slate-800 bg-slate-900 p-6 text-center space-y-4 shadow-2xl"
           >
-            <div className="relative w-12 h-12 mx-auto">
-              <JivanlekhLogo variant="tile" className="w-12 h-12" />
+            <div className="relative w-14 h-14 mx-auto">
+              <JivanlekhLogo variant="tile" className="w-14 h-14 shadow-md" />
               <span className="absolute -bottom-1 -right-1 w-5 h-5 rounded-full bg-slate-900 border border-slate-700 text-[#f27f29] flex items-center justify-center">
                 <Lock className="w-2.5 h-2.5" />
               </span>
@@ -1775,5 +3504,6 @@ export default function App() {
         </div>
       )}
     </div>
+    </AppLogoProvider>
   );
 }

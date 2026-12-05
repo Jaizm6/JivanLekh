@@ -37,8 +37,17 @@ import {
   BUILT_IN_LIGHT_THEMES,
   type ThemePalette,
 } from '../lib/themePresets';
-import { getProviderName, parseImportedBackupFile } from '../lib/providers';
-import { JivanlekhLogo } from './JivanlekhLogo';
+import { getProviderName, parseImportedBackupFile } from '../lib/providerCatalog';
+import {
+  exportNotesAsMarkdownBundleFile,
+  exportWorkspaceAsEncryptedFile,
+  exportWorkspaceAsJsonFile,
+  exportWorkspaceAsMarkdownZipFile,
+} from '../lib/backupExportImport';
+import { JivanlekhLogo, useAppLogo } from './JivanlekhLogo';
+import { APP_LOGO_OPTIONS, DEFAULT_APP_LOGO_ID } from '../lib/appLogos';
+import { NotesImporterPanel } from './NotesImporterPanel';
+import type { ParsedImportedNote } from '../lib/notesImporter';
 
 export type SettingsSectionId =
   | 'profile'
@@ -47,6 +56,7 @@ export type SettingsSectionId =
   | 'behaviour'
   | 'notifications'
   | 'backup_sync'
+  | 'importer'
   | 'security'
   | 'help_legal'
   | 'about';
@@ -82,35 +92,33 @@ interface Props {
   onBackupLocalNow: () => void;
   onImportWorkspace: (data: JivanlekhWorkspaceData, label: string) => void;
   onImportMarkdownFiles: (files: { title: string; content: string }[]) => void;
+  onImportParsedNotes: (
+    notes: ParsedImportedNote[],
+    options: {
+      targetNotebookId: string | null;
+      autoCreateNotebooks: boolean;
+      preserveTags: boolean;
+    }
+  ) => void;
   onLockAppNow: () => void;
+  activeSubSection?: SettingsSectionId | null;
+  onChangeSubSection?: (section: SettingsSectionId | null) => void;
 }
 
-/** JivanOS compact single-row subpage header: ← arrow + title + optional right action */
+/** JivanOS compact single-row subpage header: title + optional right action (Back is handled by the unified Global Top Bar) */
 function SettingsSubpageHeader({
   title,
-  onBack,
   actions,
 }: {
   title: string;
-  onBack: () => void;
+  onBack?: () => void;
   actions?: React.ReactNode;
 }) {
   return (
-    <div className="flex items-center justify-between gap-2 min-h-[44px] pb-1 w-full min-w-0">
-      <div className="flex items-center gap-2 min-w-0 flex-1">
-        <button
-          type="button"
-          onClick={onBack}
-          aria-label="Back to Settings"
-          title="Back to Settings"
-          className="w-9 h-9 -ml-1.5 rounded-full hover:bg-slate-200/70 dark:hover:bg-slate-800 text-slate-900 dark:text-slate-100 inline-flex items-center justify-center transition active:scale-95 shrink-0"
-        >
-          <ArrowLeft className="w-5 h-5" />
-        </button>
-        <h1 className="text-[18px] sm:text-xl font-semibold tracking-tight text-slate-900 dark:text-white leading-tight truncate">
-          {title}
-        </h1>
-      </div>
+    <div className="flex items-center justify-between gap-2 min-h-[36px] pb-1 w-full min-w-0">
+      <h1 className="text-[17px] sm:text-lg font-bold tracking-tight text-slate-900 dark:text-white leading-tight truncate">
+        {title}
+      </h1>
       {actions && <div className="flex items-center gap-2 shrink-0">{actions}</div>}
     </div>
   );
@@ -325,11 +333,20 @@ export function SettingsView({
   onBackupLocalNow,
   onImportWorkspace,
   onImportMarkdownFiles,
+  onImportParsedNotes,
   onLockAppNow,
+  activeSubSection,
+  onChangeSubSection,
 }: Props) {
-  const [activeSection, setActiveSection] = useState<SettingsSectionId | null>(
-    null
-  );
+  const activeLogo = useAppLogo();
+  const [internalSection, setInternalSection] =
+    useState<SettingsSectionId | null>(null);
+  const activeSection =
+    activeSubSection !== undefined ? activeSubSection : internalSection;
+  const setActiveSection = (next: SettingsSectionId | null) => {
+    setInternalSection(next);
+    onChangeSubSection?.(next);
+  };
   const [searchQuery, setSearchQuery] = useState('');
   const [draftPalette, setDraftPalette] = useState<ThemePalette>(activePalette);
   const [pinDraft, setPinDraft] = useState(settings.appLockPin || '');
@@ -373,7 +390,7 @@ export function SettingsView({
         title: 'Display & appearance',
         rightValue: activePalette.name,
         keywords:
-          'theme dark light warm sepia sage lavender midnight palette compact list appearance',
+          'theme dark light warm sepia sage lavender midnight palette compact list appearance logo app icon brand',
         circleBg: 'bg-amber-500',
         icon: Palette,
       },
@@ -421,9 +438,19 @@ export function SettingsView({
               ? `${connectedProviderCount} connected`
               : 'Local only',
         keywords:
-          'cloud google drive dropbox telegram webdav nextcloud owncloud minio s3 self-host syncthing servers sync auto-sync lww backup snapshot export import notesnook obsidian markdown json restore',
+          'cloud google drive dropbox webdav nextcloud owncloud minio s3 self-host syncthing servers sync auto-sync lww backup snapshot export import markdown json restore',
         circleBg: 'bg-sky-500',
         icon: Cloud,
+      },
+      {
+        id: 'importer',
+        group: 'data',
+        title: 'Import from notes apps',
+        rightValue: '16 formats',
+        keywords:
+          'import markdown text html textbundle archive zip json backup migration xopp ink svg',
+        circleBg: 'bg-teal-500',
+        icon: Upload,
       },
       {
         id: 'security',
@@ -455,7 +482,7 @@ export function SettingsView({
         group: 'advanced',
         title: 'About Jivanlekh',
         rightValue: 'v3.4.11',
-        keywords: 'about version info stats jivanlekh notesnook',
+        keywords: 'about version info stats jivanlekh',
         circleBg: 'bg-emerald-600',
         icon: BookOpen,
       },
@@ -500,32 +527,35 @@ export function SettingsView({
         : BUILT_IN_DARK_THEMES[1];
 
   const handleExportAllJson = () => {
-    const json = JSON.stringify(workspace, null, 2);
-    const blob = new Blob([json], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `Jivanlekh-export-${new Date().toISOString().slice(0, 10)}.json`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
+    exportWorkspaceAsJsonFile(workspace);
+  };
+
+  const handleExportEncryptedBackup = async () => {
+    setImportStatus(null);
+    try {
+      const filename = await exportWorkspaceAsEncryptedFile(workspace, importPass);
+      setImportStatus(`Exported XChaCha20-Poly1305 encrypted backup: ${filename}`);
+    } catch (err) {
+      setImportStatus(
+        err instanceof Error ? err.message : 'Failed to export encrypted backup.'
+      );
+    }
   };
 
   const handleExportAllMarkdown = () => {
-    const bundle = activeNotes
-      .filter((n) => !n.locked)
-      .map((n) => `# ${n.title || 'Untitled Note'}\n\n${n.content}`)
-      .join('\n\n---\n\n');
-    const blob = new Blob([bundle], { type: 'text/markdown;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `Jivanlekh-notes-${new Date().toISOString().slice(0, 10)}.md`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
+    exportNotesAsMarkdownBundleFile(activeNotes);
+  };
+
+  const handleExportMarkdownZip = async () => {
+    setImportStatus(null);
+    try {
+      const filename = await exportWorkspaceAsMarkdownZipFile(workspace);
+      setImportStatus(`Exported structured Markdown archive: ${filename}`);
+    } catch (err) {
+      setImportStatus(
+        err instanceof Error ? err.message : 'Failed to export Markdown ZIP archive.'
+      );
+    }
   };
 
   const handleImportJsonFile = async (file: File) => {
@@ -646,6 +676,7 @@ export function SettingsView({
     behaviour: 'Behaviour & edit lock',
     notifications: 'Notifications & reminders',
     backup_sync: 'Backup & sync',
+    importer: 'Import from other apps',
     security: 'Security, vault & privacy',
     help_legal: 'Help, shortcuts & legal',
     about: 'About Jivanlekh',
@@ -838,6 +869,57 @@ export function SettingsView({
                         onSelectThemePalette(darkPreviewPalette);
                       }}
                     />
+                  </div>
+                </SettingsCard>
+
+                {/* App Logo Switcher */}
+                <SettingsCard caption="App Logo">
+                  <div className="p-3.5 sm:p-4 space-y-2.5">
+                    <p className="text-xs text-slate-500 dark:text-slate-400">
+                      Choose your JivanLekh icon style. Updates the sidebar, lock screen, About view, and browser tab icon immediately.
+                    </p>
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                      {APP_LOGO_OPTIONS.map((logo) => {
+                        const currentLogoId =
+                          settings.appLogoId ?? DEFAULT_APP_LOGO_ID;
+                        const isSelected = currentLogoId === logo.id;
+                        return (
+                          <button
+                            key={logo.id}
+                            type="button"
+                            onClick={() =>
+                              onUpdateSettings({ appLogoId: logo.id })
+                            }
+                            className={`relative flex flex-col items-center gap-2 p-3 rounded-2xl border text-center transition-all ${
+                              isSelected
+                                ? 'border-emerald-500 ring-2 ring-emerald-500/80 bg-emerald-50/60 dark:bg-emerald-950/30'
+                                : 'border-slate-200 dark:border-slate-700/80 bg-slate-50/70 dark:bg-slate-800/40 hover:border-slate-300 dark:hover:border-slate-600'
+                            }`}
+                          >
+                            {isSelected && (
+                              <span className="absolute top-2 right-2 w-4.5 h-4.5 rounded-full bg-emerald-600 text-white flex items-center justify-center shadow-xs">
+                                <Check className="w-2.5 h-2.5" />
+                              </span>
+                            )}
+                            <JivanlekhLogo
+                              logoId={logo.id}
+                              variant="tile"
+                              className="w-13 h-13 shadow-sm"
+                            />
+                            <div className="min-w-0 w-full">
+                              <div className="text-[11.5px] font-bold text-slate-900 dark:text-slate-100 truncate">
+                                {logo.name}
+                              </div>
+                              {logo.isDefault && (
+                                <div className="text-[10px] font-medium text-slate-500 dark:text-slate-400">
+                                  Default
+                                </div>
+                              )}
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
                 </SettingsCard>
 
@@ -1044,7 +1126,7 @@ export function SettingsView({
                   />
                   <CardRow
                     title="Default Editor Mode"
-                    description="Choose whether notes open in Notion Blocks (/) or raw Markdown."
+                    description="Choose whether notes open in Blocks (/) or raw Markdown."
                     control={
                       <select
                         value={settings.defaultEditorMode || 'blocks'}
@@ -1057,7 +1139,7 @@ export function SettingsView({
                         }
                         className="h-8 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs"
                       >
-                        <option value="blocks">Notion Blocks (/)</option>
+                        <option value="blocks">Blocks (/)</option>
                         <option value="markdown">Raw Markdown</option>
                       </select>
                     }
@@ -1087,6 +1169,19 @@ export function SettingsView({
                           onUpdateSettings({ spellCheck: val })
                         }
                         label="Spell Checker"
+                      />
+                    }
+                  />
+                  <CardRow
+                    title="Vim Modal Editing Mode"
+                    description="Enable NORMAL / INSERT / VISUAL modal keybindings (Esc, i, v, j/k, gg/G, /, :w) across all notes."
+                    control={
+                      <M3Switch
+                        checked={Boolean(settings.vimModeEnabled)}
+                        onChange={(val) =>
+                          onUpdateSettings({ vimModeEnabled: val })
+                        }
+                        label="Vim Modal Editing Mode"
                       />
                     }
                   />
@@ -1268,6 +1363,48 @@ export function SettingsView({
                       </select>
                     }
                   />
+                  <CardRow
+                    title="Note Version History Limit"
+                    description="Number of timestamped revision snapshots retained per note."
+                    control={
+                      <select
+                        value={settings.maxRevisionHistory ?? 50}
+                        onChange={(e) =>
+                          onUpdateSettings({
+                            maxRevisionHistory: Number(e.target.value),
+                          })
+                        }
+                        className="h-8 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs tabular-nums"
+                      >
+                        <option value={10}>10 snapshots</option>
+                        <option value={50}>50 snapshots (Default)</option>
+                        <option value={100}>100 snapshots</option>
+                        <option value={500}>500 snapshots</option>
+                        <option value={5000}>Unlimited (5000)</option>
+                      </select>
+                    }
+                  />
+                  <CardRow
+                    title="3rd-Party PDF Reader Handoff"
+                    description="Zero-bloat external PDF opening (never bundles a heavy internal PDF engine)."
+                    control={
+                      <select
+                        value={settings.pdfOpenMode || 'ask'}
+                        onChange={(e) =>
+                          onUpdateSettings({
+                            pdfOpenMode: e.target
+                              .value as WorkspaceSettings['pdfOpenMode'],
+                          })
+                        }
+                        className="h-8 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs"
+                      >
+                        <option value="ask">Always Ask 3rd-Party App</option>
+                        <option value="system_default">System Default PDF App</option>
+                        <option value="android_intent">Android / JivanOS App Chooser</option>
+                        <option value="google_viewer">External PDF Web Viewer</option>
+                      </select>
+                    }
+                  />
                 </SettingsCard>
               </div>
             )}
@@ -1310,7 +1447,7 @@ export function SettingsView({
             {/* 6. UNIFIED BACKUP & SYNC (Cloud Sync, Self-Hosted Servers, Backups, Export & Importer) */}
             {activeSection === 'backup_sync' && (
               <div className="space-y-4">
-                <SettingsCard caption="Live Auto-Sync (Joplin-Style Silent LWW)">
+                <SettingsCard caption="Live Auto-Sync (Silent LWW)">
                   <CardRow
                     title="Active Auto-Sync Provider"
                     description={`${
@@ -1332,7 +1469,7 @@ export function SettingsView({
                   />
                   <CardRow
                     title="Unified Sync & Backup Hub"
-                    description="Connect Jivanlekh Cloud, Google Drive, Dropbox, Telegram, WebDAV, Syncthing, MEGA, or S3."
+                    description="Connect Jivanlekh Cloud, Google Drive, Dropbox, WebDAV, Syncthing, MEGA, or S3."
                     control={
                       <button
                         type="button"
@@ -1386,7 +1523,7 @@ export function SettingsView({
                 <SettingsCard caption="Multi-Destination History Backups">
                   <CardRow
                     title="Scheduled Rotating Snapshots"
-                    description={`Schedule: ${backupRules.schedule} · ${backupRules.enabledDestinations.length} destination(s) · Last 4 snapshots retained`}
+                    description={`Schedule: ${backupRules.schedule} · ${backupRules.enabledDestinations.length} destination(s) · Last 5 snapshots retained`}
                     control={
                       <button
                         type="button"
@@ -1415,7 +1552,7 @@ export function SettingsView({
                 <SettingsCard caption="Export Workspace">
                   <CardRow
                     title="Export Full Workspace (.json)"
-                    description="Download all notes, notebooks, tags, reminders, and settings."
+                    description="Download all notes, notebooks, tags, reminders, and settings in canonical v2 format."
                     control={
                       <button
                         type="button"
@@ -1428,8 +1565,22 @@ export function SettingsView({
                     }
                   />
                   <CardRow
+                    title="Export Markdown Folder Archive (.zip)"
+                    description="Download all unlocked notes organized into Notebook/Note.md folders with YAML frontmatter."
+                    control={
+                      <button
+                        type="button"
+                        onClick={() => void handleExportMarkdownZip()}
+                        className="h-8 px-3.5 rounded-full border border-slate-200 dark:border-slate-700 text-xs font-semibold inline-flex items-center gap-1.5"
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                        ZIP (.md)
+                      </button>
+                    }
+                  />
+                  <CardRow
                     title="Export Notes Bundle (.md)"
-                    description="Download all unencrypted notes as a single Markdown document."
+                    description="Download all unlocked notes combined into a single Markdown document."
                     control={
                       <button
                         type="button"
@@ -1443,16 +1594,24 @@ export function SettingsView({
                   />
                 </SettingsCard>
 
-                <SettingsCard caption="Importer (Notesnook / Obsidian / JSON / MD)">
+                <SettingsCard caption="Encrypted Backup & Restore (JSON / Markdown / Archive)">
                   <div className="p-4 space-y-3">
                     <div className="flex flex-col sm:flex-row gap-2">
                       <input
                         type="password"
                         value={importPass}
                         onChange={(e) => setImportPass(e.target.value)}
-                        placeholder="Optional AES-256 backup passphrase…"
+                        placeholder="Passphrase for XChaCha20-Poly1305 / AES-256 backup…"
                         className="flex-1 h-9 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs"
                       />
+                      <button
+                        type="button"
+                        onClick={() => void handleExportEncryptedBackup()}
+                        className="h-9 px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
+                      >
+                        <Lock className="w-3.5 h-3.5" />
+                        Export Encrypted
+                      </button>
                       <button
                         type="button"
                         onClick={() => jsonInputRef.current?.click()}
@@ -1500,6 +1659,24 @@ export function SettingsView({
                       />
                     </div>
 
+                    <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+                      <div className="min-w-0">
+                        <p className="text-xs font-medium text-slate-800 dark:text-slate-200">
+                          Import external archives, Markdown folders, HTML &amp; JSON backups
+                        </p>
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                          Dedicated local multi-format importer with notebook, tag &amp; checklist preservation.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setActiveSection('importer')}
+                        className="h-8 px-3.5 rounded-full bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold whitespace-nowrap shrink-0"
+                      >
+                        Open Importer
+                      </button>
+                    </div>
+
                     {importStatus && (
                       <p className="text-xs font-medium text-emerald-600 dark:text-emerald-400">
                         {importStatus}
@@ -1508,6 +1685,14 @@ export function SettingsView({
                   </div>
                 </SettingsCard>
               </div>
+            )}
+
+            {/* 7. MULTI-FORMAT NOTES IMPORTER */}
+            {activeSection === 'importer' && (
+              <NotesImporterPanel
+                notebooks={workspace.notebooks}
+                onImportParsedNotes={onImportParsedNotes}
+              />
             )}
 
             {/* 8. SECURITY, VAULT & PRIVACY */}
@@ -1643,7 +1828,7 @@ export function SettingsView({
                 <SettingsCard caption="License & Open Source">
                   <CardRow
                     title="GNU General Public License v3.0"
-                    description="Jivanlekh-Next is inspired by Notesnook and Joplin with zero third-party ad tracking."
+                    description="JivanLekh-Next is a local-first encrypted workspace with zero third-party ad tracking."
                     control={
                       <span className="text-xs font-mono text-slate-500">
                         GPL-3.0
@@ -1660,13 +1845,15 @@ export function SettingsView({
                 <SettingsCard caption="Application Info">
                   <div className="px-4 py-3.5 flex items-center justify-between gap-3">
                     <div className="flex items-center gap-3 min-w-0">
-                      <JivanlekhLogo variant="tile" className="w-10 h-10" />
+                      <JivanlekhLogo variant="tile" className="w-11 h-11" />
                       <div className="min-w-0">
                         <div className="text-sm font-bold text-slate-900 dark:text-slate-100">
-                          Jivan<span className="text-[#f27f29]">Lekh</span>-Next
+                          Jivan
+                          <span style={{ color: activeLogo.accent }}>Lekh</span>
+                          -Next
                         </div>
                         <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                          Private local-first workspace with Notion blocks, Notesnook Vault & Themes, and Joplin silent sync.
+                          Private local-first workspace with interactive Blocks, AES-256 Vault, Themes, and silent LWW sync.
                         </p>
                       </div>
                     </div>

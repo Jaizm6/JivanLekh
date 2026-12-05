@@ -80,8 +80,10 @@ export function UnifiedSyncBackupCoordinator({
   useEffect(() => {
     if (!canAutoSync) return;
 
-    // Pull on startup / provider activation
-    void syncCallbackRef.current(false);
+    // Defer startup pull slightly so initial render & interaction stay instant
+    const startupTimer = window.setTimeout(() => {
+      void syncCallbackRef.current(false);
+    }, 1200);
 
     const handleVisibilityOrFocus = () => {
       if (document.visibilityState === 'visible') {
@@ -98,6 +100,7 @@ export function UnifiedSyncBackupCoordinator({
     }, intervalMs);
 
     return () => {
+      window.clearTimeout(startupTimer);
       window.removeEventListener('focus', handleVisibilityOrFocus);
       document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
       window.clearInterval(intervalId);
@@ -134,9 +137,12 @@ export function UnifiedSyncBackupCoordinator({
       }
     };
 
-    checkScheduleAndPurge();
+    const initialTimer = window.setTimeout(checkScheduleAndPurge, 1500);
     const timer = window.setInterval(checkScheduleAndPurge, 60 * 1000);
-    return () => window.clearInterval(timer);
+    return () => {
+      window.clearTimeout(initialTimer);
+      window.clearInterval(timer);
+    };
   }, [onWorkspacePurged]);
 
   return null;
