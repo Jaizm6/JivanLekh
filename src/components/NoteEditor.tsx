@@ -83,6 +83,7 @@ import {
   Sparkles,
   Tag,
   Terminal,
+  Shield,
 } from 'lucide-react';
 import type {
   AttachmentMeta,
@@ -107,6 +108,7 @@ import {
   type NumberedListStyle,
   createDefaultCanvasPayload,
   createDefaultChartPayload,
+  createDefaultNetworkPayload,
   createDefaultTabsPayload,
 } from './blocks/blockHelpers';
 
@@ -337,11 +339,12 @@ const INSERT_BLOCK_GROUPS: InsertMenuGroup[] = [
     label: 'Study, Mind-Map, Charts & Diagrams',
     items: [
       { type: 'chart', label: 'Chart & Graph', hint: '36 styles: Bar, Pie, Donut, Line, Area & Radar', color: '#059669', badge: '36', icon: PieChart },
-      { type: 'mindmap', label: 'Mind Map', hint: 'Interactive branch tree', color: '#059669', icon: GitFork },
+      { type: 'mindmap', label: 'Mind Map (Xmind Studio)', hint: '8 layouts, relationships, boundaries, summaries & pitch', color: '#059669', icon: GitFork },
+      { type: 'network', label: 'Network & Firewall Lab', hint: 'Packet Tracer topology, NGFW rules, VLANs & CIDR trace', color: '#dc2626', icon: Shield },
       { type: 'mermaid', label: 'Process & Flowchart', hint: 'Pipeline, Tree, Decision, Cycle, Sequence & State', color: '#0d9488', icon: GitBranch },
       { type: 'canvas', label: 'Spatial Canvas Board', hint: 'Infinite 2D whiteboard, stickies & note cards', color: '#059669', icon: LayoutGrid },
       { type: 'toc', label: 'Table of Contents', hint: 'Live H1–H6 outline', color: '#0284c7', icon: ListTree },
-      { type: 'sketch', label: 'Vector Sketchpad', hint: 'Pen + Slide overlay + Study Tape', color: '#9333ea', icon: Pencil },
+      { type: 'sketch', label: 'Paint & Krita Art Studio', hint: 'MS Paint & Krita brushes, symmetry, layers, shapes & fill', color: '#9333ea', icon: Pencil },
     ],
   },
   {
@@ -822,6 +825,7 @@ export const NoteEditor = React.memo(function NoteEditor({
           .replace(/:::include\b[\s\S]*?:::/gi, ' ')
           .replace(/:::tabs\b[\s\S]*?:::/gi, ' ')
           .replace(/:::canvas\b[\s\S]*?:::/gi, ' ')
+          .replace(/:::network\b[\s\S]*?:::/gi, ' ')
           .replace(/:::toc\b[\s\S]*?:::/gi, ' ')
           .replace(/:::bookmark\b[\s\S]*?:::/gi, ' ')
           .replace(/:::embed\b[\s\S]*?:::/gi, ' ')
@@ -1350,6 +1354,7 @@ export const NoteEditor = React.memo(function NoteEditor({
         include: '\n:::include\n{"noteId":"","heading":"","showHeader":true}\n:::\n',
         tabs: `\n:::tabs\n${JSON.stringify(createDefaultTabsPayload())}\n:::\n`,
         canvas: `\n:::canvas\n${JSON.stringify(createDefaultCanvasPayload())}\n:::\n`,
+        network: `\n:::network\n${JSON.stringify(createDefaultNetworkPayload())}\n:::\n`,
         pdf: '\n:::pdf\n{"title":"Document.pdf","url":""}\n:::\n',
         columns: '\n:::columns 2\nColumn 1\n|||\nColumn 2\n:::\n',
         table: '\n| Column 1 | Column 2 |\n| --- | --- |\n| Value 1 | Value 2 |\n',
@@ -3638,17 +3643,24 @@ export const NoteEditor = React.memo(function NoteEditor({
               {[
                 {
                   icon: Pencil,
-                  label: 'Vector Sketchpad',
-                  desc: 'Freehand drawing, smart shapes & diagram Study Tape',
+                  label: 'Paint & Krita Art Studio',
+                  desc: 'MS Paint & Krita brushes, symmetry, 4 layers, shapes & Study Tape',
                   type: 'sketch' as BlockType,
                   color: '#9333ea',
                 },
                 {
                   icon: GitFork,
-                  label: 'Mind Map',
-                  desc: 'Interactive multi-branch idea tree (Tab/Enter)',
+                  label: 'Mind Map (Xmind Studio)',
+                  desc: '8 layouts, relationships, boundaries, summaries & pitch deck',
                   type: 'mindmap' as BlockType,
                   color: '#059669',
+                },
+                {
+                  icon: Shield,
+                  label: 'Network & Firewall Lab',
+                  desc: 'Packet Tracer topology, NGFW rules, VLANs & CIDR trace',
+                  type: 'network' as BlockType,
+                  color: '#dc2626',
                 },
                 {
                   icon: Mic,

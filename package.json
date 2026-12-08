@@ -3,12 +3,18 @@
   "private": true,
   "version": "1.0.0",
   "type": "module",
+  "main": "electron/main.cjs",
   "scripts": {
     "dev": "vite --port=3000 --host=0.0.0.0",
     "build": "vite build",
+    "build:native": "VITE_BASE_PATH=./ vite build",
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
-    "lint": "tsc --noEmit"
+    "lint": "tsc --noEmit",
+    "cap:sync": "VITE_BASE_PATH=./ vite build && npx cap sync android",
+    "electron:pack:win": "VITE_BASE_PATH=./ vite build && npx electron-builder --win nsis portable --config electron-builder.yml",
+    "electron:pack:linux": "VITE_BASE_PATH=./ vite build && npx electron-builder --linux AppImage deb --config electron-builder.yml",
+    "electron:pack:mac": "VITE_BASE_PATH=./ vite build && npx electron-builder --mac dmg zip --config electron-builder.yml"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",

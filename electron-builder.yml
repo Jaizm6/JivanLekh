@@ -1,0 +1,60 @@
+appId: com.jaiz.jivanlekh
+productName: JivanLekh
+copyright: Copyright © 2026 JivanLekh
+directories:
+  output: release
+  buildResources: public/assets/aistudio
+files:
+  - dist/**/*
+  - electron/**/*
+  - package.json
+extraMetadata:
+  main: electron/main.cjs
+
+win:
+  icon: public/assets/aistudio/JivanLekh-Orange-Cream_27525b69.png
+  target:
+    - target: nsis
+      arch:
+        - x64
+    - target: portable
+      arch:
+        - x64
+  artifactName: "JivanLekh-Windows-${target}-${version}.${ext}"
+
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: JivanLekh
+
+linux:
+  icon: public/assets/aistudio/JivanLekh-Orange-Cream_27525b69.png
+  category: Office
+  synopsis: End-to-end encrypted, local-first cross-platform note-taking workspace
+  target:
+    - target: AppImage
+      arch:
+        - x64
+    - target: deb
+      arch:
+        - x64
+    - target: rpm
+      arch:
+        - x64
+  artifactName: "JivanLekh-Linux-${version}-${arch}.${ext}"
+
+mac:
+  icon: public/assets/aistudio/JivanLekh-Orange-Cream_27525b69.png
+  category: public.app-category.productivity
+  target:
+    - target: dmg
+      arch:
+        - x64
+        - arm64
+    - target: zip
+      arch:
+        - x64
+        - arm64
+  artifactName: "JivanLekh-macOS-${version}-${arch}.${ext}"

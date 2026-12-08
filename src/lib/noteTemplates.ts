@@ -105,6 +105,28 @@ graph LR
 - [ ] Minimalist responsive UI
 - [ ] Verification & edge-case tests`,
   },
+  {
+    id: 'tpl_network_firewall_runbook',
+    name: 'Network & Firewall Runbook (Packet Tracer Lab)',
+    category: 'Work',
+    description: 'NGFW firewall rules, switch VLAN trunks, AP SSIDs, live packet simulator & audit mind-map',
+    titleTemplate: 'Network & Firewall Runbook — {{date}}',
+    tags: ['network', 'firewall', 'vlan'],
+    content: `## 1. Interactive Network & Firewall Topology Lab
+> [!TIP] Unlock the topology below to add NGFW Firewalls, Core/Access Switches, Wi-Fi APs, inspect ACL & NAT policies, or run a hop-by-hop **Packet Simulator**!
+
+:::network
+:::
+
+## 2. Firewall Change & Audit Mind Map
+:::mindmap
+:::
+
+## 3. Maintenance & Cutover Checklist
+- [ ] Backup existing running-config & NGFW policy snapshot
+- [ ] Verify 802.1Q trunk native VLAN and allowed VLAN list on uplinks
+- [ ] Test packet trace from Corp LAN (VLAN 10) to Internet & DMZ Web Server`,
+  },
 ];
 
 export function loadCustomNoteTemplates(): NoteTemplateItem[] {

@@ -19,6 +19,7 @@ import {
   Search,
   ShieldCheck,
   Sliders,
+  Smartphone,
   Sun,
   Upload,
   X,
@@ -47,6 +48,7 @@ import {
 import { JivanlekhLogo, useAppLogo } from './JivanlekhLogo';
 import { APP_LOGO_OPTIONS, DEFAULT_APP_LOGO_ID } from '../lib/appLogos';
 import { NotesImporterPanel } from './NotesImporterPanel';
+import { NativeAppsHubPanel } from './NativeAppsHubPanel';
 import type { ParsedImportedNote } from '../lib/notesImporter';
 
 export type SettingsSectionId =
@@ -58,6 +60,7 @@ export type SettingsSectionId =
   | 'backup_sync'
   | 'importer'
   | 'security'
+  | 'native_apps'
   | 'help_legal'
   | 'about';
 
@@ -468,6 +471,16 @@ export function SettingsView({
       },
       // Group 3: Support & About
       {
+        id: 'native_apps',
+        group: 'advanced',
+        title: 'Native apps (Android, Windows, Linux)',
+        rightValue: 'APK · EXE · DEB',
+        keywords:
+          'install native app android apk aab windows exe linux appimage deb rpm macos dmg github actions auto compile jivanos pwa',
+        circleBg: 'bg-orange-500',
+        icon: Smartphone,
+      },
+      {
         id: 'help_legal',
         group: 'advanced',
         title: 'Help, shortcuts & legal',
@@ -678,6 +691,7 @@ export function SettingsView({
     backup_sync: 'Backup & sync',
     importer: 'Import from other apps',
     security: 'Security, vault & privacy',
+    native_apps: 'Native apps (Android, Windows, Linux, macOS)',
     help_legal: 'Help, shortcuts & legal',
     about: 'About Jivanlekh',
   };
@@ -1793,6 +1807,9 @@ export function SettingsView({
               </div>
             )}
 
+
+            {/* 9b. NATIVE APPS (ANDROID, WINDOWS, LINUX, MACOS & PWA) */}
+            {activeSection === 'native_apps' && <NativeAppsHubPanel />}
 
             {/* 10. HELP, SHORTCUTS & LEGAL */}
             {activeSection === 'help_legal' && (

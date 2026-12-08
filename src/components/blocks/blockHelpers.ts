@@ -1,5 +1,8 @@
 import React from 'react';
 import type { SketchStroke } from './SketchpadBlock';
+import { createDefaultNetworkPayload } from './network/templates';
+
+export { createDefaultNetworkPayload };
 
 export function InlineMathIcon({
   className = 'w-3.5 h-3.5',
@@ -65,7 +68,8 @@ export type BlockType =
   | 'pdf'
   | 'include'
   | 'tabs'
-  | 'canvas';
+  | 'canvas'
+  | 'network';
 
 export type NumberedListStyle =
   | 'decimal'
@@ -291,15 +295,29 @@ export function createDefaultMindMapRoot() {
 const VALID_SKETCH_TOOLS = new Set([
   'pen',
   'calligraphy',
+  'airbrush',
+  'charcoal',
+  'watercolor',
+  'oil_paint',
+  'pixel_brush',
+  'smudge_blend',
+  'ink_splatter',
   'highlighter',
+  'stipple',
   'tape',
   'line',
+  'curve',
   'arrow',
   'double_arrow',
   'rect',
+  'rounded_rect',
   'ellipse',
   'triangle',
+  'right_triangle',
   'diamond',
+  'hexagon',
+  'star',
+  'callout_bubble',
   'text',
 ]);
 
@@ -307,7 +325,7 @@ export function sanitizeSketchStrokes(raw: unknown): SketchStroke[] {
   if (!Array.isArray(raw)) return [];
   const safe: SketchStroke[] = [];
   for (const item of raw) {
-    if (safe.length >= 220) break;
+    if (safe.length >= 600) break;
     if (!item || typeof item !== 'object') continue;
     const rec = item as Record<string, unknown>;
     const rawBgImage =
@@ -318,11 +336,15 @@ export function sanitizeSketchStrokes(raw: unknown): SketchStroke[] {
     const bgOpacity = Number.isFinite(rawBgOpacity)
       ? Math.max(0.15, Math.min(1, rawBgOpacity))
       : undefined;
+    const rawCanvasBgColor =
+      typeof rec.canvasBgColor === 'string' && rec.canvasBgColor.trim()
+        ? rec.canvasBgColor.trim()
+        : undefined;
     const isBgCarrier = Boolean(rec.isBgCarrier);
     const cleanPoints: { x: number; y: number }[] = [];
     if (Array.isArray(rec.points)) {
       for (const pt of rec.points) {
-        if (cleanPoints.length >= 650) break;
+        if (cleanPoints.length >= 800) break;
         let x = Number.NaN;
         let y = Number.NaN;
         if (Array.isArray(pt) && pt.length >= 2) {
@@ -335,8 +357,8 @@ export function sanitizeSketchStrokes(raw: unknown): SketchStroke[] {
         }
         if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
         cleanPoints.push({
-          x: Math.round(Math.max(0, Math.min(1000, x))),
-          y: Math.round(Math.max(0, Math.min(500, y))),
+          x: Math.round(Math.max(-2500, Math.min(4500, x))),
+          y: Math.round(Math.max(-2500, Math.min(4500, y))),
         });
       }
     }
@@ -348,21 +370,46 @@ export function sanitizeSketchStrokes(raw: unknown): SketchStroke[] {
     if (
       cleanPoints.length === 0 &&
       !rawBgImage &&
+      !rawCanvasBgColor &&
       !(tool === 'text' && text)
     ) {
       continue;
     }
     const widthNum = Number(rec.width);
+    const rawOpacity = Number(rec.opacity);
+    const opacity = Number.isFinite(rawOpacity)
+      ? Math.max(0.05, Math.min(1, rawOpacity))
+      : undefined;
+    const rawLayer = Number(rec.layerId);
+    const layerId = Number.isFinite(rawLayer)
+      ? Math.max(1, Math.min(8, Math.round(rawLayer)))
+      : undefined;
+    const fillColor =
+      typeof rec.fillColor === 'string' && rec.fillColor.trim()
+        ? rec.fillColor.trim()
+        : undefined;
+    const blendMode =
+      rec.blendMode === 'multiply' ||
+      rec.blendMode === 'screen' ||
+      rec.blendMode === 'overlay'
+        ? rec.blendMode
+        : undefined;
     const stroke: SketchStroke = {
       color: typeof rec.color === 'string' ? rec.color : '#1f2937',
-      width: Number.isFinite(widthNum) ? Math.max(1, Math.min(48, widthNum)) : 3,
+      width: Number.isFinite(widthNum) ? Math.max(1, Math.min(64, widthNum)) : 3,
       points: cleanPoints,
       tool,
       ...(rec.dash === 'dashed' || rec.dash === 'dotted' ? { dash: rec.dash } : {}),
       ...(rec.filled ? { filled: true } : {}),
+      ...(rec.solidFill ? { solidFill: true } : {}),
+      ...(fillColor ? { fillColor } : {}),
+      ...(opacity !== undefined ? { opacity } : {}),
+      ...(layerId !== undefined ? { layerId } : {}),
+      ...(blendMode ? { blendMode } : {}),
       ...(text ? { text } : {}),
       ...(rawBgImage ? { bgImage: rawBgImage } : {}),
       ...(bgOpacity !== undefined ? { bgOpacity } : {}),
+      ...(rawCanvasBgColor ? { canvasBgColor: rawCanvasBgColor } : {}),
       ...(isBgCarrier ? { isBgCarrier: true } : {}),
     };
     safe.push(stroke);

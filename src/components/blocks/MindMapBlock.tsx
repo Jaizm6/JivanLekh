@@ -14,726 +14,128 @@ import {
   ArrowRight,
   ArrowRightToLine,
   ArrowUp,
+  BookOpen,
+  Boxes,
+  Calendar,
   Check,
   CheckSquare,
   ChevronDown,
   ChevronRight,
   ChevronsDownUp,
   ChevronsUpDown,
+  Compass,
   Copy,
   Download,
+  ExternalLink,
+  FileText,
   Flag,
+  FolderTree,
+  GitBranch,
   GitFork,
+  Hash,
   HelpCircle,
+  Image as ImageIcon,
+  Layers,
+  LayoutTemplate,
   Lightbulb,
+  Link2,
   ListTree,
   Lock,
   Maximize2,
+  MessageSquarePlus,
   Minimize2,
-  MoveHorizontal,
   Network,
+  Palette,
   Plus,
+  Presentation,
   Redo2,
   RotateCcw,
   ScanSearch,
   Search,
+  Sigma,
+  Sparkles,
   Square,
   Star,
   StickyNote,
+  Table2,
+  Tag,
   Trash2,
   Undo2,
   Unlock,
+  Waypoints,
   Workflow,
   X,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
+import {
+  type MindMapBoundary,
+  type MindMapBranchSide,
+  type MindMapDocument,
+  type MindMapEdgeStyle,
+  type MindMapLayoutMode,
+  type MindMapNode,
+  type MindMapNodeIcon,
+  type MindMapNodeShape,
+  type MindMapRelationship,
+  type MindMapSheet,
+  type MindMapSubtreeFlow,
+  type MindMapThemePreset,
+  NODE_COLORS,
+  NODE_ICON_OPTIONS,
+  NODE_SHAPE_OPTIONS,
+  STICKER_MARKERS,
+  THEME_PRESETS,
+  createDefaultMindMapRoot,
+  createDefaultSheet,
+  makeMindMapId,
+  parseMindMapDocument,
+  parseMindMapPayload,
+  serializeMindMapDocument,
+} from './mindmap/types';
+import {
+  type ComputedLayout,
+  type PositionedNode,
+  buildEdgeSvgPath,
+  buildRelationshipPath,
+  computeHierarchicalNumbers,
+  computeMindMapLayout,
+  computeTaskRollups,
+  countHiddenDescendants,
+  resolveBranchSide,
+} from './mindmap/layouts';
+import {
+  MIND_MAP_TEMPLATES,
+  convertMarkdownToMindMapTree,
+  convertMindMapSheetToMarkdown,
+} from './mindmap/templates';
+import {
+  buildMindMapSvgString,
+  downloadPngFromSvg,
+  downloadSvgFile,
+  printSvgAsPdf,
+  serializeTreeToMarkdown,
+} from './mindmap/exportUtils';
+import {
+  KatexNodeFormula,
+  MindMapMatrixView,
+  MindMapMiniMap,
+  MindMapPitchOverlay,
+  NodeVoicePlayer,
+  NodeVoiceRecorderControl,
+  TaskProgressRing,
+} from './mindmap/MindMapExtras';
 
-export type MindMapLayoutMode = 'balanced' | 'right' | 'down' | 'outline';
-export type MindMapBranchSide = 'left' | 'right' | 'down' | 'up';
-export type MindMapSubtreeFlow = 'balanced' | 'right' | 'left' | 'down' | 'up';
-export type MindMapNodeIcon =
-  | 'none'
-  | 'idea'
-  | 'star'
-  | 'flag'
-  | 'question'
-  | 'alert'
-  | 'check';
-
-export interface MindMapNode {
-  id: string;
-  text: string;
-  color?: string;
-  collapsed?: boolean;
-  side?: MindMapBranchSide;
-  subtreeLayout?: MindMapSubtreeFlow;
-  note?: string;
-  icon?: MindMapNodeIcon;
-  isTask?: boolean;
-  done?: boolean;
-  layout?: MindMapLayoutMode;
-  children: MindMapNode[];
-}
-
-const NODE_COLORS = [
-  '#059669', // emerald
-  '#2563eb', // blue
-  '#d97706', // amber
-  '#9333ea', // purple
-  '#e11d48', // rose
-  '#0d9488', // teal
-  '#475569', // slate
-] as const;
-
-const NODE_ICON_OPTIONS: { id: MindMapNodeIcon; label: string }[] = [
-  { id: 'none', label: 'None' },
-  { id: 'idea', label: 'Idea' },
-  { id: 'star', label: 'Star' },
-  { id: 'flag', label: 'Priority' },
-  { id: 'question', label: 'Question' },
-  { id: 'alert', label: 'Warning' },
-  { id: 'check', label: 'Done' },
-];
-
-function makeMindMapId(prefix = 'mm'): string {
-  return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
-}
-
-export function createDefaultMindMapRoot(): MindMapNode {
-  return {
-    id: 'root',
-    text: 'Central Idea',
-    color: '#059669',
-    layout: 'balanced',
-    children: [
-      {
-        id: 'branch_1',
-        text: 'Core Concept',
-        color: '#2563eb',
-        side: 'right',
-        children: [
-          {
-            id: 'sub_1',
-            text: 'Key detail',
-            color: '#2563eb',
-            children: [],
-          },
-        ],
-      },
-      {
-        id: 'branch_2',
-        text: 'Next Steps',
-        color: '#d97706',
-        side: 'right',
-        children: [],
-      },
-      {
-        id: 'branch_3',
-        text: 'Questions & Risks',
-        color: '#9333ea',
-        side: 'left',
-        children: [
-          {
-            id: 'sub_2',
-            text: 'Open question',
-            color: '#9333ea',
-            icon: 'question',
-            children: [],
-          },
-        ],
-      },
-    ],
-  };
-}
-
-function sanitizeNode(raw: unknown): MindMapNode | null {
-  if (!raw || typeof raw !== 'object') return null;
-  const obj = raw as Record<string, unknown>;
-  if (typeof obj.id !== 'string' || typeof obj.text !== 'string') return null;
-  const childrenRaw = Array.isArray(obj.children) ? obj.children : [];
-  const children: MindMapNode[] = [];
-  for (const ch of childrenRaw) {
-    const clean = sanitizeNode(ch);
-    if (clean) children.push(clean);
-  }
-  const node: MindMapNode = {
-    id: obj.id,
-    text: obj.text,
-    color: typeof obj.color === 'string' ? obj.color : undefined,
-    collapsed: Boolean(obj.collapsed),
-    side:
-      obj.side === 'left' ||
-      obj.side === 'right' ||
-      obj.side === 'down' ||
-      obj.side === 'up'
-        ? obj.side
-        : undefined,
-    subtreeLayout:
-      obj.subtreeLayout === 'balanced' ||
-      obj.subtreeLayout === 'right' ||
-      obj.subtreeLayout === 'left' ||
-      obj.subtreeLayout === 'down' ||
-      obj.subtreeLayout === 'up'
-        ? obj.subtreeLayout
-        : undefined,
-    note: typeof obj.note === 'string' ? obj.note : undefined,
-    icon:
-      typeof obj.icon === 'string'
-        ? (obj.icon as MindMapNodeIcon)
-        : undefined,
-    isTask: Boolean(obj.isTask),
-    done: Boolean(obj.done),
-    layout:
-      obj.layout === 'balanced' ||
-      obj.layout === 'right' ||
-      obj.layout === 'down' ||
-      obj.layout === 'outline'
-        ? obj.layout
-        : undefined,
-    children,
-  };
-  return node;
-}
-
-export function parseMindMapPayload(raw: string): MindMapNode {
-  const trimmed = (raw || '').trim();
-  if (!trimmed) return createDefaultMindMapRoot();
-  try {
-    const parsed = JSON.parse(trimmed);
-    const clean = sanitizeNode(parsed);
-    if (clean) return clean;
-  } catch {
-    // fallback to starter
-  }
-  return createDefaultMindMapRoot();
-}
-
-interface PositionedNode {
-  node: MindMapNode;
-  parentId: string | null;
-  depth: number;
-  side: 'left' | 'right' | 'center' | 'down' | 'up';
-  x: number;
-  y: number;
-  w: number;
-  h: number;
-  hasChildren: boolean;
-  hiddenCount: number;
-  siblingIdx: number;
-  siblingCount: number;
-}
-
-interface LayoutEdge {
-  id: string;
-  sx: number;
-  sy: number;
-  tx: number;
-  ty: number;
-  color: string;
-  depth: number;
-  orientation: 'horizontal' | 'vertical';
-  fromNodeId: string;
-  toNodeId: string;
-}
-
-interface ComputedLayout {
-  nodes: PositionedNode[];
-  edges: LayoutEdge[];
-  bounds: {
-    minX: number;
-    minY: number;
-    maxX: number;
-    maxY: number;
-    width: number;
-    height: number;
-  };
-}
-
-function countHiddenDescendants(n: MindMapNode): number {
-  if (!n.children.length) return 0;
-  return n.children.reduce(
-    (sum, ch) => sum + 1 + countHiddenDescendants(ch),
-    0
-  );
-}
-
-function measureNodeBox(node: MindMapNode, depth: number): { w: number; h: number } {
-  const isRoot = depth === 0;
-  const text = (node.text || '').trim() || 'Idea';
-  const charW = isRoot ? 7.6 : 6.9;
-  const maxTextW = isRoot ? 196 : 180;
-  const minW = isRoot ? 132 : depth === 1 ? 104 : 92;
-
-  const extraLeft =
-    (node.isTask ? 20 : 0) + (node.icon && node.icon !== 'none' ? 18 : 0);
-  const extraRight =
-    (node.children.length > 0 ? 24 : 0) + (node.subtreeLayout ? 14 : 0);
-
-  const linesRaw = text.split('\n');
-  let maxLinePx = 0;
-  let totalWrappedLines = 0;
-  for (const ln of linesRaw) {
-    const estPx = Math.max(24, ln.length * charW);
-    maxLinePx = Math.max(maxLinePx, Math.min(maxTextW, estPx));
-    totalWrappedLines += Math.max(1, Math.ceil(estPx / maxTextW));
-  }
-
-  const contentW = Math.min(254, Math.max(minW, maxLinePx + 28 + extraLeft + extraRight));
-  const lineH = isRoot ? 19 : 17;
-  const textBlockH = totalWrappedLines * lineH;
-  const noteH = node.note && node.note.trim() ? 16 : 0;
-  const padV = isRoot ? 18 : 14;
-  const h = Math.max(isRoot ? 42 : 34, textBlockH + padV + noteH);
-
-  return { w: Math.round(contentW), h: Math.round(h) };
-}
-
-export function resolveBranchSide(
-  child: MindMapNode,
-  idx: number,
-  mode: MindMapLayoutMode,
-  parentSubtreeLayout?: MindMapSubtreeFlow,
-  parentIncomingSide: 'center' | MindMapBranchSide = 'center'
-): MindMapBranchSide {
-  // 1. Explicit down/up on a child is ALWAYS honored so hybrid branches below/above never vanish
-  if (child.side === 'down' || child.side === 'up') return child.side;
-
-  // 2. If parent has an explicit subtreeLayout, honor it unless child overrides its own side
-  if (parentSubtreeLayout) {
-    if (
-      child.side === 'left' ||
-      child.side === 'right' ||
-      child.side === 'down' ||
-      child.side === 'up'
-    ) {
-      return child.side;
-    }
-    if (parentSubtreeLayout === 'balanced') {
-      if (parentIncomingSide === 'left') return 'left';
-      if (parentIncomingSide === 'right') return 'right';
-      return idx % 2 === 0 ? 'right' : 'left';
-    }
-    return parentSubtreeLayout;
-  }
-
-  // 3. Global root mode when no per-node subtreeLayout is set
-  if (parentIncomingSide === 'center') {
-    if (mode === 'down') return 'down';
-    if (mode === 'right') return 'right';
-    if (child.side === 'left' || child.side === 'right') return child.side;
-    return idx % 2 === 0 ? 'right' : 'left';
-  }
-
-  // 4. Non-root node: honor explicit child.side if set, else continue in parent's incoming direction
-  if (
-    child.side === 'left' ||
-    child.side === 'right' ||
-    child.side === 'down' ||
-    child.side === 'up'
-  ) {
-    return child.side;
-  }
-  return parentIncomingSide;
-}
-
-interface LocalSubtreeLayout {
-  boxW: number;
-  boxH: number;
-  nodes: PositionedNode[];
-  edges: LayoutEdge[];
-  minX: number;
-  maxX: number;
-  minY: number;
-  maxY: number;
-}
-
-function computeMindMapLayout(
-  root: MindMapNode,
-  mode: MindMapLayoutMode
-): ComputedLayout {
-  if (mode === 'outline') {
-    return {
-      nodes: [],
-      edges: [],
-      bounds: { minX: 0, minY: 0, maxX: 0, maxY: 0, width: 0, height: 0 },
-    };
-  }
-
-  const gapY = 16;
-  const levelGapX = 52;
-  const gapX = 22;
-  const levelGapY = 52;
-
-  const sizeCache = new Map<string, { w: number; h: number }>();
-  const getSize = (n: MindMapNode, depth: number) => {
-    const key = `${n.id}:${depth}`;
-    let cached = sizeCache.get(key);
-    if (!cached) {
-      cached = measureNodeBox(n, depth);
-      sizeCache.set(key, cached);
-    }
-    return cached;
-  };
-
-  const buildLocalSubtree = (
-    n: MindMapNode,
-    parentId: string | null,
-    depth: number,
-    incomingSide: 'center' | MindMapBranchSide,
-    siblingIdx: number,
-    siblingCount: number
-  ): LocalSubtreeLayout => {
-    const box = getSize(n, depth);
-    const hasChildren = n.children.length > 0;
-    const hiddenCount = n.collapsed ? countHiddenDescendants(n) : 0;
-
-    const nodes: PositionedNode[] = [
-      {
-        node: n,
-        parentId,
-        depth,
-        side: incomingSide,
-        x: -box.w / 2,
-        y: -box.h / 2,
-        w: box.w,
-        h: box.h,
-        hasChildren,
-        hiddenCount,
-        siblingIdx,
-        siblingCount,
-      },
-    ];
-    const edges: LayoutEdge[] = [];
-
-    let minX = -box.w / 2;
-    let maxX = box.w / 2;
-    let minY = -box.h / 2;
-    let maxY = box.h / 2;
-
-    if (n.collapsed || !hasChildren) {
-      return {
-        boxW: box.w,
-        boxH: box.h,
-        nodes,
-        edges,
-        minX,
-        maxX,
-        minY,
-        maxY,
-      };
-    }
-
-    const rightBucket: { child: MindMapNode; origIdx: number }[] = [];
-    const leftBucket: { child: MindMapNode; origIdx: number }[] = [];
-    const downBucket: { child: MindMapNode; origIdx: number }[] = [];
-    const upBucket: { child: MindMapNode; origIdx: number }[] = [];
-
-    n.children.forEach((ch, idx) => {
-      const dir = resolveBranchSide(
-        ch,
-        idx,
-        mode,
-        n.subtreeLayout,
-        incomingSide
-      );
-      if (dir === 'left') leftBucket.push({ child: ch, origIdx: idx });
-      else if (dir === 'down') downBucket.push({ child: ch, origIdx: idx });
-      else if (dir === 'up') upBucket.push({ child: ch, origIdx: idx });
-      else rightBucket.push({ child: ch, origIdx: idx });
-    });
-
-    const appendChildSubtree = (
-      sub: LocalSubtreeLayout,
-      offsetX: number,
-      offsetY: number
-    ) => {
-      for (const pn of sub.nodes) {
-        nodes.push({
-          ...pn,
-          x: Math.round(pn.x + offsetX),
-          y: Math.round(pn.y + offsetY),
-        });
-      }
-      for (const e of sub.edges) {
-        edges.push({
-          ...e,
-          sx: Math.round(e.sx + offsetX),
-          sy: Math.round(e.sy + offsetY),
-          tx: Math.round(e.tx + offsetX),
-          ty: Math.round(e.ty + offsetY),
-        });
-      }
-      minX = Math.min(minX, sub.minX + offsetX);
-      maxX = Math.max(maxX, sub.maxX + offsetX);
-      minY = Math.min(minY, sub.minY + offsetY);
-      maxY = Math.max(maxY, sub.maxY + offsetY);
-    };
-
-    const rightSubs = rightBucket.map((item, i) => ({
-      child: item.child,
-      sub: buildLocalSubtree(
-        item.child,
-        n.id,
-        depth + 1,
-        'right',
-        i,
-        rightBucket.length
-      ),
-    }));
-
-    const leftSubs = leftBucket.map((item, i) => ({
-      child: item.child,
-      sub: buildLocalSubtree(
-        item.child,
-        n.id,
-        depth + 1,
-        'left',
-        i,
-        leftBucket.length
-      ),
-    }));
-
-    const downSubs = downBucket.map((item, i) => ({
-      child: item.child,
-      sub: buildLocalSubtree(
-        item.child,
-        n.id,
-        depth + 1,
-        'down',
-        i,
-        downBucket.length
-      ),
-    }));
-
-    const upSubs = upBucket.map((item, i) => ({
-      child: item.child,
-      sub: buildLocalSubtree(
-        item.child,
-        n.id,
-        depth + 1,
-        'up',
-        i,
-        upBucket.length
-      ),
-    }));
-
-    let rightGroupMinX = Infinity;
-    let rightGroupMinY = Infinity;
-    let rightGroupMaxY = -Infinity;
-
-    if (rightSubs.length > 0) {
-      const totalH = rightSubs.reduce(
-        (acc, it, i) =>
-          acc + (it.sub.maxY - it.sub.minY) + (i > 0 ? gapY : 0),
-        0
-      );
-      let cursorY = -totalH / 2;
-      for (const it of rightSubs) {
-        const subH = it.sub.maxY - it.sub.minY;
-        const cy = cursorY - it.sub.minY;
-        const cx =
-          box.w / 2 + levelGapX + Math.max(it.sub.boxW / 2, -it.sub.minX);
-        edges.push({
-          id: `${n.id}->${it.child.id}`,
-          sx: box.w / 2,
-          sy: 0,
-          tx: cx - it.sub.boxW / 2,
-          ty: cy,
-          color: it.child.color || n.color || '#059669',
-          depth,
-          orientation: 'horizontal',
-          fromNodeId: n.id,
-          toNodeId: it.child.id,
-        });
-        appendChildSubtree(it.sub, cx, cy);
-        rightGroupMinX = Math.min(rightGroupMinX, cx + it.sub.minX);
-        rightGroupMinY = Math.min(rightGroupMinY, cy + it.sub.minY);
-        rightGroupMaxY = Math.max(rightGroupMaxY, cy + it.sub.maxY);
-        cursorY += subH + gapY;
-      }
-    }
-
-    let leftGroupMaxX = -Infinity;
-    let leftGroupMinY = Infinity;
-    let leftGroupMaxY = -Infinity;
-
-    if (leftSubs.length > 0) {
-      const totalH = leftSubs.reduce(
-        (acc, it, i) =>
-          acc + (it.sub.maxY - it.sub.minY) + (i > 0 ? gapY : 0),
-        0
-      );
-      let cursorY = -totalH / 2;
-      for (const it of leftSubs) {
-        const subH = it.sub.maxY - it.sub.minY;
-        const cy = cursorY - it.sub.minY;
-        const cx =
-          -box.w / 2 - levelGapX - Math.max(it.sub.boxW / 2, it.sub.maxX);
-        edges.push({
-          id: `${n.id}->${it.child.id}`,
-          sx: -box.w / 2,
-          sy: 0,
-          tx: cx + it.sub.boxW / 2,
-          ty: cy,
-          color: it.child.color || n.color || '#059669',
-          depth,
-          orientation: 'horizontal',
-          fromNodeId: n.id,
-          toNodeId: it.child.id,
-        });
-        appendChildSubtree(it.sub, cx, cy);
-        leftGroupMaxX = Math.max(leftGroupMaxX, cx + it.sub.maxX);
-        leftGroupMinY = Math.min(leftGroupMinY, cy + it.sub.minY);
-        leftGroupMaxY = Math.max(leftGroupMaxY, cy + it.sub.maxY);
-        cursorY += subH + gapY;
-      }
-    }
-
-    if (downSubs.length > 0) {
-      const cxs: number[] = [];
-      if (downSubs.length === 1) {
-        cxs.push(0);
-      } else {
-        const totalW = downSubs.reduce(
-          (acc, it, i) =>
-            acc + (it.sub.maxX - it.sub.minX) + (i > 0 ? gapX : 0),
-          0
-        );
-        let cursorX = -totalW / 2;
-        for (const it of downSubs) {
-          const subW = it.sub.maxX - it.sub.minX;
-          cxs.push(cursorX - it.sub.minX);
-          cursorX += subW + gapX;
-        }
-        const centerShift = (cxs[0] + cxs[cxs.length - 1]) / 2;
-        for (let i = 0; i < cxs.length; i++) cxs[i] -= centerShift;
-      }
-
-      let downMinX = Infinity;
-      let downMaxX = -Infinity;
-      downSubs.forEach((it, i) => {
-        downMinX = Math.min(downMinX, cxs[i] + it.sub.minX);
-        downMaxX = Math.max(downMaxX, cxs[i] + it.sub.maxX);
-      });
-
-      let baseTopY = box.h / 2 + levelGapY;
-      if (rightSubs.length > 0 && downMaxX > rightGroupMinX - 18) {
-        baseTopY = Math.max(baseTopY, rightGroupMaxY + 28);
-      }
-      if (leftSubs.length > 0 && downMinX < leftGroupMaxX + 18) {
-        baseTopY = Math.max(baseTopY, leftGroupMaxY + 28);
-      }
-
-      downSubs.forEach((it, i) => {
-        const cx = cxs[i];
-        const cy = baseTopY + Math.max(it.sub.boxH / 2, -it.sub.minY);
-        edges.push({
-          id: `${n.id}->${it.child.id}`,
-          sx: 0,
-          sy: box.h / 2,
-          tx: cx,
-          ty: cy - it.sub.boxH / 2,
-          color: it.child.color || n.color || '#059669',
-          depth,
-          orientation: 'vertical',
-          fromNodeId: n.id,
-          toNodeId: it.child.id,
-        });
-        appendChildSubtree(it.sub, cx, cy);
-      });
-    }
-
-    if (upSubs.length > 0) {
-      const cxs: number[] = [];
-      if (upSubs.length === 1) {
-        cxs.push(0);
-      } else {
-        const totalW = upSubs.reduce(
-          (acc, it, i) =>
-            acc + (it.sub.maxX - it.sub.minX) + (i > 0 ? gapX : 0),
-          0
-        );
-        let cursorX = -totalW / 2;
-        for (const it of upSubs) {
-          const subW = it.sub.maxX - it.sub.minX;
-          cxs.push(cursorX - it.sub.minX);
-          cursorX += subW + gapX;
-        }
-        const centerShift = (cxs[0] + cxs[cxs.length - 1]) / 2;
-        for (let i = 0; i < cxs.length; i++) cxs[i] -= centerShift;
-      }
-
-      let upMinX = Infinity;
-      let upMaxX = -Infinity;
-      upSubs.forEach((it, i) => {
-        upMinX = Math.min(upMinX, cxs[i] + it.sub.minX);
-        upMaxX = Math.max(upMaxX, cxs[i] + it.sub.maxX);
-      });
-
-      let baseBottomY = -box.h / 2 - levelGapY;
-      if (rightSubs.length > 0 && upMaxX > rightGroupMinX - 18) {
-        baseBottomY = Math.min(baseBottomY, rightGroupMinY - 28);
-      }
-      if (leftSubs.length > 0 && upMinX < leftGroupMaxX + 18) {
-        baseBottomY = Math.min(baseBottomY, leftGroupMinY - 28);
-      }
-
-      upSubs.forEach((it, i) => {
-        const cx = cxs[i];
-        const cy = baseBottomY - Math.max(it.sub.boxH / 2, it.sub.maxY);
-        edges.push({
-          id: `${n.id}->${it.child.id}`,
-          sx: 0,
-          sy: -box.h / 2,
-          tx: cx,
-          ty: cy + it.sub.boxH / 2,
-          color: it.child.color || n.color || '#059669',
-          depth,
-          orientation: 'vertical',
-          fromNodeId: n.id,
-          toNodeId: it.child.id,
-        });
-        appendChildSubtree(it.sub, cx, cy);
-      });
-    }
-
-    return {
-      boxW: box.w,
-      boxH: box.h,
-      nodes,
-      edges,
-      minX,
-      maxX,
-      minY,
-      maxY,
-    };
-  };
-
-  const rootRes = buildLocalSubtree(root, null, 0, 'center', 0, 1);
-
-  return {
-    nodes: rootRes.nodes,
-    edges: rootRes.edges,
-    bounds: {
-      minX: rootRes.minX,
-      minY: rootRes.minY,
-      maxX: rootRes.maxX,
-      maxY: rootRes.maxY,
-      width: Math.max(120, rootRes.maxX - rootRes.minX),
-      height: Math.max(60, rootRes.maxY - rootRes.minY),
-    },
-  };
-}
-
-function buildBezierPath(e: LayoutEdge): string {
-  if (e.orientation === 'vertical') {
-    const my = e.sy + (e.ty - e.sy) * 0.52;
-    return `M ${e.sx} ${e.sy} C ${e.sx} ${my}, ${e.tx} ${my}, ${e.tx} ${e.ty}`;
-  }
-  const mx = e.sx + (e.tx - e.sx) * 0.52;
-  return `M ${e.sx} ${e.sy} C ${mx} ${e.sy}, ${mx} ${e.ty}, ${e.tx} ${e.ty}`;
-}
+export {
+  type MindMapBranchSide,
+  type MindMapLayoutMode,
+  type MindMapNode,
+  type MindMapNodeIcon,
+  type MindMapSubtreeFlow,
+  createDefaultMindMapRoot,
+  parseMindMapPayload,
+  resolveBranchSide,
+};
 
 function findNodeAndParent(
   root: MindMapNode,
@@ -750,6 +152,18 @@ function findNodeAndParent(
   return null;
 }
 
+function getBreadcrumbPath(
+  root: MindMapNode,
+  targetId: string
+): MindMapNode[] {
+  if (root.id === targetId) return [root];
+  for (const ch of root.children) {
+    const sub = getBreadcrumbPath(ch, targetId);
+    if (sub.length > 0) return [root, ...sub];
+  }
+  return [];
+}
+
 function isDescendantOf(ancestor: MindMapNode, targetId: string): boolean {
   if (ancestor.id === targetId) return true;
   return ancestor.children.some((c) => isDescendantOf(c, targetId));
@@ -763,28 +177,12 @@ function cloneSubtreeFresh(node: MindMapNode): MindMapNode {
   };
 }
 
-function serializeTreeToMarkdown(node: MindMapNode, depth = 0): string {
-  const indent = '  '.repeat(depth);
-  const prefix = node.isTask ? (node.done ? '[x] ' : '[ ] ') : '';
-  const noteSuffix = node.note?.trim() ? ` — ${node.note.trim()}` : '';
-  const lines = [`${indent}- ${prefix}${node.text || 'Untitled'}${noteSuffix}`];
-  for (const ch of node.children) {
-    lines.push(serializeTreeToMarkdown(ch, depth + 1));
-  }
-  return lines.join('\n');
-}
-
 function renderNodeGlyph(icon: MindMapNodeIcon | undefined, color: string) {
   switch (icon) {
     case 'idea':
       return <Lightbulb className="w-3.5 h-3.5 shrink-0" style={{ color }} />;
     case 'star':
-      return (
-        <Star
-          className="w-3.5 h-3.5 shrink-0 fill-current"
-          style={{ color }}
-        />
-      );
+      return <Star className="w-3.5 h-3.5 shrink-0 fill-current" style={{ color }} />;
     case 'flag':
       return <Flag className="w-3.5 h-3.5 shrink-0" style={{ color }} />;
     case 'question':
@@ -798,54 +196,92 @@ function renderNodeGlyph(icon: MindMapNodeIcon | undefined, color: string) {
   }
 }
 
-function escapeXml(str: string): string {
-  return str
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
+export interface MindMapLinkableNote {
+  id: string;
+  title: string;
 }
 
 interface MindMapBlockProps {
   rawPayload: string;
   readOnly?: boolean;
+  noteMarkdown?: string;
+  noteTitle?: string;
+  availableNotes?: MindMapLinkableNote[];
+  onOpenNote?: (noteId: string) => void;
+  onConvertToNoteBlocks?: (markdown: string) => void;
   onChangePayload: (nextJson: string) => void;
 }
 
 export const MindMapBlock = React.memo(function MindMapBlock({
   rawPayload,
   readOnly = false,
+  noteMarkdown,
+  noteTitle,
+  availableNotes = [],
+  onOpenNote,
+  onConvertToNoteBlocks,
   onChangePayload,
 }: MindMapBlockProps) {
-  const parsedRoot = useMemo(
-    () => parseMindMapPayload(rawPayload),
+  const parsedDoc = useMemo(
+    () => parseMindMapDocument(rawPayload),
     [rawPayload]
   );
 
-  const [localRoot, setLocalRoot] = useState<MindMapNode>(parsedRoot);
-  const localRootRef = useRef<MindMapNode>(localRoot);
-  localRootRef.current = localRoot;
+  const [doc, setDoc] = useState<MindMapDocument>(parsedDoc);
+  const docRef = useRef<MindMapDocument>(doc);
+  docRef.current = doc;
   const lastRawRef = useRef<string>(rawPayload);
 
   useEffect(() => {
     if (rawPayload !== lastRawRef.current) {
       lastRawRef.current = rawPayload;
-      setLocalRoot(parsedRoot);
+      setDoc(parsedDoc);
     }
-  }, [rawPayload, parsedRoot]);
+  }, [rawPayload, parsedDoc]);
 
   const onChangePayloadRef = useRef(onChangePayload);
   onChangePayloadRef.current = onChangePayload;
 
-  const [selectedId, setSelectedId] = useState<string>('root');
+  const activeSheet: MindMapSheet = useMemo(
+    () => doc.sheets.find((s) => s.id === doc.activeSheetId) ?? doc.sheets[0],
+    [doc]
+  );
+  const fullRoot = activeSheet.root;
+
+  // Drill-down root ID (lets user focus on any branch cleanly)
+  const [drillRootId, setDrillRootId] = useState<string | null>(null);
+  const breadcrumbTrail = useMemo(() => {
+    if (!drillRootId || drillRootId === fullRoot.id) return [];
+    const trail = getBreadcrumbPath(fullRoot, drillRootId);
+    return trail.length > 0 ? trail : [];
+  }, [fullRoot, drillRootId]);
+
+  const displayedRoot: MindMapNode = useMemo(() => {
+    if (!drillRootId || breadcrumbTrail.length === 0) return fullRoot;
+    return breadcrumbTrail[breadcrumbTrail.length - 1];
+  }, [fullRoot, drillRootId, breadcrumbTrail]);
+
+  const [selectedId, setSelectedId] = useState<string>(fullRoot.id);
   const [editingId, setEditingId] = useState<string | null>(null);
-  const [editingNoteOpen, setEditingNoteOpen] = useState<boolean>(false);
+  const [richDrawerOpen, setRichDrawerOpen] = useState<boolean>(false);
+  const [richTab, setRichTab] = useState<'note' | 'link' | 'style' | 'media' | 'annotations'>('note');
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
-  const [isEditLocked, setIsEditLocked] = useState<boolean>(true);
-  const effectiveReadOnly = readOnly || isEditLocked;
+  const [pitchModeOpen, setPitchModeOpen] = useState<boolean>(false);
+  const effectiveReadOnly = Boolean(readOnly || !isFullscreen);
   const [searchOpen, setSearchOpen] = useState<boolean>(false);
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [copiedMsg, setCopiedMsg] = useState<string | null>(null);
+
+  // Popover toggles
+  const [templatesMenuOpen, setTemplatesMenuOpen] = useState<boolean>(false);
+  const [themeMenuOpen, setThemeMenuOpen] = useState<boolean>(false);
+  const [exportMenuOpen, setExportMenuOpen] = useState<boolean>(false);
+  const [relatingFromId, setRelatingFromId] = useState<string | null>(null);
+  const [editingRelId, setEditingRelId] = useState<string | null>(null);
+  const [editingBoundaryId, setEditingBoundaryId] = useState<string | null>(null);
+  const [editingSummaryId, setEditingSummaryId] = useState<string | null>(null);
+  const [renamingSheetId, setRenamingSheetId] = useState<string | null>(null);
+  const [labelInput, setLabelInput] = useState<string>('');
 
   const [zoom, setZoom] = useState<number>(1);
   const [pan, setPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
@@ -863,8 +299,8 @@ export const MindMapBlock = React.memo(function MindMapBlock({
     startZoom: number;
   } | null>(null);
 
-  const [historyPast, setHistoryPast] = useState<MindMapNode[]>([]);
-  const [historyFuture, setHistoryFuture] = useState<MindMapNode[]>([]);
+  const [historyPast, setHistoryPast] = useState<MindMapDocument[]>([]);
+  const [historyFuture, setHistoryFuture] = useState<MindMapDocument[]>([]);
 
   const [dragState, setDragState] = useState<{
     nodeId: string;
@@ -874,6 +310,7 @@ export const MindMapBlock = React.memo(function MindMapBlock({
     clientY: number;
     dropTargetId: string | null;
     dropSide: MindMapBranchSide | null;
+    isFloating?: boolean;
   } | null>(null);
 
   const [branchAddMenu, setBranchAddMenu] = useState<{
@@ -885,32 +322,55 @@ export const MindMapBlock = React.memo(function MindMapBlock({
   const [starterTreeMode, setStarterTreeMode] = useState<boolean>(false);
 
   const viewportRef = useRef<HTMLDivElement | null>(null);
+  const [viewportDims, setViewportDims] = useState<{ w: number; h: number }>({ w: 720, h: 420 });
   const inputRefs = useRef<Map<string, HTMLTextAreaElement>>(new Map());
   const outlineInputRefs = useRef<Map<string, HTMLInputElement>>(new Map());
   const hasAutoFittedRef = useRef<boolean>(false);
-  const lastLayoutModeRef = useRef<MindMapLayoutMode>(
-    localRoot.layout || 'balanced'
+  const lastLayoutModeRef = useRef<MindMapLayoutMode>(fullRoot.layout || 'balanced');
+  const textCommitUndoArmedRef = useRef<string | null>(null);
+
+  const layoutMode: MindMapLayoutMode = displayedRoot.layout || fullRoot.layout || 'balanced';
+  const activeTheme = useMemo(
+    () =>
+      THEME_PRESETS.find((t) => t.id === (activeSheet.themePreset || 'default')) ??
+      THEME_PRESETS[0],
+    [activeSheet.themePreset]
   );
 
-  const layoutMode: MindMapLayoutMode = localRoot.layout || 'balanced';
+  const showToast = useCallback((msg: string) => {
+    setCopiedMsg(msg);
+    window.setTimeout(() => setCopiedMsg((prev) => (prev === msg ? null : prev)), 1800);
+  }, []);
+
+  const commitDoc = useCallback((nextDoc: MindMapDocument, pushUndo = true) => {
+    if (pushUndo) {
+      setHistoryPast((prev) => [...prev.slice(-29), docRef.current]);
+      setHistoryFuture([]);
+    }
+    docRef.current = nextDoc;
+    setDoc(nextDoc);
+    const serialized = serializeMindMapDocument(nextDoc);
+    lastRawRef.current = serialized;
+    onChangePayloadRef.current(serialized);
+  }, []);
+
+  const updateActiveSheet = useCallback(
+    (updater: (sheet: MindMapSheet) => MindMapSheet, pushUndo = true) => {
+      const cur = docRef.current;
+      const nextSheets = cur.sheets.map((s) =>
+        s.id === cur.activeSheetId ? updater(s) : s
+      );
+      commitDoc({ ...cur, sheets: nextSheets }, pushUndo);
+    },
+    [commitDoc]
+  );
 
   const commitTree = useCallback(
     (nextRoot: MindMapNode, pushUndo = true) => {
-      if (pushUndo) {
-        setHistoryPast((prev) => [...prev.slice(-29), localRootRef.current]);
-        setHistoryFuture([]);
-      }
-      localRootRef.current = nextRoot;
-      setLocalRoot(nextRoot);
-      const serialized = JSON.stringify(nextRoot);
-      lastRawRef.current = serialized;
-      onChangePayloadRef.current(serialized);
+      updateActiveSheet((sh) => ({ ...sh, root: nextRoot }), pushUndo);
     },
-    []
+    [updateActiveSheet]
   );
-
-  // Typing text pushes undo only when starting to edit a node, not on every character
-  const textCommitUndoArmedRef = useRef<string | null>(null);
 
   const updateNodeById = useCallback(
     (
@@ -921,17 +381,49 @@ export const MindMapBlock = React.memo(function MindMapBlock({
       if (node.id === targetId) return updater(node);
       return {
         ...node,
-        children: node.children.map((ch) =>
-          updateNodeById(ch, targetId, updater)
-        ),
+        children: node.children.map((ch) => updateNodeById(ch, targetId, updater)),
       };
     },
     []
   );
 
+  const updateAnyNodeById = useCallback(
+    (targetId: string, updater: (n: MindMapNode) => MindMapNode, pushUndo = true) => {
+      updateActiveSheet((sh) => {
+        const isFloating = sh.floatingTopics.some((f) => f.id === targetId);
+        if (isFloating) {
+          return {
+            ...sh,
+            floatingTopics: sh.floatingTopics.map((f) =>
+              f.id === targetId ? updater(f) : f
+            ),
+          };
+        }
+        return {
+          ...sh,
+          root: updateNodeById(sh.root, targetId, updater),
+        };
+      }, pushUndo);
+    },
+    [updateActiveSheet, updateNodeById]
+  );
+
   const layout = useMemo(
-    () => computeMindMapLayout(localRoot, layoutMode),
-    [localRoot, layoutMode]
+    () => computeMindMapLayout(displayedRoot, layoutMode, activeSheet),
+    [displayedRoot, layoutMode, activeSheet]
+  );
+
+  const hierarchicalNumbers = useMemo(
+    () =>
+      activeSheet.autoNumbering
+        ? computeHierarchicalNumbers(displayedRoot)
+        : new Map<string, string>(),
+    [displayedRoot, activeSheet.autoNumbering]
+  );
+
+  const taskRollups = useMemo(
+    () => computeTaskRollups(displayedRoot),
+    [displayedRoot]
   );
 
   const fitView = useCallback(
@@ -940,13 +432,14 @@ export const MindMapBlock = React.memo(function MindMapBlock({
       if (!vp || targetLayout.nodes.length === 0) return;
       const vpW = vp.clientWidth || 720;
       const vpH = vp.clientHeight || 400;
+      setViewportDims({ w: vpW, h: vpH });
       const pad = 54;
       const b = targetLayout.bounds;
       const availW = Math.max(120, vpW - pad * 2);
       const availH = Math.max(120, vpH - pad * 2);
       const scaleX = availW / Math.max(1, b.width);
       const scaleY = availH / Math.max(1, b.height);
-      const nextZoom = Math.max(0.45, Math.min(1.05, Math.min(scaleX, scaleY)));
+      const nextZoom = Math.max(0.42, Math.min(1.05, Math.min(scaleX, scaleY)));
       const cx = (b.minX + b.maxX) / 2;
       const cy = (b.minY + b.maxY) / 2;
       setZoom(Number(nextZoom.toFixed(2)));
@@ -959,7 +452,7 @@ export const MindMapBlock = React.memo(function MindMapBlock({
   );
 
   useLayoutEffect(() => {
-    if (layoutMode === 'outline') return;
+    if (layoutMode === 'outline' || layoutMode === 'matrix') return;
     if (!hasAutoFittedRef.current) {
       hasAutoFittedRef.current = true;
       fitView(layout);
@@ -967,8 +460,22 @@ export const MindMapBlock = React.memo(function MindMapBlock({
   }, [layout, layoutMode, fitView]);
 
   useEffect(() => {
+    const vp = viewportRef.current;
+    if (!vp || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver((entries) => {
+      const rect = entries[0]?.contentRect;
+      if (rect && rect.width > 0 && rect.height > 0) {
+        setViewportDims({ w: Math.round(rect.width), h: Math.round(rect.height) });
+      }
+    });
+    ro.observe(vp);
+    return () => ro.disconnect();
+  }, [layoutMode]);
+
+  useEffect(() => {
     if (
       layoutMode !== 'outline' &&
+      layoutMode !== 'matrix' &&
       lastLayoutModeRef.current !== layoutMode
     ) {
       lastLayoutModeRef.current = layoutMode;
@@ -979,7 +486,7 @@ export const MindMapBlock = React.memo(function MindMapBlock({
   }, [layoutMode, layout, fitView]);
 
   useEffect(() => {
-    if (isFullscreen && layoutMode !== 'outline') {
+    if (isFullscreen && layoutMode !== 'outline' && layoutMode !== 'matrix') {
       const id = window.requestAnimationFrame(() => fitView(layout));
       return () => window.cancelAnimationFrame(id);
     }
@@ -1009,11 +516,11 @@ export const MindMapBlock = React.memo(function MindMapBlock({
     setHistoryPast((prev) => {
       if (prev.length === 0) return prev;
       const last = prev[prev.length - 1];
-      setHistoryFuture((f) => [localRootRef.current, ...f.slice(0, 29)]);
-      commitTree(last, false);
+      setHistoryFuture((f) => [docRef.current, ...f.slice(0, 29)]);
+      commitDoc(last, false);
       return prev.slice(0, -1);
     });
-  }, [readOnly, commitTree]);
+  }, [readOnly, commitDoc]);
 
   const handleRedo = useCallback(() => {
     if (readOnly) return;
@@ -1021,11 +528,11 @@ export const MindMapBlock = React.memo(function MindMapBlock({
     setHistoryFuture((prev) => {
       if (prev.length === 0) return prev;
       const [next, ...rest] = prev;
-      setHistoryPast((p) => [...p.slice(-29), localRootRef.current]);
-      commitTree(next, false);
+      setHistoryPast((p) => [...p.slice(-29), docRef.current]);
+      commitDoc(next, false);
       return rest;
     });
-  }, [readOnly, commitTree]);
+  }, [readOnly, commitDoc]);
 
   const addChildNode = useCallback(
     (
@@ -1035,16 +542,21 @@ export const MindMapBlock = React.memo(function MindMapBlock({
       withStarterChildren = false
     ) => {
       if (readOnly) return;
-      let cur = localRootRef.current;
+      const sheet = docRef.current.sheets.find((s) => s.id === docRef.current.activeSheetId) ?? docRef.current.sheets[0];
+      let cur = sheet.root;
+      const palette =
+        THEME_PRESETS.find((t) => t.id === (sheet.themePreset || 'default'))?.palette ??
+        NODE_COLORS;
 
-      // If user explicitly adds a directional branch while root was in global 'right' or 'down' mode,
-      // stamp existing root children with their current visual sides and switch root to hybrid 'balanced'
-      // so existing branches stay exactly where they are!
       if (
         explicitSide &&
         cur.layout &&
         cur.layout !== 'balanced' &&
-        cur.layout !== 'outline'
+        cur.layout !== 'outline' &&
+        cur.layout !== 'timeline' &&
+        cur.layout !== 'fishbone' &&
+        cur.layout !== 'brace' &&
+        cur.layout !== 'matrix'
       ) {
         const prevMode = cur.layout;
         cur = {
@@ -1054,13 +566,7 @@ export const MindMapBlock = React.memo(function MindMapBlock({
             ...ch,
             side:
               ch.side ??
-              resolveBranchSide(
-                ch,
-                idx,
-                prevMode,
-                cur.subtreeLayout,
-                'center'
-              ),
+              resolveBranchSide(ch, idx, prevMode, cur.subtreeLayout, 'center'),
           })),
         };
       }
@@ -1075,20 +581,18 @@ export const MindMapBlock = React.memo(function MindMapBlock({
           } else if (isRootParent && (cur.layout || 'balanced') === 'balanced') {
             const rightCount = n.children.filter(
               (c, i) =>
-                resolveBranchSide(c, i, 'balanced', n.subtreeLayout, 'center') ===
-                'right'
+                resolveBranchSide(c, i, 'balanced', n.subtreeLayout, 'center') === 'right'
             ).length;
             const leftCount = n.children.filter(
               (c, i) =>
-                resolveBranchSide(c, i, 'balanced', n.subtreeLayout, 'center') ===
-                'left'
+                resolveBranchSide(c, i, 'balanced', n.subtreeLayout, 'center') === 'left'
             ).length;
             nextSide = rightCount <= leftCount ? 'right' : 'left';
           }
         }
 
         const nextColor = isRootParent
-          ? NODE_COLORS[(n.children.length + 1) % NODE_COLORS.length]
+          ? palette[(n.children.length + 1) % palette.length]
           : n.color || '#059669';
 
         const childFlow: MindMapSubtreeFlow | undefined =
@@ -1104,9 +608,7 @@ export const MindMapBlock = React.memo(function MindMapBlock({
                   : undefined);
 
         const starterSubSide = (idx: number): MindMapBranchSide => {
-          if (childFlow === 'balanced') {
-            return idx % 2 === 0 ? 'right' : 'left';
-          }
+          if (childFlow === 'balanced') return idx % 2 === 0 ? 'right' : 'left';
           if (childFlow) return childFlow;
           return nextSide || 'right';
         };
@@ -1156,11 +658,15 @@ export const MindMapBlock = React.memo(function MindMapBlock({
   const addSiblingNode = useCallback(
     (targetId: string, position: 'before' | 'after' = 'after') => {
       if (readOnly) return;
-      const cur = localRootRef.current;
+      const sheet = docRef.current.sheets.find((s) => s.id === docRef.current.activeSheetId) ?? docRef.current.sheets[0];
+      const cur = sheet.root;
       if (targetId === cur.id) {
         addChildNode(cur.id);
         return;
       }
+      const palette =
+        THEME_PRESETS.find((t) => t.id === (sheet.themePreset || 'default'))?.palette ??
+        NODE_COLORS;
       const newId = makeMindMapId('mm');
       const insertRec = (node: MindMapNode): MindMapNode => {
         const idx = node.children.findIndex((c) => c.id === targetId);
@@ -1170,18 +676,12 @@ export const MindMapBlock = React.memo(function MindMapBlock({
           const refSide =
             refChild.side ??
             (isRootParent
-              ? resolveBranchSide(
-                  refChild,
-                  idx,
-                  layoutMode,
-                  node.subtreeLayout,
-                  'center'
-                )
+              ? resolveBranchSide(refChild, idx, layoutMode, node.subtreeLayout, 'center')
               : node.subtreeLayout && node.subtreeLayout !== 'balanced'
                 ? node.subtreeLayout
                 : undefined);
           const color = isRootParent
-            ? NODE_COLORS[(node.children.length + 1) % NODE_COLORS.length]
+            ? palette[(node.children.length + 1) % palette.length]
             : refChild?.color || node.color || '#059669';
           const nextChildren = [...node.children];
           const insertIdx = position === 'before' ? idx : idx + 1;
@@ -1190,9 +690,7 @@ export const MindMapBlock = React.memo(function MindMapBlock({
             text: 'New topic',
             color,
             ...(refSide ? { side: refSide } : {}),
-            ...(refChild.subtreeLayout
-              ? { subtreeLayout: refChild.subtreeLayout }
-              : {}),
+            ...(refChild.subtreeLayout ? { subtreeLayout: refChild.subtreeLayout } : {}),
             children: [],
           });
           return { ...node, children: nextChildren };
@@ -1209,7 +707,22 @@ export const MindMapBlock = React.memo(function MindMapBlock({
   const deleteNodeById = useCallback(
     (targetId: string) => {
       if (readOnly) return;
-      const cur = localRootRef.current;
+      const sheet = docRef.current.sheets.find((s) => s.id === docRef.current.activeSheetId) ?? docRef.current.sheets[0];
+      // Check floating topic first
+      if (sheet.floatingTopics.some((ft) => ft.id === targetId)) {
+        updateActiveSheet((sh) => ({
+          ...sh,
+          floatingTopics: sh.floatingTopics.filter((ft) => ft.id !== targetId),
+          relationships: sh.relationships.filter(
+            (r) => r.fromId !== targetId && r.toId !== targetId
+          ),
+        }), true);
+        setEditingId(null);
+        setSelectedId(sheet.root.id);
+        return;
+      }
+
+      const cur = sheet.root;
       if (targetId === cur.id) return;
       const info = findNodeAndParent(cur, targetId);
       const nextFocusId =
@@ -1220,23 +733,30 @@ export const MindMapBlock = React.memo(function MindMapBlock({
 
       const removeRec = (node: MindMapNode): MindMapNode => ({
         ...node,
-        children: node.children
-          .filter((c) => c.id !== targetId)
-          .map(removeRec),
+        children: node.children.filter((c) => c.id !== targetId).map(removeRec),
       });
       setBranchAddMenu(null);
-      commitTree(removeRec(cur), true);
+      updateActiveSheet((sh) => ({
+        ...sh,
+        root: removeRec(sh.root),
+        boundaries: sh.boundaries.filter((b) => b.nodeId !== targetId),
+        summaries: sh.summaries.filter((s) => s.parentId !== targetId),
+        relationships: sh.relationships.filter(
+          (r) => r.fromId !== targetId && r.toId !== targetId
+        ),
+      }), true);
+      if (drillRootId === targetId) setDrillRootId(null);
       setEditingId(null);
       setSelectedId(nextFocusId);
     },
-    [readOnly, commitTree]
+    [readOnly, updateActiveSheet, drillRootId]
   );
 
   const duplicateBranch = useCallback(
     (targetId: string) => {
       if (readOnly) return;
-      const cur = localRootRef.current;
-      if (targetId === cur.id) return;
+      const cur = docRef.current.sheets.find((s) => s.id === docRef.current.activeSheetId)?.root;
+      if (!cur || targetId === cur.id) return;
       let clonedId = targetId;
       const dupRec = (node: MindMapNode): MindMapNode => {
         const idx = node.children.findIndex((c) => c.id === targetId);
@@ -1258,8 +778,8 @@ export const MindMapBlock = React.memo(function MindMapBlock({
   const moveSibling = useCallback(
     (targetId: string, dir: -1 | 1) => {
       if (readOnly) return;
-      const cur = localRootRef.current;
-      if (targetId === cur.id) return;
+      const cur = docRef.current.sheets.find((s) => s.id === docRef.current.activeSheetId)?.root;
+      if (!cur || targetId === cur.id) return;
       const moveRec = (node: MindMapNode): MindMapNode => {
         const idx = node.children.findIndex((c) => c.id === targetId);
         if (idx !== -1) {
@@ -1280,8 +800,8 @@ export const MindMapBlock = React.memo(function MindMapBlock({
   const indentNode = useCallback(
     (targetId: string) => {
       if (readOnly) return;
-      const cur = localRootRef.current;
-      if (targetId === cur.id) return;
+      const cur = docRef.current.sheets.find((s) => s.id === docRef.current.activeSheetId)?.root;
+      if (!cur || targetId === cur.id) return;
       const indentRec = (node: MindMapNode): MindMapNode => {
         const idx = node.children.findIndex((c) => c.id === targetId);
         if (idx > 0) {
@@ -1306,7 +826,8 @@ export const MindMapBlock = React.memo(function MindMapBlock({
   const outdentNode = useCallback(
     (targetId: string) => {
       if (readOnly) return;
-      const cur = localRootRef.current;
+      const cur = docRef.current.sheets.find((s) => s.id === docRef.current.activeSheetId)?.root;
+      if (!cur) return;
       const info = findNodeAndParent(cur, targetId);
       if (!info || !info.parent || info.parent.id === cur.id) return;
       const grandInfo = findNodeAndParent(cur, info.parent.id);
@@ -1337,13 +858,7 @@ export const MindMapBlock = React.memo(function MindMapBlock({
             const nextChildren = [...node.children];
             const isRootGrand = node.id === cur.id;
             const inheritedSide = isRootGrand
-              ? resolveBranchSide(
-                  node.children[pIdx],
-                  pIdx,
-                  layoutMode,
-                  node.subtreeLayout,
-                  'center'
-                )
+              ? resolveBranchSide(node.children[pIdx], pIdx, layoutMode, node.subtreeLayout, 'center')
               : node.children[pIdx].side;
             nextChildren.splice(pIdx + 1, 0, {
               ...promotedNode!,
@@ -1361,14 +876,35 @@ export const MindMapBlock = React.memo(function MindMapBlock({
   );
 
   const reparentNode = useCallback(
-    (
-      sourceId: string,
-      targetParentId: string,
-      explicitSide?: MindMapBranchSide | null
-    ) => {
+    (sourceId: string, targetParentId: string, explicitSide?: MindMapBranchSide | null) => {
       if (readOnly) return;
-      const cur = localRootRef.current;
+      const sheet = docRef.current.sheets.find((s) => s.id === docRef.current.activeSheetId);
+      if (!sheet) return;
+      const cur = sheet.root;
       if (sourceId === cur.id || sourceId === targetParentId) return;
+
+      // Support attaching a floating topic into the tree cleanly!
+      const floatingItem = sheet.floatingTopics.find((f) => f.id === sourceId);
+      if (floatingItem) {
+        const cleanNode: MindMapNode = {
+          ...floatingItem,
+          floatingX: undefined,
+          floatingY: undefined,
+          side: explicitSide ?? 'right',
+        };
+        updateActiveSheet((sh) => ({
+          ...sh,
+          floatingTopics: sh.floatingTopics.filter((f) => f.id !== sourceId),
+          root: updateNodeById(sh.root, targetParentId, (p) => ({
+            ...p,
+            collapsed: false,
+            children: [...p.children, cleanNode],
+          })),
+        }), true);
+        setSelectedId(sourceId);
+        return;
+      }
+
       const sourceInfo = findNodeAndParent(cur, sourceId);
       if (!sourceInfo || isDescendantOf(sourceInfo.node, targetParentId)) return;
 
@@ -1379,9 +915,7 @@ export const MindMapBlock = React.memo(function MindMapBlock({
 
       const removeSource = (node: MindMapNode): MindMapNode => ({
         ...node,
-        children: node.children
-          .filter((c) => c.id !== sourceId)
-          .map(removeSource),
+        children: node.children.filter((c) => c.id !== sourceId).map(removeSource),
       });
 
       const pruned = removeSource(cur);
@@ -1393,13 +927,15 @@ export const MindMapBlock = React.memo(function MindMapBlock({
       commitTree(next, true);
       setSelectedId(sourceId);
     },
-    [readOnly, updateNodeById, commitTree]
+    [readOnly, updateActiveSheet, updateNodeById, commitTree]
   );
 
   const setBranchSide = useCallback(
     (targetId: string, nextSide: MindMapBranchSide) => {
       if (readOnly) return;
-      let cur = localRootRef.current;
+      const sheet = docRef.current.sheets.find((s) => s.id === docRef.current.activeSheetId);
+      if (!sheet) return;
+      let cur = sheet.root;
       if (targetId === cur.id) return;
       if (cur.layout && cur.layout !== 'balanced' && cur.layout !== 'outline') {
         const prevMode = cur.layout;
@@ -1410,20 +946,11 @@ export const MindMapBlock = React.memo(function MindMapBlock({
             ...ch,
             side:
               ch.side ??
-              resolveBranchSide(
-                ch,
-                idx,
-                prevMode,
-                cur.subtreeLayout,
-                'center'
-              ),
+              resolveBranchSide(ch, idx, prevMode, cur.subtreeLayout, 'center'),
           })),
         };
       }
-      const next = updateNodeById(cur, targetId, (n) => ({
-        ...n,
-        side: nextSide,
-      }));
+      const next = updateNodeById(cur, targetId, (n) => ({ ...n, side: nextSide }));
       commitTree(next, true);
     },
     [readOnly, updateNodeById, commitTree]
@@ -1432,7 +959,9 @@ export const MindMapBlock = React.memo(function MindMapBlock({
   const setNodeSubtreeLayout = useCallback(
     (targetId: string, flow: MindMapSubtreeFlow) => {
       if (readOnly) return;
-      let cur = localRootRef.current;
+      const sheet = docRef.current.sheets.find((s) => s.id === docRef.current.activeSheetId);
+      if (!sheet) return;
+      let cur = sheet.root;
       if (cur.layout && cur.layout !== 'balanced' && cur.layout !== 'outline') {
         const prevMode = cur.layout;
         cur = {
@@ -1442,58 +971,49 @@ export const MindMapBlock = React.memo(function MindMapBlock({
             ...ch,
             side:
               ch.side ??
-              resolveBranchSide(
-                ch,
-                idx,
-                prevMode,
-                cur.subtreeLayout,
-                'center'
-              ),
+              resolveBranchSide(ch, idx, prevMode, cur.subtreeLayout, 'center'),
           })),
         };
       }
 
-      // Apply the new subtree flow to the target node and its descendants in that subtree
-      const applyFlowRec = (n: MindMapNode, idxInParent: number): MindMapNode => {
+      const applyFlowRec = (n: MindMapNode): MindMapNode => {
         const nextSideForChild = (idx: number): MindMapBranchSide => {
-          if (flow === 'balanced') {
-            return idx % 2 === 0 ? 'right' : 'left';
-          }
+          if (flow === 'balanced') return idx % 2 === 0 ? 'right' : 'left';
           return flow;
         };
         return {
           ...n,
           subtreeLayout: flow,
           children: n.children.map((ch, i) => ({
-            ...applyFlowRec(ch, i),
+            ...applyFlowRec(ch),
             side: nextSideForChild(i),
           })),
         };
       };
 
-      const next = updateNodeById(cur, targetId, (n) => applyFlowRec(n, 0));
+      const next = updateNodeById(cur, targetId, (n) => applyFlowRec(n));
       commitTree(next, true);
-      setCopiedMsg(
-        `Branch style: ${
+      showToast(
+        `Branch flow: ${
           flow === 'down'
-            ? 'Org Down ↓'
+            ? 'Org Down'
             : flow === 'right'
-              ? 'Tree Right →'
+              ? 'Tree Right'
               : flow === 'left'
-                ? 'Tree Left ←'
+                ? 'Tree Left'
                 : flow === 'up'
-                  ? 'Org Up ↑'
-                  : 'Split ↔'
+                  ? 'Org Up'
+                  : 'Split'
         }`
       );
-      window.setTimeout(() => setCopiedMsg(null), 1600);
     },
-    [readOnly, updateNodeById, commitTree]
+    [readOnly, updateNodeById, commitTree, showToast]
   );
 
   const toggleCollapseAll = useCallback(
     (collapse: boolean) => {
-      const cur = localRootRef.current;
+      const cur = docRef.current.sheets.find((s) => s.id === docRef.current.activeSheetId)?.root;
+      if (!cur) return;
       const rec = (n: MindMapNode, depth: number): MindMapNode => ({
         ...n,
         collapsed: depth > 0 && n.children.length > 0 ? collapse : false,
@@ -1507,101 +1027,231 @@ export const MindMapBlock = React.memo(function MindMapBlock({
   const setNodeColor = useCallback(
     (targetId: string, color: string) => {
       if (readOnly) return;
-      const cur = localRootRef.current;
-      commitTree(
-        updateNodeById(cur, targetId, (n) => ({ ...n, color })),
-        true
-      );
+      updateAnyNodeById(targetId, (n) => ({ ...n, color }), true);
     },
-    [readOnly, updateNodeById, commitTree]
+    [readOnly, updateAnyNodeById]
   );
 
   const toggleNodeTask = useCallback(
     (targetId: string) => {
       if (readOnly) return;
-      const cur = localRootRef.current;
-      commitTree(
-        updateNodeById(cur, targetId, (n) => ({
+      updateAnyNodeById(
+        targetId,
+        (n) => ({
           ...n,
           isTask: !n.isTask,
           done: !n.isTask ? Boolean(n.done) : false,
-        })),
+        }),
         true
       );
     },
-    [readOnly, updateNodeById, commitTree]
+    [readOnly, updateAnyNodeById]
   );
 
   const toggleNodeDone = useCallback(
     (targetId: string) => {
       if (readOnly) return;
-      const cur = localRootRef.current;
-      commitTree(
-        updateNodeById(cur, targetId, (n) => ({
+      updateAnyNodeById(
+        targetId,
+        (n) => ({
           ...n,
           isTask: true,
           done: !n.done,
-        })),
+        }),
         true
       );
     },
-    [readOnly, updateNodeById, commitTree]
+    [readOnly, updateAnyNodeById]
   );
 
   const setNodeIcon = useCallback(
     (targetId: string, icon: MindMapNodeIcon) => {
       if (readOnly) return;
-      const cur = localRootRef.current;
-      commitTree(
-        updateNodeById(cur, targetId, (n) => ({ ...n, icon })),
-        true
-      );
+      updateAnyNodeById(targetId, (n) => ({ ...n, icon }), true);
     },
-    [readOnly, updateNodeById, commitTree]
+    [readOnly, updateAnyNodeById]
   );
 
   const toggleCollapse = useCallback(
     (targetId: string) => {
-      const cur = localRootRef.current;
-      commitTree(
-        updateNodeById(cur, targetId, (n) => ({
-          ...n,
-          collapsed: !n.collapsed,
-        })),
-        false
-      );
+      updateAnyNodeById(targetId, (n) => ({ ...n, collapsed: !n.collapsed }), false);
     },
-    [updateNodeById, commitTree]
+    [updateAnyNodeById]
   );
 
   const setLayoutMode = useCallback(
     (mode: MindMapLayoutMode) => {
-      const cur = localRootRef.current;
+      const cur = docRef.current.sheets.find((s) => s.id === docRef.current.activeSheetId)?.root;
+      if (!cur) return;
       setBranchAddMenu(null);
-      if (mode === 'outline') {
-        commitTree({ ...cur, layout: 'outline' }, false);
+      if (
+        mode === 'outline' ||
+        mode === 'matrix' ||
+        mode === 'timeline' ||
+        mode === 'fishbone' ||
+        mode === 'brace'
+      ) {
+        commitTree({ ...cur, layout: mode }, true);
         return;
       }
-      // If unlocked and a specific non-root branch node is selected, apply the chosen layout
-      // to THAT selected branch so the user can mix Tree, Org, and Radial in one mind map!
-      if (!effectiveReadOnly && selectedId && selectedId !== cur.id && cur.layout !== 'outline') {
-        setNodeSubtreeLayout(
-          selectedId,
-          mode === 'down' ? 'down' : mode === 'right' ? 'right' : 'balanced'
-        );
+      if (
+        !effectiveReadOnly &&
+        selectedId &&
+        selectedId !== cur.id &&
+        cur.layout !== 'outline' &&
+        cur.layout !== 'matrix' &&
+        (mode === 'down' || mode === 'right' || mode === 'balanced') &&
+        (cur.layout === 'balanced' || !cur.layout)
+      ) {
+        setNodeSubtreeLayout(selectedId, mode);
         return;
       }
-      commitTree({ ...cur, layout: mode }, false);
+      commitTree({ ...cur, layout: mode }, true);
     },
     [commitTree, effectiveReadOnly, selectedId, setNodeSubtreeLayout]
   );
 
+  const applyThemePreset = useCallback(
+    (presetId: MindMapThemePreset) => {
+      const preset = THEME_PRESETS.find((t) => t.id === presetId) ?? THEME_PRESETS[0];
+      updateActiveSheet((sh) => {
+        const recolorTree = (n: MindMapNode, depth: number, branchIdx: number): MindMapNode => {
+          const nextCol =
+            depth === 0
+              ? preset.rootBg
+              : depth === 1
+                ? preset.palette[branchIdx % preset.palette.length]
+                : preset.palette[branchIdx % preset.palette.length];
+          return {
+            ...n,
+            color: nextCol,
+            children: n.children.map((ch, idx) =>
+              recolorTree(ch, depth + 1, depth === 0 ? idx : branchIdx)
+            ),
+          };
+        };
+        return {
+          ...sh,
+          themePreset: presetId,
+          root: recolorTree(sh.root, 0, 0),
+        };
+      }, true);
+      showToast(`Theme: ${preset.label}`);
+    },
+    [updateActiveSheet, showToast]
+  );
+
+  const addFloatingTopic = useCallback(() => {
+    if (readOnly) return;
+    const fId = makeMindMapId('ft');
+    const b = layout.bounds;
+    const count = activeSheet.floatingTopics.length;
+    const fx = Math.round((Number.isFinite(b.maxX) ? b.maxX : 120) + 70);
+    const fy = Math.round(-60 + count * 68);
+    updateActiveSheet((sh) => ({
+      ...sh,
+      floatingTopics: [
+        ...sh.floatingTopics,
+        {
+          id: fId,
+          text: 'Floating Note',
+          color: '#0284c7',
+          floatingX: fx,
+          floatingY: fy,
+          children: [],
+        },
+      ],
+    }), true);
+    focusNodeEditor(fId, true);
+  }, [readOnly, layout.bounds, activeSheet.floatingTopics.length, updateActiveSheet, focusNodeEditor]);
+
+  const toggleBoundaryOnNode = useCallback(
+    (nodeId: string) => {
+      if (readOnly) return;
+      updateActiveSheet((sh) => {
+        const exists = sh.boundaries.find((b) => b.nodeId === nodeId);
+        if (exists) {
+          setEditingBoundaryId(null);
+          return {
+            ...sh,
+            boundaries: sh.boundaries.filter((b) => b.nodeId !== nodeId),
+          };
+        }
+        const bId = makeMindMapId('bnd');
+        setEditingBoundaryId(bId);
+        return {
+          ...sh,
+          boundaries: [
+            ...sh.boundaries,
+            {
+              id: bId,
+              nodeId,
+              label: 'Group',
+              color: '#0284c7',
+              variant: 'rounded',
+            },
+          ],
+        };
+      }, true);
+    },
+    [readOnly, updateActiveSheet]
+  );
+
+  const addSummaryForNode = useCallback(
+    (nodeId: string) => {
+      if (readOnly) return;
+      const cur = activeSheet.root;
+      const target = findNodeAndParent(cur, nodeId);
+      if (!target) return;
+
+      // If node has children, summarize all its children; else summarize sibling pair starting here
+      if (target.node.children.length > 0) {
+        const sId = makeMindMapId('sum');
+        updateActiveSheet((sh) => ({
+          ...sh,
+          summaries: [
+            ...sh.summaries,
+            {
+              id: sId,
+              parentId: target.node.id,
+              startIdx: 0,
+              endIdx: target.node.children.length - 1,
+              text: 'Key Takeaway',
+              color: '#7c3aed',
+            },
+          ],
+        }), true);
+        setEditingSummaryId(sId);
+        return;
+      }
+
+      if (target.parent && target.index >= 0) {
+        const sId = makeMindMapId('sum');
+        const endIdx = Math.min(target.parent.children.length - 1, target.index + 1);
+        updateActiveSheet((sh) => ({
+          ...sh,
+          summaries: [
+            ...sh.summaries,
+            {
+              id: sId,
+              parentId: target.parent!.id,
+              startIdx: target.index,
+              endIdx,
+              text: 'Summary',
+              color: '#7c3aed',
+            },
+          ],
+        }), true);
+        setEditingSummaryId(sId);
+      } else {
+        showToast('Select a branch with children or siblings for Summary');
+      }
+    },
+    [readOnly, activeSheet.root, updateActiveSheet, showToast]
+  );
+
   const openBranchAddPicker = useCallback(
-    (
-      nodeId: string,
-      side: MindMapBranchSide,
-      triggerEl?: HTMLElement | null
-    ) => {
+    (nodeId: string, side: MindMapBranchSide, triggerEl?: HTMLElement | null) => {
       setSelectedId(nodeId);
       const vp = viewportRef.current;
       if (vp && triggerEl) {
@@ -1617,108 +1267,96 @@ export const MindMapBlock = React.memo(function MindMapBlock({
       }
       const pn = layout.nodes.find((item) => item.node.id === nodeId);
       if (pn) {
-        const rawX =
-          side === 'left'
-            ? pn.x
-            : side === 'right'
-              ? pn.x + pn.w
-              : pn.x + pn.w / 2;
-        const rawY =
-          side === 'up'
-            ? pn.y
-            : side === 'down'
-              ? pn.y + pn.h
-              : pn.y + pn.h / 2;
+        const rawX = side === 'left' ? pn.x : side === 'right' ? pn.x + pn.w : pn.x + pn.w / 2;
+        const rawY = side === 'up' ? pn.y : side === 'down' ? pn.y + pn.h : pn.y + pn.h / 2;
         setBranchAddMenu({
           nodeId,
           side,
           anchorX: Math.round(panRef.current.x + rawX * zoomRef.current),
           anchorY: Math.round(panRef.current.y + rawY * zoomRef.current),
         });
-      } else {
-        setBranchAddMenu({
-          nodeId,
-          side,
-          anchorX: 160,
-          anchorY: 140,
-        });
       }
     },
     [layout.nodes]
   );
 
+  // Sheet Tabs CRUD
+  const switchSheet = (sheetId: string) => {
+    setDrillRootId(null);
+    setBranchAddMenu(null);
+    const target = doc.sheets.find((s) => s.id === sheetId);
+    if (!target) return;
+    setSelectedId(target.root.id);
+    commitDoc({ ...doc, activeSheetId: sheetId }, false);
+    hasAutoFittedRef.current = false;
+  };
+
+  const addNewSheet = () => {
+    if (readOnly) return;
+    const nextNum = doc.sheets.length + 1;
+    const fresh = createDefaultSheet(`Sheet ${nextNum}`);
+    commitDoc(
+      {
+        ...doc,
+        activeSheetId: fresh.id,
+        sheets: [...doc.sheets, fresh],
+      },
+      true
+    );
+    setDrillRootId(null);
+    setSelectedId(fresh.root.id);
+    hasAutoFittedRef.current = false;
+  };
+
+  const deleteSheet = (sheetId: string) => {
+    if (readOnly || doc.sheets.length <= 1) return;
+    const nextSheets = doc.sheets.filter((s) => s.id !== sheetId);
+    const nextActive =
+      doc.activeSheetId === sheetId ? nextSheets[0].id : doc.activeSheetId;
+    commitDoc(
+      {
+        ...doc,
+        activeSheetId: nextActive,
+        sheets: nextSheets,
+      },
+      true
+    );
+    setDrillRootId(null);
+    hasAutoFittedRef.current = false;
+  };
+
+  // Exports
   const handleCopyMarkdown = useCallback(async () => {
     try {
-      await navigator.clipboard.writeText(serializeTreeToMarkdown(localRootRef.current));
-      setCopiedMsg('Markdown copied');
-      window.setTimeout(() => setCopiedMsg(null), 1600);
+      await navigator.clipboard.writeText(serializeTreeToMarkdown(displayedRoot));
+      showToast('Outline copied');
     } catch {
       // ignore
     }
-  }, []);
+  }, [displayedRoot, showToast]);
 
   const handleExportSvg = useCallback(() => {
-    const activeLayout =
-      layoutMode === 'outline'
-        ? computeMindMapLayout(localRootRef.current, 'balanced')
-        : layout;
-    const pad = 40;
-    const b = activeLayout.bounds;
-    const w = Math.max(300, Math.round(b.width + pad * 2));
-    const h = Math.max(200, Math.round(b.height + pad * 2));
-    const ox = -b.minX + pad;
-    const oy = -b.minY + pad;
+    const svg = buildMindMapSvgString(activeSheet, displayedRoot, layoutMode, layout);
+    downloadSvgFile(svg, activeSheet.name.toLowerCase().replace(/\s+/g, '-') || 'mindmap');
+    setExportMenuOpen(false);
+    showToast('SVG downloaded');
+  }, [activeSheet, displayedRoot, layoutMode, layout, showToast]);
 
-    const edgePaths = activeLayout.edges
-      .map((e) => {
-        const shifted: LayoutEdge = {
-          ...e,
-          sx: e.sx + ox,
-          sy: e.sy + oy,
-          tx: e.tx + ox,
-          ty: e.ty + oy,
-        };
-        return `<path d="${buildBezierPath(shifted)}" fill="none" stroke="${escapeXml(
-          e.color
-        )}" stroke-opacity="0.7" stroke-width="${e.depth === 0 ? 2.5 : 1.75}" stroke-linecap="round" />`;
-      })
-      .join('\n  ');
+  const handleExportPng = useCallback(async () => {
+    const svg = buildMindMapSvgString(activeSheet, displayedRoot, layoutMode, layout);
+    const ok = await downloadPngFromSvg(
+      svg,
+      activeSheet.name.toLowerCase().replace(/\s+/g, '-') || 'mindmap'
+    );
+    setExportMenuOpen(false);
+    showToast(ok ? 'PNG downloaded' : 'PNG export failed');
+  }, [activeSheet, displayedRoot, layoutMode, layout, showToast]);
 
-    const nodeRects = activeLayout.nodes
-      .map((pn) => {
-        const rx = pn.x + ox;
-        const ry = pn.y + oy;
-        const accent = pn.node.color || '#059669';
-        const fill = pn.depth === 0 ? accent : '#ffffff';
-        const stroke = accent;
-        const textFill = pn.depth === 0 ? '#ffffff' : '#0f172a';
-        const label = escapeXml((pn.node.text || 'Idea').split('\n')[0]);
-        return `<g>
-    <rect x="${rx}" y="${ry}" width="${pn.w}" height="${pn.h}" rx="10" fill="${fill}" stroke="${stroke}" stroke-width="${
-          pn.depth === 0 ? 2 : 1.5
-        }" />
-    <text x="${rx + pn.w / 2}" y="${
-          ry + pn.h / 2 + 4
-        }" text-anchor="middle" font-family="system-ui, -apple-system, sans-serif" font-size="${
-          pn.depth === 0 ? 13 : 12
-        }" font-weight="${pn.depth === 0 ? 700 : 500}" fill="${textFill}">${label}</text>
-  </g>`;
-      })
-      .join('\n  ');
-
-    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}">
-  <rect width="100%" height="100%" fill="#f8fafc" />
-  ${edgePaths}
-  ${nodeRects}
-</svg>`;
-    const blob = new Blob([svg], { type: 'image/svg+xml;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `mindmap-${Date.now()}.svg`;
-    a.click();
-    URL.revokeObjectURL(url);
-  }, [layout, layoutMode]);
+  const handleExportPdf = useCallback(() => {
+    const svg = buildMindMapSvgString(activeSheet, displayedRoot, layoutMode, layout);
+    printSvgAsPdf(svg, `${displayedRoot.text || activeSheet.name} — Mind Map`);
+    setExportMenuOpen(false);
+  }, [activeSheet, displayedRoot, layoutMode, layout]);
 
   const stats = useMemo(() => {
     let nodes = 0;
@@ -1732,30 +1370,34 @@ export const MindMapBlock = React.memo(function MindMapBlock({
       }
       n.children.forEach(walk);
     };
-    walk(localRoot);
+    walk(displayedRoot);
     return {
-      nodes,
-      branches: localRoot.children.length,
+      nodes: nodes + activeSheet.floatingTopics.length,
+      branches: displayedRoot.children.length,
       tasks,
       done,
     };
-  }, [localRoot]);
+  }, [displayedRoot, activeSheet.floatingTopics.length]);
 
   const selectedInfo = useMemo(
-    () => findNodeAndParent(localRoot, selectedId),
-    [localRoot, selectedId]
+    () => findNodeAndParent(displayedRoot, selectedId),
+    [displayedRoot, selectedId]
   );
-  const selectedNode = selectedInfo?.node ?? localRoot;
-  const selectedIsRoot = selectedNode.id === localRoot.id;
+  const selectedFloating = useMemo(
+    () => activeSheet.floatingTopics.find((f) => f.id === selectedId) ?? null,
+    [activeSheet.floatingTopics, selectedId]
+  );
+  const selectedNode: MindMapNode = selectedFloating ?? selectedInfo?.node ?? displayedRoot;
+  const selectedIsRoot = !selectedFloating && selectedNode.id === displayedRoot.id;
   const selectedPositioned = useMemo(
     () => layout.nodes.find((n) => n.node.id === selectedNode.id),
     [layout.nodes, selectedNode.id]
   );
-  const canIndent =
-    !selectedIsRoot && (selectedInfo?.index ?? 0) > 0;
+  const canIndent = !selectedIsRoot && !selectedFloating && (selectedInfo?.index ?? 0) > 0;
   const canOutdent =
     !selectedIsRoot &&
-    Boolean(selectedInfo?.parent && selectedInfo.parent.id !== localRoot.id);
+    !selectedFloating &&
+    Boolean(selectedInfo?.parent && selectedInfo.parent.id !== displayedRoot.id);
 
   const normalizedSearch = searchQuery.trim().toLowerCase();
   const matchingIds = useMemo(() => {
@@ -1764,19 +1406,22 @@ export const MindMapBlock = React.memo(function MindMapBlock({
     const walk = (n: MindMapNode) => {
       if (
         n.text.toLowerCase().includes(normalizedSearch) ||
-        (n.note && n.note.toLowerCase().includes(normalizedSearch))
+        (n.note && n.note.toLowerCase().includes(normalizedSearch)) ||
+        (n.labels && n.labels.some((l) => l.toLowerCase().includes(normalizedSearch)))
       ) {
         hits.add(n.id);
       }
       n.children.forEach(walk);
     };
-    walk(localRoot);
+    walk(displayedRoot);
+    activeSheet.floatingTopics.forEach((ft) => {
+      if (ft.text.toLowerCase().includes(normalizedSearch)) hits.add(ft.id);
+    });
     return hits;
-  }, [localRoot, normalizedSearch]);
+  }, [displayedRoot, activeSheet.floatingTopics, normalizedSearch]);
 
-  // Center on first search match when query changes
   useEffect(() => {
-    if (!normalizedSearch || matchingIds.size === 0 || layoutMode === 'outline') return;
+    if (!normalizedSearch || matchingIds.size === 0 || layoutMode === 'outline' || layoutMode === 'matrix') return;
     const firstId = Array.from(matchingIds)[0];
     const pn = layout.nodes.find((item) => item.node.id === firstId);
     const vp = viewportRef.current;
@@ -1789,7 +1434,7 @@ export const MindMapBlock = React.memo(function MindMapBlock({
     }
   }, [normalizedSearch]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Keyboard shortcuts when canvas is focused (not inside an input/textarea)
+  // Keyboard shortcuts
   const handleCanvasKeyDown = useCallback(
     (e: React.KeyboardEvent<HTMLDivElement>) => {
       if (editingId) return;
@@ -1797,6 +1442,7 @@ export const MindMapBlock = React.memo(function MindMapBlock({
       if (
         target?.tagName === 'INPUT' ||
         target?.tagName === 'TEXTAREA' ||
+        target?.tagName === 'SELECT' ||
         target?.isContentEditable
       ) {
         return;
@@ -1815,6 +1461,10 @@ export const MindMapBlock = React.memo(function MindMapBlock({
       }
 
       if (e.key === 'Escape') {
+        if (relatingFromId) {
+          setRelatingFromId(null);
+          return;
+        }
         if (branchAddMenu) {
           e.preventDefault();
           setBranchAddMenu(null);
@@ -1827,35 +1477,35 @@ export const MindMapBlock = React.memo(function MindMapBlock({
         }
       }
 
-      if (!readOnly && e.key === 'Tab') {
+      if (!effectiveReadOnly && e.key === 'Tab') {
         e.preventDefault();
-        addChildNode(selectedId);
+        if (!selectedFloating) addChildNode(selectedId);
         return;
       }
-      if (!readOnly && e.key === 'Enter' && !e.shiftKey) {
+      if (!effectiveReadOnly && e.key === 'Enter' && !e.shiftKey) {
         e.preventDefault();
         focusNodeEditor(selectedId, false);
         return;
       }
-      if (!readOnly && e.key === 'F2') {
+      if (!effectiveReadOnly && e.key === 'F2') {
         e.preventDefault();
         focusNodeEditor(selectedId, true);
         return;
       }
-      if (!readOnly && (e.key === 'Delete' || e.key === 'Backspace')) {
+      if (!effectiveReadOnly && (e.key === 'Delete' || e.key === 'Backspace')) {
         e.preventDefault();
         deleteNodeById(selectedId);
         return;
       }
-      if (!readOnly && e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+      if (!effectiveReadOnly && e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
         e.preventDefault();
         moveSibling(selectedId, e.key === 'ArrowUp' ? -1 : 1);
         return;
       }
 
-      // Spatial arrow key navigation between positioned nodes
       if (
         layoutMode !== 'outline' &&
+        layoutMode !== 'matrix' &&
         ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.key)
       ) {
         const cur = layout.nodes.find((n) => n.node.id === selectedId);
@@ -1895,10 +1545,12 @@ export const MindMapBlock = React.memo(function MindMapBlock({
     },
     [
       editingId,
-      readOnly,
+      effectiveReadOnly,
+      relatingFromId,
       branchAddMenu,
       isFullscreen,
       selectedId,
+      selectedFloating,
       layoutMode,
       layout.nodes,
       handleUndo,
@@ -1910,21 +1562,17 @@ export const MindMapBlock = React.memo(function MindMapBlock({
     ]
   );
 
-  // Canvas Pan handler (supports mouse & touch pointer dragging anywhere on viewport)
+  // Viewport pan & touch handlers
   const handleViewportPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.pointerType === 'mouse' && e.button !== 0) return;
-    if ((e.target as HTMLElement | null)?.closest('[data-mm-add-menu]')) {
-      return;
-    }
-    if ((e.target as HTMLElement | null)?.closest('button, textarea, input, select')) {
-      return;
-    }
-    if ((e.target as HTMLElement | null)?.closest('[data-mm-node-id]')) {
-      return;
-    }
+    if ((e.target as HTMLElement | null)?.closest('[data-mm-add-menu]')) return;
+    if ((e.target as HTMLElement | null)?.closest('button, textarea, input, select, a')) return;
+    if ((e.target as HTMLElement | null)?.closest('[data-mm-node-id]')) return;
     setBranchAddMenu(null);
+    setTemplatesMenuOpen(false);
+    setThemeMenuOpen(false);
+    setExportMenuOpen(false);
     setEditingId(null);
-    setEditingNoteOpen(false);
     const startX = e.clientX;
     const startY = e.clientY;
     const startPanX = panRef.current.x;
@@ -1934,7 +1582,7 @@ export const MindMapBlock = React.memo(function MindMapBlock({
     try {
       targetEl.setPointerCapture(pointerId);
     } catch {
-      // ignore if unsupported
+      // ignore
     }
     setIsPanning(true);
 
@@ -1962,14 +1610,9 @@ export const MindMapBlock = React.memo(function MindMapBlock({
     window.addEventListener('pointercancel', onUp);
   };
 
-  // Explicit Touch Pan & Pinch-Zoom handler for smartphones so swiping anywhere pans smoothly
   const handleViewportTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
-    if ((e.target as HTMLElement | null)?.closest('[data-mm-add-menu]')) {
-      return;
-    }
-    if ((e.target as HTMLElement | null)?.closest('button, textarea, input, select')) {
-      return;
-    }
+    if ((e.target as HTMLElement | null)?.closest('[data-mm-add-menu]')) return;
+    if ((e.target as HTMLElement | null)?.closest('button, textarea, input, select, a')) return;
     if (e.touches.length === 1) {
       const t = e.touches[0];
       touchPanRef.current = {
@@ -1996,9 +1639,7 @@ export const MindMapBlock = React.memo(function MindMapBlock({
 
   const handleViewportTouchMove = (e: React.TouchEvent<HTMLDivElement>) => {
     const tp = touchPanRef.current;
-    if (!tp) return;
-    if (dragState) return;
-
+    if (!tp || dragState) return;
     if (e.touches.length === 1 && tp.pinchDist === null) {
       const t = e.touches[0];
       const dx = t.clientX - tp.startX;
@@ -2016,10 +1657,7 @@ export const MindMapBlock = React.memo(function MindMapBlock({
       const dy = e.touches[0].clientY - e.touches[1].clientY;
       const dist = Math.max(20, Math.hypot(dx, dy));
       const scale = dist / tp.pinchDist;
-      const nextZoom = Math.max(
-        0.4,
-        Math.min(1.8, Number((tp.startZoom * scale).toFixed(2)))
-      );
+      const nextZoom = Math.max(0.4, Math.min(1.8, Number((tp.startZoom * scale).toFixed(2))));
       setZoom(nextZoom);
     }
   };
@@ -2037,29 +1675,52 @@ export const MindMapBlock = React.memo(function MindMapBlock({
     const rect = hitEl.getBoundingClientRect();
     const relX = (clientX - (rect.left + rect.width / 2)) / Math.max(1, rect.width / 2);
     const relY = (clientY - (rect.top + rect.height / 2)) / Math.max(1, rect.height / 2);
-    if (Math.abs(relY) > Math.abs(relX) * 1.15) {
-      return relY > 0 ? 'down' : 'up';
-    }
+    if (Math.abs(relY) > Math.abs(relX) * 1.15) return relY > 0 ? 'down' : 'up';
     return relX < 0 ? 'left' : 'right';
   };
 
-  // Node Pointer Down
   const handleNodePointerDown = (
     e: React.PointerEvent<HTMLDivElement>,
     pn: PositionedNode
   ) => {
     if (e.pointerType === 'mouse' && e.button !== 0) return;
-    if ((e.target as HTMLElement | null)?.closest('button, textarea, input, select')) {
+    if ((e.target as HTMLElement | null)?.closest('button, textarea, input, select, a')) return;
+    e.stopPropagation();
+
+    // If Relationship connection mode is active, connect from relatingFromId -> pn.node.id!
+    if (relatingFromId) {
+      if (relatingFromId !== pn.node.id) {
+        const relId = makeMindMapId('rel');
+        updateActiveSheet((sh) => ({
+          ...sh,
+          relationships: [
+            ...sh.relationships,
+            {
+              id: relId,
+              fromId: relatingFromId,
+              toId: pn.node.id,
+              label: 'Relates to',
+              color: '#f59e0b',
+              style: 'dashed',
+            },
+          ],
+        }), true);
+        setEditingRelId(relId);
+        showToast('Relationship created');
+      }
+      setRelatingFromId(null);
       return;
     }
-    e.stopPropagation();
+
     const startX = e.clientX;
     const startY = e.clientY;
     const startPanX = panRef.current.x;
     const startPanY = panRef.current.y;
-    const isRoot = pn.depth === 0;
+    const startFloatX = pn.node.floatingX ?? pn.x;
+    const startFloatY = pn.node.floatingY ?? pn.y;
+    const isRoot = pn.depth === 0 && !pn.isFloating;
     const shouldPanOnDrag =
-      effectiveReadOnly || isRoot || e.pointerType === 'touch';
+      effectiveReadOnly || isRoot || (e.pointerType === 'touch' && !pn.isFloating);
     let moved = false;
     let draggingNode = false;
 
@@ -2081,6 +1742,22 @@ export const MindMapBlock = React.memo(function MindMapBlock({
         return;
       }
 
+      if (pn.isFloating && dist > 4) {
+        moved = true;
+        const nx = Math.round(startFloatX + dx / Math.max(0.2, zoomRef.current));
+        const ny = Math.round(startFloatY + dy / Math.max(0.2, zoomRef.current));
+        updateActiveSheet(
+          (sh) => ({
+            ...sh,
+            floatingTopics: sh.floatingTopics.map((f) =>
+              f.id === pn.node.id ? { ...f, floatingX: nx, floatingY: ny } : f
+            ),
+          }),
+          false
+        );
+        return;
+      }
+
       if (!draggingNode && dist > 6) {
         draggingNode = true;
         moved = true;
@@ -2094,12 +1771,9 @@ export const MindMapBlock = React.memo(function MindMapBlock({
         const hitId = hitEl?.dataset.mmNodeId ?? null;
         let validDropId: string | null = null;
         let dropSide: MindMapBranchSide | null = null;
-
         if (hitId && hitId !== pn.node.id && !isDescendantOf(pn.node, hitId)) {
           validDropId = hitId;
-          if (hitEl) {
-            dropSide = detectDropSideOnElement(hitEl, ev.clientX, ev.clientY);
-          }
+          if (hitEl) dropSide = detectDropSideOnElement(hitEl, ev.clientX, ev.clientY);
         }
         setDragState({
           nodeId: pn.node.id,
@@ -2125,24 +1799,19 @@ export const MindMapBlock = React.memo(function MindMapBlock({
           ?.closest<HTMLElement>('[data-mm-node-id]');
         const hitId = hitEl?.dataset.mmNodeId ?? null;
         if (hitId && hitId !== pn.node.id && !isDescendantOf(pn.node, hitId)) {
-          const side = hitEl
-            ? detectDropSideOnElement(hitEl, ev.clientX, ev.clientY)
-            : null;
+          const side = hitEl ? detectDropSideOnElement(hitEl, ev.clientX, ev.clientY) : null;
           reparentNode(pn.node.id, hitId, side);
         }
         setDragState(null);
       } else if (!moved) {
         setSelectedId(pn.node.id);
         setBranchAddMenu(null);
-        setEditingNoteOpen(false);
         if (!effectiveReadOnly) {
           focusNodeEditor(
             pn.node.id,
-            pn.node.text === 'New branch' ||
-              pn.node.text === 'New topic' ||
-              pn.node.text === 'Sub-topic' ||
-              pn.node.text === 'Sub-topic 1' ||
-              pn.node.text === 'Sub-topic 2'
+            ['New branch', 'New topic', 'Sub-topic', 'Sub-topic 1', 'Sub-topic 2', 'Floating Note'].includes(
+              pn.node.text
+            )
           );
         }
       }
@@ -2153,9 +1822,8 @@ export const MindMapBlock = React.memo(function MindMapBlock({
     window.addEventListener('pointercancel', onUp);
   };
 
-  // Wheel Zoom (Ctrl/Cmd + Wheel inside note, or regular wheel in fullscreen)
   const handleWheel = (e: React.WheelEvent<HTMLDivElement>) => {
-    if (layoutMode === 'outline') return;
+    if (layoutMode === 'outline' || layoutMode === 'matrix') return;
     if (!e.ctrlKey && !e.metaKey && !isFullscreen) return;
     e.preventDefault();
     const vp = viewportRef.current;
@@ -2184,12 +1852,11 @@ export const MindMapBlock = React.memo(function MindMapBlock({
     const accent = node.color || '#059669';
     const hasChildren = node.children.length > 0;
     const isMatch = matchingIds.has(node.id);
+    const numStr = activeSheet.autoNumbering ? hierarchicalNumbers.get(node.id) : undefined;
+    const rollup = taskRollups.get(node.id);
 
     return (
-      <div
-        key={node.id}
-        className={`relative flex flex-col ${isRoot ? '' : 'pl-6 pt-1.5'}`}
-      >
+      <div key={node.id} className={`relative flex flex-col ${isRoot ? '' : 'pl-6 pt-1.5'}`}>
         {!isRoot && (
           <>
             <span
@@ -2215,9 +1882,7 @@ export const MindMapBlock = React.memo(function MindMapBlock({
               backgroundColor: isRoot ? `${accent}14` : undefined,
             }}
             className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border transition-colors ${
-              isRoot
-                ? 'font-semibold text-[13px]'
-                : 'bg-white dark:bg-slate-900 text-xs font-medium'
+              isRoot ? 'font-semibold text-[13px]' : 'bg-white dark:bg-slate-900 text-xs font-medium'
             } ${isSelected ? 'ring-2 ring-emerald-500/35' : ''} ${
               isMatch ? 'ring-2 ring-amber-400 bg-amber-50/70 dark:bg-amber-950/40' : ''
             }`}
@@ -2239,10 +1904,13 @@ export const MindMapBlock = React.memo(function MindMapBlock({
                 )}
               </button>
             )}
-            <span
-              style={{ backgroundColor: accent }}
-              className="w-2 h-2 rounded-full shrink-0"
-            />
+            <span style={{ backgroundColor: accent }} className="w-2 h-2 rounded-full shrink-0" />
+            {numStr && (
+              <span className="text-[11px] font-mono tabular-nums text-slate-500">{numStr}.</span>
+            )}
+            {node.markers?.map((m, mi) => (
+              <span key={mi} className="text-xs leading-none">{m}</span>
+            ))}
             {renderNodeGlyph(node.icon, accent)}
             <input
               ref={(el) => {
@@ -2259,13 +1927,7 @@ export const MindMapBlock = React.memo(function MindMapBlock({
               onChange={(e) => {
                 const shouldPush = textCommitUndoArmedRef.current === node.id;
                 textCommitUndoArmedRef.current = null;
-                commitTree(
-                  updateNodeById(localRootRef.current, node.id, (n) => ({
-                    ...n,
-                    text: e.target.value,
-                  })),
-                  shouldPush
-                );
+                updateAnyNodeById(node.id, (n) => ({ ...n, text: e.target.value }), shouldPush);
               }}
               onKeyDown={(e) => {
                 if (readOnly) return;
@@ -2278,23 +1940,20 @@ export const MindMapBlock = React.memo(function MindMapBlock({
                 } else if (e.key === 'Enter') {
                   e.preventDefault();
                   addSiblingNode(node.id, e.shiftKey ? 'before' : 'after');
-                } else if (
-                  (e.key === 'Backspace' || e.key === 'Delete') &&
-                  !node.text &&
-                  !isRoot
-                ) {
+                } else if ((e.key === 'Backspace' || e.key === 'Delete') && !node.text && !isRoot) {
                   e.preventDefault();
                   deleteNodeById(node.id);
                 }
               }}
               placeholder="Idea…"
-              style={{
-                width: `${Math.max(8, Math.min(34, (node.text || '').length + 2))}ch`,
-              }}
+              style={{ width: `${Math.max(8, Math.min(34, (node.text || '').length + 2))}ch` }}
               className={`bg-transparent border-none outline-none text-slate-800 dark:text-slate-100 min-w-[70px] max-w-[300px] ${
                 node.isTask && node.done ? 'line-through opacity-60' : ''
               }`}
             />
+            {hasChildren && rollup && rollup.total > 0 && (
+              <TaskProgressRing done={rollup.done} total={rollup.total} color={accent} />
+            )}
             {hasChildren && (
               <button
                 type="button"
@@ -2367,9 +2026,7 @@ export const MindMapBlock = React.memo(function MindMapBlock({
         </div>
 
         {node.note?.trim() && (
-          <div className="pl-3 pt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
-            {node.note}
-          </div>
+          <div className="pl-3 pt-0.5 text-[11px] text-slate-500 dark:text-slate-400">{node.note}</div>
         )}
 
         {hasChildren && !node.collapsed && (
@@ -2390,8 +2047,7 @@ export const MindMapBlock = React.memo(function MindMapBlock({
     side: MindMapBranchSide,
     alwaysVisible = false
   ) => {
-    const isActiveMenu =
-      branchAddMenu?.nodeId === nodeId && branchAddMenu?.side === side;
+    const isActiveMenu = branchAddMenu?.nodeId === nodeId && branchAddMenu?.side === side;
     return (
       <button
         type="button"
@@ -2400,11 +2056,8 @@ export const MindMapBlock = React.memo(function MindMapBlock({
         onPointerDown={(e) => e.stopPropagation()}
         onClick={(e) => {
           e.stopPropagation();
-          if (isActiveMenu) {
-            setBranchAddMenu(null);
-          } else {
-            openBranchAddPicker(nodeId, side, e.currentTarget);
-          }
+          if (isActiveMenu) setBranchAddMenu(null);
+          else openBranchAddPicker(nodeId, side, e.currentTarget);
         }}
         className={`absolute ${posClass} w-5 h-5 rounded-full border shadow-xs flex items-center justify-center transition-all z-20 ${
           isActiveMenu
@@ -2478,32 +2131,49 @@ export const MindMapBlock = React.memo(function MindMapBlock({
     }
   };
 
+  const nodePosLookup = useMemo(() => {
+    const map = new Map<string, PositionedNode>();
+    layout.nodes.forEach((pn) => map.set(pn.node.id, pn));
+    return map;
+  }, [layout.nodes]);
+
+  const activeRel: MindMapRelationship | null = useMemo(
+    () => activeSheet.relationships.find((r) => r.id === editingRelId) ?? null,
+    [activeSheet.relationships, editingRelId]
+  );
+  const activeBoundary: MindMapBoundary | null = useMemo(
+    () => activeSheet.boundaries.find((b) => b.id === editingBoundaryId) ?? null,
+    [activeSheet.boundaries, editingBoundaryId]
+  );
+  const activeSummary = useMemo(
+    () => activeSheet.summaries.find((s) => s.id === editingSummaryId) ?? null,
+    [activeSheet.summaries, editingSummaryId]
+  );
+
   const canvasShell = (
     <div
       tabIndex={0}
       onKeyDown={handleCanvasKeyDown}
       data-no-drawer-swipe="true"
+      data-mindmap-root="true"
       className={`${
         isFullscreen
           ? 'fixed inset-3 sm:inset-5 z-50 shadow-2xl flex flex-col'
           : 'my-1.5 relative flex flex-col'
       } rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 overflow-hidden outline-none`}
     >
-      {/* Crisp Single-Row Top Toolbar */}
+      {/* Top Toolbar */}
       <div className="px-3 py-2 border-b border-slate-200 dark:border-slate-800 bg-slate-50/75 dark:bg-slate-900/75 flex items-center justify-between gap-2 flex-wrap shrink-0">
-        {/* Left: Brand Title + Quiet Unboxed Typographic Metadata */}
+        {/* Left: Brand Title + Quiet Typographic Stats */}
         <div className="flex items-center gap-2 min-w-0">
           <GitFork className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
           <span className="text-xs font-semibold text-slate-900 dark:text-slate-100 whitespace-nowrap">
             Mind Map
           </span>
-          <span className="text-slate-300 dark:text-slate-700" aria-hidden="true">
-            ·
-          </span>
+          <span className="text-slate-300 dark:text-slate-700" aria-hidden="true">·</span>
           <span className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums whitespace-nowrap">
-            {stats.nodes} {stats.nodes === 1 ? 'node' : 'nodes'}
-            {stats.branches > 0 ? ` · ${stats.branches} branches` : ''}
-            {stats.tasks > 0 ? ` · ${stats.done}/${stats.tasks} done` : ''}
+            {stats.nodes} nodes
+            {stats.tasks > 0 ? ` · ${stats.done}/${stats.tasks} tasks` : ''}
           </span>
           {copiedMsg && (
             <span className="text-[11px] font-medium text-emerald-600 dark:text-emerald-400 whitespace-nowrap">
@@ -2513,83 +2183,303 @@ export const MindMapBlock = React.memo(function MindMapBlock({
         </div>
 
         {/* Center / Right Controls */}
-        <div className="flex items-center gap-1.5 flex-wrap">
-          {/* Segmented Layout Mode Selector */}
-          <div
-            role="tablist"
-            aria-label="Mind map layout"
-            className="inline-flex items-center gap-0.5 p-0.5 rounded-lg bg-slate-200/70 dark:bg-slate-800"
-          >
+        <div className="flex items-center gap-1.5 flex-wrap relative">
+          {/* Structure Switcher */}
+          <div className="inline-flex items-center gap-0.5 p-0.5 rounded-lg bg-slate-200/70 dark:bg-slate-800">
             {(
               [
-                {
-                  id: 'balanced',
-                  label: 'Radial',
-                  icon: Network,
-                  tip:
-                    !effectiveReadOnly && !selectedIsRoot
-                      ? 'Set selected branch to Split Radial layout'
-                      : 'Multi-directional Radial / Hybrid mind map',
-                },
-                {
-                  id: 'right',
-                  label: 'Tree',
-                  icon: Workflow,
-                  tip:
-                    !effectiveReadOnly && !selectedIsRoot
-                      ? 'Set selected branch to Right Tree layout'
-                      : 'Left-to-right logic tree',
-                },
-                {
-                  id: 'down',
-                  label: 'Org',
-                  icon: GitFork,
-                  tip:
-                    !effectiveReadOnly && !selectedIsRoot
-                      ? 'Set selected branch to Top-Down Org layout'
-                      : 'Top-down hierarchy',
-                },
-                {
-                  id: 'outline',
-                  label: 'Outline',
-                  icon: ListTree,
-                  tip: 'Structured outliner',
-                },
+                { id: 'balanced', label: 'Radial', icon: Network },
+                { id: 'right', label: 'Tree', icon: Workflow },
+                { id: 'down', label: 'Org', icon: GitFork },
+                { id: 'timeline', label: 'Timeline', icon: Calendar },
+                { id: 'fishbone', label: 'Fishbone', icon: GitBranch },
+                { id: 'brace', label: 'Brace', icon: Compass },
+                { id: 'matrix', label: 'Matrix', icon: Table2 },
+                { id: 'outline', label: 'Outline', icon: ListTree },
               ] as const
             ).map((opt) => {
               const IconComp = opt.icon;
-              const active =
-                opt.id === 'outline'
-                  ? layoutMode === 'outline'
-                  : layoutMode !== 'outline' &&
-                    (!selectedIsRoot && selectedNode.subtreeLayout
-                      ? selectedNode.subtreeLayout === opt.id
-                      : layoutMode === opt.id);
+              const active = layoutMode === opt.id;
               return (
                 <button
                   key={opt.id}
                   type="button"
-                  role="tab"
-                  aria-selected={active}
-                  title={opt.tip}
+                  title={opt.label}
                   onClick={() => setLayoutMode(opt.id)}
-                  className={`h-6 px-2 rounded-md text-[11px] font-medium inline-flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors ${
+                  className={`h-6 px-1.5 sm:px-2 rounded-md text-[11px] font-medium inline-flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors ${
                     active
                       ? 'bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 shadow-2xs'
                       : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
                   }`}
                 >
                   <IconComp className="w-3 h-3" />
-                  <span className="hidden sm:inline">{opt.label}</span>
+                  <span className="hidden lg:inline">{opt.label}</span>
                 </button>
               );
             })}
           </div>
 
+          {/* Pitch Presentation Mode */}
+          <button
+            type="button"
+            title="Start fullscreen Pitch presentation slideshow"
+            onClick={() => setPitchModeOpen(true)}
+            className="h-7 px-2 rounded-lg text-[11px] font-semibold bg-emerald-600 hover:bg-emerald-500 text-white inline-flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors"
+          >
+            <Presentation className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">Present</span>
+          </button>
+
+          {/* Templates Picker */}
+          {!effectiveReadOnly && (
+            <div className="relative">
+              <button
+                type="button"
+                title="Load starter Xmind template"
+                onClick={() => {
+                  setTemplatesMenuOpen((v) => !v);
+                  setThemeMenuOpen(false);
+                  setExportMenuOpen(false);
+                }}
+                className={`h-7 px-2 rounded-lg text-[11px] font-medium inline-flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors ${
+                  templatesMenuOpen
+                    ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300'
+                    : 'text-slate-600 dark:text-slate-300 hover:bg-slate-200/60 dark:hover:bg-slate-800'
+                }`}
+              >
+                <LayoutTemplate className="w-3.5 h-3.5" />
+                <span className="hidden md:inline">Templates</span>
+              </button>
+              {templatesMenuOpen && (
+                <div
+                  onPointerDown={(e) => e.stopPropagation()}
+                  className="absolute right-0 top-8 z-50 w-72 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-xl p-2 flex flex-col gap-1"
+                >
+                  <div className="px-2 py-1 text-[11px] font-semibold text-slate-500 flex items-center justify-between">
+                    <span>Mind Map Templates</span>
+                    <button
+                      type="button"
+                      onClick={() => setTemplatesMenuOpen(false)}
+                      className="text-slate-400 hover:text-slate-700"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                  {noteMarkdown && noteMarkdown.trim() && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const rootNode = convertMarkdownToMindMapTree(
+                          noteMarkdown,
+                          noteTitle || 'Current Note'
+                        );
+                        updateActiveSheet(
+                          (sh) => ({
+                            ...sh,
+                            root: rootNode,
+                            floatingTopics: [],
+                            relationships: [],
+                            boundaries: [],
+                            summaries: [],
+                          }),
+                          true
+                        );
+                        setDrillRootId(null);
+                        setSelectedId(rootNode.id);
+                        setTemplatesMenuOpen(false);
+                        hasAutoFittedRef.current = false;
+                        showToast('Imported headings & lists from current note');
+                      }}
+                      className="text-left px-2.5 py-2 rounded-lg border border-emerald-200 dark:border-emerald-800/70 bg-emerald-50/70 dark:bg-emerald-950/40 hover:bg-emerald-100/80 dark:hover:bg-emerald-900/50 transition-colors mb-1"
+                    >
+                      <div className="text-xs font-semibold text-emerald-800 dark:text-emerald-200 flex items-center justify-between">
+                        <span>Import Current Note Structure</span>
+                        <span className="text-[10px] font-medium text-emerald-600 dark:text-emerald-400">
+                          Note → Map
+                        </span>
+                      </div>
+                      <div className="text-[10.5px] text-emerald-700/80 dark:text-emerald-300/80">
+                        Convert note headings, bullets & checklists into branches
+                      </div>
+                    </button>
+                  )}
+                  {MIND_MAP_TEMPLATES.map((tpl) => (
+                    <button
+                      key={tpl.id}
+                      type="button"
+                      onClick={() => {
+                        const sh = tpl.createSheet();
+                        updateActiveSheet(() => ({ ...sh, id: activeSheet.id }), true);
+                        setDrillRootId(null);
+                        setSelectedId(sh.root.id);
+                        setTemplatesMenuOpen(false);
+                        hasAutoFittedRef.current = false;
+                        showToast(`Loaded: ${tpl.name}`);
+                      }}
+                      className="text-left px-2.5 py-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+                    >
+                      <div className="text-xs font-semibold text-slate-800 dark:text-slate-100 flex items-center justify-between">
+                        <span>{tpl.name}</span>
+                        <span className="text-[10px] font-normal text-slate-400">{tpl.category}</span>
+                      </div>
+                      <div className="text-[10.5px] text-slate-500 dark:text-slate-400">
+                        {tpl.description}
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Theme / Edge Style / Auto-Numbering / Mini-Map Menu */}
+          <div className="relative">
+            <button
+              type="button"
+              title="Themes, edge style, auto-numbering & mini-map"
+              onClick={() => {
+                setThemeMenuOpen((v) => !v);
+                setTemplatesMenuOpen(false);
+                setExportMenuOpen(false);
+              }}
+              className={`h-7 px-2 rounded-lg text-[11px] font-medium inline-flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors ${
+                themeMenuOpen
+                  ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300'
+                  : 'text-slate-600 dark:text-slate-300 hover:bg-slate-200/60 dark:hover:bg-slate-800'
+              }`}
+            >
+              <Palette className="w-3.5 h-3.5" />
+              <span className="hidden xl:inline">Style</span>
+            </button>
+            {themeMenuOpen && (
+              <div
+                onPointerDown={(e) => e.stopPropagation()}
+                className="absolute right-0 top-8 z-50 w-72 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-xl p-3 flex flex-col gap-3"
+              >
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-semibold text-slate-800 dark:text-slate-100">
+                    Map Theme & Style
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setThemeMenuOpen(false)}
+                    className="text-slate-400 hover:text-slate-700"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+
+                {!effectiveReadOnly && (
+                  <>
+                    <div>
+                      <div className="text-[10.5px] font-semibold text-slate-500 mb-1">
+                        Color Theme
+                      </div>
+                      <div className="grid grid-cols-1 gap-1">
+                        {THEME_PRESETS.map((t) => (
+                          <button
+                            key={t.id}
+                            type="button"
+                            onClick={() => applyThemePreset(t.id)}
+                            className={`px-2 py-1.5 rounded-lg border text-left flex items-center justify-between ${
+                              (activeSheet.themePreset || 'default') === t.id
+                                ? 'border-emerald-500 bg-emerald-50/50 dark:bg-emerald-950/40'
+                                : 'border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800'
+                            }`}
+                          >
+                            <div>
+                              <div className="text-[11px] font-semibold text-slate-800 dark:text-slate-100">
+                                {t.label}
+                              </div>
+                              <div className="text-[10px] text-slate-500">{t.sub}</div>
+                            </div>
+                            <div className="flex items-center gap-0.5">
+                              {t.palette.slice(0, 4).map((hex, hi) => (
+                                <span
+                                  key={hi}
+                                  style={{ backgroundColor: hex }}
+                                  className="w-2.5 h-2.5 rounded-full"
+                                />
+                              ))}
+                            </div>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div>
+                      <div className="text-[10.5px] font-semibold text-slate-500 mb-1">
+                        Branch Line Style
+                      </div>
+                      <div className="grid grid-cols-3 gap-1">
+                        {(
+                          [
+                            { id: 'curved', label: 'Curved' },
+                            { id: 'tapered', label: 'Tapered' },
+                            { id: 'elbow', label: 'Elbow' },
+                            { id: 'straight', label: 'Straight' },
+                            { id: 'sketch', label: 'Hand-Drawn' },
+                          ] as { id: MindMapEdgeStyle; label: string }[]
+                        ).map((es) => (
+                          <button
+                            key={es.id}
+                            type="button"
+                            onClick={() =>
+                              updateActiveSheet((sh) => ({ ...sh, edgeStyle: es.id }), true)
+                            }
+                            className={`h-6 px-1.5 rounded border text-[10.5px] font-medium ${
+                              (activeSheet.edgeStyle || 'curved') === es.id
+                                ? 'border-emerald-500 bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300'
+                                : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+                            }`}
+                          >
+                            {es.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </>
+                )}
+
+                <div className="flex flex-col gap-1.5 pt-1 border-t border-slate-200 dark:border-slate-800">
+                  <label className="flex items-center justify-between text-xs text-slate-700 dark:text-slate-200 cursor-pointer">
+                    <span>Auto Branch Numbering (1.1, 1.2)</span>
+                    <input
+                      type="checkbox"
+                      disabled={effectiveReadOnly}
+                      checked={Boolean(activeSheet.autoNumbering)}
+                      onChange={(e) =>
+                        updateActiveSheet(
+                          (sh) => ({ ...sh, autoNumbering: e.target.checked }),
+                          true
+                        )
+                      }
+                      className="accent-emerald-600"
+                    />
+                  </label>
+                  <label className="flex items-center justify-between text-xs text-slate-700 dark:text-slate-200 cursor-pointer">
+                    <span>Show Corner Mini-Map Radar</span>
+                    <input
+                      type="checkbox"
+                      checked={activeSheet.showMiniMap !== false}
+                      onChange={(e) =>
+                        updateActiveSheet(
+                          (sh) => ({ ...sh, showMiniMap: e.target.checked }),
+                          false
+                        )
+                      }
+                      className="accent-emerald-600"
+                    />
+                  </label>
+                </div>
+              </div>
+            )}
+          </div>
+
           {/* Search Toggle */}
           <button
             type="button"
-            title="Search nodes"
+            title="Search nodes, notes & labels"
             onClick={() => setSearchOpen((v) => !v)}
             className={`h-7 px-2 rounded-lg text-[11px] font-medium inline-flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors ${
               searchOpen
@@ -2618,9 +2508,9 @@ export const MindMapBlock = React.memo(function MindMapBlock({
             <ChevronsDownUp className="w-3.5 h-3.5" />
           </button>
 
-          {/* Undo / Redo (when unlocked) */}
+          {/* Undo / Redo */}
           {!effectiveReadOnly && (
-            <div className="inline-flex items-center gap-0.5 border-l border-slate-200 dark:border-slate-800 pl-1.5">
+            <div className="inline-flex items-center gap-0.5 border-l border-slate-200 dark:border-slate-800 pl-1">
               <button
                 type="button"
                 disabled={historyPast.length === 0}
@@ -2643,14 +2533,12 @@ export const MindMapBlock = React.memo(function MindMapBlock({
           )}
 
           {/* Zoom & Fit Controls */}
-          {layoutMode !== 'outline' && (
-            <div className="inline-flex items-center gap-0.5 border-l border-slate-200 dark:border-slate-800 pl-1.5">
+          {layoutMode !== 'outline' && layoutMode !== 'matrix' && (
+            <div className="inline-flex items-center gap-0.5 border-l border-slate-200 dark:border-slate-800 pl-1">
               <button
                 type="button"
                 title="Zoom out"
-                onClick={() =>
-                  setZoom((z) => Math.max(0.4, Number((z - 0.15).toFixed(2))))
-                }
+                onClick={() => setZoom((z) => Math.max(0.4, Number((z - 0.15).toFixed(2))))}
                 className="w-7 h-7 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-200/60 dark:hover:bg-slate-800 flex items-center justify-center shrink-0"
               >
                 <ZoomOut className="w-3.5 h-3.5" />
@@ -2659,76 +2547,120 @@ export const MindMapBlock = React.memo(function MindMapBlock({
                 type="button"
                 title="Reset zoom to 100%"
                 onClick={() => setZoom(1)}
-                className="h-7 px-1.5 rounded-lg text-[11px] font-mono tabular-nums text-slate-600 dark:text-slate-300 hover:bg-slate-200/60 dark:hover:bg-slate-800 whitespace-nowrap shrink-0"
+                className="h-7 px-1 rounded-lg text-[11px] font-mono tabular-nums text-slate-600 dark:text-slate-300 hover:bg-slate-200/60 dark:hover:bg-slate-800 whitespace-nowrap shrink-0"
               >
                 {Math.round(zoom * 100)}%
               </button>
               <button
                 type="button"
                 title="Zoom in"
-                onClick={() =>
-                  setZoom((z) => Math.min(1.8, Number((z + 0.15).toFixed(2))))
-                }
+                onClick={() => setZoom((z) => Math.min(1.8, Number((z + 0.15).toFixed(2))))}
                 className="w-7 h-7 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-200/60 dark:hover:bg-slate-800 flex items-center justify-center shrink-0"
               >
                 <ZoomIn className="w-3.5 h-3.5" />
               </button>
               <button
                 type="button"
-                title="Fit entire mind map in view"
+                title="Fit entire mind map"
                 onClick={() => fitView(layout)}
-                className="h-7 px-2 rounded-lg text-[11px] font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-200/60 dark:hover:bg-slate-800 inline-flex items-center gap-1 whitespace-nowrap shrink-0"
+                className="h-7 px-1.5 rounded-lg text-[11px] font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-200/60 dark:hover:bg-slate-800 inline-flex items-center gap-1 whitespace-nowrap shrink-0"
               >
                 <ScanSearch className="w-3.5 h-3.5" />
-                <span className="hidden md:inline">Fit</span>
               </button>
             </div>
           )}
 
-          {/* Export / Fullscreen / Edit-Lock Toggle */}
-          <div className="inline-flex items-center gap-1 border-l border-slate-200 dark:border-slate-800 pl-1.5">
-            <button
-              type="button"
-              title="Copy outline as Markdown"
-              onClick={handleCopyMarkdown}
-              className="w-7 h-7 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-200/60 dark:hover:bg-slate-800 flex items-center justify-center shrink-0"
-            >
-              <Copy className="w-3.5 h-3.5" />
-            </button>
-            <button
-              type="button"
-              title="Export SVG diagram"
-              onClick={handleExportSvg}
-              className="w-7 h-7 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-200/60 dark:hover:bg-slate-800 flex items-center justify-center shrink-0"
-            >
-              <Download className="w-3.5 h-3.5" />
-            </button>
-            <button
-              type="button"
-              title={isFullscreen ? 'Exit fullscreen (Esc)' : 'Expand fullscreen'}
-              onClick={() => setIsFullscreen((v) => !v)}
-              className="w-7 h-7 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-200/60 dark:hover:bg-slate-800 flex items-center justify-center shrink-0"
-            >
-              {isFullscreen ? (
-                <Minimize2 className="w-3.5 h-3.5" />
-              ) : (
-                <Maximize2 className="w-3.5 h-3.5" />
+          {/* Export / Convert / Fullscreen / Lock */}
+          <div className="inline-flex items-center gap-1 border-l border-slate-200 dark:border-slate-800 pl-1 relative">
+            <div className="relative">
+              <button
+                type="button"
+                title="Export PNG, PDF, SVG, Markdown or Convert to Note"
+                onClick={() => {
+                  setExportMenuOpen((v) => !v);
+                  setTemplatesMenuOpen(false);
+                  setThemeMenuOpen(false);
+                }}
+                className="h-7 px-2 rounded-lg text-[11px] font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-200/60 dark:hover:bg-slate-800 inline-flex items-center gap-1 whitespace-nowrap shrink-0"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span className="hidden md:inline">Export</span>
+              </button>
+              {exportMenuOpen && (
+                <div
+                  onPointerDown={(e) => e.stopPropagation()}
+                  className="absolute right-0 top-8 z-50 w-56 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-xl p-1.5 flex flex-col gap-0.5 text-xs"
+                >
+                  <button
+                    type="button"
+                    onClick={handleExportPng}
+                    className="px-2.5 py-1.5 rounded-lg text-left hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2 text-slate-700 dark:text-slate-200"
+                  >
+                    <ImageIcon className="w-3.5 h-3.5 text-emerald-600" />
+                    <span>Download PNG Image (2x)</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleExportPdf}
+                    className="px-2.5 py-1.5 rounded-lg text-left hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2 text-slate-700 dark:text-slate-200"
+                  >
+                    <FileText className="w-3.5 h-3.5 text-rose-600" />
+                    <span>Print / Save as PDF</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleExportSvg}
+                    className="px-2.5 py-1.5 rounded-lg text-left hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2 text-slate-700 dark:text-slate-200"
+                  >
+                    <Download className="w-3.5 h-3.5 text-sky-600" />
+                    <span>Download SVG Vector</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      handleCopyMarkdown();
+                      setExportMenuOpen(false);
+                    }}
+                    className="px-2.5 py-1.5 rounded-lg text-left hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2 text-slate-700 dark:text-slate-200"
+                  >
+                    <Copy className="w-3.5 h-3.5 text-slate-500" />
+                    <span>Copy Markdown Outline</span>
+                  </button>
+                  {onConvertToNoteBlocks && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onConvertToNoteBlocks(convertMindMapSheetToMarkdown(activeSheet));
+                        setExportMenuOpen(false);
+                        showToast('Inserted note outline below');
+                      }}
+                      className="mt-1 pt-1.5 border-t border-slate-100 dark:border-slate-800 px-2.5 py-1.5 rounded-lg text-left hover:bg-emerald-50 dark:hover:bg-emerald-950/50 flex items-center gap-2 text-emerald-700 dark:text-emerald-300 font-medium"
+                    >
+                      <BookOpen className="w-3.5 h-3.5" />
+                      <span>Convert Map → Note Blocks</span>
+                    </button>
+                  )}
+                </div>
               )}
-            </button>
+            </div>
+
             {!effectiveReadOnly && (
               <button
                 type="button"
-                title="Reset to starter mind map"
+                title="Reset active sheet"
                 onClick={() => {
                   setBranchAddMenu(null);
-                  commitTree(createDefaultMindMapRoot(), true);
-                  setSelectedId('root');
+                  const fresh = createDefaultSheet(activeSheet.name);
+                  updateActiveSheet(() => ({ ...fresh, id: activeSheet.id }), true);
+                  setDrillRootId(null);
+                  setSelectedId(fresh.root.id);
                   setEditingId(null);
                   window.requestAnimationFrame(() =>
                     fitView(
                       computeMindMapLayout(
-                        createDefaultMindMapRoot(),
-                        layoutMode === 'outline' ? 'balanced' : layoutMode
+                        fresh.root,
+                        layoutMode === 'outline' || layoutMode === 'matrix' ? 'balanced' : layoutMode,
+                        fresh
                       )
                     )
                   );
@@ -2738,49 +2670,101 @@ export const MindMapBlock = React.memo(function MindMapBlock({
                 <RotateCcw className="w-3.5 h-3.5" />
               </button>
             )}
-            {!readOnly && (
-              <button
-                type="button"
-                onClick={() => {
-                  setIsEditLocked((prev) => {
-                    const next = !prev;
-                    if (next) {
-                      setBranchAddMenu(null);
-                      setEditingId(null);
-                      setEditingNoteOpen(false);
-                    }
-                    return next;
-                  });
-                }}
-                title={
-                  isEditLocked
-                    ? 'Mind Map is edit-locked (swipe anywhere to pan) — tap to unlock node editing'
-                    : 'Lock Mind Map editing controls'
-                }
-                className={`h-7 px-2 rounded-lg border text-[11px] font-semibold inline-flex items-center gap-1 shrink-0 transition-colors ${
-                  isEditLocked
-                    ? 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-100'
-                    : 'border-emerald-500/40 bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300'
-                }`}
-              >
-                {isEditLocked ? (
-                  <>
-                    <Lock className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
-                    <span className="hidden sm:inline">Locked</span>
-                  </>
-                ) : (
-                  <>
-                    <Unlock className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
-                    <span className="hidden sm:inline">Unlocked</span>
-                  </>
-                )}
-              </button>
-            )}
+
+            <button
+              type="button"
+              title={isFullscreen ? 'Exit Full Screen (Esc)' : 'Open Full Screen to Edit Mind Map'}
+              onClick={() => {
+                setIsFullscreen((prev) => {
+                  const next = !prev;
+                  if (!next) {
+                    setBranchAddMenu(null);
+                    setEditingId(null);
+                    setRichDrawerOpen(false);
+                    setRelatingFromId(null);
+                  }
+                  return next;
+                });
+              }}
+              className={`h-7 px-2.5 rounded-lg border text-[11px] font-semibold inline-flex items-center gap-1.5 shrink-0 transition-colors ${
+                isFullscreen
+                  ? 'border-emerald-500/50 bg-emerald-600 text-white hover:bg-emerald-700'
+                  : 'border-emerald-500/40 bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100'
+              }`}
+            >
+              {isFullscreen ? (
+                <>
+                  <Minimize2 className="w-3.5 h-3.5" />
+                  <span>Done / Exit Full Screen</span>
+                </>
+              ) : (
+                <>
+                  <Maximize2 className="w-3.5 h-3.5" />
+                  <span>{readOnly ? 'Full Screen' : 'Full Screen to Edit'}</span>
+                </>
+              )}
+            </button>
           </div>
         </div>
       </div>
 
-      {/* Inline Search Strip (only when toggled open) */}
+      {/* Drill-Down Focus Breadcrumb Bar */}
+      {breadcrumbTrail.length > 1 && (
+        <div className="px-3 py-1.5 border-b border-slate-200 dark:border-slate-800 bg-amber-50/60 dark:bg-amber-950/30 flex items-center justify-between gap-2 text-xs shrink-0">
+          <div className="flex items-center gap-1.5 flex-wrap">
+            <span className="font-semibold text-amber-700 dark:text-amber-300">Drill Down:</span>
+            {breadcrumbTrail.map((crumb, idx) => (
+              <React.Fragment key={crumb.id}>
+                {idx > 0 && <ChevronRight className="w-3 h-3 text-slate-400" />}
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (crumb.id === fullRoot.id) setDrillRootId(null);
+                    else setDrillRootId(crumb.id);
+                    setSelectedId(crumb.id);
+                    hasAutoFittedRef.current = false;
+                  }}
+                  className={`px-1.5 py-0.5 rounded hover:bg-amber-200/50 dark:hover:bg-amber-900/50 ${
+                    idx === breadcrumbTrail.length - 1
+                      ? 'font-bold text-slate-900 dark:text-white'
+                      : 'text-slate-600 dark:text-slate-300'
+                  }`}
+                >
+                  {crumb.text || 'Idea'}
+                </button>
+              </React.Fragment>
+            ))}
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              setDrillRootId(null);
+              hasAutoFittedRef.current = false;
+            }}
+            className="px-2 py-0.5 rounded bg-white dark:bg-slate-900 border border-amber-300 dark:border-amber-700 text-[11px] font-semibold text-amber-800 dark:text-amber-200"
+          >
+            Exit Focus
+          </button>
+        </div>
+      )}
+
+      {/* Relating Mode Banner */}
+      {relatingFromId && (
+        <div className="px-3 py-1.5 border-b border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/60 flex items-center justify-between text-xs text-amber-900 dark:text-amber-200 shrink-0">
+          <span className="font-medium">
+            Click any destination node to draw a cross-topic Relationship arrow…
+          </span>
+          <button
+            type="button"
+            onClick={() => setRelatingFromId(null)}
+            className="px-2 py-0.5 rounded bg-white dark:bg-slate-900 border border-amber-300 text-[11px] font-semibold"
+          >
+            Cancel
+          </button>
+        </div>
+      )}
+
+      {/* Search Strip */}
       {searchOpen && (
         <div className="px-3 py-1.5 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 flex items-center gap-2 shrink-0">
           <Search className="w-3.5 h-3.5 text-slate-400 shrink-0" />
@@ -2789,7 +2773,7 @@ export const MindMapBlock = React.memo(function MindMapBlock({
             autoFocus
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Find node or note text…"
+            placeholder="Search node text, subtitle notes, or #labels…"
             className="flex-1 bg-transparent text-xs text-slate-800 dark:text-slate-100 outline-none placeholder:text-slate-400"
           />
           {normalizedSearch && (
@@ -2810,15 +2794,21 @@ export const MindMapBlock = React.memo(function MindMapBlock({
         </div>
       )}
 
-      {/* Main Mind Map Viewport */}
+      {/* Main Viewport */}
       {layoutMode === 'outline' ? (
-        <div
-          className={`overflow-auto p-4 ${
-            isFullscreen ? 'flex-1' : 'min-h-[300px] max-h-[480px]'
-          }`}
-        >
-          {renderOutlineBranch(localRoot, 0, true, 0)}
+        <div className={`overflow-auto p-4 ${isFullscreen ? 'flex-1' : 'min-h-[300px] max-h-[480px]'}`}>
+          {renderOutlineBranch(displayedRoot, 0, true, 0)}
         </div>
+      ) : layoutMode === 'matrix' ? (
+        <MindMapMatrixView
+          root={displayedRoot}
+          selectedId={selectedId}
+          readOnly={effectiveReadOnly}
+          onSelect={(id) => setSelectedId(id)}
+          onUpdateText={(id, text) => updateAnyNodeById(id, (n) => ({ ...n, text }), false)}
+          onToggleDone={(id) => toggleNodeDone(id)}
+          onAddChild={(parentId) => addChildNode(parentId)}
+        />
       ) : (
         <div
           ref={viewportRef}
@@ -2834,17 +2824,14 @@ export const MindMapBlock = React.memo(function MindMapBlock({
             WebkitUserSelect: 'none',
             backgroundImage:
               'radial-gradient(circle, rgba(148, 163, 184, 0.35) 1px, transparent 1px)',
-            backgroundSize: `${Math.max(12, Math.round(20 * zoom))}px ${Math.max(
-              12,
-              Math.round(20 * zoom)
-            )}px`,
+            backgroundSize: `${Math.max(12, Math.round(20 * zoom))}px ${Math.max(12, Math.round(20 * zoom))}px`,
             backgroundPosition: `${pan.x}px ${pan.y}px`,
           }}
           className={`relative overflow-hidden select-none touch-none ${
-            isPanning ? 'cursor-grabbing' : 'cursor-grab'
-          } ${isFullscreen ? 'flex-1' : 'h-[390px] sm:h-[430px]'}`}
+            relatingFromId ? 'cursor-crosshair' : isPanning ? 'cursor-grabbing' : 'cursor-grab'
+          } ${isFullscreen ? 'flex-1' : 'h-[400px] sm:h-[445px]'}`}
         >
-          {/* Transformed 1:1 SVG Edges + Interactive Nodes Stage */}
+          {/* Transformed 1:1 Stage */}
           <div
             style={{
               transform: `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${zoom})`,
@@ -2852,49 +2839,237 @@ export const MindMapBlock = React.memo(function MindMapBlock({
             }}
             className="absolute inset-0 will-change-transform"
           >
-            {/* Bezier Connectors Layer */}
+            {/* Boundaries Layer */}
+            {layout.boundaries.map((cb) => {
+              const col = cb.boundary.color || '#0284c7';
+              const isSelectedBnd = editingBoundaryId === cb.boundary.id;
+              return (
+                <div
+                  key={cb.boundary.id}
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onClick={() => !effectiveReadOnly && setEditingBoundaryId(cb.boundary.id)}
+                  style={{
+                    left: `${cb.x}px`,
+                    top: `${cb.y}px`,
+                    width: `${cb.w}px`,
+                    height: `${cb.h}px`,
+                    borderColor: col,
+                    backgroundColor: `${col}12`,
+                    borderRadius: cb.boundary.variant === 'cloud' ? '28px' : '14px',
+                  }}
+                  className={`absolute border-2 border-dashed transition-all ${
+                    isSelectedBnd ? 'ring-2 ring-offset-1 ring-sky-400' : ''
+                  }`}
+                >
+                  {cb.boundary.label && (
+                    <span
+                      style={{ backgroundColor: col }}
+                      className="inline-block px-2 py-0.5 text-[10.5px] font-bold text-white rounded-br-lg rounded-tl-md"
+                    >
+                      {cb.boundary.label}
+                    </span>
+                  )}
+                </div>
+              );
+            })}
+
+            {/* SVG Edges, Timeline/Fishbone Spines, Summaries & Relationships Layer */}
             <svg
               overflow="visible"
-              className="absolute top-0 left-0 w-px h-px pointer-events-none overflow-visible"
+              className="absolute top-0 left-0 w-px h-px overflow-visible pointer-events-none"
             >
+              <defs>
+                <marker
+                  id="mm-rel-arrow"
+                  viewBox="0 0 10 10"
+                  refX="8"
+                  refY="5"
+                  markerWidth="6"
+                  markerHeight="6"
+                  orient="auto-start-reverse"
+                >
+                  <path d="M 0 1.5 L 8 5 L 0 8.5 z" fill="currentColor" />
+                </marker>
+              </defs>
+
+              {/* Timeline Spine */}
+              {layout.timelineSpine && (
+                <g>
+                  <line
+                    x1={layout.timelineSpine.x1}
+                    y1={layout.timelineSpine.y1}
+                    x2={layout.timelineSpine.x2}
+                    y2={layout.timelineSpine.y2}
+                    stroke="#059669"
+                    strokeWidth="3.5"
+                    strokeLinecap="round"
+                  />
+                  {layout.timelineSpine.ticks.map((tk, ti) => (
+                    <g key={ti}>
+                      <circle cx={tk.x} cy={tk.y} r="6" fill="#ffffff" stroke={tk.color} strokeWidth="3" />
+                      {tk.label && (
+                        <text
+                          x={tk.x}
+                          y={tk.y + 18}
+                          textAnchor="middle"
+                          fontSize="10"
+                          fontWeight="600"
+                          fill={tk.color}
+                        >
+                          {tk.label}
+                        </text>
+                      )}
+                    </g>
+                  ))}
+                </g>
+              )}
+
+              {/* Fishbone Backbone */}
+              {layout.fishboneSpine && (
+                <line
+                  x1={layout.fishboneSpine.x1}
+                  y1={layout.fishboneSpine.y1}
+                  x2={layout.fishboneSpine.x2}
+                  y2={layout.fishboneSpine.y2}
+                  stroke="#64748b"
+                  strokeWidth="3.5"
+                  strokeLinecap="round"
+                />
+              )}
+
+              {/* Branch Edges */}
               {layout.edges.map((e) => {
-                const isSelectedBranch =
-                  e.toNodeId === selectedId || e.fromNodeId === selectedId;
+                const isSelectedBranch = e.toNodeId === selectedId || e.fromNodeId === selectedId;
+                const edgePath = buildEdgeSvgPath(e, activeSheet.edgeStyle || 'curved');
+                if (edgePath.filled) {
+                  return (
+                    <path
+                      key={e.id}
+                      d={edgePath.d}
+                      fill={e.color}
+                      fillOpacity={isSelectedBranch ? 0.92 : 0.7}
+                    />
+                  );
+                }
                 return (
                   <path
                     key={e.id}
-                    d={buildBezierPath(e)}
+                    d={edgePath.d}
                     fill="none"
                     stroke={e.color}
                     strokeWidth={
-                      isSelectedBranch
-                        ? e.depth === 0
-                          ? 3
-                          : 2.25
-                        : e.depth === 0
-                          ? 2.4
-                          : 1.75
+                      isSelectedBranch ? (e.depth === 0 ? 3 : 2.25) : e.depth === 0 ? 2.4 : 1.75
                     }
-                    strokeOpacity={isSelectedBranch ? 0.95 : 0.65}
+                    strokeOpacity={isSelectedBranch ? 0.95 : 0.68}
                     strokeLinecap="round"
                   />
                 );
               })}
+
+              {/* Summary Curly Brackets */}
+              {layout.summaries.map((s) => (
+                <path
+                  key={s.summary.id}
+                  d={s.bracketPath}
+                  fill="none"
+                  stroke={s.summary.color || '#7c3aed'}
+                  strokeWidth="2.2"
+                  strokeLinecap="round"
+                />
+              ))}
+
+              {/* Cross-Topic Relationships */}
+              {activeSheet.relationships.map((rel) => {
+                const from = nodePosLookup.get(rel.fromId);
+                const to = nodePosLookup.get(rel.toId);
+                if (!from || !to) return null;
+                const rPath = buildRelationshipPath(from, to);
+                const col = rel.color || '#f59e0b';
+                return (
+                  <g key={rel.id} style={{ color: col }}>
+                    <path
+                      d={rPath.d}
+                      fill="none"
+                      stroke={col}
+                      strokeWidth={editingRelId === rel.id ? 2.8 : 2}
+                      strokeDasharray={
+                        rel.style === 'solid'
+                          ? undefined
+                          : rel.style === 'dotted'
+                            ? '3 5'
+                            : '6 4'
+                      }
+                      markerEnd="url(#mm-rel-arrow)"
+                    />
+                  </g>
+                );
+              })}
             </svg>
 
-            {/* Positioned Nodes Layer */}
+            {/* Summary Label Nodes (clickable) */}
+            {layout.summaries.map((s) => (
+              <button
+                key={s.summary.id}
+                type="button"
+                onPointerDown={(e) => e.stopPropagation()}
+                onClick={() => !effectiveReadOnly && setEditingSummaryId(s.summary.id)}
+                style={{
+                  left: `${s.labelX}px`,
+                  top: `${s.labelY}px`,
+                  transform: s.side === 'left' ? 'translate(-100%, -50%)' : 'translate(0, -50%)',
+                  borderColor: s.summary.color || '#7c3aed',
+                  color: s.summary.color || '#7c3aed',
+                }}
+                className="absolute z-10 px-2.5 py-1 rounded-lg border bg-white dark:bg-slate-900 shadow-xs text-[11px] font-semibold whitespace-nowrap"
+              >
+                {s.summary.text || 'Summary'}
+              </button>
+            ))}
+
+            {/* Relationship Clickable Labels */}
+            {activeSheet.relationships.map((rel) => {
+              const from = nodePosLookup.get(rel.fromId);
+              const to = nodePosLookup.get(rel.toId);
+              if (!from || !to) return null;
+              const rPath = buildRelationshipPath(from, to);
+              const col = rel.color || '#f59e0b';
+              return (
+                <button
+                  key={`${rel.id}-lbl`}
+                  type="button"
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onClick={() => !effectiveReadOnly && setEditingRelId(rel.id)}
+                  style={{
+                    left: `${rPath.mx}px`,
+                    top: `${rPath.my}px`,
+                    transform: 'translate(-50%, -50%)',
+                    borderColor: col,
+                    color: col,
+                  }}
+                  className="absolute z-20 px-2 py-0.5 rounded-md border bg-white/95 dark:bg-slate-900/95 shadow-xs text-[10.5px] font-semibold whitespace-nowrap hover:scale-105 transition-transform"
+                >
+                  {rel.label || 'Relates'}
+                </button>
+              );
+            })}
+
+            {/* Positioned Tree Nodes + Floating Topics */}
             {layout.nodes.map((pn) => {
-              const isRoot = pn.depth === 0;
+              const isRoot = pn.depth === 0 && !pn.isFloating;
               const isSelected = selectedId === pn.node.id;
               const isEditing = !readOnly && editingId === pn.node.id;
-              const accent = pn.node.color || '#059669';
+              const accent = pn.node.color || activeTheme.rootBg || '#059669';
               const isMatch = matchingIds.has(pn.node.id);
               const isDropTarget = dragState?.dropTargetId === pn.node.id;
               const isBeingDragged = dragState?.nodeId === pn.node.id;
+              const numStr =
+                activeSheet.autoNumbering && !pn.isFloating
+                  ? hierarchicalNumbers.get(pn.node.id)
+                  : undefined;
+              const rollup = !pn.isFloating ? taskRollups.get(pn.node.id) : undefined;
+              const showRing = Boolean(pn.hasChildren && rollup && rollup.total > 0);
 
-              // Determine which single edge has the incoming wire from parent so we show
-              // directional + handles on all open edges of the node!
-              const incomingBlockedEdge: MindMapBranchSide | null = isRoot
+              const incomingBlockedEdge: MindMapBranchSide | null = isRoot || pn.isFloating
                 ? null
                 : pn.side === 'right'
                   ? 'left'
@@ -2907,6 +3082,19 @@ export const MindMapBlock = React.memo(function MindMapBlock({
                         : null;
 
               const showHandlesAlways = isRoot || isSelected;
+              const nodeShape = pn.node.shape || 'auto';
+              const shapeClass =
+                nodeShape === 'pill'
+                  ? 'rounded-full px-4'
+                  : nodeShape === 'cloud'
+                    ? 'rounded-[24px] px-4'
+                    : nodeShape === 'underline'
+                      ? 'rounded-none border-t-0 border-l-0 border-r-0 border-b-2 bg-transparent! shadow-none!'
+                      : 'rounded-xl px-3';
+
+              const linkedNoteObj = pn.node.linkNoteId
+                ? availableNotes.find((an) => an.id === pn.node.linkNoteId)
+                : null;
 
               return (
                 <div
@@ -2925,73 +3113,69 @@ export const MindMapBlock = React.memo(function MindMapBlock({
                         ? accent
                         : isRoot
                           ? accent
-                          : `${accent}66`,
+                          : `${accent}70`,
+                    clipPath:
+                      nodeShape === 'hexagon'
+                        ? 'polygon(8% 0%, 92% 0%, 100% 50%, 92% 100%, 8% 100%, 0% 50%)'
+                        : undefined,
                   }}
-                  className={`group/mm absolute rounded-xl border px-3 py-1.5 flex flex-col justify-center transition-shadow ${
+                  className={`group/mm absolute ${shapeClass} border py-1.5 flex flex-col justify-center transition-shadow ${
                     isRoot
                       ? 'text-white shadow-sm font-semibold text-[13px]'
                       : 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-2xs text-xs font-medium cursor-pointer'
-                  } ${
+                  } ${pn.isFloating ? 'border-dashed border-2' : ''} ${
                     isSelected
-                      ? 'ring-2 ring-offset-2 ring-emerald-500/40 dark:ring-offset-slate-950 z-10'
+                      ? 'ring-2 ring-offset-2 ring-emerald-500/45 dark:ring-offset-slate-950 z-10'
                       : 'hover:shadow-sm'
                   } ${
-                    isMatch
-                      ? 'ring-2 ring-amber-400 bg-amber-50 dark:bg-amber-950/60'
-                      : ''
+                    isMatch ? 'ring-2 ring-amber-400 bg-amber-50 dark:bg-amber-950/60' : ''
                   } ${
-                    isDropTarget
-                      ? 'ring-2 ring-emerald-500 scale-[1.03] z-20'
-                      : ''
+                    isDropTarget ? 'ring-2 ring-emerald-500 scale-[1.03] z-20' : ''
                   } ${isBeingDragged ? 'opacity-45' : ''}`}
                 >
-                  {/* 4-Way Directional Quick-Add Handles (Left, Right, Below, Above) */}
-                  {!effectiveReadOnly && (
-                    <>
-                      {incomingBlockedEdge !== 'left' &&
-                        renderQuickAddHandle(
-                          'Add branch on Left (choose Tree / Org style)',
-                          '-left-3.5 top-1/2 -translate-y-1/2',
-                          pn.node.id,
-                          'left',
-                          showHandlesAlways
-                        )}
-                      {incomingBlockedEdge !== 'right' &&
-                        renderQuickAddHandle(
-                          'Add branch on Right (choose Tree / Org style)',
-                          '-right-3.5 top-1/2 -translate-y-1/2',
-                          pn.node.id,
-                          'right',
-                          showHandlesAlways
-                        )}
-                      {incomingBlockedEdge !== 'down' &&
-                        renderQuickAddHandle(
-                          'Add branch Below (choose Org / Tree style)',
-                          'left-1/2 -translate-x-1/2 -bottom-3.5',
-                          pn.node.id,
-                          'down',
-                          showHandlesAlways
-                        )}
-                      {incomingBlockedEdge !== 'up' &&
-                        renderQuickAddHandle(
-                          'Add branch Above (choose Org / Tree style)',
-                          'left-1/2 -translate-x-1/2 -top-3.5',
-                          pn.node.id,
-                          'up',
-                          showHandlesAlways
-                        )}
-                    </>
+                  {/* Callout Bubble attached above node */}
+                  {pn.node.callout?.text?.trim() && (
+                    <div
+                      onPointerDown={(e) => e.stopPropagation()}
+                      style={{
+                        borderColor: pn.node.callout.color || '#f59e0b',
+                        backgroundColor: '#fffbeb',
+                      }}
+                      className="absolute -top-9 left-1/2 -translate-x-1/2 px-2 py-0.5 rounded-lg border text-[10px] font-semibold text-amber-900 shadow-xs whitespace-nowrap z-20 pointer-events-none"
+                    >
+                      {pn.node.callout.text}
+                    </div>
                   )}
 
-                  {/* Drop Target Hint */}
-                  {isDropTarget && dragState?.dropSide && (
-                    <span className="absolute -top-6 left-1/2 -translate-x-1/2 px-2 py-0.5 rounded bg-emerald-600 text-white text-[10px] font-semibold whitespace-nowrap shadow-xs pointer-events-none capitalize">
-                      Attach {dragState.dropSide === 'down' ? 'Below' : dragState.dropSide === 'up' ? 'Above' : dragState.dropSide}
+                  {/* Floating Badge */}
+                  {pn.isFloating && (
+                    <span className="absolute -top-2.5 left-2 px-1 rounded bg-sky-600 text-white text-[9px] font-semibold">
+                      Floating
                     </span>
                   )}
 
-                  {/* Inner Node Row */}
-                  <div className="flex items-center gap-1.5 min-w-0">
+                  {/* 4-Way Directional Quick-Add Handles */}
+                  {!effectiveReadOnly && !pn.isFloating && (
+                    <>
+                      {incomingBlockedEdge !== 'left' &&
+                        renderQuickAddHandle('Add Left', '-left-3.5 top-1/2 -translate-y-1/2', pn.node.id, 'left', showHandlesAlways)}
+                      {incomingBlockedEdge !== 'right' &&
+                        renderQuickAddHandle('Add Right', '-right-3.5 top-1/2 -translate-y-1/2', pn.node.id, 'right', showHandlesAlways)}
+                      {incomingBlockedEdge !== 'down' &&
+                        renderQuickAddHandle('Add Below', 'left-1/2 -translate-x-1/2 -bottom-3.5', pn.node.id, 'down', showHandlesAlways)}
+                      {incomingBlockedEdge !== 'up' &&
+                        renderQuickAddHandle('Add Above', 'left-1/2 -translate-x-1/2 -top-3.5', pn.node.id, 'up', showHandlesAlways)}
+                    </>
+                  )}
+
+                  {isDropTarget && dragState?.dropSide && (
+                    <span className="absolute -top-6 left-1/2 -translate-x-1/2 px-2 py-0.5 rounded bg-emerald-600 text-white text-[10px] font-semibold whitespace-nowrap shadow-xs pointer-events-none capitalize">
+                      Attach {dragState.dropSide}
+                    </span>
+                  )}
+
+                  {/* Node Header Row */}
+                  <div className="flex items-center gap-1 min-w-0">
                     {pn.node.isTask && (
                       <button
                         type="button"
@@ -3002,22 +3186,41 @@ export const MindMapBlock = React.memo(function MindMapBlock({
                           toggleNodeDone(pn.node.id);
                         }}
                         className={`shrink-0 ${
-                          isRoot
-                            ? 'text-white/90 hover:text-white'
-                            : 'text-slate-400 hover:text-emerald-600'
+                          isRoot ? 'text-white/90 hover:text-white' : 'text-slate-400 hover:text-emerald-600'
                         }`}
                       >
-                        {pn.node.done ? (
-                          <CheckSquare className="w-3.5 h-3.5" />
-                        ) : (
-                          <Square className="w-3.5 h-3.5" />
-                        )}
+                        {pn.node.done ? <CheckSquare className="w-3.5 h-3.5" /> : <Square className="w-3.5 h-3.5" />}
                       </button>
                     )}
 
-                    {renderNodeGlyph(
-                      pn.node.icon,
-                      isRoot ? '#ffffff' : accent
+                    {pn.node.priority && (
+                      <span
+                        className={`px-1 rounded text-[9px] font-bold shrink-0 ${
+                          pn.node.priority === 1
+                            ? 'bg-rose-500 text-white'
+                            : pn.node.priority === 2
+                              ? 'bg-amber-500 text-white'
+                              : 'bg-sky-500 text-white'
+                        }`}
+                      >
+                        P{pn.node.priority}
+                      </span>
+                    )}
+
+                    {pn.node.markers?.map((m, mi) => (
+                      <span key={mi} className="text-xs leading-none shrink-0">{m}</span>
+                    ))}
+
+                    {renderNodeGlyph(pn.node.icon, isRoot ? '#ffffff' : accent)}
+
+                    {numStr && (
+                      <span
+                        className={`text-[10.5px] font-mono tabular-nums shrink-0 ${
+                          isRoot ? 'text-white/80' : 'text-slate-400'
+                        }`}
+                      >
+                        {numStr}.
+                      </span>
                     )}
 
                     {isEditing ? (
@@ -3032,45 +3235,30 @@ export const MindMapBlock = React.memo(function MindMapBlock({
                         onFocus={() => {
                           textCommitUndoArmedRef.current = pn.node.id;
                         }}
-                        onBlur={() => {
-                          setEditingId((cur) =>
-                            cur === pn.node.id ? null : cur
-                          );
-                        }}
+                        onBlur={() => setEditingId((cur) => (cur === pn.node.id ? null : cur))}
                         onChange={(e) => {
-                          const shouldPush =
-                            textCommitUndoArmedRef.current === pn.node.id;
+                          const shouldPush = textCommitUndoArmedRef.current === pn.node.id;
                           textCommitUndoArmedRef.current = null;
-                          commitTree(
-                            updateNodeById(
-                              localRootRef.current,
-                              pn.node.id,
-                              (n) => ({ ...n, text: e.target.value })
-                            ),
+                          updateAnyNodeById(
+                            pn.node.id,
+                            (n) => ({ ...n, text: e.target.value }),
                             shouldPush
                           );
                         }}
                         onKeyDown={(e) => {
-                          if (e.key === 'Tab' && !e.shiftKey) {
+                          if (e.key === 'Tab' && !e.shiftKey && !pn.isFloating) {
                             e.preventDefault();
                             addChildNode(pn.node.id);
-                          } else if (e.key === 'Tab' && e.shiftKey && !isRoot) {
+                          } else if (e.key === 'Tab' && e.shiftKey && !isRoot && !pn.isFloating) {
                             e.preventDefault();
                             outdentNode(pn.node.id);
-                          } else if (e.key === 'Enter' && !e.altKey) {
+                          } else if (e.key === 'Enter' && !e.altKey && !pn.isFloating) {
                             e.preventDefault();
-                            addSiblingNode(
-                              pn.node.id,
-                              e.shiftKey ? 'before' : 'after'
-                            );
+                            addSiblingNode(pn.node.id, e.shiftKey ? 'before' : 'after');
                           } else if (e.key === 'Escape') {
                             e.preventDefault();
                             setEditingId(null);
-                          } else if (
-                            (e.key === 'Backspace' || e.key === 'Delete') &&
-                            !pn.node.text &&
-                            !isRoot
-                          ) {
+                          } else if ((e.key === 'Backspace' || e.key === 'Delete') && !pn.node.text && !isRoot) {
                             e.preventDefault();
                             deleteNodeById(pn.node.id);
                           }
@@ -3085,24 +3273,59 @@ export const MindMapBlock = React.memo(function MindMapBlock({
                     ) : (
                       <span
                         className={`flex-1 leading-snug break-words text-center ${
-                          pn.node.isTask && pn.node.done
-                            ? 'line-through opacity-60'
-                            : ''
+                          pn.node.isTask && pn.node.done ? 'line-through opacity-60' : ''
                         }`}
                       >
                         {pn.node.text || 'Untitled'}
                       </span>
                     )}
 
-                    {/* Collapse / Expand Node Chip */}
-                    {pn.hasChildren && (
+                    {/* Progress Ring on parent nodes with subtasks */}
+                    {showRing && rollup && (
+                      <TaskProgressRing
+                        done={rollup.done}
+                        total={rollup.total}
+                        color={accent}
+                        inverted={isRoot}
+                      />
+                    )}
+
+                    {/* Link Click Button */}
+                    {(pn.node.linkUrl || linkedNoteObj) && (
                       <button
                         type="button"
-                        title={
-                          pn.node.collapsed
-                            ? `Expand ${pn.hiddenCount} hidden nodes`
-                            : 'Collapse branch'
-                        }
+                        onPointerDown={(e) => e.stopPropagation()}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          if (linkedNoteObj && onOpenNote) {
+                            onOpenNote(linkedNoteObj.id);
+                          } else if (pn.node.linkUrl) {
+                            const safeUrl = /^https?:\/\//i.test(pn.node.linkUrl)
+                              ? pn.node.linkUrl
+                              : `https://${pn.node.linkUrl}`;
+                            const a = document.createElement('a');
+                            a.href = safeUrl;
+                            a.target = '_blank';
+                            a.rel = 'noopener noreferrer';
+                            a.click();
+                          }
+                        }}
+                        title={linkedNoteObj ? `Open note: ${linkedNoteObj.title}` : `Open link: ${pn.node.linkUrl}`}
+                        className={`w-4 h-4 rounded flex items-center justify-center shrink-0 ${
+                          isRoot
+                            ? 'bg-white/20 text-white hover:bg-white/30'
+                            : 'bg-sky-50 dark:bg-sky-950/60 text-sky-600 dark:text-sky-400 hover:bg-sky-100'
+                        }`}
+                      >
+                        <ExternalLink className="w-2.5 h-2.5" />
+                      </button>
+                    )}
+
+                    {/* Collapse / Expand Node Chip */}
+                    {pn.hasChildren && !pn.isFloating && (
+                      <button
+                        type="button"
+                        title={pn.node.collapsed ? `Expand ${pn.hiddenCount} hidden nodes` : 'Collapse branch'}
                         onPointerDown={(e) => e.stopPropagation()}
                         onClick={(e) => {
                           e.stopPropagation();
@@ -3114,22 +3337,51 @@ export const MindMapBlock = React.memo(function MindMapBlock({
                             : 'bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300'
                         }`}
                       >
-                        {pn.node.collapsed ? (
-                          <span>+{pn.hiddenCount}</span>
-                        ) : (
-                          <ChevronDown className="w-2.5 h-2.5" />
-                        )}
+                        {pn.node.collapsed ? <span>+{pn.hiddenCount}</span> : <ChevronDown className="w-2.5 h-2.5" />}
                       </button>
                     )}
                   </div>
 
-                  {/* Optional Quiet Node Subtitle / Note */}
+                  {/* Attached Image Preview */}
+                  {pn.node.imageDataUrl && (
+                    <img
+                      src={pn.node.imageDataUrl}
+                      alt={pn.node.text || 'Node image'}
+                      className="mt-1 max-h-14 rounded-md object-contain mx-auto border border-black/10"
+                    />
+                  )}
+
+                  {/* KaTeX Math Formula */}
+                  {pn.node.mathFormula?.trim() && (
+                    <KatexNodeFormula formula={pn.node.mathFormula} inverted={isRoot} />
+                  )}
+
+                  {/* Node Voice Memo Player */}
+                  {pn.node.voiceNote && (
+                    <NodeVoicePlayer voiceNote={pn.node.voiceNote} inverted={isRoot} />
+                  )}
+
+                  {/* Labels & Due Date Metadata (clean unboxed typography) */}
+                  {((pn.node.labels && pn.node.labels.length > 0) || pn.node.dueDate) && (
+                    <div
+                      className={`mt-0.5 flex items-center justify-center gap-1.5 flex-wrap text-[9.5px] ${
+                        isRoot ? 'text-white/85' : 'text-slate-500 dark:text-slate-400'
+                      }`}
+                    >
+                      {pn.node.labels?.map((lbl, li) => (
+                        <span key={li} className="font-semibold">#{lbl}</span>
+                      ))}
+                      {pn.node.dueDate && (
+                        <span className="tabular-nums">{pn.node.dueDate}</span>
+                      )}
+                    </div>
+                  )}
+
+                  {/* Optional Quiet Subtitle Note */}
                   {pn.node.note?.trim() && (
                     <div
                       className={`mt-0.5 text-[10px] leading-tight text-center truncate ${
-                        isRoot
-                          ? 'text-white/80'
-                          : 'text-slate-500 dark:text-slate-400'
+                        isRoot ? 'text-white/80' : 'text-slate-500 dark:text-slate-400'
                       }`}
                     >
                       {pn.node.note}
@@ -3140,7 +3392,25 @@ export const MindMapBlock = React.memo(function MindMapBlock({
             })}
           </div>
 
-          {/* Unscaled Viewport-Clamped Branch Style & Direction Picker Popover */}
+          {/* Corner Mini-Map Radar */}
+          {activeSheet.showMiniMap !== false && (
+            <MindMapMiniMap
+              layout={layout}
+              pan={pan}
+              zoom={zoom}
+              viewportW={viewportDims.w}
+              viewportH={viewportDims.h}
+              selectedId={selectedId}
+              onJumpTo={(worldX, worldY) => {
+                setPan({
+                  x: Math.round(viewportDims.w / 2 - worldX * zoom),
+                  y: Math.round(viewportDims.h / 2 - worldY * zoom),
+                });
+              }}
+            />
+          )}
+
+          {/* Unscaled Branch Style & Direction Picker Popover */}
           {!effectiveReadOnly &&
             branchAddMenu &&
             (() => {
@@ -3148,10 +3418,8 @@ export const MindMapBlock = React.memo(function MindMapBlock({
               const vpH = viewportRef.current?.clientHeight || 390;
               const menuW = Math.min(288, vpW - 16);
               const menuH = 258;
-              const targetNode =
-                findNodeAndParent(localRoot, branchAddMenu.nodeId)?.node ??
-                localRoot;
-              const isTargetRoot = targetNode.id === localRoot.id;
+              const targetNode = findNodeAndParent(displayedRoot, branchAddMenu.nodeId)?.node ?? displayedRoot;
+              const isTargetRoot = targetNode.id === displayedRoot.id;
               const sideLabel =
                 branchAddMenu.side === 'down'
                   ? 'Below'
@@ -3160,12 +3428,8 @@ export const MindMapBlock = React.memo(function MindMapBlock({
                     : branchAddMenu.side === 'left'
                       ? 'Left'
                       : 'Right';
-
               const rawLeft = branchAddMenu.anchorX - menuW / 2;
-              const clampedLeft = Math.max(
-                8,
-                Math.min(vpW - menuW - 8, rawLeft)
-              );
+              const clampedLeft = Math.max(8, Math.min(vpW - menuW - 8, rawLeft));
               const preferBelowY = branchAddMenu.anchorY + 14;
               const preferAboveY = branchAddMenu.anchorY - menuH - 14;
               const clampedTop =
@@ -3181,35 +3445,11 @@ export const MindMapBlock = React.memo(function MindMapBlock({
                 sub: string;
                 recommended?: boolean;
               }[] = [
-                {
-                  flow: 'down',
-                  title: 'Org Down ↓',
-                  sub: 'Top-down branches',
-                  recommended: branchAddMenu.side === 'down',
-                },
-                {
-                  flow: 'right',
-                  title: 'Tree Right →',
-                  sub: 'Left-to-right tree',
-                  recommended: branchAddMenu.side === 'right',
-                },
-                {
-                  flow: 'left',
-                  title: 'Tree Left ←',
-                  sub: 'Right-to-left tree',
-                  recommended: branchAddMenu.side === 'left',
-                },
-                {
-                  flow: 'up',
-                  title: 'Org Up ↑',
-                  sub: 'Bottom-up branches',
-                  recommended: branchAddMenu.side === 'up',
-                },
-                {
-                  flow: 'balanced',
-                  title: 'Split Both ↔',
-                  sub: 'Left & right split',
-                },
+                { flow: 'down', title: 'Org Down ↓', sub: 'Top-down branches', recommended: branchAddMenu.side === 'down' },
+                { flow: 'right', title: 'Tree Right →', sub: 'Left-to-right tree', recommended: branchAddMenu.side === 'right' },
+                { flow: 'left', title: 'Tree Left ←', sub: 'Right-to-left tree', recommended: branchAddMenu.side === 'left' },
+                { flow: 'up', title: 'Org Up ↑', sub: 'Bottom-up branches', recommended: branchAddMenu.side === 'up' },
+                { flow: 'balanced', title: 'Split Both ↔', sub: 'Left & right split' },
               ];
 
               return (
@@ -3217,14 +3457,9 @@ export const MindMapBlock = React.memo(function MindMapBlock({
                   data-mm-add-menu="true"
                   onPointerDown={(e) => e.stopPropagation()}
                   onTouchStart={(e) => e.stopPropagation()}
-                  style={{
-                    left: `${clampedLeft}px`,
-                    top: `${clampedTop}px`,
-                    width: `${menuW}px`,
-                  }}
+                  style={{ left: `${clampedLeft}px`, top: `${clampedTop}px`, width: `${menuW}px` }}
                   className="absolute z-40 rounded-2xl border border-slate-200 dark:border-slate-700 bg-white/98 dark:bg-slate-900/98 shadow-xl p-2.5 flex flex-col gap-2 backdrop-blur-xs"
                 >
-                  {/* Header + 1 Node vs Starter Tree toggle */}
                   <div className="flex items-center justify-between gap-1.5">
                     <div className="flex items-center gap-1.5 min-w-0">
                       <span className="px-1.5 py-0.5 rounded-md bg-emerald-50 dark:bg-emerald-950/70 text-emerald-700 dark:text-emerald-300 text-[10.5px] font-bold whitespace-nowrap">
@@ -3234,7 +3469,6 @@ export const MindMapBlock = React.memo(function MindMapBlock({
                         {targetNode.text || 'Node'}
                       </span>
                     </div>
-
                     <div className="inline-flex items-center gap-1 shrink-0">
                       <div className="inline-flex p-0.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-[10px] font-semibold">
                         <button
@@ -3252,9 +3486,7 @@ export const MindMapBlock = React.memo(function MindMapBlock({
                           type="button"
                           onClick={() => setStarterTreeMode(true)}
                           className={`px-1.5 py-0.5 rounded-md transition-colors ${
-                            starterTreeMode
-                              ? 'bg-emerald-600 text-white shadow-2xs'
-                              : 'text-slate-500 dark:text-slate-400'
+                            starterTreeMode ? 'bg-emerald-600 text-white shadow-2xs' : 'text-slate-500 dark:text-slate-400'
                           }`}
                         >
                           +Subtree
@@ -3262,16 +3494,14 @@ export const MindMapBlock = React.memo(function MindMapBlock({
                       </div>
                       <button
                         type="button"
-                        aria-label="Close branch menu"
                         onClick={() => setBranchAddMenu(null)}
-                        className="w-5 h-5 rounded-md text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 flex items-center justify-center"
+                        className="w-5 h-5 rounded-md text-slate-400 hover:text-slate-700 flex items-center justify-center"
                       >
                         <X className="w-3.5 h-3.5" />
                       </button>
                     </div>
                   </div>
 
-                  {/* Direction Switcher Pills inside Popup (Left / Right / Below / Above) */}
                   <div className="grid grid-cols-4 gap-1">
                     {(
                       [
@@ -3284,15 +3514,11 @@ export const MindMapBlock = React.memo(function MindMapBlock({
                       <button
                         key={d.id}
                         type="button"
-                        onClick={() =>
-                          setBranchAddMenu((prev) =>
-                            prev ? { ...prev, side: d.id } : null
-                          )
-                        }
+                        onClick={() => setBranchAddMenu((prev) => (prev ? { ...prev, side: d.id } : null))}
                         className={`h-6 rounded-lg text-[10.5px] font-semibold transition-colors ${
                           branchAddMenu.side === d.id
                             ? 'bg-emerald-600 text-white'
-                            : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200/70'
+                            : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
                         }`}
                       >
                         {d.label}
@@ -3300,24 +3526,18 @@ export const MindMapBlock = React.memo(function MindMapBlock({
                     ))}
                   </div>
 
-                  {/* Visual Branch Structure Grid */}
                   <div className="grid grid-cols-2 gap-1.5">
                     {styleOptions.map((opt) => (
                       <button
                         key={opt.flow}
                         type="button"
                         onClick={() =>
-                          addChildNode(
-                            branchAddMenu.nodeId,
-                            branchAddMenu.side,
-                            opt.flow,
-                            starterTreeMode
-                          )
+                          addChildNode(branchAddMenu.nodeId, branchAddMenu.side, opt.flow, starterTreeMode)
                         }
-                        className={`group/opt p-1.5 rounded-xl border text-left flex items-center gap-2 transition-all active:scale-[0.98] ${
+                        className={`group/opt p-1.5 rounded-xl border text-left flex items-center gap-2 transition-all ${
                           opt.recommended
-                            ? 'border-emerald-500/60 bg-emerald-50/50 dark:bg-emerald-950/30 hover:bg-emerald-50 dark:hover:bg-emerald-950/60'
-                            : 'border-slate-200 dark:border-slate-700/80 bg-slate-50/60 dark:bg-slate-800/50 hover:border-emerald-400 hover:bg-emerald-50/30 dark:hover:bg-slate-800'
+                            ? 'border-emerald-500/60 bg-emerald-50/50 dark:bg-emerald-950/30'
+                            : 'border-slate-200 dark:border-slate-700/80 bg-slate-50/60 dark:bg-slate-800/50 hover:border-emerald-400'
                         } ${opt.flow === 'balanced' ? 'col-span-2' : ''}`}
                       >
                         <span className="text-emerald-600 dark:text-emerald-400 shrink-0">
@@ -3335,24 +3555,20 @@ export const MindMapBlock = React.memo(function MindMapBlock({
                     ))}
                   </div>
 
-                  {/* Optional Add Sibling Shortcut for Non-Root Nodes */}
                   {!isTargetRoot && (
-                    <div className="pt-1 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between gap-1.5">
+                    <div className="pt-1 border-t border-slate-100 dark:border-slate-800">
                       <button
                         type="button"
                         onClick={() =>
                           addSiblingNode(
                             branchAddMenu.nodeId,
-                            branchAddMenu.side === 'up' ||
-                              branchAddMenu.side === 'left'
-                              ? 'before'
-                              : 'after'
+                            branchAddMenu.side === 'up' || branchAddMenu.side === 'left' ? 'before' : 'after'
                           )
                         }
-                        className="w-full h-6 px-2 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-sky-50 dark:hover:bg-sky-950/50 text-[10.5px] font-semibold text-sky-700 dark:text-sky-300 inline-flex items-center justify-center gap-1 transition-colors"
+                        className="w-full h-6 px-2 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-sky-50 text-[10.5px] font-semibold text-sky-700 dark:text-sky-300 inline-flex items-center justify-center gap-1"
                       >
                         <Plus className="w-3 h-3" />
-                        <span>Add Sibling on Same Level Instead</span>
+                        <span>Add Sibling on Same Level</span>
                       </button>
                     </div>
                   )}
@@ -3360,7 +3576,6 @@ export const MindMapBlock = React.memo(function MindMapBlock({
               );
             })()}
 
-          {/* Drag Ghost Follower */}
           {dragState && (
             <div
               style={{
@@ -3373,138 +3588,359 @@ export const MindMapBlock = React.memo(function MindMapBlock({
               {dragState.label}
             </div>
           )}
-
-          {/* Contextual Hint Overlay (Bottom Right, quiet) */}
-          {!effectiveReadOnly && (
-            <div className="hidden md:flex items-center gap-2 absolute bottom-2 right-2.5 text-[10px] text-slate-400 dark:text-slate-500 pointer-events-none">
-              <span>Tap + on any side (Left, Right, Below, Above) to pick branch style</span>
-              <span>·</span>
-              <span>Drag node to move</span>
-            </div>
-          )}
         </div>
       )}
 
-      {/* Contextual Selected Node Inspector Strip (shown only when unlocked) */}
+      {/* Selected Relationship / Boundary / Summary Inline Editors */}
+      {!effectiveReadOnly && activeRel && (
+        <div className="px-3 py-1.5 border-t border-amber-200 dark:border-amber-800 bg-amber-50/70 dark:bg-amber-950/40 flex items-center gap-2 flex-wrap text-xs shrink-0">
+          <span className="font-semibold text-amber-800 dark:text-amber-200">Relationship:</span>
+          <input
+            type="text"
+            value={activeRel.label || ''}
+            onChange={(e) =>
+              updateActiveSheet(
+                (sh) => ({
+                  ...sh,
+                  relationships: sh.relationships.map((r) =>
+                    r.id === activeRel.id ? { ...r, label: e.target.value } : r
+                  ),
+                }),
+                false
+              )
+            }
+            placeholder="Arrow label…"
+            className="h-6 px-2 rounded border border-amber-300 dark:border-amber-700 bg-white dark:bg-slate-900 text-xs outline-none"
+          />
+          <select
+            value={activeRel.style || 'dashed'}
+            onChange={(e) =>
+              updateActiveSheet(
+                (sh) => ({
+                  ...sh,
+                  relationships: sh.relationships.map((r) =>
+                    r.id === activeRel.id
+                      ? { ...r, style: e.target.value as 'dashed' | 'solid' | 'dotted' }
+                      : r
+                  ),
+                }),
+                true
+              )
+            }
+            className="h-6 px-1.5 rounded border border-amber-300 dark:border-amber-700 bg-white dark:bg-slate-900 text-xs"
+          >
+            <option value="dashed">Dashed</option>
+            <option value="solid">Solid</option>
+            <option value="dotted">Dotted</option>
+          </select>
+          <button
+            type="button"
+            onClick={() => {
+              updateActiveSheet(
+                (sh) => ({
+                  ...sh,
+                  relationships: sh.relationships.filter((r) => r.id !== activeRel.id),
+                }),
+                true
+              );
+              setEditingRelId(null);
+            }}
+            className="h-6 px-2 rounded bg-rose-50 text-rose-600 font-medium inline-flex items-center gap-1"
+          >
+            <Trash2 className="w-3 h-3" />
+            <span>Delete Arrow</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setEditingRelId(null)}
+            className="ml-auto h-6 px-2 rounded bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700"
+          >
+            Done
+          </button>
+        </div>
+      )}
+
+      {!effectiveReadOnly && activeBoundary && (
+        <div className="px-3 py-1.5 border-t border-sky-200 dark:border-sky-800 bg-sky-50/70 dark:bg-sky-950/40 flex items-center gap-2 flex-wrap text-xs shrink-0">
+          <span className="font-semibold text-sky-800 dark:text-sky-200">Boundary:</span>
+          <input
+            type="text"
+            value={activeBoundary.label || ''}
+            onChange={(e) =>
+              updateActiveSheet(
+                (sh) => ({
+                  ...sh,
+                  boundaries: sh.boundaries.map((b) =>
+                    b.id === activeBoundary.id ? { ...b, label: e.target.value } : b
+                  ),
+                }),
+                false
+              )
+            }
+            placeholder="Boundary group title…"
+            className="h-6 px-2 rounded border border-sky-300 dark:border-sky-700 bg-white dark:bg-slate-900 text-xs outline-none"
+          />
+          <select
+            value={activeBoundary.variant || 'rounded'}
+            onChange={(e) =>
+              updateActiveSheet(
+                (sh) => ({
+                  ...sh,
+                  boundaries: sh.boundaries.map((b) =>
+                    b.id === activeBoundary.id
+                      ? { ...b, variant: e.target.value as 'rounded' | 'cloud' }
+                      : b
+                  ),
+                }),
+                true
+              )
+            }
+            className="h-6 px-1.5 rounded border border-sky-300 dark:border-sky-700 bg-white dark:bg-slate-900 text-xs"
+          >
+            <option value="rounded">Rounded Box</option>
+            <option value="cloud">Cloud Box</option>
+          </select>
+          <button
+            type="button"
+            onClick={() => {
+              updateActiveSheet(
+                (sh) => ({
+                  ...sh,
+                  boundaries: sh.boundaries.filter((b) => b.id !== activeBoundary.id),
+                }),
+                true
+              );
+              setEditingBoundaryId(null);
+            }}
+            className="h-6 px-2 rounded bg-rose-50 text-rose-600 font-medium inline-flex items-center gap-1"
+          >
+            <Trash2 className="w-3 h-3" />
+            <span>Remove Boundary</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setEditingBoundaryId(null)}
+            className="ml-auto h-6 px-2 rounded bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700"
+          >
+            Done
+          </button>
+        </div>
+      )}
+
+      {!effectiveReadOnly && activeSummary && (
+        <div className="px-3 py-1.5 border-t border-violet-200 dark:border-violet-800 bg-violet-50/70 dark:bg-violet-950/40 flex items-center gap-2 flex-wrap text-xs shrink-0">
+          <span className="font-semibold text-violet-800 dark:text-violet-200">Summary Bracket:</span>
+          <input
+            type="text"
+            value={activeSummary.text}
+            onChange={(e) =>
+              updateActiveSheet(
+                (sh) => ({
+                  ...sh,
+                  summaries: sh.summaries.map((s) =>
+                    s.id === activeSummary.id ? { ...s, text: e.target.value } : s
+                  ),
+                }),
+                false
+              )
+            }
+            placeholder="Summary label…"
+            className="h-6 px-2 rounded border border-violet-300 dark:border-violet-700 bg-white dark:bg-slate-900 text-xs outline-none"
+          />
+          <button
+            type="button"
+            onClick={() => {
+              updateActiveSheet(
+                (sh) => ({
+                  ...sh,
+                  summaries: sh.summaries.filter((s) => s.id !== activeSummary.id),
+                }),
+                true
+              );
+              setEditingSummaryId(null);
+            }}
+            className="h-6 px-2 rounded bg-rose-50 text-rose-600 font-medium inline-flex items-center gap-1"
+          >
+            <Trash2 className="w-3 h-3" />
+            <span>Remove Summary</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setEditingSummaryId(null)}
+            className="ml-auto h-6 px-2 rounded bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700"
+          >
+            Done
+          </button>
+        </div>
+      )}
+
+      {/* Contextual Selected Node Inspector Strip (when unlocked) */}
       {!effectiveReadOnly && (
         <div className="px-3 py-1.5 border-t border-slate-200 dark:border-slate-800 bg-slate-50/75 dark:bg-slate-900/75 flex items-center justify-between gap-2 flex-wrap shrink-0">
           <div className="flex items-center gap-1.5 flex-wrap">
-            {/* 4-Way Explicit Add Actions on Selected Node */}
-            <div className="inline-flex items-center gap-1 flex-wrap">
-              <button
-                type="button"
-                title="Add branch to the Left (choose style)"
-                onClick={(e) =>
-                  openBranchAddPicker(selectedNode.id, 'left', e.currentTarget)
-                }
-                className="h-6 px-2 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 hover:bg-slate-100 dark:hover:bg-slate-800 text-[11px] font-medium text-slate-700 dark:text-slate-200 inline-flex items-center gap-1 whitespace-nowrap"
-              >
-                <ArrowLeft className="w-3 h-3 text-purple-600" />
-                <span>+ Left</span>
-              </button>
-              <button
-                type="button"
-                title="Add branch to the Right (choose style)"
-                onClick={(e) =>
-                  openBranchAddPicker(selectedNode.id, 'right', e.currentTarget)
-                }
-                className="h-6 px-2 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 hover:bg-slate-100 dark:hover:bg-slate-800 text-[11px] font-medium text-slate-700 dark:text-slate-200 inline-flex items-center gap-1 whitespace-nowrap"
-              >
-                <ArrowRight className="w-3 h-3 text-emerald-600" />
-                <span>+ Right</span>
-              </button>
-              <button
-                type="button"
-                title="Add branch Below (Org / Tree style)"
-                onClick={(e) =>
-                  openBranchAddPicker(selectedNode.id, 'down', e.currentTarget)
-                }
-                className="h-6 px-2 rounded-md border border-emerald-300 dark:border-emerald-700 bg-emerald-50/60 dark:bg-emerald-950/40 hover:bg-emerald-100/70 dark:hover:bg-emerald-950/70 text-[11px] font-semibold text-emerald-800 dark:text-emerald-200 inline-flex items-center gap-1 whitespace-nowrap"
-              >
-                <ArrowDown className="w-3 h-3 text-emerald-600" />
-                <span>+ Below</span>
-              </button>
-              <button
-                type="button"
-                title="Add branch Above (Org / Tree style)"
-                onClick={(e) =>
-                  openBranchAddPicker(selectedNode.id, 'up', e.currentTarget)
-                }
-                className="h-6 px-2 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 hover:bg-slate-100 dark:hover:bg-slate-800 text-[11px] font-medium text-slate-700 dark:text-slate-200 inline-flex items-center gap-1 whitespace-nowrap"
-              >
-                <ArrowUp className="w-3 h-3 text-amber-600" />
-                <span>+ Above</span>
-              </button>
-              {!selectedIsRoot && (
+            {!selectedFloating && (
+              <div className="inline-flex items-center gap-1 flex-wrap">
                 <button
                   type="button"
-                  title="Add sibling on the same level (Enter)"
-                  onClick={() => addSiblingNode(selectedNode.id, 'after')}
-                  className="h-6 px-2 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 hover:bg-slate-100 dark:hover:bg-slate-800 text-[11px] font-medium text-sky-700 dark:text-sky-300 inline-flex items-center gap-1 whitespace-nowrap"
+                  onClick={(e) => openBranchAddPicker(selectedNode.id, 'left', e.currentTarget)}
+                  className="h-6 px-2 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 hover:bg-slate-100 text-[11px] font-medium text-slate-700 dark:text-slate-200 inline-flex items-center gap-1 whitespace-nowrap"
                 >
-                  <Plus className="w-3 h-3 text-sky-600" />
-                  <span>Sibling</span>
+                  <ArrowLeft className="w-3 h-3 text-purple-600" />
+                  <span>+ Left</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={(e) => openBranchAddPicker(selectedNode.id, 'right', e.currentTarget)}
+                  className="h-6 px-2 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 hover:bg-slate-100 text-[11px] font-medium text-slate-700 dark:text-slate-200 inline-flex items-center gap-1 whitespace-nowrap"
+                >
+                  <ArrowRight className="w-3 h-3 text-emerald-600" />
+                  <span>+ Right</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={(e) => openBranchAddPicker(selectedNode.id, 'down', e.currentTarget)}
+                  className="h-6 px-2 rounded-md border border-emerald-300 dark:border-emerald-700 bg-emerald-50/60 dark:bg-emerald-950/40 text-[11px] font-semibold text-emerald-800 dark:text-emerald-200 inline-flex items-center gap-1 whitespace-nowrap"
+                >
+                  <ArrowDown className="w-3 h-3 text-emerald-600" />
+                  <span>+ Below</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={(e) => openBranchAddPicker(selectedNode.id, 'up', e.currentTarget)}
+                  className="h-6 px-2 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 hover:bg-slate-100 text-[11px] font-medium text-slate-700 dark:text-slate-200 inline-flex items-center gap-1 whitespace-nowrap"
+                >
+                  <ArrowUp className="w-3 h-3 text-amber-600" />
+                  <span>+ Above</span>
+                </button>
+                {!selectedIsRoot && (
+                  <button
+                    type="button"
+                    onClick={() => addSiblingNode(selectedNode.id, 'after')}
+                    className="h-6 px-2 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 hover:bg-slate-100 text-[11px] font-medium text-sky-700 dark:text-sky-300 inline-flex items-center gap-1 whitespace-nowrap"
+                  >
+                    <Plus className="w-3 h-3 text-sky-600" />
+                    <span>Sibling</span>
+                  </button>
+                )}
+              </div>
+            )}
+
+            {/* Xmind Element Actions: Relate, Boundary, Summary, Floating, Drill Focus */}
+            <div className="inline-flex items-center gap-1 border-l border-slate-200 dark:border-slate-800 pl-1.5 flex-wrap">
+              <button
+                type="button"
+                title="Draw curved relationship arrow from selected node to another node"
+                onClick={() => setRelatingFromId(relatingFromId ? null : selectedNode.id)}
+                className={`h-6 px-1.5 rounded text-[11px] font-medium inline-flex items-center gap-1 whitespace-nowrap ${
+                  relatingFromId
+                    ? 'bg-amber-500 text-white'
+                    : 'text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800'
+                }`}
+              >
+                <Waypoints className="w-3 h-3" />
+                <span>Relate</span>
+              </button>
+
+              {!selectedFloating && (
+                <>
+                  <button
+                    type="button"
+                    title="Wrap selected branch in a Boundary box"
+                    onClick={() => toggleBoundaryOnNode(selectedNode.id)}
+                    className={`h-6 px-1.5 rounded text-[11px] font-medium inline-flex items-center gap-1 whitespace-nowrap ${
+                      activeSheet.boundaries.some((b) => b.nodeId === selectedNode.id)
+                        ? 'bg-sky-50 dark:bg-sky-950/60 text-sky-700 dark:text-sky-300'
+                        : 'text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800'
+                    }`}
+                  >
+                    <Boxes className="w-3 h-3" />
+                    <span>Boundary</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    title="Add curly Summary bracket for selected node/children"
+                    onClick={() => addSummaryForNode(selectedNode.id)}
+                    className="h-6 px-1.5 rounded text-[11px] font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800 inline-flex items-center gap-1 whitespace-nowrap"
+                  >
+                    <Layers className="w-3 h-3" />
+                    <span>Summary</span>
+                  </button>
+                </>
+              )}
+
+              <button
+                type="button"
+                title="Add an independent Floating Topic anywhere on canvas"
+                onClick={addFloatingTopic}
+                className="h-6 px-1.5 rounded text-[11px] font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800 inline-flex items-center gap-1 whitespace-nowrap"
+              >
+                <Plus className="w-3 h-3 text-sky-600" />
+                <span>Floating</span>
+              </button>
+
+              {!selectedIsRoot && !selectedFloating && (
+                <button
+                  type="button"
+                  title="Drill down & focus solely on this branch"
+                  onClick={() => {
+                    setDrillRootId(selectedNode.id);
+                    hasAutoFittedRef.current = false;
+                  }}
+                  className="h-6 px-1.5 rounded text-[11px] font-medium text-amber-700 dark:text-amber-300 hover:bg-amber-50 dark:hover:bg-amber-950/40 inline-flex items-center gap-1 whitespace-nowrap"
+                >
+                  <FolderTree className="w-3 h-3" />
+                  <span>Focus</span>
                 </button>
               )}
             </div>
 
-            {/* Per-Node Subtree Structure Selector & Branch Side Mover */}
-            <div className="inline-flex items-center gap-1 border-l border-slate-200 dark:border-slate-800 pl-1.5">
-              <select
-                aria-label="Selected branch children structure"
-                title="Choose how sub-branches of this selected node expand (without changing the rest of the map)"
-                value={selectedNode.subtreeLayout || ''}
-                onChange={(e) => {
-                  const val = e.target.value as MindMapSubtreeFlow | '';
-                  if (val) {
-                    setNodeSubtreeLayout(selectedNode.id, val);
-                  }
-                }}
-                className="h-6 px-1.5 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-[11px] font-medium text-slate-700 dark:text-slate-200 outline-none"
-              >
-                <option value="" disabled>
-                  Branch Flow…
-                </option>
-                <option value="down">Flow: Org Down ↓</option>
-                <option value="right">Flow: Tree Right →</option>
-                <option value="left">Flow: Tree Left ←</option>
-                <option value="up">Flow: Org Up ↑</option>
-                <option value="balanced">Flow: Split ↔</option>
-              </select>
-
-              {!selectedIsRoot && (
+            {/* Per-Node Branch Flow & Side */}
+            {!selectedFloating && (
+              <div className="inline-flex items-center gap-1 border-l border-slate-200 dark:border-slate-800 pl-1.5">
                 <select
-                  aria-label="Move branch to side of parent"
-                  title="Move this branch to Left, Right, Below, or Above its parent"
-                  value={
-                    selectedNode.side ||
-                    (selectedPositioned?.side &&
-                    selectedPositioned.side !== 'center'
-                      ? selectedPositioned.side
-                      : 'right')
-                  }
-                  onChange={(e) =>
-                    setBranchSide(
-                      selectedNode.id,
-                      e.target.value as MindMapBranchSide
-                    )
-                  }
+                  aria-label="Selected branch children flow"
+                  value={selectedNode.subtreeLayout || ''}
+                  onChange={(e) => {
+                    const val = e.target.value as MindMapSubtreeFlow | '';
+                    if (val) setNodeSubtreeLayout(selectedNode.id, val);
+                  }}
                   className="h-6 px-1.5 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-[11px] font-medium text-slate-700 dark:text-slate-200 outline-none"
                 >
-                  <option value="left">Side: ← Left</option>
-                  <option value="right">Side: Right →</option>
-                  <option value="down">Side: ↓ Below</option>
-                  <option value="up">Side: ↑ Above</option>
+                  <option value="" disabled>Flow…</option>
+                  <option value="down">Flow: Org ↓</option>
+                  <option value="right">Flow: Tree →</option>
+                  <option value="left">Flow: Tree ←</option>
+                  <option value="up">Flow: Org ↑</option>
+                  <option value="balanced">Flow: Split ↔</option>
                 </select>
-              )}
-            </div>
+                {!selectedIsRoot && (
+                  <select
+                    aria-label="Move branch side"
+                    value={
+                      selectedNode.side ||
+                      (selectedPositioned?.side && selectedPositioned.side !== 'center'
+                        ? selectedPositioned.side
+                        : 'right')
+                    }
+                    onChange={(e) => setBranchSide(selectedNode.id, e.target.value as MindMapBranchSide)}
+                    className="h-6 px-1.5 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-[11px] font-medium text-slate-700 dark:text-slate-200 outline-none"
+                  >
+                    <option value="left">← Left</option>
+                    <option value="right">Right →</option>
+                    <option value="down">↓ Below</option>
+                    <option value="up">↑ Above</option>
+                  </select>
+                )}
+              </div>
+            )}
 
             {/* Reorder / Indent / Outdent */}
-            {!selectedIsRoot && (
+            {!selectedIsRoot && !selectedFloating && (
               <div className="inline-flex items-center gap-0.5 border-l border-slate-200 dark:border-slate-800 pl-1.5">
                 <button
                   type="button"
-                  title="Move sibling earlier (Alt+Up)"
+                  title="Move sibling earlier"
                   onClick={() => moveSibling(selectedNode.id, -1)}
                   className="w-6 h-6 rounded hover:bg-slate-200/70 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 flex items-center justify-center"
                 >
@@ -3512,7 +3948,7 @@ export const MindMapBlock = React.memo(function MindMapBlock({
                 </button>
                 <button
                   type="button"
-                  title="Move sibling later (Alt+Down)"
+                  title="Move sibling later"
                   onClick={() => moveSibling(selectedNode.id, 1)}
                   className="w-6 h-6 rounded hover:bg-slate-200/70 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 flex items-center justify-center"
                 >
@@ -3521,7 +3957,7 @@ export const MindMapBlock = React.memo(function MindMapBlock({
                 {canIndent && (
                   <button
                     type="button"
-                    title="Indent under previous sibling"
+                    title="Indent"
                     onClick={() => indentNode(selectedNode.id)}
                     className="w-6 h-6 rounded hover:bg-slate-200/70 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 flex items-center justify-center"
                   >
@@ -3531,7 +3967,7 @@ export const MindMapBlock = React.memo(function MindMapBlock({
                 {canOutdent && (
                   <button
                     type="button"
-                    title="Promote one level up (Shift+Tab)"
+                    title="Promote up"
                     onClick={() => outdentNode(selectedNode.id)}
                     className="w-6 h-6 rounded hover:bg-slate-200/70 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 flex items-center justify-center"
                   >
@@ -3549,24 +3985,21 @@ export const MindMapBlock = React.memo(function MindMapBlock({
                   <button
                     key={c}
                     type="button"
-                    title="Set branch color"
+                    title="Branch color"
                     onClick={() => setNodeColor(selectedNode.id, c)}
                     style={{ backgroundColor: c }}
                     className={`w-3.5 h-3.5 rounded-full transition-transform ${
-                      active
-                        ? 'scale-125 ring-2 ring-offset-1 ring-slate-400 dark:ring-offset-slate-900'
-                        : 'hover:scale-110'
+                      active ? 'scale-125 ring-2 ring-offset-1 ring-slate-400' : 'hover:scale-110'
                     }`}
                   />
                 );
               })}
             </div>
 
-            {/* Task Toggle, Icons & Note */}
+            {/* Quick Task + Rich Node Properties Drawer Toggle */}
             <div className="inline-flex items-center gap-1 border-l border-slate-200 dark:border-slate-800 pl-1.5">
               <button
                 type="button"
-                title="Toggle task checkbox on node"
                 onClick={() => toggleNodeTask(selectedNode.id)}
                 className={`h-6 px-1.5 rounded text-[11px] font-medium inline-flex items-center gap-1 whitespace-nowrap ${
                   selectedNode.isTask
@@ -3580,55 +4013,48 @@ export const MindMapBlock = React.memo(function MindMapBlock({
 
               <button
                 type="button"
-                title="Add or edit node subtitle note"
-                onClick={() => setEditingNoteOpen((v) => !v)}
-                className={`h-6 px-1.5 rounded text-[11px] font-medium inline-flex items-center gap-1 whitespace-nowrap ${
-                  editingNoteOpen || selectedNode.note?.trim()
-                    ? 'bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-300'
-                    : 'text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800'
+                onClick={() => setRichDrawerOpen((v) => !v)}
+                className={`h-6 px-2 rounded text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap transition-colors ${
+                  richDrawerOpen
+                    ? 'bg-emerald-600 text-white'
+                    : 'bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100'
                 }`}
               >
-                <StickyNote className="w-3 h-3" />
-                <span>Note</span>
+                <Sparkles className="w-3 h-3" />
+                <span>Properties</span>
               </button>
-
-              <select
-                aria-label="Node icon"
-                value={selectedNode.icon || 'none'}
-                onChange={(e) =>
-                  setNodeIcon(
-                    selectedNode.id,
-                    e.target.value as MindMapNodeIcon
-                  )
-                }
-                className="h-6 px-1 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-[11px] text-slate-700 dark:text-slate-200 outline-none"
-              >
-                {NODE_ICON_OPTIONS.map((opt) => (
-                  <option key={opt.id} value={opt.id}>
-                    {opt.id === 'none' ? 'Icon: None' : opt.label}
-                  </option>
-                ))}
-              </select>
             </div>
           </div>
 
-          {/* Right Side of Inspector: Duplicate & Delete */}
+          {/* Right Side: Attach Floating / Duplicate / Delete */}
           {!selectedIsRoot && (
             <div className="flex items-center gap-1 shrink-0">
+              {selectedFloating && (
+                <button
+                  type="button"
+                  onClick={() => reparentNode(selectedFloating.id, fullRoot.id, 'right')}
+                  className="h-6 px-2 rounded text-[11px] font-medium text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/50 inline-flex items-center gap-1"
+                >
+                  <Plus className="w-3 h-3" />
+                  <span>Attach to Map</span>
+                </button>
+              )}
+              {!selectedFloating && (
+                <button
+                  type="button"
+                  title="Duplicate subtree"
+                  onClick={() => duplicateBranch(selectedNode.id)}
+                  className="h-6 px-2 rounded text-[11px] font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800 inline-flex items-center gap-1"
+                >
+                  <Copy className="w-3 h-3" />
+                  <span className="hidden sm:inline">Duplicate</span>
+                </button>
+              )}
               <button
                 type="button"
-                title="Duplicate subtree"
-                onClick={() => duplicateBranch(selectedNode.id)}
-                className="h-6 px-2 rounded text-[11px] font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800 inline-flex items-center gap-1 whitespace-nowrap"
-              >
-                <Copy className="w-3 h-3" />
-                <span className="hidden sm:inline">Duplicate</span>
-              </button>
-              <button
-                type="button"
-                title="Delete selected branch (Delete)"
+                title="Delete selected node"
                 onClick={() => deleteNodeById(selectedNode.id)}
-                className="h-6 px-2 rounded text-[11px] font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 inline-flex items-center gap-1 whitespace-nowrap"
+                className="h-6 px-2 rounded text-[11px] font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 inline-flex items-center gap-1"
               >
                 <Trash2 className="w-3 h-3" />
                 <span>Delete</span>
@@ -3638,41 +4064,438 @@ export const MindMapBlock = React.memo(function MindMapBlock({
         </div>
       )}
 
-      {/* Optional Node Subtitle Note Editor Strip */}
-      {!readOnly && editingNoteOpen && (
-        <div className="px-3 py-1.5 border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 flex items-center gap-2 shrink-0">
-          <StickyNote className="w-3.5 h-3.5 text-amber-500 shrink-0" />
-          <input
-            type="text"
-            autoFocus
-            value={selectedNode.note || ''}
-            onChange={(e) => {
-              const val = e.target.value;
-              commitTree(
-                updateNodeById(localRootRef.current, selectedNode.id, (n) => ({
-                  ...n,
-                  note: val,
-                })),
-                false
-              );
-            }}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' || e.key === 'Escape') {
-                e.preventDefault();
-                setEditingNoteOpen(false);
-              }
-            }}
-            placeholder={`Add subtitle note for "${selectedNode.text || 'node'}"…`}
-            className="flex-1 bg-transparent text-xs text-slate-800 dark:text-slate-100 outline-none placeholder:text-slate-400"
-          />
-          <button
-            type="button"
-            onClick={() => setEditingNoteOpen(false)}
-            className="h-6 px-2 rounded bg-slate-100 dark:bg-slate-800 text-[11px] font-medium text-slate-700 dark:text-slate-200"
-          >
-            Done
-          </button>
+      {/* Rich Node Properties Drawer (Note, Links, Tags/Stickers, Shapes, Image/Math/Voice, Callout) */}
+      {!effectiveReadOnly && richDrawerOpen && (
+        <div className="px-3 py-2.5 border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 flex flex-col gap-2 shrink-0 text-xs">
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <div className="inline-flex items-center gap-1 p-0.5 rounded-lg bg-slate-100 dark:bg-slate-800">
+              {(
+                [
+                  { id: 'note', label: 'Note & Callout', icon: StickyNote },
+                  { id: 'link', label: 'Link & Due/Prio', icon: Link2 },
+                  { id: 'style', label: 'Shape, Labels & Stickers', icon: Tag },
+                  { id: 'media', label: 'Image, Math & Voice', icon: Sigma },
+                ] as const
+              ).map((tab) => {
+                const TIcon = tab.icon;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setRichTab(tab.id)}
+                    className={`h-6 px-2 rounded-md text-[11px] font-medium inline-flex items-center gap-1 whitespace-nowrap ${
+                      richTab === tab.id
+                        ? 'bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 shadow-2xs'
+                        : 'text-slate-600 dark:text-slate-400'
+                    }`}
+                  >
+                    <TIcon className="w-3 h-3" />
+                    <span>{tab.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+            <button
+              type="button"
+              onClick={() => setRichDrawerOpen(false)}
+              className="h-6 px-2 rounded bg-slate-100 dark:bg-slate-800 text-[11px] font-medium text-slate-600 dark:text-slate-300"
+            >
+              Close
+            </button>
+          </div>
+
+          {richTab === 'note' && (
+            <div className="grid sm:grid-cols-2 gap-2">
+              <div className="flex items-center gap-2 border border-slate-200 dark:border-slate-800 rounded-lg px-2 py-1">
+                <StickyNote className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+                <input
+                  type="text"
+                  value={selectedNode.note || ''}
+                  onChange={(e) =>
+                    updateAnyNodeById(selectedNode.id, (n) => ({ ...n, note: e.target.value }), false)
+                  }
+                  placeholder={`Subtitle note for "${selectedNode.text || 'node'}"…`}
+                  className="flex-1 bg-transparent outline-none text-xs text-slate-800 dark:text-slate-100"
+                />
+              </div>
+              <div className="flex items-center gap-2 border border-slate-200 dark:border-slate-800 rounded-lg px-2 py-1">
+                <MessageSquarePlus className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+                <input
+                  type="text"
+                  value={selectedNode.callout?.text || ''}
+                  onChange={(e) => {
+                    const txt = e.target.value;
+                    updateAnyNodeById(
+                      selectedNode.id,
+                      (n) => ({
+                        ...n,
+                        callout: txt.trim() ? { text: txt, color: '#f59e0b' } : undefined,
+                      }),
+                      false
+                    );
+                  }}
+                  placeholder="Callout speech bubble above node…"
+                  className="flex-1 bg-transparent outline-none text-xs text-slate-800 dark:text-slate-100"
+                />
+              </div>
+            </div>
+          )}
+
+          {richTab === 'link' && (
+            <div className="grid sm:grid-cols-4 gap-2">
+              <div className="flex items-center gap-1.5 border border-slate-200 dark:border-slate-800 rounded-lg px-2 py-1">
+                <Link2 className="w-3.5 h-3.5 text-sky-500 shrink-0" />
+                <input
+                  type="url"
+                  value={selectedNode.linkUrl || ''}
+                  onChange={(e) =>
+                    updateAnyNodeById(
+                      selectedNode.id,
+                      (n) => ({ ...n, linkUrl: e.target.value || undefined }),
+                      false
+                    )
+                  }
+                  placeholder="https://external-url…"
+                  className="flex-1 bg-transparent outline-none text-xs text-slate-800 dark:text-slate-100 min-w-0"
+                />
+              </div>
+
+              <select
+                aria-label="Link to JivanLekh note"
+                value={selectedNode.linkNoteId || ''}
+                onChange={(e) =>
+                  updateAnyNodeById(
+                    selectedNode.id,
+                    (n) => ({ ...n, linkNoteId: e.target.value || undefined }),
+                    true
+                  )
+                }
+                className="h-7 px-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-xs text-slate-700 dark:text-slate-200"
+              >
+                <option value="">Link JivanLekh Note…</option>
+                {availableNotes.map((note) => (
+                  <option key={note.id} value={note.id}>
+                    {note.title || 'Untitled Note'}
+                  </option>
+                ))}
+              </select>
+
+              <select
+                aria-label="Priority"
+                value={selectedNode.priority || ''}
+                onChange={(e) => {
+                  const val = e.target.value ? (Number(e.target.value) as 1 | 2 | 3) : undefined;
+                  updateAnyNodeById(selectedNode.id, (n) => ({ ...n, priority: val }), true);
+                }}
+                className="h-7 px-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-xs text-slate-700 dark:text-slate-200"
+              >
+                <option value="">Priority: None</option>
+                <option value="1">P1 · Urgent</option>
+                <option value="2">P2 · High</option>
+                <option value="3">P3 · Normal</option>
+              </select>
+
+              <input
+                type="date"
+                aria-label="Due date"
+                value={selectedNode.dueDate || ''}
+                onChange={(e) =>
+                  updateAnyNodeById(
+                    selectedNode.id,
+                    (n) => ({ ...n, dueDate: e.target.value || undefined }),
+                    true
+                  )
+                }
+                className="h-7 px-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-xs text-slate-700 dark:text-slate-200"
+              />
+            </div>
+          )}
+
+          {richTab === 'style' && (
+            <div className="flex flex-col gap-2">
+              <div className="flex items-center gap-2 flex-wrap">
+                <select
+                  aria-label="Node shape"
+                  value={selectedNode.shape || 'auto'}
+                  onChange={(e) =>
+                    updateAnyNodeById(
+                      selectedNode.id,
+                      (n) => ({ ...n, shape: e.target.value as MindMapNodeShape }),
+                      true
+                    )
+                  }
+                  className="h-7 px-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-xs"
+                >
+                  {NODE_SHAPE_OPTIONS.map((opt) => (
+                    <option key={opt.id} value={opt.id}>
+                      Shape: {opt.label}
+                    </option>
+                  ))}
+                </select>
+
+                <select
+                  aria-label="Node icon"
+                  value={selectedNode.icon || 'none'}
+                  onChange={(e) => setNodeIcon(selectedNode.id, e.target.value as MindMapNodeIcon)}
+                  className="h-7 px-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-xs"
+                >
+                  {NODE_ICON_OPTIONS.map((opt) => (
+                    <option key={opt.id} value={opt.id}>
+                      {opt.id === 'none' ? 'Glyph: None' : opt.label}
+                    </option>
+                  ))}
+                </select>
+
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    const clean = labelInput.trim().replace(/^#/, '');
+                    if (!clean) return;
+                    updateAnyNodeById(
+                      selectedNode.id,
+                      (n) => ({
+                        ...n,
+                        labels: Array.from(new Set([...(n.labels ?? []), clean])).slice(0, 6),
+                      }),
+                      true
+                    );
+                    setLabelInput('');
+                  }}
+                  className="flex items-center gap-1"
+                >
+                  <Hash className="w-3.5 h-3.5 text-slate-400" />
+                  <input
+                    type="text"
+                    value={labelInput}
+                    onChange={(e) => setLabelInput(e.target.value)}
+                    placeholder="Add tag label…"
+                    className="h-7 w-28 px-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-transparent text-xs outline-none"
+                  />
+                  <button
+                    type="submit"
+                    className="h-7 px-2 rounded-lg bg-slate-100 dark:bg-slate-800 text-[11px] font-semibold"
+                  >
+                    Add
+                  </button>
+                </form>
+
+                {selectedNode.labels?.map((lbl) => (
+                  <button
+                    key={lbl}
+                    type="button"
+                    title="Click to remove label"
+                    onClick={() =>
+                      updateAnyNodeById(
+                        selectedNode.id,
+                        (n) => ({ ...n, labels: (n.labels ?? []).filter((l) => l !== lbl) }),
+                        true
+                      )
+                    }
+                    className="h-6 px-2 rounded bg-slate-100 dark:bg-slate-800 text-[11px] text-slate-700 dark:text-slate-200 inline-flex items-center gap-1 hover:bg-rose-50 hover:text-rose-600"
+                  >
+                    <span>#{lbl}</span>
+                    <X className="w-2.5 h-2.5" />
+                  </button>
+                ))}
+              </div>
+
+              <div className="flex items-center gap-1 flex-wrap">
+                <span className="text-[11px] text-slate-500 mr-1">Stickers:</span>
+                {STICKER_MARKERS.map((st) => {
+                  const active = selectedNode.markers?.includes(st.emoji);
+                  return (
+                    <button
+                      key={st.emoji}
+                      type="button"
+                      title={st.label}
+                      onClick={() =>
+                        updateAnyNodeById(
+                          selectedNode.id,
+                          (n) => {
+                            const cur = n.markers ?? [];
+                            const next = cur.includes(st.emoji)
+                              ? cur.filter((m) => m !== st.emoji)
+                              : [...cur, st.emoji].slice(0, 5);
+                            return { ...n, markers: next };
+                          },
+                          true
+                        )
+                      }
+                      className={`w-6 h-6 rounded-md text-xs flex items-center justify-center transition-transform ${
+                        active
+                          ? 'bg-emerald-100 dark:bg-emerald-900/60 ring-1 ring-emerald-500 scale-110'
+                          : 'hover:bg-slate-100 dark:hover:bg-slate-800'
+                      }`}
+                    >
+                      {st.emoji}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {richTab === 'media' && (
+            <div className="grid sm:grid-cols-3 gap-2 items-center">
+              <div className="flex items-center gap-1.5 border border-slate-200 dark:border-slate-800 rounded-lg px-2 py-1">
+                <Sigma className="w-3.5 h-3.5 text-sky-500 shrink-0" />
+                <input
+                  type="text"
+                  value={selectedNode.mathFormula || ''}
+                  onChange={(e) =>
+                    updateAnyNodeById(
+                      selectedNode.id,
+                      (n) => ({ ...n, mathFormula: e.target.value }),
+                      false
+                    )
+                  }
+                  placeholder="LaTeX e.g. E = mc^2"
+                  className="flex-1 bg-transparent outline-none text-xs font-mono min-w-0"
+                />
+              </div>
+
+              <div className="flex items-center gap-1.5">
+                <label className="h-7 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 hover:bg-slate-100 cursor-pointer inline-flex items-center gap-1 text-[11px] font-medium">
+                  <ImageIcon className="w-3.5 h-3.5 text-emerald-600" />
+                  <span>{selectedNode.imageDataUrl ? 'Change Image' : 'Attach Image'}</span>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      if (!file) return;
+                      const reader = new FileReader();
+                      reader.onload = () => {
+                        if (typeof reader.result === 'string') {
+                          updateAnyNodeById(
+                            selectedNode.id,
+                            (n) => ({ ...n, imageDataUrl: reader.result as string }),
+                            true
+                          );
+                        }
+                      };
+                      reader.readAsDataURL(file);
+                    }}
+                  />
+                </label>
+                {selectedNode.imageDataUrl && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateAnyNodeById(
+                        selectedNode.id,
+                        (n) => ({ ...n, imageDataUrl: undefined }),
+                        true
+                      )
+                    }
+                    className="h-7 px-2 rounded-lg text-rose-600 hover:bg-rose-50 text-[11px]"
+                  >
+                    Remove Img
+                  </button>
+                )}
+              </div>
+
+              <NodeVoiceRecorderControl
+                value={selectedNode.voiceNote}
+                onSave={(voice) =>
+                  updateAnyNodeById(selectedNode.id, (n) => ({ ...n, voiceNote: voice }), true)
+                }
+                onClear={() =>
+                  updateAnyNodeById(selectedNode.id, (n) => ({ ...n, voiceNote: undefined }), true)
+                }
+              />
+            </div>
+          )}
         </div>
+      )}
+
+      {/* Multi-Sheet Tabs Strip (Bottom) */}
+      <div className="px-3 py-1.5 border-t border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/70 flex items-center justify-between gap-2 overflow-x-auto shrink-0">
+        <div className="flex items-center gap-1">
+          {doc.sheets.map((sh) => {
+            const isActive = sh.id === doc.activeSheetId;
+            const isRenaming = renamingSheetId === sh.id;
+            return (
+              <div
+                key={sh.id}
+                className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium transition-colors ${
+                  isActive
+                    ? 'bg-white dark:bg-slate-950 text-emerald-700 dark:text-emerald-300 border border-slate-200 dark:border-slate-700 shadow-2xs'
+                    : 'text-slate-600 dark:text-slate-400 hover:bg-slate-200/60 dark:hover:bg-slate-800 cursor-pointer'
+                }`}
+              >
+                {isRenaming && !effectiveReadOnly ? (
+                  <input
+                    type="text"
+                    autoFocus
+                    value={sh.name}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      commitDoc(
+                        {
+                          ...doc,
+                          sheets: doc.sheets.map((s) =>
+                            s.id === sh.id ? { ...s, name: val } : s
+                          ),
+                        },
+                        false
+                      );
+                    }}
+                    onBlur={() => setRenamingSheetId(null)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === 'Escape') setRenamingSheetId(null);
+                    }}
+                    className="w-20 bg-transparent outline-none text-[11px]"
+                  />
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => switchSheet(sh.id)}
+                    onDoubleClick={() => !effectiveReadOnly && setRenamingSheetId(sh.id)}
+                    className="whitespace-nowrap"
+                  >
+                    {sh.name}
+                  </button>
+                )}
+                {!effectiveReadOnly && doc.sheets.length > 1 && isActive && (
+                  <button
+                    type="button"
+                    title="Delete sheet"
+                    onClick={() => deleteSheet(sh.id)}
+                    className="text-slate-400 hover:text-rose-500 ml-0.5"
+                  >
+                    <X className="w-2.5 h-2.5" />
+                  </button>
+                )}
+              </div>
+            );
+          })}
+          {!effectiveReadOnly && (
+            <button
+              type="button"
+              onClick={addNewSheet}
+              title="Add new mind map sheet"
+              className="h-6 px-2 rounded-md text-[11px] font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800 inline-flex items-center gap-0.5 whitespace-nowrap"
+            >
+              <Plus className="w-3 h-3" />
+              <span>Sheet</span>
+            </button>
+          )}
+        </div>
+
+        <span className="text-[10px] text-slate-400 hidden md:inline whitespace-nowrap">
+          Double-click sheet to rename · Ctrl+Wheel to zoom
+        </span>
+      </div>
+
+      {/* Pitch Presentation Overlay */}
+      {pitchModeOpen && (
+        <MindMapPitchOverlay
+          root={displayedRoot}
+          startNodeId={selectedNode.id}
+          onClose={() => setPitchModeOpen(false)}
+        />
       )}
     </div>
   );

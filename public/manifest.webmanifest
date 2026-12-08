@@ -1,0 +1,33 @@
+{
+  "id": "/",
+  "name": "JivanLekh-Next — Encrypted Cross-Platform Note Workspace",
+  "short_name": "JivanLekh",
+  "description": "End-to-end encrypted, local-first cross-platform note-taking workspace for Android, Windows, Linux, macOS, and Web.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#090d16",
+  "theme_color": "#ea580c",
+  "categories": ["productivity", "utilities", "education"],
+  "icons": [
+    {
+      "src": "/assets/aistudio/JivanLekh-Orange-Cream_27525b69.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/assets/aistudio/JivanLekh-Orange-Cream_27525b69.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/assets/aistudio/JivanLekh-Dark-Mode_75434e22.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}

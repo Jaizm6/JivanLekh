@@ -61,6 +61,7 @@ import {
   ListTree,
   PieChart,
   BookOpen,
+  Shield,
 } from 'lucide-react';
 import {
   BULLET_LIST_STYLES,
@@ -74,6 +75,7 @@ import {
   createDefaultCanvasPayload,
   createDefaultChartPayload,
   createDefaultMindMapRoot,
+  createDefaultNetworkPayload,
   createDefaultTabsPayload,
   looksLikeInlineMath,
   normalizeCodeLanguage,
@@ -161,6 +163,11 @@ const TabsBlock = lazy(() =>
 );
 const CanvasBlock = lazy(() =>
   import('./blocks/CanvasBlock').then((m) => ({ default: m.CanvasBlock }))
+);
+const NetworkTopologyBlock = lazy(() =>
+  import('./blocks/NetworkTopologyBlock').then((m) => ({
+    default: m.NetworkTopologyBlock,
+  }))
 );
 const InlineMathPopover = lazy(() =>
   import('./blocks/InlineMathPopover').then((m) => ({
@@ -462,9 +469,9 @@ const SLASH_COMMANDS: SlashCommandItem[] = [
   },
   {
     type: 'sketch',
-    label: 'Sketch',
-    description: 'Draw with a vector sketchpad',
-    keywords: ['sketch', 'draw', 'canvas', 'doodle', 'pencil'],
+    label: 'Paint & Krita Art Studio',
+    description: 'MS Paint & Krita brushes, symmetry, 4 layers, shapes, flood fill & ruler',
+    keywords: ['sketch', 'paint', 'krita', 'draw', 'art', 'canvas', 'brush', 'pencil', 'mandala'],
     section: 'Media & Math',
     color: '#9333ea',
     icon: Pencil,
@@ -552,12 +559,21 @@ const SLASH_COMMANDS: SlashCommandItem[] = [
   },
   {
     type: 'mindmap',
-    label: 'Mind Map',
-    description: 'Interactive tree mind-map with branches',
-    keywords: ['mindmap', 'mind map', 'tree', 'brainstorm', 'nodes'],
+    label: 'Mind Map (Xmind Studio)',
+    description: '8 layouts, relationships, boundaries, summaries, pitch deck & multi-sheet',
+    keywords: ['mindmap', 'mind map', 'xmind', 'tree', 'brainstorm', 'nodes', 'fishbone', 'timeline', 'matrix'],
     section: 'Study & Diagrams',
     color: '#059669',
     icon: GitFork,
+  },
+  {
+    type: 'network',
+    label: 'Network & Firewall Lab',
+    description: 'Packet Tracer topology, NGFW ACL rules, VLANs, APs & live packet trace',
+    keywords: ['network', 'firewall', 'packet tracer', 'cisco', 'switch', 'router', 'vlan', 'ap', 'topology', 'cidr', 'ngfw'],
+    section: 'Study & Diagrams',
+    color: '#dc2626',
+    icon: Shield,
   },
   {
     type: 'chart',
@@ -862,8 +878,8 @@ export function parseMarkdownToBlocks(markdown: string): EditorBlock[] {
       continue;
     }
 
-    // Mind Map, Chart, TOC, Bookmark, Embed, Mermaid, PDF, Include, Tabs, Canvas blocks
-    const customFenceMatch = /^:::(mindmap|chart|toc|bookmark|embed|mermaid|pdf|include|tabs|canvas)\b/i.exec(
+    // Mind Map, Network, Chart, TOC, Bookmark, Embed, Mermaid, PDF, Include, Tabs, Canvas blocks
+    const customFenceMatch = /^:::(mindmap|network|chart|toc|bookmark|embed|mermaid|pdf|include|tabs|canvas)\b/i.exec(
       line.trim()
     );
     if (customFenceMatch) {
@@ -924,7 +940,7 @@ export function parseMarkdownToBlocks(markdown: string): EditorBlock[] {
         }
         if (!inCodeFence) {
           if (
-            /^:::(?:toggle|toggle-h[123]|expense|sketch|voice|video|mindmap|chart|toc|bookmark|embed|mermaid|pdf|include|tabs|canvas|columns)\b/i.test(
+            /^:::(?:toggle|toggle-h[123]|expense|sketch|voice|video|mindmap|network|chart|toc|bookmark|embed|mermaid|pdf|include|tabs|canvas|columns)\b/i.test(
               trimmed
             )
           ) {
@@ -1241,6 +1257,8 @@ export function serializeBlocksToMarkdown(blocks: EditorBlock[]): string {
             return `:::tabs\n${b.text || JSON.stringify(createDefaultTabsPayload())}\n:::`;
           case 'canvas':
             return `:::canvas\n${b.text || JSON.stringify(createDefaultCanvasPayload())}\n:::`;
+          case 'network':
+            return `:::network\n${b.text || JSON.stringify(createDefaultNetworkPayload())}\n:::`;
           case 'columns': {
             const count = b.columnCount || 2;
             const cols = Array.from(
@@ -4516,6 +4534,13 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
         text: JSON.stringify(createDefaultCanvasPayload()),
       };
     }
+    if (type === 'network') {
+      return {
+        id: makeId(),
+        type: 'network',
+        text: JSON.stringify(createDefaultNetworkPayload()),
+      };
+    }
     if (type === 'columns') {
       return {
         id: makeId(),
@@ -4770,10 +4795,11 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
             .replace(/<span style="font-size:\d+px"><\/span>$/i, '')
             .trimEnd()
         : b.text;
-      // Structured blocks (mindmap, pdf, mermaid, toc, tabs, canvas) use their own default payload when empty
+      // Structured blocks (mindmap, network, pdf, mermaid, toc, tabs, canvas) use their own default payload when empty
       const textArg =
         nextType === 'pdf' ||
         nextType === 'mindmap' ||
+        nextType === 'network' ||
         nextType === 'mermaid' ||
         nextType === 'toc' ||
         nextType === 'tabs' ||
@@ -4801,6 +4827,7 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
         'voice',
         'video',
         'mindmap',
+        'network',
         'toc',
         'bookmark',
         'embed',
@@ -6987,7 +7014,7 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
                 </BlockErrorBoundary>
               ) : block.type === 'sketch' ? (
                 <BlockErrorBoundary
-                  label="Vector Sketchpad"
+                  label="Paint & Krita Art Studio"
                   onResetBlock={
                     readOnly ? undefined : () => updateBlock(block.id, { strokes: [] })
                   }
@@ -7056,6 +7083,58 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
                     <MindMapBlock
                       rawPayload={block.text}
                       readOnly={readOnly}
+                      noteMarkdown={markdown}
+                      availableNotes={allNotes
+                        .filter((n) => n.id !== noteId)
+                        .map((n) => ({
+                          id: n.id,
+                          title: n.title,
+                        }))}
+                      onOpenNote={(targetId) => onOpenLinkedNote?.(targetId)}
+                      onConvertToNoteBlocks={(md) => {
+                        if (readOnly) return;
+                        const generated = parseMarkdownToBlocks(md);
+                        if (generated.length === 0) return;
+                        const cur = blocksRef.current;
+                        const idx = cur.findIndex((b) => b.id === block.id);
+                        const insertAt = idx >= 0 ? idx + 1 : cur.length;
+                        const next = [...cur];
+                        next.splice(insertAt, 0, ...generated);
+                        commitBlocks(next);
+                      }}
+                      onChangePayload={(nextJson) =>
+                        updateBlock(block.id, { text: nextJson })
+                      }
+                    />
+                  </Suspense>
+                </BlockErrorBoundary>
+              ) : block.type === 'network' ? (
+                <BlockErrorBoundary
+                  label="Network & Firewall Lab"
+                  onResetBlock={
+                    readOnly
+                      ? undefined
+                      : () =>
+                          updateBlock(block.id, {
+                            text: JSON.stringify(createDefaultNetworkPayload()),
+                          })
+                  }
+                >
+                  <Suspense fallback={BlockLoadingFallback}>
+                    <NetworkTopologyBlock
+                      rawPayload={block.text}
+                      readOnly={readOnly}
+                      onInsertRunbookBlocks={(md) => {
+                        if (readOnly) return;
+                        const generated = parseMarkdownToBlocks(md);
+                        if (generated.length === 0) return;
+                        const cur = blocksRef.current;
+                        const idx = cur.findIndex((b) => b.id === block.id);
+                        const insertAt = idx >= 0 ? idx + 1 : cur.length;
+                        const next = [...cur];
+                        next.splice(insertAt, 0, ...generated);
+                        commitBlocks(next);
+                      }}
                       onChangePayload={(nextJson) =>
                         updateBlock(block.id, { text: nextJson })
                       }

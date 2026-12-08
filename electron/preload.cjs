@@ -1,0 +1,13 @@
+/**
+ * JivanOS Native Bridge Preload Script for Windows, Linux, and macOS Desktop Apps
+ */
+const { contextBridge, ipcRenderer } = require('electron');
+
+contextBridge.exposeInMainWorld('JivanOSBridge', {
+  isNativeDesktop: true,
+  platform: process.platform,
+  pinNoteNotification: (payload) => ipcRenderer.invoke('jivanos:pin-note', payload),
+  unpinNoteNotification: (noteId) => ipcRenderer.invoke('jivanos:unpin-note', noteId),
+  openExternalPdf: (payload) => ipcRenderer.invoke('jivanos:open-external-pdf', payload),
+  getPlatformInfo: () => ipcRenderer.invoke('jivanos:get-platform-info'),
+});

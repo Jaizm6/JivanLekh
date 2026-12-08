@@ -1,0 +1,250 @@
+name: JivanLekh Native Apps Auto-Builder (Android, Windows, Linux, macOS)
+
+on:
+  push:
+    branches:
+      - main
+      - master
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  # ============================================================================
+  # 1. ANDROID NATIVE APP (.APK + .AAB via Capacitor & Android SDK)
+  # ============================================================================
+  build-android:
+    name: Build Android Native (.apk & .aab)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Setup Java JDK 21 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Dependencies & Build Web Bundle
+        env:
+          VITE_BASE_PATH: "./"
+        run: |
+          npm install --legacy-peer-deps
+          npm run build
+
+      - name: Bootstrap & Sync Capacitor Android Platform
+        run: |
+          npm install --no-save --legacy-peer-deps @capacitor/core@latest @capacitor/cli@latest @capacitor/android@latest
+          if [ ! -d "android" ]; then
+            npx cap add android
+          fi
+          npx cap sync android
+
+      - name: Configure Android App Icon & Permissions
+        run: |
+          ICON_SRC="public/assets/aistudio/JivanLekh-Orange-Cream_27525b69.png"
+          if [ -f "$ICON_SRC" ] && [ -d "android/app/src/main/res" ]; then
+            for dir in android/app/src/main/res/mipmap-*; do
+              if [ -d "$dir" ]; then
+                cp "$ICON_SRC" "$dir/ic_launcher.png" || true
+                cp "$ICON_SRC" "$dir/ic_launcher_round.png" || true
+                cp "$ICON_SRC" "$dir/ic_launcher_foreground.png" || true
+              fi
+            done
+          fi
+
+      - name: Compile Android Debug & Release APK + AAB
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug assembleRelease bundleRelease --no-daemon
+
+      - name: Sign Release APK for Direct Installation on Any Android Device
+        working-directory: android
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          mkdir -p ../release-android
+          cp app/build/outputs/apk/debug/app-debug.apk ../release-android/JivanLekh-Android-Debug.apk
+
+          UNSIGNED_APK="app/build/outputs/apk/release/app-release-unsigned.apk"
+          if [ -f "$UNSIGNED_APK" ]; then
+            if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+              echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > release-keystore.jks
+              KS_PASS="${ANDROID_KEYSTORE_PASSWORD:-jivanlekh123}"
+              KEY_ALIAS="${ANDROID_KEY_ALIAS:-jivanlekh}"
+              KEY_PASS="${ANDROID_KEY_PASSWORD:-$KS_PASS}"
+            else
+              KS_PASS="jivanlekh123"
+              KEY_ALIAS="jivanlekh"
+              KEY_PASS="jivanlekh123"
+              keytool -genkeypair -v \
+                -keystore release-keystore.jks \
+                -alias "$KEY_ALIAS" \
+                -keyalg RSA \
+                -keysize 2048 \
+                -validity 10000 \
+                -storepass "$KS_PASS" \
+                -keypass "$KEY_PASS" \
+                -dname "CN=JivanLekh, OU=JivanOS, O=Jaiz, L=India, S=IN, C=IN"
+            fi
+
+            BUILD_TOOLS_DIR=$(ls -d $ANDROID_HOME/build-tools/* | sort -V | tail -n 1)
+            "$BUILD_TOOLS_DIR/zipalign" -v -p 4 "$UNSIGNED_APK" app-release-aligned.apk
+            "$BUILD_TOOLS_DIR/apksigner" sign \
+              --ks release-keystore.jks \
+              --ks-key-alias "$KEY_ALIAS" \
+              --ks-pass "pass:$KS_PASS" \
+              --key-pass "pass:$KEY_PASS" \
+              --out ../release-android/JivanLekh-Android-Universal.apk \
+              app-release-aligned.apk
+          fi
+
+          AAB_FILE="app/build/outputs/bundle/release/app-release.aab"
+          if [ -f "$AAB_FILE" ]; then
+            cp "$AAB_FILE" ../release-android/JivanLekh-Android-Bundle.aab
+          fi
+
+      - name: Upload Android Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: JivanLekh-Android-Apps
+          path: release-android/*
+          if-no-files-found: error
+
+  # ============================================================================
+  # 2. DESKTOP NATIVE APPS (Windows .exe, Linux .AppImage/.deb, macOS .dmg)
+  # ============================================================================
+  build-desktop:
+    name: Build Desktop (${{ matrix.os_label }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            os_label: Windows-x64
+            platform_flag: "--win nsis portable"
+            artifact_name: JivanLekh-Windows-Apps
+          - os: ubuntu-latest
+            os_label: Linux-x64
+            platform_flag: "--linux AppImage deb"
+            artifact_name: JivanLekh-Linux-Apps
+          - os: macos-latest
+            os_label: macOS-Universal
+            platform_flag: "--mac dmg zip"
+            artifact_name: JivanLekh-macOS-Apps
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install Dependencies & Build Web Bundle
+        env:
+          VITE_BASE_PATH: "./"
+        run: |
+          npm install --legacy-peer-deps
+          npm run build
+
+      - name: Install Electron & Electron-Builder
+        run: |
+          npm install --no-save --legacy-peer-deps electron@33.2.1 electron-builder@25.1.8
+
+      - name: Compile Native Desktop Installers (${{ matrix.os_label }})
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+        run: |
+          npx electron-builder ${{ matrix.platform_flag }} --config electron-builder.yml --publish never
+
+      - name: Upload Desktop Installer Artifacts (${{ matrix.os_label }})
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact_name }}
+          path: |
+            release/*.exe
+            release/*.AppImage
+            release/*.deb
+            release/*.rpm
+            release/*.dmg
+            release/*.zip
+          if-no-files-found: warn
+
+  # ============================================================================
+  # 3. AUTO-PUBLISH INSTALLERS TO GITHUB RELEASES
+  # ============================================================================
+  publish-release:
+    name: Publish Native Apps to GitHub Releases
+    needs: [build-android, build-desktop]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download All Compiled Native App Artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: compiled-artifacts
+          merge-multiple: true
+
+      - name: Determine Release Tag
+        id: release_meta
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            TAG_NAME="${GITHUB_REF#refs/tags/}"
+            REL_TITLE="JivanLekh ${TAG_NAME} — Native Apps (Android, Windows, Linux, macOS)"
+            IS_PRERELEASE="false"
+          else
+            TAG_NAME="latest-build"
+            REL_TITLE="JivanLekh Auto-Compiled Native Apps (Latest Push)"
+            IS_PRERELEASE="false"
+          fi
+          echo "tag_name=${TAG_NAME}" >> $GITHUB_OUTPUT
+          echo "release_title=${REL_TITLE}" >> $GITHUB_OUTPUT
+          echo "prerelease=${IS_PRERELEASE}" >> $GITHUB_OUTPUT
+
+      - name: Update Rolling Tag for Branch Pushes
+        if: "!startsWith(github.ref, 'refs/tags/')"
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release delete latest-build --yes --cleanup-tag || true
+
+      - name: Publish Native Apps to GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.release_meta.outputs.tag_name }}
+          name: ${{ steps.release_meta.outputs.release_title }}
+          prerelease: ${{ steps.release_meta.outputs.prerelease }}
+          generate_release_notes: true
+          body: |
+            ### 🚀 JivanLekh Native Installers (Auto-Compiled by GitHub Actions)
+            - **Android**: Download `JivanLekh-Android-Universal.apk` to install directly on any Android phone or tablet.
+            - **Windows**: Download `JivanLekh-Windows-nsis-*.exe` (Setup Installer) or `JivanLekh-Windows-portable-*.exe` (Portable).
+            - **Linux**: Download `JivanLekh-Linux-*.AppImage` (Universal AppImage) or `JivanLekh-Linux-*.deb` (Ubuntu/Debian/Mint).
+            - **macOS**: Download `JivanLekh-macOS-*.dmg` (Apple Silicon & Intel).
+          files: |
+            compiled-artifacts/*.apk
+            compiled-artifacts/*.aab
+            compiled-artifacts/*.exe
+            compiled-artifacts/*.AppImage
+            compiled-artifacts/*.deb
+            compiled-artifacts/*.rpm
+            compiled-artifacts/*.dmg
+            compiled-artifacts/*.zip

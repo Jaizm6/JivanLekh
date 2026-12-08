@@ -214,6 +214,7 @@ export function CanvasBlock({
 }: Props) {
   const data = useMemo(() => parseCanvasPayload(rawPayload), [rawPayload]);
   const [fullscreen, setFullscreen] = useState(false);
+  const effectiveReadOnly = Boolean(readOnly || !fullscreen);
   const [selectedItemId, setSelectedItemId] = useState<string | null>(null);
   const [editingItemId, setEditingItemId] = useState<string | null>(null);
   const [connectMode, setConnectMode] = useState(false);
@@ -261,7 +262,7 @@ export function CanvasBlock({
     kind: CanvasItemKind,
     opts?: { shape?: CanvasShapeVariant; noteId?: string; title?: string; body?: string }
   ) => {
-    if (readOnly) return;
+    if (effectiveReadOnly) return;
     const zoom = data.viewport.zoom || 1;
     const baseX = snapValue((-data.viewport.x + 120) / zoom + data.items.length * 18, data.snapToGrid);
     const baseY = snapValue((-data.viewport.y + 80) / zoom + data.items.length * 14, data.snapToGrid);
@@ -312,7 +313,7 @@ export function CanvasBlock({
   };
 
   const deleteItem = (itemId: string) => {
-    if (readOnly) return;
+    if (effectiveReadOnly) return;
     commit({
       ...data,
       items: data.items.filter((it) => it.id !== itemId),
@@ -323,7 +324,7 @@ export function CanvasBlock({
   };
 
   const handleCardPointerDown = (e: React.PointerEvent, item: CanvasBoardItem) => {
-    if (connectMode && !readOnly) {
+    if (connectMode && !effectiveReadOnly) {
       e.stopPropagation();
       if (!connectSourceId) {
         setConnectSourceId(item.id);
@@ -355,7 +356,7 @@ export function CanvasBlock({
     }
 
     setSelectedItemId(item.id);
-    if (readOnly || editingItemId === item.id) return;
+    if (effectiveReadOnly || editingItemId === item.id) return;
     if ((e.target as Element).closest('button, input, textarea, select')) return;
     e.stopPropagation();
     dragStateRef.current = {
@@ -523,7 +524,7 @@ export function CanvasBlock({
       <div className="px-2.5 py-2 border-b border-slate-200 dark:border-slate-800 bg-slate-50/90 dark:bg-slate-950/70 flex flex-wrap items-center justify-between gap-1.5">
         <div className="flex items-center gap-1.5 min-w-0">
           <Move className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
-          {!readOnly ? (
+          {!effectiveReadOnly ? (
             <input
               type="text"
               value={data.title}
@@ -541,7 +542,7 @@ export function CanvasBlock({
         </div>
 
         {/* Item creation tools */}
-        {!readOnly && (
+        {!effectiveReadOnly && (
           <div className="flex flex-wrap items-center gap-1">
             <button
               type="button"
@@ -732,17 +733,36 @@ export function CanvasBlock({
           </div>
           <button
             type="button"
-            onClick={() => setFullscreen((f) => !f)}
-            title={fullscreen ? 'Exit fullscreen' : 'Fullscreen canvas'}
-            className="w-6.5 h-6.5 rounded-lg border border-slate-200 dark:border-slate-700 flex items-center justify-center text-slate-600 dark:text-slate-300"
+            onClick={() => {
+              setFullscreen((f) => !f);
+              setEditingItemId(null);
+              setConnectMode(false);
+              setConnectSourceId(null);
+            }}
+            title={fullscreen ? 'Exit fullscreen' : 'Open Full Screen to Edit Canvas'}
+            className={`h-7 px-2.5 rounded-lg border text-[11px] font-semibold inline-flex items-center gap-1.5 shrink-0 transition-colors ${
+              fullscreen
+                ? 'border-emerald-500/50 bg-emerald-600 text-white hover:bg-emerald-700'
+                : 'border-emerald-500/40 bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100'
+            }`}
           >
-            {fullscreen ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
+            {fullscreen ? (
+              <>
+                <Minimize2 className="w-3.5 h-3.5" />
+                <span>Done / Exit Full Screen</span>
+              </>
+            ) : (
+              <>
+                <Maximize2 className="w-3.5 h-3.5" />
+                <span>{readOnly ? 'Full Screen' : 'Full Screen to Edit'}</span>
+              </>
+            )}
           </button>
         </div>
       </div>
 
       {/* Selected Item Style Bar */}
-      {selectedItem && !readOnly && (
+      {selectedItem && !effectiveReadOnly && (
         <div className="px-3 py-1.5 border-b border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 flex flex-wrap items-center justify-between gap-2 text-xs">
           <div className="flex items-center gap-1.5 flex-wrap">
             <span className="text-[10.5px] font-semibold text-slate-400">Color:</span>
@@ -889,7 +909,7 @@ export function CanvasBlock({
                     className="cursor-pointer"
                     onClick={(e) => {
                       e.stopPropagation();
-                      if (readOnly) return;
+                      if (effectiveReadOnly) return;
                       setEditingEdgeId(edge.id);
                       setEdgeLabelDraft(edge.label || '');
                     }}
@@ -948,7 +968,8 @@ export function CanvasBlock({
                 onPointerDown={(e) => handleCardPointerDown(e, item)}
                 onDoubleClick={(e) => {
                   e.stopPropagation();
-                  if (!readOnly) setEditingItemId(item.id);
+                  if (!effectiveReadOnly) setEditingItemId(item.id);
+                  else if (!readOnly) setFullscreen(true);
                 }}
                 style={{
                   left: `${item.x}px`,
@@ -1028,7 +1049,7 @@ export function CanvasBlock({
                   </>
                 )}
 
-                {!readOnly && (
+                {!effectiveReadOnly && (
                   <div
                     onPointerDown={(e) => {
                       e.stopPropagation();
@@ -1053,7 +1074,7 @@ export function CanvasBlock({
         </div>
 
         {/* Edge Label / Delete Popover */}
-        {editingEdgeId && !readOnly && (
+        {editingEdgeId && !effectiveReadOnly && (
           <div
             onPointerDown={(e) => e.stopPropagation()}
             className="absolute bottom-3 left-1/2 -translate-x-1/2 z-40 px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-xl flex items-center gap-2 text-xs"

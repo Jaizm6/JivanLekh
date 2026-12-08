@@ -83,6 +83,7 @@ function buildNotePreviewSnippet(content: string): string {
         .replace(/:::pdf\b[\s\S]*?:::/gi, ' [PDF] ')
         .replace(/:::tabs\b[\s\S]*?:::/gi, ' [Tabs] ')
         .replace(/:::canvas\b[\s\S]*?:::/gi, ' [Canvas] ')
+        .replace(/:::network\b[\s\S]*?:::/gi, ' [Network Lab] ')
     : slice;
   return stripInlineFormatting(cleanedFences)
     .replace(/<!--[\s\S]*?-->/g, ' ')
