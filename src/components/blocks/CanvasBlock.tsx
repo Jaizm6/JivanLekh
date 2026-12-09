@@ -1,4 +1,5 @@
 import React, { useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   ArrowRight,
   Download,
@@ -66,6 +67,7 @@ interface Props {
   rawPayload: string;
   availableNotes?: CanvasLinkableNote[];
   readOnly?: boolean;
+  onRequestUnlockEdit?: () => void;
   onChangePayload: (nextJson: string) => void;
   onOpenNote?: (noteId: string) => void;
 }
@@ -209,6 +211,7 @@ export function CanvasBlock({
   rawPayload,
   availableNotes = [],
   readOnly = false,
+  onRequestUnlockEdit,
   onChangePayload,
   onOpenNote,
 }: Props) {
@@ -515,11 +518,11 @@ export function CanvasBlock({
   }, [availableNotes, notePickerSearch]);
 
   const containerCls = fullscreen
-    ? 'fixed inset-3 z-[90] rounded-2xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-2xl flex flex-col overflow-hidden'
+    ? 'fixed inset-0 sm:inset-3 z-[120] h-[100dvh] sm:h-auto rounded-none sm:rounded-2xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-2xl flex flex-col overflow-hidden'
     : 'my-1.5 rounded-2xl border border-slate-200 dark:border-slate-700/90 bg-white dark:bg-slate-900/95 shadow-2xs flex flex-col overflow-hidden';
 
-  return (
-    <div className={containerCls}>
+  const canvasBoard = (
+    <div data-no-drawer-swipe="true" className={containerCls}>
       {/* Top Canvas Toolbar */}
       <div className="px-2.5 py-2 border-b border-slate-200 dark:border-slate-800 bg-slate-50/90 dark:bg-slate-950/70 flex flex-wrap items-center justify-between gap-1.5">
         <div className="flex items-center gap-1.5 min-w-0">
@@ -734,6 +737,9 @@ export function CanvasBlock({
           <button
             type="button"
             onClick={() => {
+              if (!fullscreen && readOnly) {
+                onRequestUnlockEdit?.();
+              }
               setFullscreen((f) => !f);
               setEditingItemId(null);
               setConnectMode(false);
@@ -749,12 +755,13 @@ export function CanvasBlock({
             {fullscreen ? (
               <>
                 <Minimize2 className="w-3.5 h-3.5" />
-                <span>Done / Exit Full Screen</span>
+                <span className="sm:hidden">Done</span>
+                <span className="hidden sm:inline">Done / Exit Full Screen</span>
               </>
             ) : (
               <>
                 <Maximize2 className="w-3.5 h-3.5" />
-                <span>{readOnly ? 'Full Screen' : 'Full Screen to Edit'}</span>
+                <span>Full Screen to Edit</span>
               </>
             )}
           </button>
@@ -1123,4 +1130,30 @@ export function CanvasBlock({
       </div>
     </div>
   );
+
+  if (fullscreen) {
+    const overlay = (
+      <>
+        <div
+          data-no-drawer-swipe="true"
+          className="fixed inset-0 z-[115] bg-slate-950/55"
+          onClick={() => setFullscreen(false)}
+        />
+        {canvasBoard}
+      </>
+    );
+
+    return (
+      <>
+        {typeof document !== 'undefined'
+          ? createPortal(overlay, document.body)
+          : overlay}
+        <div className="my-1.5 h-24 rounded-xl border border-dashed border-slate-300 dark:border-slate-700 bg-slate-50/50 dark:bg-slate-900/40 flex items-center justify-center text-xs text-slate-500">
+          Spatial Canvas open in fullscreen view…
+        </div>
+      </>
+    );
+  }
+
+  return canvasBoard;
 }

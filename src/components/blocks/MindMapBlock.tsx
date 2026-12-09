@@ -6,6 +6,7 @@ import React, {
   useRef,
   useState,
 } from 'react';
+import { createPortal } from 'react-dom';
 import {
   AlertCircle,
   ArrowDown,
@@ -204,6 +205,7 @@ export interface MindMapLinkableNote {
 interface MindMapBlockProps {
   rawPayload: string;
   readOnly?: boolean;
+  onRequestUnlockEdit?: () => void;
   noteMarkdown?: string;
   noteTitle?: string;
   availableNotes?: MindMapLinkableNote[];
@@ -215,6 +217,7 @@ interface MindMapBlockProps {
 export const MindMapBlock = React.memo(function MindMapBlock({
   rawPayload,
   readOnly = false,
+  onRequestUnlockEdit,
   noteMarkdown,
   noteTitle,
   availableNotes = [],
@@ -2158,9 +2161,9 @@ export const MindMapBlock = React.memo(function MindMapBlock({
       data-mindmap-root="true"
       className={`${
         isFullscreen
-          ? 'fixed inset-3 sm:inset-5 z-50 shadow-2xl flex flex-col'
-          : 'my-1.5 relative flex flex-col'
-      } rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 overflow-hidden outline-none`}
+          ? 'fixed inset-0 sm:inset-3 z-[120] h-[100dvh] sm:h-auto rounded-none sm:rounded-xl shadow-2xl flex flex-col'
+          : 'my-1.5 relative flex flex-col rounded-xl'
+      } border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 overflow-hidden outline-none`}
     >
       {/* Top Toolbar */}
       <div className="px-3 py-2 border-b border-slate-200 dark:border-slate-800 bg-slate-50/75 dark:bg-slate-900/75 flex items-center justify-between gap-2 flex-wrap shrink-0">
@@ -2675,16 +2678,16 @@ export const MindMapBlock = React.memo(function MindMapBlock({
               type="button"
               title={isFullscreen ? 'Exit Full Screen (Esc)' : 'Open Full Screen to Edit Mind Map'}
               onClick={() => {
-                setIsFullscreen((prev) => {
-                  const next = !prev;
-                  if (!next) {
-                    setBranchAddMenu(null);
-                    setEditingId(null);
-                    setRichDrawerOpen(false);
-                    setRelatingFromId(null);
-                  }
-                  return next;
-                });
+                if (!isFullscreen) {
+                  if (readOnly) onRequestUnlockEdit?.();
+                  setIsFullscreen(true);
+                  return;
+                }
+                setBranchAddMenu(null);
+                setEditingId(null);
+                setRichDrawerOpen(false);
+                setRelatingFromId(null);
+                setIsFullscreen(false);
               }}
               className={`h-7 px-2.5 rounded-lg border text-[11px] font-semibold inline-flex items-center gap-1.5 shrink-0 transition-colors ${
                 isFullscreen
@@ -2695,12 +2698,13 @@ export const MindMapBlock = React.memo(function MindMapBlock({
               {isFullscreen ? (
                 <>
                   <Minimize2 className="w-3.5 h-3.5" />
-                  <span>Done / Exit Full Screen</span>
+                  <span className="sm:hidden">Done</span>
+                  <span className="hidden sm:inline">Done / Exit Full Screen</span>
                 </>
               ) : (
                 <>
                   <Maximize2 className="w-3.5 h-3.5" />
-                  <span>{readOnly ? 'Full Screen' : 'Full Screen to Edit'}</span>
+                  <span>Full Screen to Edit</span>
                 </>
               )}
             </button>
@@ -4501,16 +4505,25 @@ export const MindMapBlock = React.memo(function MindMapBlock({
   );
 
   if (isFullscreen) {
-    return (
+    const fullscreenOverlay = (
       <>
-        <div className="my-1.5 h-24 rounded-xl border border-dashed border-slate-300 dark:border-slate-700 bg-slate-50/50 dark:bg-slate-900/40 flex items-center justify-center text-xs text-slate-500">
-          Mind Map open in fullscreen view…
-        </div>
         <div
-          className="fixed inset-0 z-40 bg-slate-950/45 backdrop-blur-xs"
+          data-no-drawer-swipe="true"
+          className="fixed inset-0 z-[115] bg-slate-950/55"
           onClick={() => setIsFullscreen(false)}
         />
         {canvasShell}
+      </>
+    );
+
+    return (
+      <>
+        {typeof document !== 'undefined'
+          ? createPortal(fullscreenOverlay, document.body)
+          : fullscreenOverlay}
+        <div className="my-1.5 h-24 rounded-xl border border-dashed border-slate-300 dark:border-slate-700 bg-slate-50/50 dark:bg-slate-900/40 flex items-center justify-center text-xs text-slate-500">
+          Mind Map open in fullscreen view…
+        </div>
       </>
     );
   }

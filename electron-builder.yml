@@ -1,6 +1,7 @@
 appId: com.jaiz.jivanlekh
 productName: JivanLekh
 copyright: Copyright © 2026 JivanLekh
+npmRebuild: false
 directories:
   output: release
   buildResources: public/assets/aistudio
@@ -8,6 +9,7 @@ files:
   - dist/**/*
   - electron/**/*
   - package.json
+  - "!node_modules/**/*"
 extraMetadata:
   main: electron/main.cjs
 
@@ -38,9 +40,6 @@ linux:
       arch:
         - x64
     - target: deb
-      arch:
-        - x64
-    - target: rpm
       arch:
         - x64
   artifactName: "JivanLekh-Linux-${version}-${arch}.${ext}"

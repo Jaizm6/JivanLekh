@@ -7,7 +7,6 @@ import {
   ChevronDown,
   ChevronRight,
   ChevronUp,
-  Download,
   FileText,
   Home,
   Moon,
@@ -24,7 +23,6 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { usePWAInstall } from '../hooks/usePWAInstall';
 import { resolveNotebookColorPreset } from '../lib/notebookIcons';
 import { NotebookCoverArt } from '../lib/notebookCovers';
 import { stripInlineFormatting } from '../lib/inlineRichText';
@@ -145,7 +143,6 @@ export function Sidebar({
   onRequestDeleteWorkspace,
 }: Props) {
   const activeLogo = useAppLogo();
-  const { isInstallable, isInstalled, install } = usePWAInstall();
   const [stackIndex, setStackIndex] = useState(0);
   const [stackPulse, setStackPulse] = useState(false);
   const stackPulseTimerRef = useRef<number | null>(null);
@@ -1178,29 +1175,8 @@ export function Sidebar({
             </div>
           </div>
 
-          {/* 3. M3 EXPRESSIVE CONNECTED BOTTOM CONTROLS: Sync | Theme Toggle | Settings | Install | Bin */}
-          <div className="pt-1.5 border-t border-slate-200/80 dark:border-zinc-800/80 jl-border shrink-0 space-y-1.5">
-            {!isInstalled && (
-              <button
-                type="button"
-                onClick={() => {
-                  if (isInstallable) {
-                    void install();
-                  } else {
-                    navigateAndClose(onSelectSettings);
-                  }
-                }}
-                title="Install Native App (Android .APK, Windows .EXE, Linux .AppImage / .DEB, macOS .DMG, or PWA)"
-                className="w-full h-8 px-3 rounded-full bg-orange-500/10 hover:bg-orange-500/20 border border-orange-500/30 text-orange-700 dark:text-orange-300 text-[11px] font-bold flex items-center justify-center gap-1.5 transition"
-              >
-                <Download className="w-3.5 h-3.5 shrink-0" />
-                <span className="truncate">
-                  {isInstallable
-                    ? 'Install JivanLekh App'
-                    : 'Native Apps (Android / Win / Linux)'}
-                </span>
-              </button>
-            )}
+          {/* 3. M3 EXPRESSIVE CONNECTED BOTTOM CONTROLS: Sync | Theme Toggle | Settings | Bin */}
+          <div className="pt-1.5 border-t border-slate-200/80 dark:border-zinc-800/80 jl-border shrink-0">
             <div className="flex items-center gap-[3px]">
               <button
                 type="button"

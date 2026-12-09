@@ -1,13 +1,16 @@
-name: JivanLekh Native Apps Auto-Builder (Android, Windows, Linux, macOS)
+name: Build & Release Native Apps (Android, Windows, Linux, macOS)
 
 on:
   push:
-    branches:
-      - main
-      - master
+    branches-ignore:
+      - gh-pages
     tags:
       - "v*"
   workflow_dispatch:
+
+concurrency:
+  group: native-apps-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: write
@@ -17,7 +20,7 @@ jobs:
   # 1. ANDROID NATIVE APP (.APK + .AAB via Capacitor & Android SDK)
   # ============================================================================
   build-android:
-    name: Build Android Native (.apk & .aab)
+    name: Build Android (.apk & .aab)
     runs-on: ubuntu-latest
     steps:
       - name: Checkout Repository
@@ -46,21 +49,22 @@ jobs:
 
       - name: Bootstrap & Sync Capacitor Android Platform
         run: |
-          npm install --no-save --legacy-peer-deps @capacitor/core@latest @capacitor/cli@latest @capacitor/android@latest
+          npm install --no-save --legacy-peer-deps @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7
           if [ ! -d "android" ]; then
             npx cap add android
           fi
           npx cap sync android
 
-      - name: Configure Android App Icon & Permissions
+      - name: Configure Android App Icon (Density Mipmaps Only)
         run: |
           ICON_SRC="public/assets/aistudio/JivanLekh-Orange-Cream_27525b69.png"
           if [ -f "$ICON_SRC" ] && [ -d "android/app/src/main/res" ]; then
-            for dir in android/app/src/main/res/mipmap-*; do
+            rm -rf android/app/src/main/res/mipmap-anydpi-v26
+            for dir in android/app/src/main/res/mipmap-mdpi android/app/src/main/res/mipmap-hdpi android/app/src/main/res/mipmap-xhdpi android/app/src/main/res/mipmap-xxhdpi android/app/src/main/res/mipmap-xxxhdpi; do
               if [ -d "$dir" ]; then
-                cp "$ICON_SRC" "$dir/ic_launcher.png" || true
-                cp "$ICON_SRC" "$dir/ic_launcher_round.png" || true
-                cp "$ICON_SRC" "$dir/ic_launcher_foreground.png" || true
+                cp "$ICON_SRC" "$dir/ic_launcher.png"
+                cp "$ICON_SRC" "$dir/ic_launcher_round.png"
+                cp "$ICON_SRC" "$dir/ic_launcher_foreground.png"
               fi
             done
           fi
@@ -71,7 +75,7 @@ jobs:
           chmod +x gradlew
           ./gradlew assembleDebug assembleRelease bundleRelease --no-daemon
 
-      - name: Sign Release APK for Direct Installation on Any Android Device
+      - name: Sign Release APK for Direct Installation
         working-directory: android
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -80,9 +84,13 @@ jobs:
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           mkdir -p ../release-android
-          cp app/build/outputs/apk/debug/app-debug.apk ../release-android/JivanLekh-Android-Debug.apk
+          if [ -f "app/build/outputs/apk/debug/app-debug.apk" ]; then
+            cp app/build/outputs/apk/debug/app-debug.apk ../release-android/JivanLekh-Android-Debug.apk
+          fi
 
           UNSIGNED_APK="app/build/outputs/apk/release/app-release-unsigned.apk"
+          SIGNED_APK="app/build/outputs/apk/release/app-release.apk"
+
           if [ -f "$UNSIGNED_APK" ]; then
             if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
               echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > release-keystore.jks
@@ -104,7 +112,7 @@ jobs:
                 -dname "CN=JivanLekh, OU=JivanOS, O=Jaiz, L=India, S=IN, C=IN"
             fi
 
-            BUILD_TOOLS_DIR=$(ls -d $ANDROID_HOME/build-tools/* | sort -V | tail -n 1)
+            BUILD_TOOLS_DIR=$(ls -d "${ANDROID_HOME:-$ANDROID_SDK_ROOT}"/build-tools/* | sort -V | tail -n 1)
             "$BUILD_TOOLS_DIR/zipalign" -v -p 4 "$UNSIGNED_APK" app-release-aligned.apk
             "$BUILD_TOOLS_DIR/apksigner" sign \
               --ks release-keystore.jks \
@@ -113,6 +121,8 @@ jobs:
               --key-pass "pass:$KEY_PASS" \
               --out ../release-android/JivanLekh-Android-Universal.apk \
               app-release-aligned.apk
+          elif [ -f "$SIGNED_APK" ]; then
+            cp "$SIGNED_APK" ../release-android/JivanLekh-Android-Universal.apk
           fi
 
           AAB_FILE="app/build/outputs/bundle/release/app-release.aab"
@@ -128,7 +138,7 @@ jobs:
           if-no-files-found: error
 
   # ============================================================================
-  # 2. DESKTOP NATIVE APPS (Windows .exe, Linux .AppImage/.deb, macOS .dmg)
+  # 2. DESKTOP NATIVE APPS (Windows .exe, Linux .AppImage/.deb, macOS .dmg/.zip)
   # ============================================================================
   build-desktop:
     name: Build Desktop (${{ matrix.os_label }})
@@ -184,17 +194,17 @@ jobs:
             release/*.exe
             release/*.AppImage
             release/*.deb
-            release/*.rpm
             release/*.dmg
             release/*.zip
           if-no-files-found: warn
 
   # ============================================================================
-  # 3. AUTO-PUBLISH INSTALLERS TO GITHUB RELEASES
+  # 3. AUTO-PUBLISH INSTALLERS TO GITHUB RELEASES PAGE
   # ============================================================================
   publish-release:
-    name: Publish Native Apps to GitHub Releases
+    name: Publish Installers to GitHub Releases
     needs: [build-android, build-desktop]
+    if: always() && (needs.build-android.result == 'success' || needs.build-desktop.result == 'success')
     runs-on: ubuntu-latest
     steps:
       - name: Download All Compiled Native App Artifacts
@@ -203,48 +213,50 @@ jobs:
           path: compiled-artifacts
           merge-multiple: true
 
+      - name: List Compiled Installers
+        run: ls -lh compiled-artifacts/
+
       - name: Determine Release Tag
         id: release_meta
         run: |
+          SHORT_SHA="${GITHUB_SHA::7}"
           if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
             TAG_NAME="${GITHUB_REF#refs/tags/}"
-            REL_TITLE="JivanLekh ${TAG_NAME} — Native Apps (Android, Windows, Linux, macOS)"
-            IS_PRERELEASE="false"
+            REL_TITLE="JivanLekh ${TAG_NAME}"
           else
-            TAG_NAME="latest-build"
-            REL_TITLE="JivanLekh Auto-Compiled Native Apps (Latest Push)"
-            IS_PRERELEASE="false"
+            TAG_NAME="latest"
+            REL_TITLE="JivanLekh Latest Build (${SHORT_SHA})"
           fi
-          echo "tag_name=${TAG_NAME}" >> $GITHUB_OUTPUT
-          echo "release_title=${REL_TITLE}" >> $GITHUB_OUTPUT
-          echo "prerelease=${IS_PRERELEASE}" >> $GITHUB_OUTPUT
+          echo "tag_name=${TAG_NAME}" >> "$GITHUB_OUTPUT"
+          echo "release_title=${REL_TITLE}" >> "$GITHUB_OUTPUT"
 
-      - name: Update Rolling Tag for Branch Pushes
+      - name: Refresh Rolling Latest Release Tag
         if: "!startsWith(github.ref, 'refs/tags/')"
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release delete latest-build --yes --cleanup-tag || true
+          gh release delete latest -R "${{ github.repository }}" --yes --cleanup-tag || true
 
-      - name: Publish Native Apps to GitHub Release
+      - name: Publish Installable Files to GitHub Releases
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.release_meta.outputs.tag_name }}
           name: ${{ steps.release_meta.outputs.release_title }}
-          prerelease: ${{ steps.release_meta.outputs.prerelease }}
+          make_latest: true
+          prerelease: false
+          fail_on_unmatched_files: false
           generate_release_notes: true
           body: |
-            ### 🚀 JivanLekh Native Installers (Auto-Compiled by GitHub Actions)
-            - **Android**: Download `JivanLekh-Android-Universal.apk` to install directly on any Android phone or tablet.
-            - **Windows**: Download `JivanLekh-Windows-nsis-*.exe` (Setup Installer) or `JivanLekh-Windows-portable-*.exe` (Portable).
-            - **Linux**: Download `JivanLekh-Linux-*.AppImage` (Universal AppImage) or `JivanLekh-Linux-*.deb` (Ubuntu/Debian/Mint).
-            - **macOS**: Download `JivanLekh-macOS-*.dmg` (Apple Silicon & Intel).
+            ### JivanLekh Installers (Auto-Compiled on Push)
+            - **Android**: `JivanLekh-Android-Universal.apk` (direct install) / `JivanLekh-Android-Bundle.aab`
+            - **Windows**: `JivanLekh-Windows-nsis-*.exe` (installer) / `JivanLekh-Windows-portable-*.exe` (portable)
+            - **Linux**: `JivanLekh-Linux-*.AppImage` / `JivanLekh-Linux-*.deb`
+            - **macOS**: `JivanLekh-macOS-*.dmg` / `JivanLekh-macOS-*.zip`
           files: |
             compiled-artifacts/*.apk
             compiled-artifacts/*.aab
             compiled-artifacts/*.exe
             compiled-artifacts/*.AppImage
             compiled-artifacts/*.deb
-            compiled-artifacts/*.rpm
             compiled-artifacts/*.dmg
             compiled-artifacts/*.zip

@@ -1,0 +1,21 @@
+{
+  "appId": "com.jaiz.jivanlekh",
+  "appName": "JivanLekh",
+  "webDir": "dist",
+  "server": {
+    "androidScheme": "https"
+  },
+  "plugins": {
+    "GoogleAuth": {
+      "scopes": [
+        "profile",
+        "email",
+        "https://www.googleapis.com/auth/drive.appdata",
+        "https://www.googleapis.com/auth/drive.file"
+      ],
+      "serverClientId": "460918403651-5vb06lsvmhlktvi6aei48rk76olam547.apps.googleusercontent.com",
+      "androidClientId": "460918403651-agjv6f8r3eguk4v751uhj4nii0f95otm.apps.googleusercontent.com",
+      "forceCodeForRefreshToken": true
+    }
+  }
+}

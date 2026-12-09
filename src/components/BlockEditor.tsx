@@ -3723,6 +3723,7 @@ interface Props {
   noteId: string;
   markdown: string;
   readOnly?: boolean;
+  onRequestUnlockEdit?: () => void;
   fontSize?: number;
   lineHeight?: number;
   textAlign?: 'left' | 'center' | 'right';
@@ -3754,6 +3755,7 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
       noteId,
       markdown,
       readOnly = false,
+      onRequestUnlockEdit,
       fontSize = 15,
       lineHeight = 1.6,
       textAlign = 'left',
@@ -7023,6 +7025,7 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
                     <SketchpadBlock
                       strokes={block.strokes || []}
                       readOnly={readOnly}
+                      onRequestUnlockEdit={onRequestUnlockEdit}
                       onChange={(nextStrokes) =>
                         updateBlock(block.id, {
                           strokes: sanitizeSketchStrokes(nextStrokes),
@@ -7083,6 +7086,7 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
                     <MindMapBlock
                       rawPayload={block.text}
                       readOnly={readOnly}
+                      onRequestUnlockEdit={onRequestUnlockEdit}
                       noteMarkdown={markdown}
                       availableNotes={allNotes
                         .filter((n) => n.id !== noteId)
@@ -7124,6 +7128,7 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
                     <NetworkTopologyBlock
                       rawPayload={block.text}
                       readOnly={readOnly}
+                      onRequestUnlockEdit={onRequestUnlockEdit}
                       onInsertRunbookBlocks={(md) => {
                         if (readOnly) return;
                         const generated = parseMarkdownToBlocks(md);
@@ -7292,6 +7297,7 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
                           body: n.body || n.content || '',
                         }))}
                       readOnly={readOnly}
+                      onRequestUnlockEdit={onRequestUnlockEdit}
                       onChangePayload={(nextJson) =>
                         updateBlock(block.id, { text: nextJson })
                       }

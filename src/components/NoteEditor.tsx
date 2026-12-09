@@ -5784,6 +5784,23 @@ export const NoteEditor = React.memo(function NoteEditor({
                 noteId={note.id}
                 markdown={activeBody}
                 readOnly={isReadOnly}
+                onRequestUnlockEdit={
+                  isLockedHidden
+                    ? undefined
+                    : () => {
+                        if (readOnlyByDefault) {
+                          setEditUnlockedIds((prev) =>
+                            prev[note.id] ? prev : { ...prev, [note.id]: true }
+                          );
+                        } else {
+                          setManualReadOnlyIds((prev) =>
+                            prev[note.id] === false
+                              ? prev
+                              : { ...prev, [note.id]: false }
+                          );
+                        }
+                      }
+                }
                 fontSize={editorFontSize}
                 lineHeight={editorLineHeight}
                 textAlign={editorTextAlign}
