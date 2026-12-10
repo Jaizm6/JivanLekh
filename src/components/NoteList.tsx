@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   ArrowDown,
-  ArrowLeft,
   ArrowUp,
   ArrowUpDown,
   Bell,
@@ -27,9 +27,11 @@ import {
   Pin,
   Plus,
   RefreshCw,
+  RotateCcw,
   Rows3,
   Search,
   Settings,
+  SlidersHorizontal,
   Square,
   Star,
   Sun,
@@ -143,6 +145,12 @@ interface Props {
   onBatchMergeNotes?: (ids: string[]) => void;
   onBatchSoftDeleteNotes?: (ids: string[]) => void;
   onBack?: () => void;
+  headerSlotEl?: HTMLDivElement | null;
+  onSelectModeChange?: (active: boolean) => void;
+  dockPage?: 'calendar' | 'tags' | 'notebooks' | 'pinned' | null;
+  onDockPageChange?: (
+    page: 'calendar' | 'tags' | 'notebooks' | 'pinned' | null
+  ) => void;
   // Static bottom dock bar props (Notes panel only)
   tags?: TagItem[];
   notebookCounts?: Record<string, number>;
@@ -208,32 +216,7 @@ function RupeeIcon({ className = 'w-3 h-3' }: { className?: string }) {
   );
 }
 
-/**
- * Symmetric 12×12px upright pushpin centered on x=6 with zero extra margin,
- * so it sits on the exact same vertical centerline as the 3.5×14px color bar above it.
- */
-function CenteredPinIcon({
-  className = 'w-[12px] h-[12px]',
-}: {
-  className?: string;
-}) {
-  return (
-    <svg
-      viewBox="0 0 12 12"
-      fill="none"
-      aria-hidden="true"
-      className={className}
-    >
-      <path
-        d="M3.6 1.25H8.4M4.35 1.25V4.85L2.75 6.55V7.35H9.25V6.55L7.65 4.85V1.25M6 7.35V11"
-        stroke="currentColor"
-        strokeWidth="1.25"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-    </svg>
-  );
-}
+
 
 /** Leftmost dock icon: Lined Briefcase / Workspace container matching screenshot */
 function DockBriefcaseIcon({ className = 'w-[19px] h-[19px]' }: { className?: string }) {
@@ -520,6 +503,7 @@ interface NoteRippleRowProps {
   onSwipeOpenChange?: (open: boolean) => void;
   swipeTray?: React.ReactNode;
   swipeWidthPx?: number;
+  outerClassName?: string;
   className: string;
   children: React.ReactNode;
 }
@@ -531,6 +515,7 @@ function NoteRippleRow({
   onSwipeOpenChange,
   swipeTray,
   swipeWidthPx = 144,
+  outerClassName = '',
   className,
   children,
 }: NoteRippleRowProps) {
@@ -883,7 +868,9 @@ function NoteRippleRow({
   return (
     <div
       data-no-drawer-swipe={swipedOpen ? 'true' : undefined}
-      className="relative h-full overflow-hidden select-none bg-slate-100/90 dark:bg-slate-800/90"
+      className={`relative h-full overflow-hidden select-none transition-shadow duration-200 ${
+        swipedOpen ? 'bg-slate-200/75 dark:bg-zinc-800/85' : 'bg-transparent'
+      } ${outerClassName}`}
     >
       {/* Right-docked Swipe-Left Action Tray */}
       {swipeTray && (
@@ -935,8 +922,8 @@ function NoteRippleRow({
           transition:
             'transform 220ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 220ms ease, border-radius 220ms ease',
         }}
-        className={`jl-note-row touch-pan-y relative z-20 isolate overflow-hidden bg-white dark:bg-slate-900 transition-colors duration-200 ${
-          pressed ? 'bg-slate-900/[0.045] dark:bg-white/[0.065]' : ''
+        className={`jl-note-row touch-pan-y relative z-20 isolate w-full h-full overflow-hidden transition-colors duration-200 ${
+          pressed ? 'brightness-[0.97] dark:brightness-[1.08]' : ''
         } ${className}`}
       >
         {ripples.map((r) => (
@@ -991,6 +978,10 @@ export const NoteList = React.memo(function NoteList({
   onBatchMergeNotes,
   onBatchSoftDeleteNotes,
   onBack,
+  headerSlotEl = null,
+  onSelectModeChange,
+  dockPage: controlledDockPage,
+  onDockPageChange,
   tags = [],
   notebookCounts = {},
   tagCounts = {},
@@ -1022,14 +1013,46 @@ export const NoteList = React.memo(function NoteList({
   onSelectSettings,
 }: Props) {
   const [sortMenuOpen, setSortMenuOpen] = useState(false);
+  const [filterSheetOpen, setFilterSheetOpen] = useState(false);
+  const [quickStatusFilter, setQuickStatusFilter] = useState<
+    'all' | 'vaulted' | 'pinned' | 'favorites'
+  >('all');
+  const [quickBlockFilter, setQuickBlockFilter] = useState<
+    'all' | 'tasks' | 'media'
+  >('all');
   const [selectMode, setSelectMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [moveMenuOpen, setMoveMenuOpen] = useState(false);
   const [swipedNoteId, setSwipedNoteId] = useState<string | null>(null);
-  const [dockPage, setDockPage] = useState<
+  const [uncontrolledDockPage, setUncontrolledDockPage] = useState<
     'calendar' | 'tags' | 'notebooks' | 'pinned' | null
   >(null);
+  const dockPage =
+    controlledDockPage !== undefined ? controlledDockPage : uncontrolledDockPage;
+  const setDockPage = (
+    next:
+      | ('calendar' | 'tags' | 'notebooks' | 'pinned' | null)
+      | ((
+          prev: 'calendar' | 'tags' | 'notebooks' | 'pinned' | null
+        ) => 'calendar' | 'tags' | 'notebooks' | 'pinned' | null)
+  ) => {
+    const resolved = typeof next === 'function' ? next(dockPage) : next;
+    if (onDockPageChange) {
+      onDockPageChange(resolved);
+    } else {
+      setUncontrolledDockPage(resolved);
+    }
+  };
+
+  useEffect(() => {
+    const active = Boolean((!dockPage || dockPage === 'pinned') && selectMode);
+    onSelectModeChange?.(active);
+    return () => {
+      onSelectModeChange?.(false);
+    };
+  }, [dockPage, selectMode, onSelectModeChange]);
   const [dockFilterQuery, setDockFilterQuery] = useState('');
+  const [calendarExpanded, setCalendarExpanded] = useState(false);
   const todayIso = useMemo(() => {
     const d = new Date();
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(
@@ -1058,13 +1081,21 @@ export const NoteList = React.memo(function NoteList({
   );
 
   useEffect(() => {
-    const validSet = new Set(notes.map((n) => n.id));
+    const validSet = new Set([
+      ...notes.map((n) => n.id),
+      ...(allWorkspacePinnedNotes ?? []).map((n) => n.id),
+    ]);
     setSelectedIds((prev) => prev.filter((id) => validSet.has(id)));
-  }, [notes]);
+  }, [notes, allWorkspacePinnedNotes]);
 
-  // Reset search filter when switching in-panel pages
+  // Reset search filter & exit selection when switching to non-selectable dock pages
   useEffect(() => {
     setDockFilterQuery('');
+    if (dockPage && dockPage !== 'pinned') {
+      setSelectMode(false);
+      setSelectedIds([]);
+      setMoveMenuOpen(false);
+    }
   }, [dockPage]);
 
   // Close in-panel page whenever the user navigates to a new filter context externally (e.g. Sidebar)
@@ -1121,8 +1152,86 @@ export const NoteList = React.memo(function NoteList({
     );
   };
 
+  const matchesQuickFilters = (n: NoteItem) => {
+    if (quickStatusFilter === 'vaulted' && !n.locked) return false;
+    if (quickStatusFilter === 'pinned' && !n.pinned) return false;
+    if (quickStatusFilter === 'favorites' && !n.favorite) return false;
+    if (quickBlockFilter === 'tasks') {
+      const c = n.content || '';
+      const hasTasks =
+        c.includes(':::expense') ||
+        c.includes('- [ ]') ||
+        c.includes('- [x]') ||
+        c.includes('- [X]');
+      if (!hasTasks) return false;
+    }
+    if (quickBlockFilter === 'media') {
+      const c = n.content || '';
+      const hasMedia =
+        c.includes(':::sketch') ||
+        c.includes(':::voice') ||
+        c.includes(':::mindmap') ||
+        c.includes(':::canvas') ||
+        c.includes(':::network') ||
+        c.includes(':::video');
+      if (!hasMedia) return false;
+    }
+    return true;
+  };
+
+  const displayedNotes = useMemo(() => {
+    if (quickStatusFilter === 'all' && quickBlockFilter === 'all') {
+      return notes;
+    }
+    return notes.filter(matchesQuickFilters);
+  }, [notes, quickStatusFilter, quickBlockFilter]);
+
+  const activeQuickFilterCount =
+    (quickStatusFilter !== 'all' ? 1 : 0) + (quickBlockFilter !== 'all' ? 1 : 0);
+
+  const { pinnedNotes, regularNotes, groupIndexMap } = useMemo(() => {
+    const pinned: NoteItem[] = [];
+    const regular: NoteItem[] = [];
+    const idxMap = new Map<string, number>();
+    for (const n of displayedNotes) {
+      if (n.pinned) {
+        idxMap.set(n.id, pinned.length);
+        pinned.push(n);
+      } else {
+        idxMap.set(n.id, regular.length);
+        regular.push(n);
+      }
+    }
+    return { pinnedNotes: pinned, regularNotes: regular, groupIndexMap: idxMap };
+  }, [displayedNotes]);
+
+  const rawDockPinnedList =
+    allWorkspacePinnedNotes && allWorkspacePinnedNotes.length > 0
+      ? allWorkspacePinnedNotes
+      : pinnedNotes;
+
+  const dockPinnedList = useMemo(() => {
+    const filtered =
+      quickStatusFilter === 'all' && quickBlockFilter === 'all'
+        ? [...rawDockPinnedList]
+        : rawDockPinnedList.filter(matchesQuickFilters);
+    filtered.sort((a, b) => {
+      if (sortBy === 'title') {
+        return (a.title || '').localeCompare(b.title || '');
+      }
+      if (sortBy === 'created') {
+        return Date.parse(b.createdAt) - Date.parse(a.createdAt);
+      }
+      return Date.parse(b.updatedAt) - Date.parse(a.updatedAt);
+    });
+    return filtered;
+  }, [rawDockPinnedList, quickStatusFilter, quickBlockFilter, sortBy]);
+
+  const activeSelectableNotes =
+    dockPage === 'pinned' ? dockPinnedList : displayedNotes;
+
   const handleSelectAll = () => {
-    setSelectedIds(notes.map((n) => n.id));
+    setSelectedIds(activeSelectableNotes.map((n) => n.id));
   };
 
   const handleDeselectAll = () => {
@@ -1135,27 +1244,7 @@ export const NoteList = React.memo(function NoteList({
     setMoveMenuOpen(false);
   };
 
-  const { pinnedNotes, regularNotes, groupIndexMap } = useMemo(() => {
-    const pinned: NoteItem[] = [];
-    const regular: NoteItem[] = [];
-    const idxMap = new Map<string, number>();
-    for (const n of notes) {
-      if (n.pinned) {
-        idxMap.set(n.id, pinned.length);
-        pinned.push(n);
-      } else {
-        idxMap.set(n.id, regular.length);
-        regular.push(n);
-      }
-    }
-    return { pinnedNotes: pinned, regularNotes: regular, groupIndexMap: idxMap };
-  }, [notes]);
-
   const selectedIdSet = useMemo(() => new Set(selectedIds), [selectedIds]);
-  const dockPinnedList =
-    allWorkspacePinnedNotes && allWorkspacePinnedNotes.length > 0
-      ? allWorkspacePinnedNotes
-      : pinnedNotes;
   const activeSelectedNote =
     notes.find((n) => n.id === selectedNoteId) ??
     dockPinnedList.find((n) => n.id === selectedNoteId) ??
@@ -1163,9 +1252,11 @@ export const NoteList = React.memo(function NoteList({
 
   const renderStandardDockNoteCard = (
     item: NoteItem,
-    options?: { showUnpinButton?: boolean }
+    options?: { showUnpinButton?: boolean; allowSelect?: boolean }
   ) => {
     const active = item.id === selectedNoteId;
+    const isSelectable = Boolean(options?.allowSelect && selectMode);
+    const isChecked = isSelectable && selectedIdSet.has(item.id);
     const noteNotebook = item.notebookId
       ? (notebookMap.get(item.notebookId) ?? null)
       : null;
@@ -1190,43 +1281,67 @@ export const NoteList = React.memo(function NoteList({
     return (
       <div
         key={item.id}
-        className={`relative box-border after:content-[''] after:absolute after:inset-x-0 after:bottom-0 after:h-px after:bg-slate-200/70 dark:after:bg-slate-800/80 after:z-20 after:pointer-events-none ${
-          compact ? 'h-[44px]' : preview ? 'h-[64px]' : 'h-[48px]'
+        className={`relative mx-1.5 mb-1.5 box-border rounded-[16px] border overflow-hidden m3-spring ${
+          compact ? 'h-[46px] rounded-[14px] mb-1' : preview ? 'h-[66px]' : 'h-[50px]'
+        } ${
+          isChecked
+            ? 'border-emerald-400/80 dark:border-emerald-600/80 shadow-xs'
+            : active
+              ? 'border-emerald-400/75 dark:border-emerald-700/75 shadow-xs'
+              : 'border-slate-200/85 dark:border-zinc-800/90 jl-border shadow-[0_1px_3px_rgba(15,23,42,0.04)] hover:border-emerald-300/80 dark:hover:border-zinc-700 hover:shadow-xs'
         }`}
       >
         <div
           role="button"
           tabIndex={0}
           onClick={() => {
+            if (isSelectable) {
+              toggleSelectNoteId(item.id);
+              return;
+            }
             onSelectNote(item.id);
             setDockPage(null);
           }}
           onKeyDown={(e) => {
             if (e.key === 'Enter' || e.key === ' ') {
               e.preventDefault();
+              if (isSelectable) {
+                toggleSelectNoteId(item.id);
+                return;
+              }
               onSelectNote(item.id);
               setDockPage(null);
             }
           }}
-          className={`group h-full pl-[7px] pr-[4px] py-0 cursor-pointer transition-colors hover:bg-slate-50/90 dark:hover:bg-slate-900/75 ${
-            active ? 'bg-emerald-50/40 dark:bg-emerald-950/20' : ''
+          className={`relative group h-full pl-[10px] pr-[6px] py-0 cursor-pointer transition-colors active:scale-[0.988] ${
+            isChecked
+              ? 'bg-emerald-50/95 dark:bg-emerald-950/50'
+              : active
+                ? 'bg-emerald-50/85 dark:bg-emerald-950/42'
+                : 'bg-white dark:bg-zinc-900/95 jl-surface hover:bg-slate-50/70 dark:hover:bg-zinc-900'
           }`}
         >
+          {/* Small start-edge vertical color accent line */}
+          <span
+            aria-hidden="true"
+            className={`pointer-events-none absolute left-0 top-1/2 -translate-y-1/2 w-[3.5px] rounded-r-full ${
+              compact ? 'h-[16px]' : preview ? 'h-[20px]' : 'h-[16px]'
+            } ${colorDot ?? 'bg-slate-400/75 dark:bg-slate-500/75'}`}
+          />
           <div className="h-full flex items-center justify-between gap-[6px]">
             <div className="flex flex-col justify-center gap-[2px] min-w-0 flex-1">
-              {/* Line 1: vertical color bar + title + star/lock */}
+              {/* Line 1: title + star/lock shifted flush left */}
               <div className="h-[18px] flex items-center gap-[4px] min-w-0">
-                <span
-                  aria-hidden="true"
-                  className="w-[12px] h-[18px] flex items-center justify-center shrink-0"
-                >
-                  <span
-                    className={`w-[3.5px] h-[14px] rounded-[2px] ${
-                      colorDot ?? 'bg-slate-400 dark:bg-slate-500'
-                    }`}
-                  />
-                </span>
-                <h3 className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate leading-[18px]">
+                {isSelectable && (
+                  <span className="text-emerald-600 dark:text-emerald-400 shrink-0">
+                    {isChecked ? (
+                      <CheckSquare className="w-3.5 h-3.5" />
+                    ) : (
+                      <Square className="w-3.5 h-3.5 text-slate-400" />
+                    )}
+                  </span>
+                )}
+                <h3 className="font-display text-[12.5px] font-bold tracking-[-0.012em] text-slate-900 dark:text-zinc-50 truncate leading-[18px]">
                   {hideNoteTitle ? '••••••••' : item.title || 'Untitled Note'}
                 </h3>
                 {item.favorite && (
@@ -1237,12 +1352,17 @@ export const NoteList = React.memo(function NoteList({
                 )}
               </div>
 
-              {/* Line 2: 1-line preview */}
+              {/* Line 2: 1-line preview shifted flush left */}
               {!compact && preview && (
                 <div className="flex items-center gap-[4px] min-w-0">
-                  <span aria-hidden="true" className="w-[12px] shrink-0" />
+                  {isSelectable && (
+                    <span
+                      aria-hidden="true"
+                      className="w-3.5 h-3.5 shrink-0"
+                    />
+                  )}
                   <p
-                    className={`text-[11px] text-slate-500 dark:text-slate-400 truncate leading-[16px] min-w-0 flex-1 transition-all ${
+                    className={`text-[11px] text-slate-500 dark:text-zinc-400 truncate leading-[16px] min-w-0 flex-1 transition-all ${
                       privacyMode
                         ? 'blur-xs group-hover:blur-none select-none'
                         : ''
@@ -1253,9 +1373,18 @@ export const NoteList = React.memo(function NoteList({
                 </div>
               )}
 
-              {/* Line 3: pin + compact date + notebook pill + borderless colored tags */}
+              {/* Line 3: pin (when pinned) + date pill + notebook chip + borderless colored tags */}
               <div className="h-[16px] flex items-center gap-[4px] min-w-0 overflow-hidden">
-                {options?.showUnpinButton && onTogglePinNote && item.pinned ? (
+                {isSelectable && (
+                  <span
+                    aria-hidden="true"
+                    className="w-3.5 h-3.5 shrink-0"
+                  />
+                )}
+                {options?.showUnpinButton &&
+                !isSelectable &&
+                onTogglePinNote &&
+                item.pinned ? (
                   <button
                     type="button"
                     onClick={(e) => {
@@ -1268,17 +1397,15 @@ export const NoteList = React.memo(function NoteList({
                   >
                     <Pin className="w-[11px] h-[11px] fill-current" />
                   </button>
-                ) : (
+                ) : item.pinned ? (
                   <span
                     aria-hidden="true"
-                    className="w-[12px] h-[16px] flex items-center justify-center shrink-0 text-slate-500 dark:text-slate-400"
+                    className="w-[12px] h-[16px] flex items-center justify-center shrink-0 text-emerald-600 dark:text-emerald-400"
                   >
-                    {item.pinned ? (
-                      <CenteredPinIcon className="w-[12px] h-[12px]" />
-                    ) : null}
+                    <Pin className="w-[11px] h-[11px] fill-current" />
                   </span>
-                )}
-                <span className="text-[10.5px] leading-none text-[#6B7280] dark:text-slate-400 shrink-0 tabular-nums">
+                ) : null}
+                <span className="px-1.5 py-[1px] rounded-full bg-slate-100/95 dark:bg-zinc-800/90 text-[9.5px] font-semibold leading-none text-slate-600 dark:text-zinc-400 shrink-0 tabular-nums">
                   {formatDateCompact(item.updatedAt)}
                 </span>
                 {noteNotebook && noteNbColor && (
@@ -1355,7 +1482,35 @@ export const NoteList = React.memo(function NoteList({
   };
 
   const renderSectionControls = () => (
-    <div className="flex items-center gap-0.5 shrink-0">
+    <div className="flex items-center gap-1 shrink-0">
+      <TooltipHint
+        label={
+          activeQuickFilterCount > 0
+            ? `Filters (${activeQuickFilterCount} active)`
+            : 'Filter & Sort Sheet'
+        }
+        description="Filter notes by vaulted, pinned, favorites, checklists, or sketches"
+      >
+        <button
+          type="button"
+          onClick={() => setFilterSheetOpen(true)}
+          aria-label="Open filter and sort sheet"
+          className={`relative h-[22px] px-2 rounded-full inline-flex items-center gap-1 text-[10.5px] font-bold m3-spring active:scale-90 ${
+            activeQuickFilterCount > 0
+              ? 'bg-emerald-500 text-white shadow-2xs'
+              : 'bg-white/14 hover:bg-white/24 text-white border border-white/20'
+          }`}
+        >
+          <SlidersHorizontal className="w-3 h-3 shrink-0" />
+          <span>Filter</span>
+          {activeQuickFilterCount > 0 && (
+            <span className="min-w-[14px] h-[14px] px-1 rounded-full bg-amber-400 text-slate-950 text-[9px] font-black inline-flex items-center justify-center leading-none tabular-nums">
+              {activeQuickFilterCount}
+            </span>
+          )}
+        </button>
+      </TooltipHint>
+
       <TooltipHint
         label={selectMode ? 'Exit Multi-Select' : 'Multi-Select Notes'}
         description="Select All, Deselect All, batch move, pin, merge, or delete notes"
@@ -1370,10 +1525,10 @@ export const NoteList = React.memo(function NoteList({
             }
           }}
           aria-label="Toggle multi-select mode"
-          className={`w-6 h-6 rounded-md flex items-center justify-center transition-colors ${
+          className={`w-6 h-6 rounded-full flex items-center justify-center transition-colors ${
             selectMode
-              ? 'bg-emerald-600 text-white'
-              : 'text-emerald-800/75 dark:text-emerald-300/80 hover:bg-emerald-200/60 dark:hover:bg-emerald-900/50 hover:text-emerald-900 dark:hover:text-emerald-100'
+              ? 'bg-emerald-500 text-white'
+              : 'text-white/85 hover:bg-white/16 hover:text-white'
           }`}
         >
           <CheckSquare className="w-3.5 h-3.5" />
@@ -1389,10 +1544,10 @@ export const NoteList = React.memo(function NoteList({
             type="button"
             onClick={() => setSortMenuOpen((v) => !v)}
             aria-label="Sort notes"
-            className={`w-6 h-6 rounded-md flex items-center justify-center transition-colors ${
+            className={`w-6 h-6 rounded-full flex items-center justify-center transition-colors ${
               sortMenuOpen
-                ? 'bg-emerald-200/80 dark:bg-emerald-800/70 text-emerald-900 dark:text-emerald-100'
-                : 'text-emerald-800/75 dark:text-emerald-300/80 hover:bg-emerald-200/60 dark:hover:bg-emerald-900/50 hover:text-emerald-900 dark:hover:text-emerald-100'
+                ? 'bg-white/22 text-white'
+                : 'text-white/85 hover:bg-white/16 hover:text-white'
             }`}
           >
             <ArrowUpDown className="w-3.5 h-3.5" />
@@ -1444,10 +1599,10 @@ export const NoteList = React.memo(function NoteList({
           type="button"
           onClick={onToggleCompact}
           aria-label="Toggle compact note list"
-          className={`w-6 h-6 rounded-md flex items-center justify-center transition-colors ${
+          className={`w-6 h-6 rounded-full flex items-center justify-center transition-colors ${
             compact
-              ? 'bg-emerald-200/80 dark:bg-emerald-800/70 text-emerald-900 dark:text-emerald-100'
-              : 'text-emerald-800/75 dark:text-emerald-300/80 hover:bg-emerald-200/60 dark:hover:bg-emerald-900/50 hover:text-emerald-900 dark:hover:text-emerald-100'
+              ? 'bg-white/22 text-white'
+              : 'text-white/85 hover:bg-white/16 hover:text-white'
           }`}
         >
           {compact ? (
@@ -1463,107 +1618,102 @@ export const NoteList = React.memo(function NoteList({
   const contextColorDot = getColorDot(contextColor);
 
   return (
-    <div className="w-full md:w-76 lg:w-80 border-r border-slate-200 dark:border-slate-800 jl-border bg-slate-50/60 dark:bg-slate-950 jl-surface-secondary flex flex-col h-full shrink-0">
+    <div className="w-full md:w-76 lg:w-80 border-r border-slate-200/90 dark:border-slate-800 jl-border bg-[#eff3fa] dark:bg-[#0b0e14] jl-surface-secondary flex flex-col h-full shrink-0">
       {!dockPage && onBack && (
-        <div className="px-3 py-2 border-b border-slate-200/80 dark:border-slate-800 jl-border bg-white/95 dark:bg-slate-900/95 jl-surface flex items-center justify-between gap-2 shrink-0">
-          <div className="flex items-center gap-2 min-w-0">
-            <button
-              type="button"
-              onClick={onBack}
-              aria-label={backTooltip}
-              title={backTooltip}
-              className="w-7.5 h-7.5 rounded-full bg-slate-100/95 dark:bg-zinc-800 border border-slate-200/70 dark:border-zinc-700/80 hover:bg-emerald-100/80 dark:hover:bg-emerald-950/60 text-slate-600 dark:text-zinc-300 hover:text-emerald-700 dark:hover:text-emerald-300 inline-flex items-center justify-center m3-spring active:scale-90 shrink-0"
-            >
-              <ArrowLeft className="w-3.5 h-3.5 stroke-[2.3]" />
-            </button>
+        <div className="px-1.5 pt-1.5 pb-0.5 shrink-0">
+          <div
+            className={`px-2.5 py-2 rounded-[18px] border flex items-center justify-between gap-2 shadow-[0_3px_12px_rgba(15,23,42,0.2)] ${
+              contextKind === 'favorites'
+                ? 'bg-[#33220c] dark:bg-[#3d290f] border-[#593c16]/90 dark:border-[#6e4b1c]/80'
+                : contextKind === 'notebook'
+                  ? 'bg-[#1e1b4b] dark:bg-[#221f54] border-[#312e81]/90 dark:border-[#3d3999]/80'
+                  : contextKind === 'tag'
+                    ? 'bg-[#11333b] dark:bg-[#133b44] border-[#1c525e]/90 dark:border-[#246675]/80'
+                    : 'bg-[#1d2436] dark:bg-[#232b40] border-[#2e3852]/90 dark:border-[#374363]/80'
+            }`}
+          >
             <div className="flex items-center gap-2 min-w-0">
-              {contextKind === 'notebook' &&
-                (contextNotebook ? (
-                  <NotebookCoverArt
-                    notebook={contextNotebook}
-                    size="xs"
-                    className="shadow-2xs"
-                  />
-                ) : (
+              <div className="flex items-center gap-2 min-w-0">
+                {contextKind === 'notebook' &&
+                  (contextNotebook ? (
+                    <NotebookCoverArt
+                      notebook={contextNotebook}
+                      size="xs"
+                      className="shadow-2xs ring-1 ring-white/20"
+                    />
+                  ) : (
+                    <M3Shape
+                      shape="clover"
+                      className="w-6.5 h-6.5 shrink-0"
+                      fillClassName="text-indigo-400/20"
+                    >
+                      <BookOpen className="w-3.5 h-3.5 text-indigo-200" />
+                    </M3Shape>
+                  ))}
+                {contextKind === 'favorites' && (
                   <M3Shape
-                    shape="clover"
-                    className="w-6 h-6 shrink-0"
-                    fillClassName="text-indigo-100 dark:text-indigo-950/80"
+                    shape="flower"
+                    className="w-6.5 h-6.5 shrink-0"
+                    fillClassName="text-amber-400/25"
                   >
-                    <BookOpen className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
+                    <Star className="w-3.5 h-3.5 text-amber-300 fill-amber-300" />
                   </M3Shape>
-                ))}
-              {contextKind === 'favorites' && (
-                <M3Shape
-                  shape="flower"
-                  className="w-6.5 h-6.5 shrink-0"
-                  fillClassName="text-amber-500"
-                >
-                  <Star className="w-3.5 h-3.5 text-white fill-white" />
-                </M3Shape>
-              )}
-              {contextKind === 'tag' &&
-                (contextTag ? (
-                  <TagIconBadge
-                    iconId={contextTag.iconId}
-                    colorId={contextTag.color}
-                    name={contextTag.name}
-                    size="xs"
-                  />
-                ) : (
+                )}
+                {contextKind === 'tag' &&
+                  (contextTag ? (
+                    <TagIconBadge
+                      iconId={contextTag.iconId}
+                      colorId={contextTag.color}
+                      name={contextTag.name}
+                      size="xs"
+                    />
+                  ) : (
+                    <M3Shape
+                      shape="soft-burst"
+                      className="w-6.5 h-6.5 shrink-0"
+                      fillClassName="text-teal-400/20"
+                    >
+                      <Tag className="w-3.5 h-3.5 text-teal-200" />
+                    </M3Shape>
+                  ))}
+                {contextKind === 'color' && contextColorDot && (
                   <M3Shape
-                    shape="soft-burst"
+                    shape="flower"
                     className="w-6 h-6 shrink-0"
-                    fillClassName="text-teal-100 dark:text-teal-950/80"
-                  >
-                    <Tag className="w-3.5 h-3.5 text-teal-600 dark:text-teal-400" />
-                  </M3Shape>
-                ))}
-              {contextKind === 'color' && contextColorDot && (
-                <M3Shape
-                  shape="flower"
-                  className="w-6 h-6 shrink-0"
-                  fillClassName={
-                    NOTE_COLORS.find((c) => c.id === contextColor)?.fillClass ??
-                    'text-emerald-500'
-                  }
-                />
-              )}
-              <h2
-                className="font-display text-[13.5px] font-extrabold tracking-tight text-slate-900 dark:text-slate-100 truncate"
-                style={
-                  contextKind === 'tag' && contextTag
-                    ? { color: resolveTagColorPreset(contextTag).hex }
-                    : contextKind === 'notebook' && contextNotebook
-                      ? {
-                          color: resolveNotebookColorPreset(contextNotebook).hex,
-                        }
-                      : undefined
-                }
-              >
-                {heading}
-              </h2>
+                    fillClassName={
+                      NOTE_COLORS.find((c) => c.id === contextColor)?.fillClass ??
+                      'text-emerald-400'
+                    }
+                  />
+                )}
+                <h2 className="font-display text-[13.5px] font-extrabold tracking-tight text-white truncate">
+                  {heading}
+                </h2>
+              </div>
             </div>
+            <span className="min-w-[24px] h-6 px-2 rounded-full bg-white/14 border border-white/15 text-[11px] font-bold text-white tabular-nums inline-flex items-center justify-center shrink-0">
+              {notes.length}
+            </span>
           </div>
-          <span className="min-w-[24px] h-6 px-2 rounded-full bg-slate-100 dark:bg-zinc-800 text-[11px] font-bold text-slate-600 dark:text-zinc-300 tabular-nums inline-flex items-center justify-center shrink-0">
-            {notes.length}
-          </span>
         </div>
       )}
 
-      {/* Multi-Select Batch Bar with explicit Select All & Deselect All */}
-      {!dockPage && selectMode && (
-        <div className="px-2.5 py-1.5 border-b border-emerald-200 dark:border-emerald-900/70 bg-emerald-50/90 dark:bg-emerald-950/50 flex flex-col gap-1.5 shrink-0">
-          <div className="flex items-center justify-between gap-1">
-            <span className="text-[11px] font-bold text-emerald-900 dark:text-emerald-200 tabular-nums">
-              {selectedIds.length} of {notes.length} selected
+      {/* Contextual Multi-Select Header: Portaled into Top Navbar slot replacing Search + New */}
+      {(!dockPage || dockPage === 'pinned') && selectMode && (() => {
+        const selectionHeaderBar = (
+          <div className="w-full h-9 px-2.5 rounded-full bg-emerald-100/90 dark:bg-emerald-950/85 border border-emerald-300/80 dark:border-emerald-800/80 flex items-center justify-between gap-1.5 min-w-0 shadow-xs m3-page-enter">
+            <span className="text-[11.5px] font-extrabold text-emerald-900 dark:text-emerald-200 tabular-nums truncate pl-0.5">
+              {selectedIds.length} of {activeSelectableNotes.length} selected
             </span>
-            <div className="flex items-center gap-1">
+            <div className="flex items-center gap-1 shrink-0">
               <button
                 type="button"
                 onClick={handleSelectAll}
-                disabled={notes.length === 0 || selectedIds.length === notes.length}
-                className="h-5.5 px-1.5 rounded bg-white dark:bg-slate-900 border border-emerald-200 dark:border-emerald-800 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100/60 disabled:opacity-40 transition"
+                disabled={
+                  activeSelectableNotes.length === 0 ||
+                  selectedIds.length === activeSelectableNotes.length
+                }
+                className="h-6 px-2 rounded-full bg-white/95 dark:bg-zinc-900 border border-emerald-200 dark:border-emerald-800 text-[10px] font-bold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-50 disabled:opacity-40 m3-spring active:scale-95 whitespace-nowrap"
               >
                 Select All
               </button>
@@ -1571,23 +1721,35 @@ export const NoteList = React.memo(function NoteList({
                 type="button"
                 onClick={handleDeselectAll}
                 disabled={selectedIds.length === 0}
-                className="h-5.5 px-1.5 rounded bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-[10px] font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 disabled:opacity-40 transition"
+                className="h-6 px-2 rounded-full bg-white/95 dark:bg-zinc-900 border border-slate-200 dark:border-zinc-700 text-[10px] font-bold text-slate-600 dark:text-zinc-300 hover:bg-slate-50 disabled:opacity-40 m3-spring active:scale-95 whitespace-nowrap"
               >
-                Deselect All
+                Deselect
               </button>
               <button
                 type="button"
                 onClick={exitSelectMode}
                 aria-label="Close multi-select"
-                className="w-5.5 h-5.5 rounded text-slate-500 hover:bg-slate-200/70 dark:hover:bg-slate-800 flex items-center justify-center"
+                title="Exit multi-select"
+                className="w-6.5 h-6.5 rounded-full bg-white/90 dark:bg-zinc-900/90 text-slate-600 dark:text-zinc-300 hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-950/60 flex items-center justify-center m3-spring active:scale-90 shrink-0"
               >
                 <X className="w-3.5 h-3.5" />
               </button>
             </div>
           </div>
+        );
 
-          {selectedIds.length > 0 && (
-            <div className="flex items-center justify-between gap-1 pt-0.5 border-t border-emerald-200/60 dark:border-emerald-900/50">
+        return (
+          <>
+            {headerSlotEl
+              ? createPortal(selectionHeaderBar, headerSlotEl)
+              : (
+                  <div className="px-2 pt-1.5 pb-1 shrink-0">
+                    {selectionHeaderBar}
+                  </div>
+                )}
+
+            {selectedIds.length > 0 && (
+              <div className="mx-2 mt-1.5 mb-0.5 px-2.5 py-1.5 rounded-2xl border border-emerald-200/80 dark:border-emerald-900/70 bg-emerald-50/90 dark:bg-emerald-950/55 flex items-center justify-between gap-1 shrink-0 shadow-2xs m3-page-enter">
               <div className="flex items-center gap-1">
                 {onBatchUpdateNotes && (
                   <>
@@ -1595,7 +1757,7 @@ export const NoteList = React.memo(function NoteList({
                       <button
                         type="button"
                         onClick={() => {
-                          const allPinned = notes
+                          const allPinned = activeSelectableNotes
                             .filter((n) => selectedIds.includes(n.id))
                             .every((n) => n.pinned);
                           onBatchUpdateNotes(selectedIds, { pinned: !allPinned });
@@ -1611,7 +1773,7 @@ export const NoteList = React.memo(function NoteList({
                       <button
                         type="button"
                         onClick={() => {
-                          const allFav = notes
+                          const allFav = activeSelectableNotes
                             .filter((n) => selectedIds.includes(n.id))
                             .every((n) => n.favorite);
                           onBatchUpdateNotes(selectedIds, { favorite: !allFav });
@@ -1708,10 +1870,11 @@ export const NoteList = React.memo(function NoteList({
                   <span>Bin</span>
                 </button>
               </TooltipHint>
-            </div>
-          )}
-        </div>
-      )}
+              </div>
+            )}
+          </>
+        );
+      })()}
 
       {dockPage ? (
         /* Full-Height Material 3 Expressive In-Panel Pages (replaces floating pop cards) */
@@ -1729,49 +1892,42 @@ export const NoteList = React.memo(function NoteList({
 
               return (
                 <>
-                  {/* M3 Expressive Page Header */}
-                  <div className="px-3 pt-3 pb-2.5 flex items-center justify-between gap-2 shrink-0">
-                    <div className="flex items-center gap-2 min-w-0">
-                      <button
-                        type="button"
-                        onClick={() => setDockPage(null)}
-                        aria-label="Back to notes"
-                        title="Back to notes"
-                        className="w-8 h-8 rounded-full bg-white dark:bg-zinc-900 jl-surface border border-slate-200/80 dark:border-zinc-800 jl-border text-slate-600 dark:text-zinc-300 hover:bg-indigo-50 dark:hover:bg-indigo-950/50 hover:text-indigo-700 dark:hover:text-indigo-300 flex items-center justify-center m3-spring active:scale-90 shrink-0"
-                      >
-                        <ArrowLeft className="w-4 h-4 stroke-[2.2]" />
-                      </button>
-                      <M3Shape
-                        shape="clover"
-                        className="w-9 h-9 shrink-0 m3-shape-interactive"
-                        fillClassName="text-indigo-100 dark:text-indigo-950/90"
-                      >
-                        <BookOpen className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
-                      </M3Shape>
-                      <div className="min-w-0">
-                        <h2 className="font-display text-[15px] font-extrabold tracking-tight text-slate-900 dark:text-zinc-100 leading-tight truncate">
-                          Notebooks
-                        </h2>
-                        <p className="text-[11px] font-medium text-slate-500 dark:text-zinc-400 tabular-nums">
-                          {notebooks.length}{' '}
-                          {notebooks.length === 1 ? 'notebook' : 'notebooks'}
-                        </p>
+                  {/* M3 Expressive Dark Page Header Card */}
+                  <div className="px-2 pt-2 pb-2 shrink-0">
+                    <div className="px-2.5 py-2 rounded-[20px] bg-[#1e1b4b] dark:bg-[#221f54] border border-[#312e81]/90 dark:border-[#3d3999]/80 shadow-[0_3px_12px_rgba(30,27,75,0.24)] flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <M3Shape
+                          shape="clover"
+                          className="w-9 h-9 shrink-0 m3-shape-interactive"
+                          fillClassName="text-indigo-400/20"
+                        >
+                          <BookOpen className="w-4 h-4 text-indigo-200" />
+                        </M3Shape>
+                        <div className="min-w-0">
+                          <h2 className="font-display text-[15px] font-extrabold tracking-tight text-white leading-tight truncate">
+                            Notebooks
+                          </h2>
+                          <p className="text-[11px] font-medium text-indigo-200/85 tabular-nums">
+                            {notebooks.length}{' '}
+                            {notebooks.length === 1 ? 'notebook' : 'notebooks'}
+                          </p>
+                        </div>
                       </div>
-                    </div>
 
-                    {onOpenNotebooksManager && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setDockPage(null);
-                          onOpenNotebooksManager();
-                        }}
-                        className="h-8 px-3 rounded-full bg-indigo-600 hover:bg-indigo-700 text-white text-[11.5px] font-bold inline-flex items-center gap-1 shadow-xs m3-spring active:scale-95 shrink-0"
-                      >
-                        <span>Manage</span>
-                        <ChevronRight className="w-3.5 h-3.5" />
-                      </button>
-                    )}
+                      {onOpenNotebooksManager && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setDockPage(null);
+                            onOpenNotebooksManager();
+                          }}
+                          className="h-8 px-3 rounded-full bg-indigo-500 hover:bg-indigo-400 text-white border border-indigo-300/30 text-[11.5px] font-bold inline-flex items-center gap-1 shadow-xs m3-spring active:scale-95 shrink-0"
+                        >
+                          <span>Manage</span>
+                          <ChevronRight className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
                   </div>
 
                   {notebooks.length > 5 && (
@@ -1908,48 +2064,41 @@ export const NoteList = React.memo(function NoteList({
 
               return (
                 <>
-                  {/* M3 Expressive Page Header */}
-                  <div className="px-3 pt-3 pb-2.5 flex items-center justify-between gap-2 shrink-0">
-                    <div className="flex items-center gap-2 min-w-0">
-                      <button
-                        type="button"
-                        onClick={() => setDockPage(null)}
-                        aria-label="Back to notes"
-                        title="Back to notes"
-                        className="w-8 h-8 rounded-full bg-white dark:bg-zinc-900 jl-surface border border-slate-200/80 dark:border-zinc-800 jl-border text-slate-600 dark:text-zinc-300 hover:bg-teal-50 dark:hover:bg-teal-950/50 hover:text-teal-700 dark:hover:text-teal-300 flex items-center justify-center m3-spring active:scale-90 shrink-0"
-                      >
-                        <ArrowLeft className="w-4 h-4 stroke-[2.2]" />
-                      </button>
-                      <M3Shape
-                        shape="soft-burst"
-                        className="w-9 h-9 shrink-0 m3-shape-interactive"
-                        fillClassName="text-teal-100 dark:text-teal-950/90"
-                      >
-                        <Tag className="w-4 h-4 text-teal-600 dark:text-teal-400" />
-                      </M3Shape>
-                      <div className="min-w-0">
-                        <h2 className="font-display text-[15px] font-extrabold tracking-tight text-slate-900 dark:text-zinc-100 leading-tight truncate">
-                          Tags
-                        </h2>
-                        <p className="text-[11px] font-medium text-slate-500 dark:text-zinc-400 tabular-nums">
-                          {tags.length} {tags.length === 1 ? 'tag' : 'tags'}
-                        </p>
+                  {/* M3 Expressive Dark Page Header Card */}
+                  <div className="px-2 pt-2 pb-2 shrink-0">
+                    <div className="px-2.5 py-2 rounded-[20px] bg-[#11333b] dark:bg-[#133b44] border border-[#1c525e]/90 dark:border-[#246675]/80 shadow-[0_3px_12px_rgba(17,51,59,0.24)] flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <M3Shape
+                          shape="soft-burst"
+                          className="w-9 h-9 shrink-0 m3-shape-interactive"
+                          fillClassName="text-teal-400/20"
+                        >
+                          <Tag className="w-4 h-4 text-teal-200" />
+                        </M3Shape>
+                        <div className="min-w-0">
+                          <h2 className="font-display text-[15px] font-extrabold tracking-tight text-white leading-tight truncate">
+                            Tags
+                          </h2>
+                          <p className="text-[11px] font-medium text-teal-200/85 tabular-nums">
+                            {tags.length} {tags.length === 1 ? 'tag' : 'tags'}
+                          </p>
+                        </div>
                       </div>
-                    </div>
 
-                    {onOpenTagsManager && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setDockPage(null);
-                          onOpenTagsManager();
-                        }}
-                        className="h-8 px-3 rounded-full bg-teal-600 hover:bg-teal-700 text-white text-[11.5px] font-bold inline-flex items-center gap-1 shadow-xs m3-spring active:scale-95 shrink-0"
-                      >
-                        <span>Manage</span>
-                        <ChevronRight className="w-3.5 h-3.5" />
-                      </button>
-                    )}
+                      {onOpenTagsManager && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setDockPage(null);
+                            onOpenTagsManager();
+                          }}
+                          className="h-8 px-3 rounded-full bg-teal-500 hover:bg-teal-400 text-white border border-teal-300/30 text-[11.5px] font-bold inline-flex items-center gap-1 shadow-xs m3-spring active:scale-95 shrink-0"
+                        >
+                          <span>Manage</span>
+                          <ChevronRight className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
                   </div>
 
                   <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-3 pb-4 space-y-3">
@@ -2199,66 +2348,77 @@ export const NoteList = React.memo(function NoteList({
 
               return (
                 <>
-                  {/* M3 Expressive Page Header */}
-                  <div className="px-3 pt-3 pb-2.5 flex items-center justify-between gap-2 shrink-0">
-                    <div className="flex items-center gap-2 min-w-0">
-                      <button
-                        type="button"
-                        onClick={() => setDockPage(null)}
-                        aria-label="Back to notes"
-                        title="Back to notes"
-                        className="w-8 h-8 rounded-full bg-white dark:bg-zinc-900 jl-surface border border-slate-200/80 dark:border-zinc-800 jl-border text-slate-600 dark:text-zinc-300 hover:bg-emerald-50 dark:hover:bg-emerald-950/50 hover:text-emerald-700 dark:hover:text-emerald-300 flex items-center justify-center m3-spring active:scale-90 shrink-0"
-                      >
-                        <ArrowLeft className="w-4 h-4 stroke-[2.2]" />
-                      </button>
-                      <M3Shape
-                        shape="arch"
-                        className="w-9 h-9 shrink-0 m3-shape-interactive"
-                        fillClassName="text-emerald-100 dark:text-emerald-950/90"
-                      >
-                        <Calendar className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
-                      </M3Shape>
-                      <div className="min-w-0">
-                        <h2 className="font-display text-[15px] font-extrabold tracking-tight text-slate-900 dark:text-zinc-100 leading-tight truncate">
-                          Calendar
-                        </h2>
-                        <p className="text-[11px] font-medium text-slate-500 dark:text-zinc-400 truncate">
-                          Day Notes & Timeline
-                        </p>
+                  {/* M3 Expressive Dark Page Header Card */}
+                  <div className="px-2 pt-2 pb-2 shrink-0">
+                    <div className="px-2.5 py-2 rounded-[20px] bg-[#18283b] dark:bg-[#1d3047] border border-[#284261]/90 dark:border-[#32537a]/80 shadow-[0_3px_12px_rgba(24,40,59,0.24)] flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <M3Shape
+                          shape="arch"
+                          className="w-9 h-9 shrink-0 m3-shape-interactive"
+                          fillClassName="text-emerald-400/20"
+                        >
+                          <Calendar className="w-4 h-4 text-emerald-300" />
+                        </M3Shape>
+                        <div className="min-w-0">
+                          <h2 className="font-display text-[15px] font-extrabold tracking-tight text-white leading-tight truncate">
+                            Day Notes
+                          </h2>
+                          <p className="text-[11px] font-medium text-slate-300/90 truncate">
+                            {monthName}
+                          </p>
+                        </div>
                       </div>
-                    </div>
 
-                    {onSelectDayNotes && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setDockPage(null);
-                          onSelectDayNotes();
-                        }}
-                        className="h-8 px-3 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white text-[11.5px] font-bold inline-flex items-center gap-1 shadow-xs m3-spring active:scale-95 shrink-0"
-                      >
-                        <span>Journal</span>
-                        <ChevronRight className="w-3.5 h-3.5" />
-                      </button>
-                    )}
+                      {onSelectDayNotes && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setDockPage(null);
+                            onSelectDayNotes();
+                          }}
+                          className="h-8 px-3 rounded-full bg-emerald-500 hover:bg-emerald-400 text-white border border-emerald-300/30 text-[11.5px] font-bold inline-flex items-center gap-1 shadow-xs m3-spring active:scale-95 shrink-0"
+                        >
+                          <span>Journal</span>
+                          <ChevronRight className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
                   </div>
 
                   <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-3 pb-4 space-y-3">
-                    {/* M3 Expressive Calendar Container Card */}
-                    <div className="p-3 rounded-[26px] bg-white dark:bg-zinc-900/95 jl-surface border border-slate-200/75 dark:border-zinc-800/80 jl-border space-y-2.5 shadow-2xs">
-                      <div className="flex items-center justify-between gap-2 px-0.5">
-                        <span className="font-display text-[13.5px] font-extrabold text-slate-900 dark:text-zinc-100">
-                          {monthName}
-                        </span>
-                        {/* M3 Expressive Connected Button Group for Month Nav */}
+                    {/* Compact 1-Row Week Strip (expandable to Full Month Calendar on tap) */}
+                    <div className="p-2.5 rounded-[22px] bg-white dark:bg-zinc-900/95 jl-surface border border-slate-200/75 dark:border-zinc-800/80 jl-border space-y-2 shadow-2xs">
+                      <div className="flex items-center justify-between gap-1.5 px-0.5">
+                        <button
+                          type="button"
+                          onClick={() => setCalendarExpanded((v) => !v)}
+                          className={`h-6.5 px-2.5 rounded-full text-[11px] font-bold inline-flex items-center gap-1 m3-spring active:scale-95 shrink-0 ${
+                            calendarExpanded
+                              ? 'bg-emerald-600 text-white'
+                              : 'bg-slate-100 dark:bg-zinc-800 text-slate-700 dark:text-zinc-200 hover:bg-emerald-50 dark:hover:bg-emerald-950/60 hover:text-emerald-700'
+                          }`}
+                        >
+                          <Calendar className="w-3 h-3 shrink-0" />
+                          <span>{calendarExpanded ? 'Week' : 'Month'}</span>
+                        </button>
+
+                        {/* Connected Nav Group */}
                         <div className="inline-flex items-center gap-[2px]">
                           <button
                             type="button"
-                            onClick={() =>
-                              setCalCursor(new Date(calYear, calMonth - 1, 1))
-                            }
-                            aria-label="Previous month"
-                            className="w-7 h-7 rounded-l-full rounded-r-[6px] bg-slate-100 dark:bg-zinc-800 hover:bg-emerald-100/80 dark:hover:bg-emerald-950/60 text-slate-700 dark:text-zinc-200 flex items-center justify-center m3-spring active:scale-90"
+                            onClick={() => {
+                              if (calendarExpanded) {
+                                setCalCursor(new Date(calYear, calMonth - 1, 1));
+                              } else {
+                                const base = new Date(`${selectedCalIso}T12:00:00`);
+                                base.setDate(base.getDate() - 7);
+                                const nextIso = `${base.getFullYear()}-${String(base.getMonth() + 1).padStart(2, '0')}-${String(base.getDate()).padStart(2, '0')}`;
+                                setSelectedCalIso(nextIso);
+                                setCalCursor(base);
+                              }
+                            }}
+                            aria-label={calendarExpanded ? 'Previous month' : 'Previous week'}
+                            className="w-7 h-6.5 rounded-l-full rounded-r-[6px] bg-slate-100 dark:bg-zinc-800 hover:bg-emerald-100/80 dark:hover:bg-emerald-950/60 text-slate-700 dark:text-zinc-200 flex items-center justify-center m3-spring active:scale-90"
                           >
                             <ChevronLeft className="w-3.5 h-3.5" />
                           </button>
@@ -2268,17 +2428,25 @@ export const NoteList = React.memo(function NoteList({
                               setCalCursor(new Date());
                               setSelectedCalIso(todayIso);
                             }}
-                            className="h-7 px-2.5 rounded-[6px] bg-emerald-50 dark:bg-emerald-950/60 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 text-[11px] font-bold text-emerald-700 dark:text-emerald-300 m3-spring active:scale-95"
+                            className="h-6.5 px-2.5 rounded-[6px] bg-emerald-50 dark:bg-emerald-950/60 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 text-[11px] font-bold text-emerald-700 dark:text-emerald-300 m3-spring active:scale-95"
                           >
                             Today
                           </button>
                           <button
                             type="button"
-                            onClick={() =>
-                              setCalCursor(new Date(calYear, calMonth + 1, 1))
-                            }
-                            aria-label="Next month"
-                            className="w-7 h-7 rounded-r-full rounded-l-[6px] bg-slate-100 dark:bg-zinc-800 hover:bg-emerald-100/80 dark:hover:bg-emerald-950/60 text-slate-700 dark:text-zinc-200 flex items-center justify-center m3-spring active:scale-90"
+                            onClick={() => {
+                              if (calendarExpanded) {
+                                setCalCursor(new Date(calYear, calMonth + 1, 1));
+                              } else {
+                                const base = new Date(`${selectedCalIso}T12:00:00`);
+                                base.setDate(base.getDate() + 7);
+                                const nextIso = `${base.getFullYear()}-${String(base.getMonth() + 1).padStart(2, '0')}-${String(base.getDate()).padStart(2, '0')}`;
+                                setSelectedCalIso(nextIso);
+                                setCalCursor(base);
+                              }
+                            }}
+                            aria-label={calendarExpanded ? 'Next month' : 'Next week'}
+                            className="w-7 h-6.5 rounded-r-full rounded-l-[6px] bg-slate-100 dark:bg-zinc-800 hover:bg-emerald-100/80 dark:hover:bg-emerald-950/60 text-slate-700 dark:text-zinc-200 flex items-center justify-center m3-spring active:scale-90"
                           >
                             <ChevronRight className="w-3.5 h-3.5" />
                           </button>
@@ -2289,14 +2457,27 @@ export const NoteList = React.memo(function NoteList({
                         {['S', 'M', 'T', 'W', 'T', 'F', 'S'].map((wd, idx) => (
                           <span
                             key={`${wd}_${idx}`}
-                            className="text-[10px] font-bold text-slate-400 dark:text-zinc-500 py-0.5"
+                            className="text-[10px] font-bold text-slate-400 dark:text-zinc-500"
                           >
                             {wd}
                           </span>
                         ))}
-                        {cells.map((cell, idx) => {
+                        {(calendarExpanded
+                          ? cells
+                          : (() => {
+                              const anchor = new Date(`${selectedCalIso}T12:00:00`);
+                              const sunday = new Date(anchor);
+                              sunday.setDate(anchor.getDate() - anchor.getDay());
+                              return Array.from({ length: 7 }, (_, i) => {
+                                const d = new Date(sunday);
+                                d.setDate(sunday.getDate() + i);
+                                const iso = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+                                return { day: d.getDate(), iso };
+                              });
+                            })()
+                        ).map((cell, idx) => {
                           if (!cell) {
-                            return <span key={`empty_${idx}`} className="h-8.5" />;
+                            return <span key={`empty_${idx}`} className="h-8" />;
                           }
                           const isToday = cell.iso === todayIso;
                           const isSelected = cell.iso === selectedCalIso;
@@ -2307,7 +2488,7 @@ export const NoteList = React.memo(function NoteList({
                               key={cell.iso}
                               type="button"
                               onClick={() => setSelectedCalIso(cell.iso)}
-                              className={`relative h-8.5 text-[11.5px] font-semibold flex flex-col items-center justify-center m3-spring active:scale-90 ${
+                              className={`relative h-8 text-[11.5px] font-semibold flex flex-col items-center justify-center m3-spring active:scale-90 ${
                                 isSelected
                                   ? 'rounded-full bg-emerald-600 text-white font-extrabold shadow-xs'
                                   : isToday
@@ -2361,7 +2542,7 @@ export const NoteList = React.memo(function NoteList({
                       </div>
 
                       {selectedDayNotes.length > 0 ? (
-                        <div className="rounded-xl overflow-hidden bg-white dark:bg-zinc-900/95 jl-surface border border-slate-200/75 dark:border-zinc-800/80 jl-border">
+                        <div className="-mx-1.5 pt-0.5">
                           {selectedDayNotes.map((dn) =>
                             renderStandardDockNoteCard(dn)
                           )}
@@ -2389,43 +2570,108 @@ export const NoteList = React.memo(function NoteList({
           {/* 4. PINNED NOTES FULL PAGE */}
           {dockPage === 'pinned' && (
             <>
-              {/* M3 Expressive Page Header */}
-              <div className="px-3 pt-3 pb-2.5 flex items-center justify-between gap-2 shrink-0">
-                <div className="flex items-center gap-2 min-w-0">
-                  <button
-                    type="button"
-                    onClick={() => setDockPage(null)}
-                    aria-label="Back to notes"
-                    title="Back to notes"
-                    className="w-8 h-8 rounded-full bg-white dark:bg-zinc-900 jl-surface border border-slate-200/80 dark:border-zinc-800 jl-border text-slate-600 dark:text-zinc-300 hover:bg-emerald-50 dark:hover:bg-emerald-950/50 hover:text-emerald-700 dark:hover:text-emerald-300 flex items-center justify-center m3-spring active:scale-90 shrink-0"
-                  >
-                    <ArrowLeft className="w-4 h-4 stroke-[2.2]" />
-                  </button>
-                  <M3Shape
-                    shape="cookie"
-                    className="w-9 h-9 shrink-0 m3-shape-interactive"
-                    fillClassName="text-emerald-100 dark:text-emerald-950/90"
-                  >
-                    <Pin className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
-                  </M3Shape>
-                  <div className="min-w-0">
-                    <h2 className="font-display text-[15px] font-extrabold tracking-tight text-slate-900 dark:text-zinc-100 leading-tight truncate">
-                      Pinned Notes
-                    </h2>
-                    <p className="text-[11px] font-medium text-slate-500 dark:text-zinc-400 tabular-nums">
-                      {dockPinnedList.length}{' '}
-                      {dockPinnedList.length === 1 ? 'note' : 'notes'} pinned
-                    </p>
+              {/* M3 Expressive Dark Page Header Card with Filter, Multi-Select, Sort & Compact */}
+              <div
+                className={`relative px-1.5 pt-1.5 pb-1.5 shrink-0 ${
+                  sortMenuOpen ? 'z-30' : 'z-20'
+                }`}
+              >
+                <div className="px-2.5 py-2 rounded-[20px] bg-[#0c3b31] dark:bg-[#0e4237] border border-[#165c4d]/90 dark:border-[#1e7562]/80 shadow-[0_3px_12px_rgba(12,59,49,0.24)] flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <M3Shape
+                      shape="cookie"
+                      className="w-8.5 h-8.5 shrink-0 m3-shape-interactive"
+                      fillClassName="text-emerald-400/20"
+                    >
+                      <Pin className="w-3.5 h-3.5 text-emerald-300 fill-current" />
+                    </M3Shape>
+                    <div className="min-w-0">
+                      <h2 className="font-display text-[14px] font-extrabold tracking-tight text-white leading-tight truncate">
+                        Pinned Notes
+                      </h2>
+                      <p className="text-[10.5px] font-medium text-emerald-200/85 tabular-nums">
+                        {dockPinnedList.length}{' '}
+                        {dockPinnedList.length === 1 ? 'note' : 'notes'} pinned
+                      </p>
+                    </div>
                   </div>
+                  {renderSectionControls()}
                 </div>
               </div>
 
-              <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain pb-4">
-                {dockPinnedList.length > 0 ? (
-                  <div className="bg-white dark:bg-slate-950 jl-surface border-t border-slate-200/70 dark:border-slate-800/80">
-                    {dockPinnedList.map((pn) =>
-                      renderStandardDockNoteCard(pn, { showUnpinButton: true })
+              {activeQuickFilterCount > 0 && (
+                <div className="px-2 py-1.5 mb-1 border-b border-slate-200/75 dark:border-zinc-800/80 jl-border bg-white/85 dark:bg-zinc-900/85 jl-surface flex items-center justify-between gap-1.5 text-[10.5px] shrink-0">
+                  <div className="flex flex-wrap items-center gap-1 min-w-0">
+                    {quickStatusFilter !== 'all' && (
+                      <button
+                        type="button"
+                        onClick={() => setQuickStatusFilter('all')}
+                        className="px-2 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-950/80 text-emerald-800 dark:text-emerald-200 font-bold inline-flex items-center gap-1 m3-spring active:scale-95"
+                      >
+                        <span className="capitalize">{quickStatusFilter}</span>
+                        <X className="w-2.5 h-2.5" />
+                      </button>
                     )}
+                    {quickBlockFilter !== 'all' && (
+                      <button
+                        type="button"
+                        onClick={() => setQuickBlockFilter('all')}
+                        className="px-2 py-0.5 rounded-full bg-indigo-100 dark:bg-indigo-950/80 text-indigo-800 dark:text-indigo-200 font-bold inline-flex items-center gap-1 m3-spring active:scale-95"
+                      >
+                        <span>
+                          {quickBlockFilter === 'tasks'
+                            ? 'Checklists & Expenses'
+                            : 'Sketches & Media'}
+                        </span>
+                        <X className="w-2.5 h-2.5" />
+                      </button>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setQuickStatusFilter('all');
+                      setQuickBlockFilter('all');
+                    }}
+                    className="text-[10.5px] font-bold text-emerald-700 dark:text-emerald-400 hover:underline shrink-0"
+                  >
+                    Reset
+                  </button>
+                </div>
+              )}
+
+              <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain pb-4">
+                {dockPinnedList.length > 0 ? (
+                  <div className="pt-0.5">
+                    {dockPinnedList.map((pn) =>
+                      renderStandardDockNoteCard(pn, {
+                        showUnpinButton: true,
+                        allowSelect: true,
+                      })
+                    )}
+                  </div>
+                ) : activeQuickFilterCount > 0 ? (
+                  <div className="h-full min-h-[240px] flex flex-col items-center justify-center text-center px-4 gap-2.5">
+                    <M3Shape
+                      shape="clover"
+                      className="w-14 h-14 jl-float-gentle"
+                      fillClassName="text-emerald-100/90 dark:text-emerald-950/70"
+                    >
+                      <SlidersHorizontal className="w-5 h-5 text-emerald-600 dark:text-emerald-400" />
+                    </M3Shape>
+                    <p className="text-xs font-semibold text-slate-700 dark:text-slate-200">
+                      No pinned notes match the active filters.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setQuickStatusFilter('all');
+                        setQuickBlockFilter('all');
+                      }}
+                      className="px-3.5 py-1.5 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold m3-spring active:scale-95"
+                    >
+                      Clear Filters
+                    </button>
                   </div>
                 ) : (
                   <div className="h-full min-h-[240px] flex flex-col items-center justify-center text-center px-4 gap-3">
@@ -2434,7 +2680,7 @@ export const NoteList = React.memo(function NoteList({
                       className="w-16 h-16"
                       fillClassName="text-emerald-100 dark:text-emerald-950/80"
                     >
-                      <Pin className="w-6 h-6 text-emerald-600 dark:text-emerald-400" />
+                      <Pin className="w-6 h-6 text-emerald-600 dark:text-emerald-400 fill-current" />
                     </M3Shape>
                     <div className="space-y-1">
                       <p className="font-display text-sm font-bold text-slate-800 dark:text-zinc-200">
@@ -2451,25 +2697,90 @@ export const NoteList = React.memo(function NoteList({
           )}
         </div>
       ) : (
-        <div className="flex-1 overflow-y-auto">
-        {notes.length === 0 ? (
-          <>
-            <div
-              className={`relative pl-[7px] pr-2 py-1 border-b border-emerald-200/80 dark:border-emerald-900/70 bg-[#DCEBE3] dark:bg-emerald-950/70 flex items-center justify-between ${
-                sortMenuOpen ? 'z-30' : 'z-20'
-              }`}
+        <div className="flex-1 overflow-y-auto overflow-x-hidden pb-2">
+        {activeQuickFilterCount > 0 && (
+          <div className="px-2 py-1.5 border-b border-slate-200/75 dark:border-zinc-800/80 jl-border bg-white/85 dark:bg-zinc-900/85 jl-surface flex items-center justify-between gap-1.5 text-[10.5px]">
+            <div className="flex flex-wrap items-center gap-1 min-w-0">
+              {quickStatusFilter !== 'all' && (
+                <button
+                  type="button"
+                  onClick={() => setQuickStatusFilter('all')}
+                  className="px-2 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-950/80 text-emerald-800 dark:text-emerald-200 font-bold inline-flex items-center gap-1 m3-spring active:scale-95"
+                >
+                  <span className="capitalize">{quickStatusFilter}</span>
+                  <X className="w-2.5 h-2.5" />
+                </button>
+              )}
+              {quickBlockFilter !== 'all' && (
+                <button
+                  type="button"
+                  onClick={() => setQuickBlockFilter('all')}
+                  className="px-2 py-0.5 rounded-full bg-indigo-100 dark:bg-indigo-950/80 text-indigo-800 dark:text-indigo-200 font-bold inline-flex items-center gap-1 m3-spring active:scale-95"
+                >
+                  <span>
+                    {quickBlockFilter === 'tasks'
+                      ? 'Checklists & Expenses'
+                      : 'Sketches & Media'}
+                  </span>
+                  <X className="w-2.5 h-2.5" />
+                </button>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setQuickStatusFilter('all');
+                setQuickBlockFilter('all');
+              }}
+              className="text-[10.5px] font-bold text-emerald-700 dark:text-emerald-400 hover:underline shrink-0"
             >
-              <span className="text-[11px] font-extrabold uppercase tracking-wider text-emerald-800 dark:text-emerald-300">
-                {contextKind === 'favorites' ? 'FAVORITES' : 'ALL'}
-              </span>
-              {renderSectionControls()}
+              Reset
+            </button>
+          </div>
+        )}
+        {displayedNotes.length === 0 ? (
+          <>
+            <div className="px-1.5 pt-1.5 pb-1">
+              <div
+                className={`relative h-[30px] pl-3 pr-1.5 rounded-full border border-[#2e3852] dark:border-[#374363] bg-[#1d2436] dark:bg-[#232b40] flex items-center justify-between shadow-[0_2px_8px_rgba(15,23,42,0.2)] ${
+                  sortMenuOpen ? 'z-30' : 'z-20'
+                }`}
+              >
+                <span className="text-[10.5px] leading-none font-extrabold uppercase tracking-wider text-slate-100">
+                  {contextKind === 'favorites' ? 'FAVORITES' : 'ALL'}
+                </span>
+                {renderSectionControls()}
+              </div>
             </div>
             <div className="p-7 text-center flex flex-col items-center gap-2.5">
-              {contextKind === 'favorites' ? (
+              {activeQuickFilterCount > 0 ? (
                 <>
                   <M3Shape
                     shape="clover"
-                    className="w-14 h-14"
+                    className="w-14 h-14 jl-float-gentle"
+                    fillClassName="text-emerald-100/90 dark:text-emerald-950/70"
+                  >
+                    <SlidersHorizontal className="w-5 h-5 text-emerald-600 dark:text-emerald-400" />
+                  </M3Shape>
+                  <p className="text-xs font-semibold text-slate-700 dark:text-slate-200">
+                    No notes match the active filters.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setQuickStatusFilter('all');
+                      setQuickBlockFilter('all');
+                    }}
+                    className="px-3.5 py-1.5 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold m3-spring active:scale-95"
+                  >
+                    Reset Filters
+                  </button>
+                </>
+              ) : contextKind === 'favorites' ? (
+                <>
+                  <M3Shape
+                    shape="clover"
+                    className="w-14 h-14 jl-float-gentle"
                     fillClassName="text-amber-100/90 dark:text-amber-950/60"
                   >
                     <Star className="w-5 h-5 text-amber-500 dark:text-amber-400" />
@@ -2485,7 +2796,7 @@ export const NoteList = React.memo(function NoteList({
                 <>
                   <M3Shape
                     shape="clover"
-                    className="w-14 h-14"
+                    className="w-14 h-14 jl-float-gentle"
                     fillClassName="text-emerald-100/90 dark:text-emerald-950/70"
                   >
                     <BookOpen className="w-5 h-5 text-emerald-600 dark:text-emerald-400" />
@@ -2505,7 +2816,7 @@ export const NoteList = React.memo(function NoteList({
             </div>
           </>
         ) : (
-          notes.map((note, idx) => {
+          displayedNotes.map((note, idx) => {
             const active = selectedNoteId === note.id;
             const noteNotebook = note.notebookId
               ? (notebookMap.get(note.notebookId) ?? null)
@@ -2539,31 +2850,36 @@ export const NoteList = React.memo(function NoteList({
 
             const sectionHeader = isFirstPinned ? (
               <div
-                className={`sticky top-0 h-[28px] box-border pl-[7px] pr-2 border-b border-emerald-200/85 dark:border-emerald-900/75 bg-[#DCEBE3]/95 dark:bg-emerald-950/85 backdrop-blur-xs flex items-center justify-between shadow-2xs ${
+                className={`sticky top-0 px-1.5 pt-1.5 pb-1 bg-[#eff3fa]/92 dark:bg-[#0b0e14]/92 jl-surface-secondary backdrop-blur-md ${
                   sortMenuOpen ? 'z-30' : 'z-20'
                 }`}
               >
-                <span className="text-[11px] leading-none font-extrabold uppercase tracking-wider text-emerald-800 dark:text-emerald-300">
-                  PINNED
-                </span>
-                {renderSectionControls()}
+                <div className="h-[30px] pl-3 pr-1.5 rounded-full border border-[#165c4d] dark:border-[#1e7562] bg-[#0c3b31] dark:bg-[#0e4237] flex items-center justify-between shadow-[0_2px_8px_rgba(12,59,49,0.24)]">
+                  <span className="inline-flex items-center gap-1.5 text-[10.5px] leading-none font-extrabold uppercase tracking-wider text-emerald-50">
+                    <Pin className="w-3 h-3 text-emerald-300 fill-current shrink-0" />
+                    <span>PINNED · {pinnedNotes.length}</span>
+                  </span>
+                  {renderSectionControls()}
+                </div>
               </div>
             ) : isFirstAll ? (
               <div
-                className={`sticky top-0 h-[28px] box-border pl-[7px] pr-2 border-y border-emerald-200/85 dark:border-emerald-900/75 bg-[#DCEBE3]/95 dark:bg-emerald-950/85 backdrop-blur-xs flex items-center justify-between shadow-2xs ${
+                className={`sticky top-0 px-1.5 pt-1.5 pb-1 bg-[#eff3fa]/92 dark:bg-[#0b0e14]/92 jl-surface-secondary backdrop-blur-md ${
                   pinnedNotes.length === 0 && sortMenuOpen ? 'z-30' : 'z-10'
                 }`}
               >
-                <span className="text-[11px] leading-none font-extrabold uppercase tracking-wider text-emerald-800 dark:text-emerald-300">
-                  ALL
-                </span>
-                {pinnedNotes.length === 0 ? (
-                  renderSectionControls()
-                ) : (
-                  <span className="text-[10.5px] leading-none font-bold text-emerald-800/75 dark:text-emerald-300/80 tabular-nums">
-                    {regularNotes.length}
+                <div className="h-[30px] pl-3 pr-1.5 rounded-full border border-[#2e3852] dark:border-[#374363] bg-[#1d2436] dark:bg-[#232b40] flex items-center justify-between shadow-[0_2px_8px_rgba(15,23,42,0.24)]">
+                  <span className="text-[10.5px] leading-none font-extrabold uppercase tracking-wider text-slate-100">
+                    ALL
                   </span>
-                )}
+                  {pinnedNotes.length === 0 ? (
+                    renderSectionControls()
+                  ) : (
+                    <span className="px-2 py-0.5 rounded-full bg-white/14 border border-white/15 text-[10px] leading-none font-bold text-slate-100 tabular-nums">
+                      {regularNotes.length}
+                    </span>
+                  )}
+                </div>
               </div>
             ) : null;
 
@@ -2790,7 +3106,7 @@ export const NoteList = React.memo(function NoteList({
               return (
                 <React.Fragment key={note.id}>
                   {sectionHeader}
-                  <div className="relative h-[44px] box-border after:content-[''] after:absolute after:inset-x-0 after:bottom-0 after:h-px after:bg-slate-200/70 dark:after:bg-slate-800/80 after:z-30 after:pointer-events-none">
+                  <div className="relative mx-1.5 mb-1 h-[46px] box-border">
                     <NoteRippleRow
                       onClick={() => {
                         if (selectMode) {
@@ -2806,18 +3122,31 @@ export const NoteList = React.memo(function NoteList({
                       }
                       swipeTray={renderSwipeActionTray()}
                       swipeWidthPx={140}
-                      className={`group h-full py-0 pl-[7px] pr-[4px] cursor-pointer hover:bg-slate-50/90 dark:hover:bg-slate-900/75 ${
+                      outerClassName={`rounded-[14px] border m3-spring ${
                         selectMode && isChecked
-                          ? 'bg-emerald-50/70 dark:bg-emerald-950/30'
+                          ? 'border-emerald-400/80 dark:border-emerald-600/80 shadow-xs'
                           : active
-                            ? 'bg-emerald-50/40 dark:bg-emerald-950/20'
-                            : ''
+                            ? 'border-emerald-400/75 dark:border-emerald-700/75 shadow-xs'
+                            : 'border-slate-200/85 dark:border-zinc-800/90 jl-border shadow-[0_1px_3px_rgba(15,23,42,0.04)] hover:border-emerald-300/80 dark:hover:border-zinc-700 hover:shadow-xs'
+                      }`}
+                      className={`group p-0 cursor-pointer active:scale-[0.988] ${
+                        selectMode && isChecked
+                          ? 'bg-emerald-50/95 dark:bg-emerald-950/50'
+                          : active
+                            ? 'bg-emerald-50/85 dark:bg-emerald-950/42'
+                            : 'bg-white dark:bg-zinc-900/95 jl-surface'
                       }`}
                     >
-                      <div className="h-full flex items-center justify-between gap-[6px]">
-                        {/* Left & Center: Two aligned lines (Line 1: 3.5×14px color bar + title; Line 2: 12×12px centered pin + date & tag chips) */}
+                      {/* Small start-edge vertical color accent line flush at card left edge */}
+                      <span
+                        aria-hidden="true"
+                        className={`pointer-events-none absolute left-0 top-1/2 -translate-y-1/2 w-[3.5px] h-[16px] rounded-r-full ${
+                          colorDot ?? 'bg-slate-400/75 dark:bg-slate-500/75'
+                        }`}
+                      />
+                      <div className="h-full pl-[10px] pr-[6px] flex items-center justify-between gap-[6px] min-w-0">
+                        {/* Left & Center: Compact 2-line left-shifted layout */}
                         <div className="flex flex-col justify-center gap-[2px] min-w-0 flex-1">
-                          {/* First line: 18px tall, 12px-wide centered column for 3.5×14px color line + 4px gap + title */}
                           <div className="h-[18px] flex items-center gap-[4px] min-w-0">
                             {selectMode && (
                               <span className="text-emerald-600 dark:text-emerald-400 shrink-0">
@@ -2828,17 +3157,7 @@ export const NoteList = React.memo(function NoteList({
                                 )}
                               </span>
                             )}
-                            <span
-                              aria-hidden="true"
-                              className="w-[12px] h-[18px] flex items-center justify-center shrink-0"
-                            >
-                              <span
-                                className={`w-[3.5px] h-[14px] rounded-[2px] ${
-                                  colorDot ?? 'bg-slate-400 dark:bg-slate-500'
-                                }`}
-                              />
-                            </span>
-                            <h3 className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate leading-[18px]">
+                            <h3 className="font-display text-[12.5px] font-bold tracking-[-0.012em] text-slate-900 dark:text-zinc-50 truncate leading-[18px]">
                               {hideNoteTitle
                                 ? '••••••••'
                                 : note.title || 'Untitled Note'}
@@ -2847,11 +3166,10 @@ export const NoteList = React.memo(function NoteList({
                               <Star className="w-3 h-3 text-amber-500 fill-amber-500 shrink-0" />
                             )}
                             {note.locked && (
-                              <Lock className="w-3 h-3 text-slate-500 shrink-0" />
+                              <Lock className="w-3 h-3 text-slate-500 dark:text-zinc-400 shrink-0" />
                             )}
                           </div>
 
-                          {/* Second line: 16px tall, 12px-wide centered column for 12×12px upright pin + 4px gap + date & tag chips */}
                           <div className="h-[16px] flex items-center gap-[4px] min-w-0 overflow-hidden">
                             {selectMode && (
                               <span
@@ -2859,15 +3177,15 @@ export const NoteList = React.memo(function NoteList({
                                 className="w-3.5 h-3.5 shrink-0"
                               />
                             )}
-                            <span
-                              aria-hidden="true"
-                              className="w-[12px] h-[16px] flex items-center justify-center shrink-0 text-slate-500 dark:text-slate-400"
-                            >
-                              {note.pinned ? (
-                                <CenteredPinIcon className="w-[12px] h-[12px]" />
-                              ) : null}
-                            </span>
-                            <span className="text-[10.5px] leading-none text-[#6B7280] dark:text-slate-400 shrink-0 tabular-nums">
+                            {note.pinned && (
+                              <span
+                                aria-hidden="true"
+                                className="w-[12px] h-[16px] flex items-center justify-center shrink-0 text-emerald-600 dark:text-emerald-400"
+                              >
+                                <Pin className="w-[11px] h-[11px] fill-current" />
+                              </span>
+                            )}
+                            <span className="px-1.5 py-[1px] rounded-full bg-slate-100/95 dark:bg-zinc-800/90 text-[9.5px] font-semibold leading-none text-slate-600 dark:text-zinc-400 shrink-0 tabular-nums">
                               {formatDateCompact(note.updatedAt)}
                             </span>
                             {noteNotebook && noteNbColor && contextKind !== 'notebook' && (
@@ -2949,8 +3267,8 @@ export const NoteList = React.memo(function NoteList({
               <React.Fragment key={note.id}>
                 {sectionHeader}
                 <div
-                  className={`relative box-border after:content-[''] after:absolute after:inset-x-0 after:bottom-0 after:h-px after:bg-slate-200/70 dark:after:bg-slate-800/80 after:z-30 after:pointer-events-none ${
-                    preview ? 'h-[64px]' : 'h-[48px]'
+                  className={`relative mx-1.5 mb-1.5 box-border ${
+                    preview ? 'h-[66px]' : 'h-[50px]'
                   }`}
                 >
                   <NoteRippleRow
@@ -2968,18 +3286,32 @@ export const NoteList = React.memo(function NoteList({
                     }
                     swipeTray={renderSwipeActionTray()}
                     swipeWidthPx={140}
-                    className={`group h-full pl-[7px] pr-[4px] py-0 cursor-pointer hover:bg-slate-50/90 dark:hover:bg-slate-900/75 ${
+                    outerClassName={`rounded-[16px] border m3-spring ${
                       selectMode && isChecked
-                        ? 'bg-emerald-50/70 dark:bg-emerald-950/30'
+                        ? 'border-emerald-400/80 dark:border-emerald-600/80 shadow-xs'
                         : active
-                          ? 'bg-emerald-50/40 dark:bg-emerald-950/20'
-                          : ''
+                          ? 'border-emerald-400/75 dark:border-emerald-700/75 shadow-xs'
+                          : 'border-slate-200/85 dark:border-zinc-800/90 jl-border shadow-[0_1px_4px_rgba(15,23,42,0.04)] hover:border-emerald-300/80 dark:hover:border-zinc-700 hover:shadow-xs'
+                    }`}
+                    className={`group p-0 cursor-pointer active:scale-[0.988] ${
+                      selectMode && isChecked
+                        ? 'bg-emerald-50/95 dark:bg-emerald-950/50'
+                        : active
+                          ? 'bg-emerald-50/85 dark:bg-emerald-950/42'
+                          : 'bg-white dark:bg-zinc-900/95 jl-surface'
                     }`}
                   >
-                    <div className="h-full flex items-center justify-between gap-[6px]">
-                      {/* Left & Center: Title line + Brief 1-line preview + Date & Tag chips line */}
+                    {/* Small start-edge vertical color accent line flush at card left edge */}
+                    <span
+                      aria-hidden="true"
+                      className={`pointer-events-none absolute left-0 top-1/2 -translate-y-1/2 w-[3.5px] rounded-r-full ${
+                        preview ? 'h-[20px]' : 'h-[16px]'
+                      } ${colorDot ?? 'bg-slate-400/75 dark:bg-slate-500/75'}`}
+                    />
+                    <div className="h-full pl-[10px] pr-[6px] flex items-center justify-between gap-[6px] min-w-0">
+                      {/* Left & Center: Left-shifted 3-line layout with start-edge color accent */}
                       <div className="flex flex-col justify-center gap-[2px] min-w-0 flex-1">
-                        {/* Line 1: 18px tall, 12px-wide centered column for 3.5×14px color line (grey default) + 4px gap + title */}
+                        {/* Line 1: Title + star/lock shifted flush left */}
                         <div className="h-[18px] flex items-center gap-[4px] min-w-0">
                           {selectMode && (
                             <span className="text-emerald-600 dark:text-emerald-400 shrink-0">
@@ -2990,17 +3322,7 @@ export const NoteList = React.memo(function NoteList({
                               )}
                             </span>
                           )}
-                          <span
-                            aria-hidden="true"
-                            className="w-[12px] h-[18px] flex items-center justify-center shrink-0"
-                          >
-                            <span
-                              className={`w-[3.5px] h-[14px] rounded-[2px] ${
-                                colorDot ?? 'bg-slate-400 dark:bg-slate-500'
-                              }`}
-                            />
-                          </span>
-                          <h3 className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate leading-[18px]">
+                          <h3 className="font-display text-[12.5px] font-bold tracking-[-0.012em] text-slate-900 dark:text-zinc-50 truncate leading-[18px]">
                             {hideNoteTitle
                               ? '••••••••'
                               : note.title || 'Untitled Note'}
@@ -3009,11 +3331,11 @@ export const NoteList = React.memo(function NoteList({
                             <Star className="w-3 h-3 text-amber-500 fill-amber-500 shrink-0" />
                           )}
                           {note.locked && (
-                            <Lock className="w-3 h-3 text-slate-500 dark:text-slate-400 shrink-0" />
+                            <Lock className="w-3 h-3 text-slate-500 dark:text-zinc-400 shrink-0" />
                           )}
                         </div>
 
-                        {/* Line 2: Brief 1-line description aligned with title (16px indent = 12px column + 4px gap) */}
+                        {/* Line 2: 1-line preview aligned flush beneath title */}
                         {preview && (
                           <div className="flex items-center gap-[4px] min-w-0">
                             {selectMode && (
@@ -3022,12 +3344,8 @@ export const NoteList = React.memo(function NoteList({
                                 className="w-3.5 h-3.5 shrink-0"
                               />
                             )}
-                            <span
-                              aria-hidden="true"
-                              className="w-[12px] shrink-0"
-                            />
                             <p
-                              className={`text-[11px] text-slate-500 dark:text-slate-400 truncate leading-[16px] min-w-0 flex-1 transition-all ${
+                              className={`text-[11px] text-slate-500 dark:text-zinc-400 truncate leading-[16px] min-w-0 flex-1 transition-all ${
                                 privacyMode
                                   ? 'blur-xs group-hover:blur-none select-none'
                                   : ''
@@ -3038,7 +3356,7 @@ export const NoteList = React.memo(function NoteList({
                           </div>
                         )}
 
-                        {/* Line 3: 16px tall, 12px-wide centered column for 12×12px upright pin + 4px gap + date, notebook & tag chips */}
+                        {/* Line 3: Pin icon (when pinned) + date pill + current Notebook & Tag badges */}
                         <div className="h-[16px] flex items-center gap-[4px] min-w-0 overflow-hidden">
                           {selectMode && (
                             <span
@@ -3046,15 +3364,15 @@ export const NoteList = React.memo(function NoteList({
                               className="w-3.5 h-3.5 shrink-0"
                             />
                           )}
-                          <span
-                            aria-hidden="true"
-                            className="w-[12px] h-[16px] flex items-center justify-center shrink-0 text-slate-500 dark:text-slate-400"
-                          >
-                            {note.pinned ? (
-                              <CenteredPinIcon className="w-[12px] h-[12px]" />
-                            ) : null}
-                          </span>
-                          <span className="text-[10.5px] leading-none text-[#6B7280] dark:text-slate-400 shrink-0 tabular-nums">
+                          {note.pinned && (
+                            <span
+                              aria-hidden="true"
+                              className="w-[12px] h-[16px] flex items-center justify-center shrink-0 text-emerald-600 dark:text-emerald-400"
+                            >
+                              <Pin className="w-[11px] h-[11px] fill-current" />
+                            </span>
+                          )}
+                          <span className="px-1.5 py-[1px] rounded-full bg-slate-100/95 dark:bg-zinc-800/90 text-[9.5px] font-semibold leading-none text-slate-600 dark:text-zinc-400 shrink-0 tabular-nums">
                             {formatDateCompact(note.updatedAt)}
                           </span>
                           {noteNotebook && noteNbColor && contextKind !== 'notebook' && (
@@ -3135,140 +3453,322 @@ export const NoteList = React.memo(function NoteList({
       </div>
       )}
 
-      {/* Material 3 Expressive Floating Pill Bottom Dock */}
-      <div
-        ref={dockRef}
-        className="relative shrink-0 border-t border-slate-200/75 dark:border-zinc-800/85 jl-border bg-[#edf2fa]/95 dark:bg-[#090b10]/95 jl-surface-secondary px-2 py-2 select-none z-30"
-      >
-        {/* M3 Expressive 6-Icon Floating Stadium Bar: All Notes | Notebooks | Tags | Calendar | Pinned | Favorites */}
-        <div className="h-12 rounded-full bg-white dark:bg-zinc-900/95 jl-surface border border-slate-200/85 dark:border-zinc-800/85 jl-border shadow-xs grid grid-cols-6 items-center px-1.5 gap-1">
-          {/* 1. All Notes */}
-          <TooltipHint label="All Notes" side="top">
-            <button
-              type="button"
-              aria-label="All Notes"
-              onClick={() => {
-                setDockPage(null);
-                onSelectAllNotes?.();
-              }}
-              className={`w-full h-9 rounded-full flex items-center justify-center m3-spring active:scale-95 ${
-                contextKind === 'all_notes' && !dockPage
-                  ? 'bg-emerald-600 text-white shadow-xs'
-                  : 'text-slate-600 dark:text-zinc-300 hover:text-emerald-600 dark:hover:text-emerald-400 hover:bg-emerald-50/80 dark:hover:bg-zinc-800/80'
-              }`}
-            >
-              <DockNotesStackIcon className="w-[18px] h-[18px] shrink-0" />
-            </button>
-          </TooltipHint>
-
-          {/* 2. Notebooks Page */}
-          <TooltipHint label="Notebooks" side="top">
-            <button
-              type="button"
-              aria-label="Notebooks"
-              onClick={() =>
-                setDockPage((cur) => (cur === 'notebooks' ? null : 'notebooks'))
-              }
-              className={`w-full h-9 rounded-full flex items-center justify-center m3-spring active:scale-95 ${
-                dockPage === 'notebooks' ||
-                (contextKind === 'notebook' && !dockPage)
-                  ? 'bg-indigo-600 text-white shadow-xs'
-                  : 'text-slate-600 dark:text-zinc-300 hover:text-indigo-600 dark:hover:text-indigo-400 hover:bg-indigo-50/80 dark:hover:bg-zinc-800/80'
-              }`}
-            >
-              <BookOpen className="w-[18px] h-[18px] stroke-[1.9] shrink-0" />
-            </button>
-          </TooltipHint>
-
-          {/* 3. Tags Page */}
-          <TooltipHint label="Tags" side="top">
-            <button
-              type="button"
-              aria-label="Tags"
-              onClick={() =>
-                setDockPage((cur) => (cur === 'tags' ? null : 'tags'))
-              }
-              className={`w-full h-9 rounded-full flex items-center justify-center m3-spring active:scale-95 ${
-                dockPage === 'tags' ||
+      {/* Material 3 Expressive Floating Pill Bottom Dock (6 Icons Preserved + Spring-Gliding Active Capsule) */}
+      {(() => {
+        const activeDockIndex =
+          dockPage === 'notebooks' || (contextKind === 'notebook' && !dockPage)
+            ? 1
+            : dockPage === 'tags' ||
                 ((contextKind === 'tag' || contextKind === 'color') && !dockPage)
-                  ? 'bg-teal-600 text-white shadow-xs'
-                  : 'text-slate-600 dark:text-zinc-300 hover:text-teal-600 dark:hover:text-teal-400 hover:bg-teal-50/80 dark:hover:bg-zinc-800/80'
-              }`}
-            >
-              <Tag className="w-[18px] h-[18px] stroke-[1.9] shrink-0" />
-            </button>
-          </TooltipHint>
+              ? 2
+              : dockPage === 'calendar'
+                ? 3
+                : dockPage === 'pinned'
+                  ? 4
+                  : contextKind === 'favorites' && !dockPage
+                    ? 5
+                    : contextKind === 'all_notes' && !dockPage
+                      ? 0
+                      : -1;
 
-          {/* 4. Calendar & Day Notes Page */}
-          <TooltipHint label="Calendar & Day Notes" side="top">
-            <button
-              type="button"
-              aria-label="Calendar & Day Notes"
-              onClick={() =>
-                setDockPage((cur) => (cur === 'calendar' ? null : 'calendar'))
-              }
-              className={`w-full h-9 rounded-full flex items-center justify-center m3-spring active:scale-95 ${
-                dockPage === 'calendar'
-                  ? 'bg-emerald-600 text-white shadow-xs'
-                  : 'text-slate-600 dark:text-zinc-300 hover:text-emerald-600 dark:hover:text-emerald-400 hover:bg-emerald-50/80 dark:hover:bg-zinc-800/80'
-              }`}
-            >
-              <Calendar className="w-[18px] h-[18px] stroke-[1.9] shrink-0" />
-            </button>
-          </TooltipHint>
+        const activePillColor =
+          activeDockIndex === 1
+            ? 'bg-indigo-600'
+            : activeDockIndex === 2
+              ? 'bg-teal-600'
+              : activeDockIndex === 5
+                ? 'bg-amber-500'
+                : 'bg-emerald-600';
 
-          {/* 5. Pinned Notes Page */}
-          <TooltipHint label="Pinned Notes" side="top">
-            <button
-              type="button"
-              aria-label="Pinned Notes"
-              onClick={() =>
-                setDockPage((cur) => (cur === 'pinned' ? null : 'pinned'))
-              }
-              className={`w-full h-9 rounded-full flex items-center justify-center m3-spring active:scale-95 ${
-                dockPage === 'pinned'
-                  ? 'bg-emerald-600 text-white shadow-xs'
-                  : 'text-slate-600 dark:text-zinc-300 hover:text-emerald-600 dark:hover:text-emerald-400 hover:bg-emerald-50/80 dark:hover:bg-zinc-800/80'
-              }`}
-            >
-              <Pin
-                className={`w-[18px] h-[18px] stroke-[1.9] shrink-0 ${
-                  dockPage === 'pinned' ? 'fill-white' : ''
-                }`}
-              />
-            </button>
-          </TooltipHint>
+        return (
+          <div
+            ref={dockRef}
+            className="relative shrink-0 bg-gradient-to-t from-[#eff3fa] via-[#eff3fa]/95 to-transparent dark:from-[#0b0e14] dark:via-[#0b0e14]/95 px-2.5 pt-1.5 pb-[max(0.55rem,env(safe-area-inset-bottom))] select-none z-30"
+          >
+            {/* M3 Expressive Floating Stadium 6-Icon Dock: All Notes | Notebooks | Tags | Calendar | Pinned | Favorites */}
+            <div className="relative h-[52px] rounded-full bg-white/94 dark:bg-zinc-900/94 jl-surface backdrop-blur-xl border border-slate-200/90 dark:border-zinc-700/85 jl-border shadow-[0_8px_22px_-6px_rgba(15,23,42,0.16)] grid grid-cols-6 items-center px-1.5 overflow-hidden">
+              {activeDockIndex >= 0 && (
+                <div
+                  aria-hidden="true"
+                  className={`absolute top-1.5 bottom-1.5 left-1.5 rounded-full shadow-xs pointer-events-none jl-dock-pill-glide ${activePillColor}`}
+                  style={{
+                    width: 'calc((100% - 12px) / 6)',
+                    transform: `translate3d(${activeDockIndex * 100}%, 0, 0)`,
+                  }}
+                />
+              )}
 
-          {/* 6. Favorites */}
-          <TooltipHint label="Favorites" side="top">
-            <button
-              type="button"
-              aria-label="Favorites"
-              onClick={() => {
-                if (dockPage) {
-                  setDockPage(null);
-                  onSelectFavorites?.();
-                } else if (contextKind === 'favorites') {
-                  onSelectAllNotes?.();
-                } else {
-                  onSelectFavorites?.();
-                }
-              }}
-              className={`w-full h-9 rounded-full flex items-center justify-center m3-spring active:scale-95 ${
-                contextKind === 'favorites' && !dockPage
-                  ? 'bg-amber-500 text-white shadow-xs'
-                  : 'text-slate-600 dark:text-zinc-300 hover:text-amber-500 dark:hover:text-amber-400 hover:bg-amber-50/80 dark:hover:bg-zinc-800/80'
-              }`}
-            >
-              <Star
-                className={`w-[18px] h-[18px] stroke-[1.9] shrink-0 ${
-                  contextKind === 'favorites' && !dockPage ? 'fill-white' : ''
-                }`}
-              />
-            </button>
-          </TooltipHint>
-        </div>
-      </div>
+              {/* 1. All Notes */}
+              <TooltipHint label="All Notes" side="top">
+                <button
+                  type="button"
+                  aria-label="All Notes"
+                  onClick={() => {
+                    setDockPage(null);
+                    onSelectAllNotes?.();
+                  }}
+                  className={`relative z-10 w-full h-9 rounded-full flex items-center justify-center m3-spring active:scale-90 ${
+                    activeDockIndex === 0
+                      ? 'text-white scale-105'
+                      : 'text-slate-600 dark:text-zinc-300 hover:text-emerald-600 dark:hover:text-emerald-400'
+                  }`}
+                >
+                  <DockNotesStackIcon className="w-[18px] h-[18px] shrink-0" />
+                </button>
+              </TooltipHint>
+
+              {/* 2. Notebooks Page */}
+              <TooltipHint label="Notebooks" side="top">
+                <button
+                  type="button"
+                  aria-label="Notebooks"
+                  onClick={() =>
+                    setDockPage((cur) => (cur === 'notebooks' ? null : 'notebooks'))
+                  }
+                  className={`relative z-10 w-full h-9 rounded-full flex items-center justify-center m3-spring active:scale-90 ${
+                    activeDockIndex === 1
+                      ? 'text-white scale-105'
+                      : 'text-slate-600 dark:text-zinc-300 hover:text-indigo-600 dark:hover:text-indigo-400'
+                  }`}
+                >
+                  <BookOpen className="w-[18px] h-[18px] stroke-[1.9] shrink-0" />
+                </button>
+              </TooltipHint>
+
+              {/* 3. Tags Page */}
+              <TooltipHint label="Tags" side="top">
+                <button
+                  type="button"
+                  aria-label="Tags"
+                  onClick={() =>
+                    setDockPage((cur) => (cur === 'tags' ? null : 'tags'))
+                  }
+                  className={`relative z-10 w-full h-9 rounded-full flex items-center justify-center m3-spring active:scale-90 ${
+                    activeDockIndex === 2
+                      ? 'text-white scale-105'
+                      : 'text-slate-600 dark:text-zinc-300 hover:text-teal-600 dark:hover:text-teal-400'
+                  }`}
+                >
+                  <Tag className="w-[18px] h-[18px] stroke-[1.9] shrink-0" />
+                </button>
+              </TooltipHint>
+
+              {/* 4. Calendar & Day Notes Page */}
+              <TooltipHint label="Calendar & Day Notes" side="top">
+                <button
+                  type="button"
+                  aria-label="Calendar & Day Notes"
+                  onClick={() =>
+                    setDockPage((cur) => (cur === 'calendar' ? null : 'calendar'))
+                  }
+                  className={`relative z-10 w-full h-9 rounded-full flex items-center justify-center m3-spring active:scale-90 ${
+                    activeDockIndex === 3
+                      ? 'text-white scale-105'
+                      : 'text-slate-600 dark:text-zinc-300 hover:text-emerald-600 dark:hover:text-emerald-400'
+                  }`}
+                >
+                  <Calendar className="w-[18px] h-[18px] stroke-[1.9] shrink-0" />
+                </button>
+              </TooltipHint>
+
+              {/* 5. Pinned Notes Page */}
+              <TooltipHint label="Pinned Notes" side="top">
+                <button
+                  type="button"
+                  aria-label="Pinned Notes"
+                  onClick={() =>
+                    setDockPage((cur) => (cur === 'pinned' ? null : 'pinned'))
+                  }
+                  className={`relative z-10 w-full h-9 rounded-full flex items-center justify-center m3-spring active:scale-90 ${
+                    activeDockIndex === 4
+                      ? 'text-white scale-105'
+                      : 'text-slate-600 dark:text-zinc-300 hover:text-emerald-600 dark:hover:text-emerald-400'
+                  }`}
+                >
+                  <Pin
+                    className={`w-[18px] h-[18px] stroke-[1.9] shrink-0 ${
+                      dockPage === 'pinned' ? 'fill-white' : ''
+                    }`}
+                  />
+                </button>
+              </TooltipHint>
+
+              {/* 6. Favorites */}
+              <TooltipHint label="Favorites" side="top">
+                <button
+                  type="button"
+                  aria-label="Favorites"
+                  onClick={() => {
+                    if (dockPage) {
+                      setDockPage(null);
+                      onSelectFavorites?.();
+                    } else if (contextKind === 'favorites') {
+                      onSelectAllNotes?.();
+                    } else {
+                      onSelectFavorites?.();
+                    }
+                  }}
+                  className={`relative z-10 w-full h-9 rounded-full flex items-center justify-center m3-spring active:scale-90 ${
+                    activeDockIndex === 5
+                      ? 'text-white scale-105'
+                      : 'text-slate-600 dark:text-zinc-300 hover:text-amber-500 dark:hover:text-amber-400'
+                  }`}
+                >
+                  <Star
+                    className={`w-[18px] h-[18px] stroke-[1.9] shrink-0 ${
+                      contextKind === 'favorites' && !dockPage ? 'fill-white' : ''
+                    }`}
+                  />
+                </button>
+              </TooltipHint>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* Slide-Up Filter & Sort Bottom Sheet (Portaled to document.body) */}
+      {filterSheetOpen &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div className="fixed inset-0 z-[120] flex items-end sm:items-center justify-center bg-black/40 backdrop-blur-[2px] p-0 sm:p-4">
+            <div
+              className="absolute inset-0"
+              onClick={() => setFilterSheetOpen(false)}
+            />
+            <div className="relative z-10 w-full max-w-md rounded-t-3xl sm:rounded-3xl bg-white dark:bg-zinc-900 jl-surface border border-slate-200/90 dark:border-zinc-800 jl-border p-5 pb-6 shadow-2xl space-y-4 jl-sheet-enter">
+              <div className="w-10 h-1 rounded-full bg-slate-300 dark:bg-zinc-700 mx-auto sm:hidden" />
+
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <span className="px-2.5 py-1 rounded-full bg-emerald-100 dark:bg-emerald-950/80 text-emerald-800 dark:text-emerald-200 text-[10.5px] font-extrabold uppercase tracking-wider inline-flex items-center gap-1.5">
+                    <SlidersHorizontal className="w-3 h-3" />
+                    Filter &amp; Sort
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setFilterSheetOpen(false)}
+                  aria-label="Close filter sheet"
+                  className="w-7 h-7 rounded-full bg-slate-100 dark:bg-zinc-800 text-slate-600 dark:text-zinc-300 flex items-center justify-center m3-spring active:scale-90"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              {/* Status Filter */}
+              <div className="space-y-2">
+                <div className="text-[10.5px] font-extrabold uppercase tracking-wider text-slate-500 dark:text-zinc-400">
+                  Note Status
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {(
+                    [
+                      { id: 'all', label: 'All in View' },
+                      { id: 'pinned', label: 'Pinned' },
+                      { id: 'favorites', label: 'Favorites' },
+                      { id: 'vaulted', label: 'Vaulted / Locked' },
+                    ] as const
+                  ).map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setQuickStatusFilter(opt.id)}
+                      className={`px-3 py-1.5 rounded-full text-xs font-semibold border m3-spring active:scale-95 ${
+                        quickStatusFilter === opt.id
+                          ? 'bg-emerald-600 text-white border-emerald-600 shadow-2xs'
+                          : 'bg-slate-50 dark:bg-zinc-800/80 jl-surface-secondary text-slate-700 dark:text-zinc-200 border-slate-200/80 dark:border-zinc-700/80 jl-border'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Content / Block Filter */}
+              <div className="space-y-2">
+                <div className="text-[10.5px] font-extrabold uppercase tracking-wider text-slate-500 dark:text-zinc-400">
+                  Contains Blocks
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {(
+                    [
+                      { id: 'all', label: 'Any Content' },
+                      { id: 'tasks', label: 'Checklists & Expenses' },
+                      { id: 'media', label: 'Sketches, Voice & Diagrams' },
+                    ] as const
+                  ).map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setQuickBlockFilter(opt.id)}
+                      className={`px-3 py-1.5 rounded-full text-xs font-semibold border m3-spring active:scale-95 ${
+                        quickBlockFilter === opt.id
+                          ? 'bg-indigo-600 text-white border-indigo-600 shadow-2xs'
+                          : 'bg-slate-50 dark:bg-zinc-800/80 jl-surface-secondary text-slate-700 dark:text-zinc-200 border-slate-200/80 dark:border-zinc-700/80 jl-border'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Sort Order */}
+              <div className="space-y-2">
+                <div className="text-[10.5px] font-extrabold uppercase tracking-wider text-slate-500 dark:text-zinc-400">
+                  Sort By
+                </div>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {(
+                    [
+                      { id: 'updated', label: 'Last Edited' },
+                      { id: 'created', label: 'Created' },
+                      { id: 'title', label: 'Title (A–Z)' },
+                    ] as const
+                  ).map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => onSortChange(opt.id)}
+                      className={`h-9 px-2 rounded-full text-xs font-semibold border flex items-center justify-center gap-1 m3-spring active:scale-95 ${
+                        sortBy === opt.id
+                          ? 'bg-emerald-600 text-white border-emerald-600 shadow-2xs'
+                          : 'bg-slate-50 dark:bg-zinc-800/80 jl-surface-secondary text-slate-700 dark:text-zinc-200 border-slate-200/80 dark:border-zinc-700/80 jl-border'
+                      }`}
+                    >
+                      {sortBy === opt.id && <Check className="w-3 h-3 shrink-0" />}
+                      <span className="truncate">{opt.label}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setQuickStatusFilter('all');
+                    setQuickBlockFilter('all');
+                  }}
+                  className="flex-1 h-10 rounded-full border border-slate-200 dark:border-zinc-700 jl-border text-xs font-semibold text-slate-700 dark:text-zinc-200 flex items-center justify-center gap-1.5 m3-spring active:scale-95"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  Reset
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setFilterSheetOpen(false)}
+                  className="flex-1 h-10 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-xs m3-spring active:scale-95"
+                >
+                  Show {displayedNotes.length}{' '}
+                  {displayedNotes.length === 1 ? 'Note' : 'Notes'}
+                </button>
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
     </div>
   );
 });

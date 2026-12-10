@@ -53,6 +53,7 @@ export function DayNotesCalendarView({
   const todayIso = useMemo(() => formatIsoDateLocal(new Date()), []);
   const [cursorDate, setCursorDate] = useState(() => new Date());
   const [selectedIso, setSelectedIso] = useState<string>(todayIso);
+  const [showFullMonth, setShowFullMonth] = useState(false);
 
   const year = cursorDate.getFullYear();
   const month = cursorDate.getMonth();
@@ -132,17 +133,41 @@ export function DayNotesCalendarView({
       </div>
 
       {/* Main Content Grid */}
-      <div className="p-4 sm:p-6 max-w-5xl w-full mx-auto grid grid-cols-1 lg:grid-cols-12 gap-5">
-        {/* Calendar Month Card */}
-        <div className="lg:col-span-7 rounded-2xl border border-slate-200/90 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 shadow-2xs space-y-4">
-          <div className="flex items-center justify-between">
-            <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
-              {MONTHS[month]} {year}
-            </h3>
-            <div className="flex items-center gap-1">
+      <div className="p-3 sm:p-5 max-w-5xl w-full mx-auto grid grid-cols-1 lg:grid-cols-12 gap-4">
+        {/* Compact Week Strip + Collapsible Month Calendar Card */}
+        <div className="lg:col-span-7 rounded-2xl border border-slate-200/90 dark:border-slate-800 bg-white dark:bg-slate-900 p-3.5 shadow-2xs space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100 truncate">
+                {MONTHS[month]} {year}
+              </h3>
               <button
                 type="button"
-                onClick={() => setCursorDate(new Date(year, month - 1, 1))}
+                onClick={() => setShowFullMonth((v) => !v)}
+                className={`h-6.5 px-2.5 rounded-full text-[11px] font-bold inline-flex items-center gap-1 transition-colors shrink-0 ${
+                  showFullMonth
+                    ? 'bg-emerald-600 text-white'
+                    : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-emerald-50 dark:hover:bg-emerald-950/50 hover:text-emerald-700'
+                }`}
+              >
+                <Calendar className="w-3 h-3" />
+                <span>{showFullMonth ? 'Week' : 'Month'}</span>
+              </button>
+            </div>
+            <div className="flex items-center gap-1 shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  if (showFullMonth) {
+                    setCursorDate(new Date(year, month - 1, 1));
+                  } else {
+                    const base = new Date(`${selectedIso}T12:00:00`);
+                    base.setDate(base.getDate() - 7);
+                    const nextIso = `${base.getFullYear()}-${String(base.getMonth() + 1).padStart(2, '0')}-${String(base.getDate()).padStart(2, '0')}`;
+                    setSelectedIso(nextIso);
+                    setCursorDate(base);
+                  }
+                }}
                 className="w-7 h-7 rounded-lg border border-slate-200 dark:border-slate-700 flex items-center justify-center hover:bg-slate-100 dark:hover:bg-slate-800"
               >
                 <ChevronLeft className="w-3.5 h-3.5" />
@@ -160,7 +185,17 @@ export function DayNotesCalendarView({
               </button>
               <button
                 type="button"
-                onClick={() => setCursorDate(new Date(year, month + 1, 1))}
+                onClick={() => {
+                  if (showFullMonth) {
+                    setCursorDate(new Date(year, month + 1, 1));
+                  } else {
+                    const base = new Date(`${selectedIso}T12:00:00`);
+                    base.setDate(base.getDate() + 7);
+                    const nextIso = `${base.getFullYear()}-${String(base.getMonth() + 1).padStart(2, '0')}-${String(base.getDate()).padStart(2, '0')}`;
+                    setSelectedIso(nextIso);
+                    setCursorDate(base);
+                  }
+                }}
                 className="w-7 h-7 rounded-lg border border-slate-200 dark:border-slate-700 flex items-center justify-center hover:bg-slate-100 dark:hover:bg-slate-800"
               >
                 <ChevronRight className="w-3.5 h-3.5" />
@@ -170,16 +205,29 @@ export function DayNotesCalendarView({
 
           <div className="grid grid-cols-7 gap-1 text-center text-[11px] font-bold text-slate-400">
             {WEEKDAYS.map((w) => (
-              <div key={w} className="py-1">
+              <div key={w} className="py-0.5">
                 {w}
               </div>
             ))}
           </div>
 
           <div className="grid grid-cols-7 gap-1.5">
-            {calendarCells.map((cell, idx) => {
+            {(showFullMonth
+              ? calendarCells
+              : (() => {
+                  const anchor = new Date(`${selectedIso}T12:00:00`);
+                  const sunday = new Date(anchor);
+                  sunday.setDate(anchor.getDate() - anchor.getDay());
+                  return Array.from({ length: 7 }, (_, i) => {
+                    const d = new Date(sunday);
+                    d.setDate(sunday.getDate() + i);
+                    const iso = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+                    return { iso, dayNum: d.getDate() };
+                  });
+                })()
+            ).map((cell, idx) => {
               if (!cell.iso || !cell.dayNum) {
-                return <div key={`empty_${idx}`} className="h-12" />;
+                return <div key={`empty_${idx}`} className="h-11" />;
               }
               const hasDayNote = dayNoteByIso.has(cell.iso);
               const activityCount = (notesByIso.get(cell.iso) ?? []).length;
@@ -193,7 +241,7 @@ export function DayNotesCalendarView({
                   type="button"
                   onClick={() => setSelectedIso(cell.iso!)}
                   onDoubleClick={() => onOpenOrCreateDayNote(cell.iso!)}
-                  className={`h-12 rounded-xl border p-1.5 flex flex-col items-center justify-between transition-all ${
+                  className={`h-11 rounded-xl border p-1 flex flex-col items-center justify-between transition-all ${
                     isSelected
                       ? 'border-emerald-500 bg-emerald-50/80 dark:bg-emerald-950/50 text-emerald-800 dark:text-emerald-200 ring-1 ring-emerald-500/40'
                       : isToday

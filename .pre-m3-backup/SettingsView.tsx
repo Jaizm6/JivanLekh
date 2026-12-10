@@ -1,0 +1,1913 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ArrowLeft,
+  Bell,
+  BookOpen,
+  Check,
+  ChevronRight,
+  Cloud,
+  Copy,
+  Download,
+  FileCode2,
+  HelpCircle,
+  KeyRound,
+  Lock,
+  Moon,
+  Palette,
+  Plus,
+  RefreshCw,
+  Search,
+  ShieldCheck,
+  Sliders,
+  Sun,
+  Upload,
+  X,
+} from 'lucide-react';
+import type {
+  BackupRulesConfig,
+  ConcreteProviderId,
+  JivanlekhCloudMeta,
+  JivanlekhWorkspaceData,
+  ProviderConnectionState,
+  SyncRulesConfig,
+  WorkspaceSettings,
+} from '../types/jivanlekh';
+import {
+  BUILT_IN_DARK_THEMES,
+  BUILT_IN_LIGHT_THEMES,
+  type ThemePalette,
+} from '../lib/themePresets';
+import { getProviderName, parseImportedBackupFile } from '../lib/providerCatalog';
+import {
+  exportNotesAsMarkdownBundleFile,
+  exportWorkspaceAsEncryptedFile,
+  exportWorkspaceAsJsonFile,
+  exportWorkspaceAsMarkdownZipFile,
+} from '../lib/backupExportImport';
+import { JivanlekhLogo, useAppLogo } from './JivanlekhLogo';
+import { APP_LOGO_OPTIONS, DEFAULT_APP_LOGO_ID } from '../lib/appLogos';
+import { NotesImporterPanel } from './NotesImporterPanel';
+import type { ParsedImportedNote } from '../lib/notesImporter';
+
+export type SettingsSectionId =
+  | 'profile'
+  | 'appearance'
+  | 'editor'
+  | 'behaviour'
+  | 'notifications'
+  | 'backup_sync'
+  | 'importer'
+  | 'security'
+  | 'help_legal'
+  | 'about';
+
+interface SettingsRowDef {
+  id: SettingsSectionId;
+  group: 'personalize' | 'data' | 'advanced';
+  title: string;
+  rightValue?: string;
+  keywords: string;
+  circleBg: string;
+  icon: React.ComponentType<{ className?: string }>;
+}
+
+interface Props {
+  workspace: JivanlekhWorkspaceData;
+  settings: WorkspaceSettings;
+  activePalette: ThemePalette;
+  syncRules: SyncRulesConfig;
+  backupRules: BackupRulesConfig;
+  providers: Record<ConcreteProviderId, ProviderConnectionState>;
+  cloudMeta: JivanlekhCloudMeta;
+  planLabel: string;
+  onUpdateSettings: (patch: Partial<WorkspaceSettings>) => void;
+  onSelectThemePalette: (palette: ThemePalette) => void;
+  onOpenSyncBackupHub: () => void;
+  onOpenSyncRules: () => void;
+  onOpenBackupRules: () => void;
+  onOpenPaymentModal: () => void;
+  onConnectCloud: () => void;
+  onDisconnectCloud: () => void;
+  onActivateTrial: () => void;
+  onBackupLocalNow: () => void;
+  onImportWorkspace: (data: JivanlekhWorkspaceData, label: string) => void;
+  onImportMarkdownFiles: (files: { title: string; content: string }[]) => void;
+  onImportParsedNotes: (
+    notes: ParsedImportedNote[],
+    options: {
+      targetNotebookId: string | null;
+      autoCreateNotebooks: boolean;
+      preserveTags: boolean;
+    }
+  ) => void;
+  onLockAppNow: () => void;
+  activeSubSection?: SettingsSectionId | null;
+  onChangeSubSection?: (section: SettingsSectionId | null) => void;
+}
+
+/** JivanOS compact single-row subpage header: title + optional right action (Back is handled by the unified Global Top Bar) */
+function SettingsSubpageHeader({
+  title,
+  actions,
+}: {
+  title: string;
+  onBack?: () => void;
+  actions?: React.ReactNode;
+}) {
+  return (
+    <div className="flex items-center justify-between gap-2 min-h-[36px] pb-1 w-full min-w-0">
+      <h1 className="text-[17px] sm:text-lg font-bold tracking-tight text-slate-900 dark:text-white leading-tight truncate">
+        {title}
+      </h1>
+      {actions && <div className="flex items-center gap-2 shrink-0">{actions}</div>}
+    </div>
+  );
+}
+
+/** JivanOS rounded-[22px] tonal card container with optional caption above */
+function SettingsCard({
+  caption,
+  children,
+}: {
+  caption?: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <div className="space-y-1.5">
+      {caption && (
+        <p className="px-3 text-[11px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+          {caption}
+        </p>
+      )}
+      <div className="rounded-[22px] bg-white dark:bg-slate-900 jl-surface border border-slate-200/85 dark:border-slate-800 jl-border overflow-hidden divide-y divide-slate-100 dark:divide-slate-800/80 shadow-2xs">
+        {children}
+      </div>
+    </div>
+  );
+}
+
+function CardRow({
+  title,
+  description,
+  control,
+}: {
+  title: string;
+  description?: string;
+  control: React.ReactNode;
+}) {
+  return (
+    <div className="px-4 py-3.5 min-h-[56px] flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
+      <div className="min-w-0 flex-1 pr-1">
+        <p className="text-[14px] font-medium text-slate-900 dark:text-slate-100 leading-snug">
+          {title}
+        </p>
+        {description && (
+          <p className="text-[12px] text-slate-500 dark:text-slate-400 mt-0.5 leading-relaxed">
+            {description}
+          </p>
+        )}
+      </div>
+      <div className="shrink-0 flex items-center gap-2">{control}</div>
+    </div>
+  );
+}
+
+function M3Switch({
+  checked,
+  onChange,
+  label,
+}: {
+  checked: boolean;
+  onChange: (next: boolean) => void;
+  label: string;
+}) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      aria-label={label}
+      onClick={() => onChange(!checked)}
+      className={`w-11 h-6 rounded-full transition-colors p-0.5 flex items-center shrink-0 ${
+        checked
+          ? 'bg-emerald-600 justify-end'
+          : 'bg-slate-300 dark:bg-slate-700 justify-start'
+      }`}
+    >
+      <span className="w-5 h-5 rounded-full bg-white shadow-xs block" />
+    </button>
+  );
+}
+
+/** Visual Light / Dark Miniature Workspace Preview Card (JivanOS + JivanLekh-Next hybrid) */
+function MiniWorkspacePreview({
+  palette,
+  active,
+  onClick,
+}: {
+  palette: ThemePalette;
+  active: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className="flex flex-col items-center gap-2 group w-full text-left"
+    >
+      <div
+        className={`w-full rounded-[18px] border-2 overflow-hidden transition-all shadow-xs ${
+          active
+            ? 'border-emerald-500 ring-2 ring-emerald-500/20'
+            : 'border-slate-200 dark:border-slate-700 opacity-85 group-hover:opacity-100'
+        }`}
+        style={{ backgroundColor: palette.background }}
+      >
+        <div className="grid grid-cols-12 h-28">
+          {/* Mini Sidebar */}
+          <div
+            className="col-span-4 p-2 border-r flex flex-col justify-between"
+            style={{
+              backgroundColor: palette.secondaryBackground,
+              borderColor: palette.border,
+            }}
+          >
+            <div className="space-y-1.5">
+              <div className="flex items-center gap-1">
+                <span
+                  className="w-2.5 h-2.5 rounded-sm shrink-0"
+                  style={{ backgroundColor: palette.accent }}
+                />
+                <span
+                  className="h-1.5 w-9 rounded-full"
+                  style={{ backgroundColor: palette.heading }}
+                />
+              </div>
+              <div
+                className="h-3.5 rounded px-1 flex items-center"
+                style={{ backgroundColor: palette.selectedBackground }}
+              >
+                <span
+                  className="h-1 w-8 rounded-full"
+                  style={{ backgroundColor: palette.accent }}
+                />
+              </div>
+              <div
+                className="h-1.5 w-8 rounded-full opacity-50"
+                style={{ backgroundColor: palette.secondaryParagraph }}
+              />
+            </div>
+            <div
+              className="h-1.5 w-6 rounded-full opacity-40"
+              style={{ backgroundColor: palette.secondaryParagraph }}
+            />
+          </div>
+
+          {/* Mini Editor Canvas */}
+          <div className="col-span-8 p-2.5 flex flex-col justify-between">
+            <div className="space-y-1.5">
+              <div
+                className="h-2.5 w-3/4 rounded-full"
+                style={{ backgroundColor: palette.heading }}
+              />
+              <div
+                className="h-1.5 w-full rounded-full opacity-60"
+                style={{ backgroundColor: palette.paragraph }}
+              />
+              <div
+                className="h-1.5 w-5/6 rounded-full opacity-45"
+                style={{ backgroundColor: palette.secondaryParagraph }}
+              />
+            </div>
+            <div className="flex items-center justify-between gap-1">
+              <span
+                className="text-[9.5px] font-semibold truncate"
+                style={{ color: palette.secondaryParagraph }}
+              >
+                {palette.name}
+              </span>
+              <span
+                className="px-2 py-0.5 rounded-md text-[8.5px] font-bold shrink-0"
+                style={{
+                  backgroundColor: palette.accent,
+                  color: palette.accentForeground,
+                }}
+              >
+                {palette.colorScheme === 'dark' ? 'Dark' : 'Light'}
+              </span>
+            </div>
+          </div>
+        </div>
+      </div>
+      <span
+        className={`text-xs font-semibold ${
+          active
+            ? 'text-emerald-600 dark:text-emerald-400'
+            : 'text-slate-600 dark:text-slate-400'
+        }`}
+      >
+        {palette.colorScheme === 'dark' ? 'Dark Mode' : 'Light Mode'}
+      </span>
+    </button>
+  );
+}
+
+export function SettingsView({
+  workspace,
+  settings,
+  activePalette,
+  syncRules,
+  backupRules,
+  providers,
+  cloudMeta,
+  planLabel,
+  onUpdateSettings,
+  onSelectThemePalette,
+  onOpenSyncBackupHub,
+  onOpenSyncRules,
+  onOpenBackupRules,
+  onOpenPaymentModal,
+  onConnectCloud,
+  onDisconnectCloud,
+  onActivateTrial,
+  onBackupLocalNow,
+  onImportWorkspace,
+  onImportMarkdownFiles,
+  onImportParsedNotes,
+  onLockAppNow,
+  activeSubSection,
+  onChangeSubSection,
+}: Props) {
+  const activeLogo = useAppLogo();
+  const [internalSection, setInternalSection] =
+    useState<SettingsSectionId | null>(null);
+  const activeSection =
+    activeSubSection !== undefined ? activeSubSection : internalSection;
+  const setActiveSection = (next: SettingsSectionId | null) => {
+    setInternalSection(next);
+    onChangeSubSection?.(next);
+  };
+  const [searchQuery, setSearchQuery] = useState('');
+  const [draftPalette, setDraftPalette] = useState<ThemePalette>(activePalette);
+  const [pinDraft, setPinDraft] = useState(settings.appLockPin || '');
+  const [pinStatus, setPinStatus] = useState<string | null>(null);
+  const [dictWord, setDictWord] = useState('');
+  const [importPass, setImportPass] = useState('');
+  const [importStatus, setImportStatus] = useState<string | null>(null);
+  const [copiedVersion, setCopiedVersion] = useState(false);
+  const [notifStatus, setNotifStatus] = useState<string | null>(null);
+
+  const jsonInputRef = useRef<HTMLInputElement>(null);
+  const mdInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    setDraftPalette(activePalette);
+  }, [activePalette]);
+
+  const activeNotes = workspace.notes.filter((n) => !n.deletedAt);
+  const lockedNotesCount = activeNotes.filter((n) => n.locked).length;
+  const cloudProvider = providers.jivanlekh_cloud;
+  const connectedProviderCount = Object.values(providers).filter(
+    (p) => p.connected
+  ).length;
+  const hasUnsavedTheme = draftPalette.id !== activePalette.id;
+
+  const fontShort =
+    settings.editorFontFamily === 'serif'
+      ? 'Serif'
+      : settings.editorFontFamily === 'mono'
+        ? 'Mono'
+        : settings.editorFontFamily === 'display'
+          ? 'Jakarta'
+          : 'Sans';
+
+  const settingsRows: SettingsRowDef[] = useMemo(
+    () => [
+      // Group 1: Personalize
+      {
+        id: 'appearance',
+        group: 'personalize',
+        title: 'Display & appearance',
+        rightValue: activePalette.name,
+        keywords:
+          'theme dark light warm sepia sage lavender midnight palette compact list appearance logo app icon brand',
+        circleBg: 'bg-amber-500',
+        icon: Palette,
+      },
+      {
+        id: 'editor',
+        group: 'personalize',
+        title: 'Editor & typography',
+        rightValue: `${settings.editorFontSize ?? 15}px · ${fontShort}`,
+        keywords:
+          'font size family line height alignment spellcheck dictionary title format markdown blocks editor',
+        circleBg: 'bg-indigo-500',
+        icon: FileCode2,
+      },
+      {
+        id: 'behaviour',
+        group: 'personalize',
+        title: 'Behaviour & edit lock',
+        rightValue:
+          settings.readOnlyByDefault !== false
+            ? `Locked · ${settings.autoRelockSeconds ?? 5}s`
+            : 'Unlocked',
+        keywords:
+          'homepage trash bin purge read-only lock default relock delay date format time format behaviour',
+        circleBg: 'bg-emerald-500',
+        icon: Sliders,
+      },
+      {
+        id: 'notifications',
+        group: 'personalize',
+        title: 'Notifications & reminders',
+        rightValue: settings.notificationsEnabled !== false ? 'On' : 'Off',
+        keywords: 'reminders alerts browser permission notifications',
+        circleBg: 'bg-blue-500',
+        icon: Bell,
+      },
+      // Group 2: Data & Privacy (JivanOS unified 2-row Data group)
+      {
+        id: 'backup_sync',
+        group: 'data',
+        title: 'Backup & sync',
+        rightValue:
+          syncRules.activeProvider !== 'none'
+            ? getProviderName(syncRules.activeProvider)
+            : connectedProviderCount > 0
+              ? `${connectedProviderCount} connected`
+              : 'Local only',
+        keywords:
+          'cloud google drive dropbox webdav nextcloud owncloud minio s3 self-host syncthing servers sync auto-sync lww backup snapshot export import markdown json restore',
+        circleBg: 'bg-sky-500',
+        icon: Cloud,
+      },
+      {
+        id: 'importer',
+        group: 'data',
+        title: 'Import from notes apps',
+        rightValue: '16 formats',
+        keywords:
+          'import markdown text html textbundle archive zip json backup migration xopp ink svg',
+        circleBg: 'bg-teal-500',
+        icon: Upload,
+      },
+      {
+        id: 'security',
+        group: 'data',
+        title: 'Security, vault & privacy',
+        rightValue: settings.appLockEnabled
+          ? 'PIN On'
+          : lockedNotesCount > 0
+            ? `${lockedNotesCount} vaulted`
+            : 'Standard',
+        keywords:
+          'lock pin passcode vault aes-256-gcm encryption hide title privacy blur telemetry security',
+        circleBg: 'bg-rose-500',
+        icon: ShieldCheck,
+      },
+      // Group 3: Support & About
+      {
+        id: 'help_legal',
+        group: 'advanced',
+        title: 'Help, shortcuts & legal',
+        rightValue: 'GPLv3',
+        keywords:
+          'slash commands shortcuts keyboard gpl license open source help support',
+        circleBg: 'bg-slate-500',
+        icon: HelpCircle,
+      },
+      {
+        id: 'about',
+        group: 'advanced',
+        title: 'About Jivanlekh',
+        rightValue: 'v3.4.11',
+        keywords: 'about version info stats jivanlekh',
+        circleBg: 'bg-emerald-600',
+        icon: BookOpen,
+      },
+    ],
+    [
+      activePalette.name,
+      settings.editorFontSize,
+      settings.readOnlyByDefault,
+      settings.autoRelockSeconds,
+      settings.notificationsEnabled,
+      settings.appLockEnabled,
+      fontShort,
+      syncRules.activeProvider,
+      connectedProviderCount,
+      lockedNotesCount,
+    ]
+  );
+
+  const filteredRows = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return settingsRows;
+    return settingsRows.filter(
+      (r) =>
+        r.title.toLowerCase().includes(q) ||
+        r.keywords.toLowerCase().includes(q) ||
+        (r.rightValue?.toLowerCase().includes(q) ?? false)
+    );
+  }, [searchQuery, settingsRows]);
+
+  const lightPreviewPalette =
+    draftPalette.colorScheme === 'light'
+      ? draftPalette
+      : activePalette.colorScheme === 'light'
+        ? activePalette
+        : BUILT_IN_LIGHT_THEMES[1];
+
+  const darkPreviewPalette =
+    draftPalette.colorScheme === 'dark'
+      ? draftPalette
+      : activePalette.colorScheme === 'dark'
+        ? activePalette
+        : BUILT_IN_DARK_THEMES[1];
+
+  const handleExportAllJson = () => {
+    exportWorkspaceAsJsonFile(workspace);
+  };
+
+  const handleExportEncryptedBackup = async () => {
+    setImportStatus(null);
+    try {
+      const filename = await exportWorkspaceAsEncryptedFile(workspace, importPass);
+      setImportStatus(`Exported XChaCha20-Poly1305 encrypted backup: ${filename}`);
+    } catch (err) {
+      setImportStatus(
+        err instanceof Error ? err.message : 'Failed to export encrypted backup.'
+      );
+    }
+  };
+
+  const handleExportAllMarkdown = () => {
+    exportNotesAsMarkdownBundleFile(activeNotes);
+  };
+
+  const handleExportMarkdownZip = async () => {
+    setImportStatus(null);
+    try {
+      const filename = await exportWorkspaceAsMarkdownZipFile(workspace);
+      setImportStatus(`Exported structured Markdown archive: ${filename}`);
+    } catch (err) {
+      setImportStatus(
+        err instanceof Error ? err.message : 'Failed to export Markdown ZIP archive.'
+      );
+    }
+  };
+
+  const handleImportJsonFile = async (file: File) => {
+    setImportStatus(null);
+    try {
+      const text = await file.text();
+      const parsed = await parseImportedBackupFile(text, importPass);
+      onImportWorkspace(parsed, file.name);
+      setImportStatus(
+        `Imported ${parsed.notes.length} notes and ${parsed.notebooks.length} notebooks from ${file.name}.`
+      );
+    } catch (err) {
+      setImportStatus(
+        err instanceof Error ? err.message : 'Failed to import JSON backup.'
+      );
+    }
+  };
+
+  const handleImportMdFiles = async (files: FileList) => {
+    setImportStatus(null);
+    const imported: { title: string; content: string }[] = [];
+    for (const file of Array.from(files)) {
+      const content = await file.text();
+      const title = file.name.replace(/\.(md|markdown|txt)$/i, '');
+      imported.push({ title, content });
+    }
+    if (imported.length > 0) {
+      onImportMarkdownFiles(imported);
+      setImportStatus(`Imported ${imported.length} Markdown/text file(s) as notes.`);
+    }
+  };
+
+  const handleSavePin = (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleaned = pinDraft.trim();
+    if (cleaned.length < 4) {
+      setPinStatus('PIN must be at least 4 characters.');
+      return;
+    }
+    onUpdateSettings({ appLockEnabled: true, appLockPin: cleaned });
+    setPinStatus('App Lock enabled and saved locally.');
+  };
+
+  const handleAddDictionaryWord = (e: React.FormEvent) => {
+    e.preventDefault();
+    const w = dictWord.trim();
+    const cur = settings.customDictionary ?? [];
+    if (!w || cur.includes(w)) {
+      setDictWord('');
+      return;
+    }
+    onUpdateSettings({ customDictionary: [...cur, w] });
+    setDictWord('');
+  };
+
+  const handleTestNotification = async () => {
+    if (typeof window === 'undefined' || !('Notification' in window)) {
+      setNotifStatus('Browser notifications are not supported in this context.');
+      return;
+    }
+    const perm =
+      Notification.permission === 'granted'
+        ? 'granted'
+        : await Notification.requestPermission();
+    if (perm === 'granted') {
+      new Notification('Jivanlekh Reminders', {
+        body: 'Reminder notifications are active.',
+      });
+      setNotifStatus('Test notification delivered.');
+    } else {
+      setNotifStatus('Notification permission denied by browser.');
+    }
+  };
+
+  const renderGroupCard = (rows: SettingsRowDef[]) => (
+    <div className="rounded-[22px] bg-white dark:bg-slate-900 jl-surface border border-slate-200/85 dark:border-slate-800 jl-border overflow-hidden divide-y divide-slate-100 dark:divide-slate-800/80 shadow-2xs">
+      {rows.map((row) => {
+        const Icon = row.icon;
+        return (
+          <button
+            key={row.id}
+            type="button"
+            onClick={() => setActiveSection(row.id)}
+            className="w-full min-h-[56px] px-4 py-2.5 hover:bg-slate-50 dark:hover:bg-slate-800/60 active:bg-slate-100/80 dark:active:bg-slate-800 transition flex items-center justify-between gap-3 text-left group"
+          >
+            <div className="flex items-center gap-3 min-w-0 flex-1">
+              <span
+                className={`w-8 h-8 rounded-full ${row.circleBg} text-white flex items-center justify-center shrink-0 shadow-2xs`}
+              >
+                <Icon className="w-4 h-4" />
+              </span>
+              <span className="text-[14.5px] font-medium text-slate-900 dark:text-slate-100 truncate">
+                {row.title}
+              </span>
+            </div>
+            <div className="flex items-center gap-1.5 shrink-0 max-w-[44%]">
+              {row.rightValue && (
+                <span className="text-[12.5px] text-slate-500 dark:text-slate-400 truncate tabular-nums">
+                  {row.rightValue}
+                </span>
+              )}
+              <ChevronRight className="w-4 h-4 text-slate-300 dark:text-slate-600 group-hover:text-slate-500 transition shrink-0" />
+            </div>
+          </button>
+        );
+      })}
+    </div>
+  );
+
+  const accountDisplayName = cloudProvider.connected
+    ? cloudProvider.accountLabel || 'Jivanlekh Cloud'
+    : 'Jivanlekh Account';
+
+  const sectionTitles: Record<SettingsSectionId, string> = {
+    profile: 'Account & Plan',
+    appearance: 'Display & appearance',
+    editor: 'Editor & typography',
+    behaviour: 'Behaviour & edit lock',
+    notifications: 'Notifications & reminders',
+    backup_sync: 'Backup & sync',
+    importer: 'Import from other apps',
+    security: 'Security, vault & privacy',
+    help_legal: 'Help, shortcuts & legal',
+    about: 'About Jivanlekh',
+  };
+
+  return (
+    <div className="flex-1 h-full overflow-y-auto bg-slate-50/80 dark:bg-slate-950 jl-surface-secondary">
+      <div className="max-w-2xl mx-auto px-3.5 sm:px-6 py-4 sm:py-6 pb-16 w-full min-w-0">
+        {activeSection === null ? (
+          /* ===================== JIVANOS SETTINGS HUB ===================== */
+          <div className="space-y-3.5 w-full min-w-0">
+            {/* Pill Search Bar */}
+            <div className="h-11 px-3.5 rounded-full bg-white dark:bg-slate-900 jl-surface border border-slate-200/90 dark:border-slate-800 jl-border flex items-center gap-2.5 shadow-2xs focus-within:ring-2 focus-within:ring-emerald-500/25 focus-within:border-emerald-400 transition">
+              <Search className="w-4 h-4 text-slate-400 shrink-0 pointer-events-none" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Search settings"
+                aria-label="Search settings"
+                className="w-full h-full bg-transparent border-0 text-[14px] text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 outline-none"
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery('')}
+                  aria-label="Clear search"
+                  className="w-6 h-6 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700 flex items-center justify-center shrink-0"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+
+            {searchQuery.trim() ? (
+              filteredRows.length === 0 ? (
+                <div className="p-8 text-center text-sm text-slate-500 dark:text-slate-400 bg-white dark:bg-slate-900 jl-surface rounded-[22px] border border-slate-200/85 dark:border-slate-800">
+                  No settings matching &ldquo;{searchQuery}&rdquo;
+                </div>
+              ) : (
+                renderGroupCard(filteredRows)
+              )
+            ) : (
+              <div className="space-y-3 w-full min-w-0">
+                {/* Single Compact Account / Profile Card (Never duplicated below) */}
+                <button
+                  type="button"
+                  onClick={() => setActiveSection('profile')}
+                  className="w-full rounded-[22px] px-4 py-3.5 bg-white dark:bg-slate-900 jl-surface border border-slate-200/85 dark:border-slate-800 jl-border hover:bg-slate-50 dark:hover:bg-slate-800/60 active:bg-slate-100/80 transition flex items-center justify-between gap-3 text-left group shadow-2xs"
+                >
+                  <div className="flex items-center gap-3 min-w-0 flex-1">
+                    <span className="w-11 h-11 rounded-full bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300 font-bold text-base flex items-center justify-center shrink-0 border border-emerald-200/80 dark:border-emerald-800/60">
+                      {accountDisplayName.charAt(0).toUpperCase()}
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <div className="text-[15.5px] font-semibold text-slate-900 dark:text-white leading-tight truncate">
+                        {accountDisplayName}
+                      </div>
+                      <p className="text-xs text-slate-500 dark:text-slate-400 truncate mt-0.5">
+                        {cloudProvider.connected
+                          ? `${planLabel} · Manage cloud & subscription`
+                          : `${planLabel} · Sign in, 14-day trial & Pro plans`}
+                      </p>
+                    </div>
+                  </div>
+                  <ChevronRight className="w-4 h-4 text-slate-300 dark:text-slate-600 group-hover:text-slate-500 transition shrink-0" />
+                </button>
+
+                {/* Group 1: Display, Editor, Behaviour, Notifications */}
+                {renderGroupCard(
+                  settingsRows.filter((r) => r.group === 'personalize')
+                )}
+
+                {/* Group 2: Backup & Sync (unified) and Security & Privacy */}
+                {renderGroupCard(settingsRows.filter((r) => r.group === 'data'))}
+
+                {/* Group 3: Help, Shortcuts & About */}
+                {renderGroupCard(
+                  settingsRows.filter((r) => r.group === 'advanced')
+                )}
+              </div>
+            )}
+          </div>
+        ) : (
+          /* ===================== JIVANOS IN-PAGE SUBSCREENS ===================== */
+          <div className="space-y-4 w-full min-w-0">
+            <SettingsSubpageHeader
+              title={sectionTitles[activeSection]}
+              onBack={() => setActiveSection(null)}
+              actions={
+                activeSection === 'appearance' && hasUnsavedTheme ? (
+                  <button
+                    type="button"
+                    onClick={() => onSelectThemePalette(draftPalette)}
+                    className="h-8 px-3.5 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold"
+                  >
+                    Save Theme
+                  </button>
+                ) : activeSection === 'backup_sync' ? (
+                  <button
+                    type="button"
+                    onClick={onOpenSyncBackupHub}
+                    className="h-8 px-3.5 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold"
+                  >
+                    Open Hub
+                  </button>
+                ) : undefined
+              }
+            />
+
+            {/* 1. PROFILE / ACCOUNT */}
+            {activeSection === 'profile' && (
+              <div className="space-y-4">
+                <SettingsCard caption="Jivanlekh Cloud Account">
+                  <CardRow
+                    title={accountDisplayName}
+                    description={
+                      cloudProvider.connected
+                        ? `Signed in · ${planLabel}`
+                        : 'Optional cloud account. Local notes and custom drives work offline without signing in.'
+                    }
+                    control={
+                      cloudProvider.connected ? (
+                        <button
+                          type="button"
+                          onClick={onDisconnectCloud}
+                          className="h-8 px-3.5 rounded-full border border-rose-200 dark:border-rose-900 text-rose-600 dark:text-rose-400 text-xs font-semibold"
+                        >
+                          Sign Out
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={onConnectCloud}
+                          className="h-8 px-3.5 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold inline-flex items-center gap-1.5"
+                        >
+                          <Cloud className="w-3.5 h-3.5" />
+                          Sign In
+                        </button>
+                      )
+                    }
+                  />
+                  <CardRow
+                    title="Subscription & Pro License"
+                    description={`Current plan: ${planLabel}. 14-day free trial only activates when you explicitly click it.`}
+                    control={
+                      <div className="flex items-center gap-2">
+                        {!cloudMeta.trialExplicitlyActivated && (
+                          <button
+                            type="button"
+                            onClick={onActivateTrial}
+                            className="h-8 px-3 rounded-full border border-emerald-300 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300 text-xs font-semibold whitespace-nowrap"
+                          >
+                            14-Day Trial
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={onOpenPaymentModal}
+                          className="h-8 px-3.5 rounded-full bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 text-xs font-semibold whitespace-nowrap"
+                        >
+                          Plans & Pay
+                        </button>
+                      </div>
+                    }
+                  />
+                </SettingsCard>
+              </div>
+            )}
+
+            {/* 2. DISPLAY & APPEARANCE (JivanOS Visual Previews + JivanLekh-Next 10 Palettes) */}
+            {activeSection === 'appearance' && (
+              <div className="space-y-4">
+                {/* Visual Light / Dark Mode Preview Card */}
+                <SettingsCard caption="Color Mode">
+                  <div className="p-4 grid grid-cols-2 gap-3.5">
+                    <MiniWorkspacePreview
+                      palette={lightPreviewPalette}
+                      active={activePalette.colorScheme === 'light'}
+                      onClick={() => {
+                        setDraftPalette(lightPreviewPalette);
+                        onSelectThemePalette(lightPreviewPalette);
+                      }}
+                    />
+                    <MiniWorkspacePreview
+                      palette={darkPreviewPalette}
+                      active={activePalette.colorScheme === 'dark'}
+                      onClick={() => {
+                        setDraftPalette(darkPreviewPalette);
+                        onSelectThemePalette(darkPreviewPalette);
+                      }}
+                    />
+                  </div>
+                </SettingsCard>
+
+                {/* App Logo Switcher */}
+                <SettingsCard caption="App Logo">
+                  <div className="p-3.5 sm:p-4 space-y-2.5">
+                    <p className="text-xs text-slate-500 dark:text-slate-400">
+                      Choose your JivanLekh icon style. Updates the sidebar, lock screen, About view, and browser tab icon immediately.
+                    </p>
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                      {APP_LOGO_OPTIONS.map((logo) => {
+                        const currentLogoId =
+                          settings.appLogoId ?? DEFAULT_APP_LOGO_ID;
+                        const isSelected = currentLogoId === logo.id;
+                        return (
+                          <button
+                            key={logo.id}
+                            type="button"
+                            onClick={() =>
+                              onUpdateSettings({ appLogoId: logo.id })
+                            }
+                            className={`relative flex flex-col items-center gap-2 p-3 rounded-2xl border text-center transition-all ${
+                              isSelected
+                                ? 'border-emerald-500 ring-2 ring-emerald-500/80 bg-emerald-50/60 dark:bg-emerald-950/30'
+                                : 'border-slate-200 dark:border-slate-700/80 bg-slate-50/70 dark:bg-slate-800/40 hover:border-slate-300 dark:hover:border-slate-600'
+                            }`}
+                          >
+                            {isSelected && (
+                              <span className="absolute top-2 right-2 w-4.5 h-4.5 rounded-full bg-emerald-600 text-white flex items-center justify-center shadow-xs">
+                                <Check className="w-2.5 h-2.5" />
+                              </span>
+                            )}
+                            <JivanlekhLogo
+                              logoId={logo.id}
+                              variant="tile"
+                              className="w-13 h-13 shadow-sm"
+                            />
+                            <div className="min-w-0 w-full">
+                              <div className="text-[11.5px] font-bold text-slate-900 dark:text-slate-100 truncate">
+                                {logo.name}
+                              </div>
+                              {logo.isDefault && (
+                                <div className="text-[10px] font-medium text-slate-500 dark:text-slate-400">
+                                  Default
+                                </div>
+                              )}
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </SettingsCard>
+
+                {/* Built-in Light Palettes */}
+                <SettingsCard caption={`Light Palettes (${BUILT_IN_LIGHT_THEMES.length})`}>
+                  <div className="p-3.5 grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                    {BUILT_IN_LIGHT_THEMES.map((pal) => {
+                      const isActive = activePalette.id === pal.id;
+                      return (
+                        <button
+                          key={pal.id}
+                          type="button"
+                          onClick={() => {
+                            setDraftPalette(pal);
+                            onSelectThemePalette(pal);
+                          }}
+                          className={`p-2.5 rounded-2xl border text-left transition-all space-y-2 ${
+                            isActive
+                              ? 'ring-2 ring-emerald-500 border-emerald-500'
+                              : 'border-slate-200 dark:border-slate-700 hover:border-slate-300'
+                          }`}
+                          style={{ backgroundColor: pal.background }}
+                        >
+                          <div className="flex items-center justify-between gap-1">
+                            <span
+                              className="text-[11.5px] font-bold truncate inline-flex items-center gap-1"
+                              style={{ color: pal.heading }}
+                            >
+                              <Sun className="w-3 h-3 opacity-60 shrink-0" />
+                              {pal.name}
+                            </span>
+                            <span
+                              className="w-4 h-4 rounded-full flex items-center justify-center shrink-0"
+                              style={{
+                                backgroundColor: pal.accent,
+                                color: pal.accentForeground,
+                              }}
+                            >
+                              {isActive && <Check className="w-2.5 h-2.5" />}
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-1">
+                            {[
+                              pal.secondaryBackground,
+                              pal.selectedBackground,
+                              pal.accent,
+                            ].map((c, idx) => (
+                              <span
+                                key={idx}
+                                className="h-2 flex-1 rounded-xs"
+                                style={{ backgroundColor: c }}
+                              />
+                            ))}
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </SettingsCard>
+
+                {/* Built-in Dark Palettes */}
+                <SettingsCard caption={`Dark Palettes (${BUILT_IN_DARK_THEMES.length})`}>
+                  <div className="p-3.5 grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                    {BUILT_IN_DARK_THEMES.map((pal) => {
+                      const isActive = activePalette.id === pal.id;
+                      return (
+                        <button
+                          key={pal.id}
+                          type="button"
+                          onClick={() => {
+                            setDraftPalette(pal);
+                            onSelectThemePalette(pal);
+                          }}
+                          className={`p-2.5 rounded-2xl border text-left transition-all space-y-2 ${
+                            isActive
+                              ? 'ring-2 ring-emerald-500 border-emerald-500'
+                              : 'border-slate-200 dark:border-slate-700 hover:border-slate-600'
+                          }`}
+                          style={{ backgroundColor: pal.background }}
+                        >
+                          <div className="flex items-center justify-between gap-1">
+                            <span
+                              className="text-[11.5px] font-bold truncate inline-flex items-center gap-1"
+                              style={{ color: pal.heading }}
+                            >
+                              <Moon className="w-3 h-3 opacity-60 shrink-0" />
+                              {pal.name}
+                            </span>
+                            <span
+                              className="w-4 h-4 rounded-full flex items-center justify-center shrink-0"
+                              style={{
+                                backgroundColor: pal.accent,
+                                color: pal.accentForeground,
+                              }}
+                            >
+                              {isActive && <Check className="w-2.5 h-2.5" />}
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-1">
+                            {[
+                              pal.secondaryBackground,
+                              pal.selectedBackground,
+                              pal.accent,
+                            ].map((c, idx) => (
+                              <span
+                                key={idx}
+                                className="h-2 flex-1 rounded-xs"
+                                style={{ backgroundColor: c }}
+                              />
+                            ))}
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </SettingsCard>
+
+                {/* Layout & Density */}
+                <SettingsCard caption="Layout & Density">
+                  <CardRow
+                    title="Compact Note List"
+                    description="36px single-line rows with edge-aligned checklist & expense micro progress bars."
+                    control={
+                      <M3Switch
+                        checked={Boolean(settings.compactNoteList)}
+                        onChange={(val) =>
+                          onUpdateSettings({ compactNoteList: val })
+                        }
+                        label="Compact Note List"
+                      />
+                    }
+                  />
+                </SettingsCard>
+              </div>
+            )}
+
+            {/* 3. EDITOR & TYPOGRAPHY */}
+            {activeSection === 'editor' && (
+              <div className="space-y-4">
+                <SettingsCard caption="Typography & Defaults">
+                  <CardRow
+                    title="Font Family"
+                    description="Primary typeface for blocks and Markdown editing."
+                    control={
+                      <select
+                        value={settings.editorFontFamily || 'sans'}
+                        onChange={(e) =>
+                          onUpdateSettings({
+                            editorFontFamily: e.target
+                              .value as WorkspaceSettings['editorFontFamily'],
+                          })
+                        }
+                        className="h-8 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-medium"
+                      >
+                        <option value="sans">DM Sans</option>
+                        <option value="display">Plus Jakarta Sans</option>
+                        <option value="serif">Georgia Serif</option>
+                        <option value="mono">JetBrains Mono</option>
+                      </select>
+                    }
+                  />
+                  <CardRow
+                    title="Font Size"
+                    description="Base text size in pixels (10–32px); headings scale proportionally."
+                    control={
+                      <div className="flex items-center gap-1.5">
+                        <input
+                          type="number"
+                          min={10}
+                          max={32}
+                          value={settings.editorFontSize ?? 15}
+                          onChange={(e) => {
+                            const n = Number(e.target.value);
+                            if (!Number.isNaN(n)) {
+                              onUpdateSettings({
+                                editorFontSize: Math.min(32, Math.max(10, n)),
+                              });
+                            }
+                          }}
+                          className="w-16 h-8 px-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs text-center tabular-nums font-semibold"
+                        />
+                        <span className="text-xs text-slate-400">px</span>
+                      </div>
+                    }
+                  />
+                  <CardRow
+                    title="Line Height"
+                    description="Vertical breathing room between lines of writing."
+                    control={
+                      <select
+                        value={settings.editorLineHeight ?? 1.6}
+                        onChange={(e) =>
+                          onUpdateSettings({
+                            editorLineHeight: Number(e.target.value),
+                          })
+                        }
+                        className="h-8 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs tabular-nums"
+                      >
+                        <option value={1.4}>Compact (1.4)</option>
+                        <option value={1.6}>Balanced (1.6)</option>
+                        <option value={1.8}>Relaxed (1.8)</option>
+                      </select>
+                    }
+                  />
+                  <CardRow
+                    title="Default Editor Mode"
+                    description="Choose whether notes open in Blocks (/) or raw Markdown."
+                    control={
+                      <select
+                        value={settings.defaultEditorMode || 'blocks'}
+                        onChange={(e) =>
+                          onUpdateSettings({
+                            defaultEditorMode: e.target.value as
+                              | 'blocks'
+                              | 'markdown',
+                          })
+                        }
+                        className="h-8 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs"
+                      >
+                        <option value="blocks">Blocks (/)</option>
+                        <option value="markdown">Raw Markdown</option>
+                      </select>
+                    }
+                  />
+                  <CardRow
+                    title="Default Note Title Format"
+                    description="Supports $date$ and $time$ placeholders (blank for untitled)."
+                    control={
+                      <input
+                        type="text"
+                        value={settings.defaultTitleFormat || ''}
+                        onChange={(e) =>
+                          onUpdateSettings({ defaultTitleFormat: e.target.value })
+                        }
+                        placeholder="Note $date$"
+                        className="w-36 sm:w-44 h-8 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs"
+                      />
+                    }
+                  />
+                  <CardRow
+                    title="Spell Checker"
+                    description="Highlight spelling mistakes while editing notes."
+                    control={
+                      <M3Switch
+                        checked={settings.spellCheck !== false}
+                        onChange={(val) =>
+                          onUpdateSettings({ spellCheck: val })
+                        }
+                        label="Spell Checker"
+                      />
+                    }
+                  />
+                  <CardRow
+                    title="Vim Modal Editing Mode"
+                    description="Enable NORMAL / INSERT / VISUAL modal keybindings (Esc, i, v, j/k, gg/G, /, :w) across all notes."
+                    control={
+                      <M3Switch
+                        checked={Boolean(settings.vimModeEnabled)}
+                        onChange={(val) =>
+                          onUpdateSettings({ vimModeEnabled: val })
+                        }
+                        label="Vim Modal Editing Mode"
+                      />
+                    }
+                  />
+                </SettingsCard>
+
+                <SettingsCard caption="Custom Dictionary">
+                  <div className="p-4 space-y-3">
+                    <form
+                      onSubmit={handleAddDictionaryWord}
+                      className="flex items-center gap-2"
+                    >
+                      <input
+                        type="text"
+                        value={dictWord}
+                        onChange={(e) => setDictWord(e.target.value)}
+                        placeholder="Add custom word (e.g. Jivanlekh)…"
+                        className="flex-1 h-9 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs"
+                      />
+                      <button
+                        type="submit"
+                        className="h-9 px-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold inline-flex items-center gap-1"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        Add
+                      </button>
+                    </form>
+                    {(settings.customDictionary ?? []).length > 0 ? (
+                      <div className="flex flex-wrap gap-1.5">
+                        {(settings.customDictionary ?? []).map((word) => (
+                          <span
+                            key={word}
+                            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-xs text-slate-700 dark:text-slate-200"
+                          >
+                            {word}
+                            <button
+                              type="button"
+                              aria-label={`Remove ${word}`}
+                              onClick={() =>
+                                onUpdateSettings({
+                                  customDictionary: (
+                                    settings.customDictionary ?? []
+                                  ).filter((w) => w !== word),
+                                })
+                              }
+                              className="text-slate-400 hover:text-rose-500"
+                            >
+                              <X className="w-3 h-3" />
+                            </button>
+                          </span>
+                        ))}
+                      </div>
+                    ) : (
+                      <p className="text-xs text-slate-400">
+                        No custom dictionary words added yet.
+                      </p>
+                    )}
+                  </div>
+                </SettingsCard>
+              </div>
+            )}
+
+            {/* 4. BEHAVIOUR & EDIT LOCK */}
+            {activeSection === 'behaviour' && (
+              <div className="space-y-4">
+                <SettingsCard caption="Edit Protection">
+                  <CardRow
+                    title="Lock Each Note by Default"
+                    description="Existing notes open read-only to prevent accidental edits. New notes start unlocked."
+                    control={
+                      <M3Switch
+                        checked={settings.readOnlyByDefault !== false}
+                        onChange={(val) =>
+                          onUpdateSettings({ readOnlyByDefault: val })
+                        }
+                        label="Lock Each Note by Default"
+                      />
+                    }
+                  />
+                  <CardRow
+                    title="Auto-Relock Delay"
+                    description="Relock an unlocked note automatically after switching to another note."
+                    control={
+                      <select
+                        value={settings.autoRelockSeconds ?? 5}
+                        onChange={(e) =>
+                          onUpdateSettings({
+                            autoRelockSeconds: Number(e.target.value),
+                          })
+                        }
+                        className="h-8 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs tabular-nums"
+                      >
+                        <option value={0}>Immediate</option>
+                        <option value={3}>3 seconds</option>
+                        <option value={5}>5 seconds (Default)</option>
+                        <option value={15}>15 seconds</option>
+                        <option value={30}>30 seconds</option>
+                      </select>
+                    }
+                  />
+                </SettingsCard>
+
+                <SettingsCard caption="General & Trash">
+                  <CardRow
+                    title="Default Homepage"
+                    description="Section shown first when launching Jivanlekh."
+                    control={
+                      <select
+                        value={settings.defaultHomepage || 'all_notes'}
+                        onChange={(e) =>
+                          onUpdateSettings({
+                            defaultHomepage: e.target
+                              .value as WorkspaceSettings['defaultHomepage'],
+                          })
+                        }
+                        className="h-8 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs"
+                      >
+                        <option value="all_notes">All Notes</option>
+                        <option value="favorites">Favorites</option>
+                        <option value="reminders">Reminders</option>
+                      </select>
+                    }
+                  />
+                  <CardRow
+                    title="Date Format"
+                    description="Preferred date layout across notes and reminders."
+                    control={
+                      <select
+                        value={settings.dateDisplayFormat || 'DD-MM-YYYY'}
+                        onChange={(e) =>
+                          onUpdateSettings({
+                            dateDisplayFormat: e.target
+                              .value as WorkspaceSettings['dateDisplayFormat'],
+                          })
+                        }
+                        className="h-8 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs tabular-nums"
+                      >
+                        <option value="DD-MM-YYYY">DD-MM-YYYY</option>
+                        <option value="MM-DD-YYYY">MM-DD-YYYY</option>
+                        <option value="YYYY-MM-DD">YYYY-MM-DD</option>
+                      </select>
+                    }
+                  />
+                  <CardRow
+                    title="Time Format"
+                    description="12-hour (AM/PM) or 24-hour clock."
+                    control={
+                      <select
+                        value={settings.dateFormat || '12h'}
+                        onChange={(e) =>
+                          onUpdateSettings({
+                            dateFormat: e.target.value as '12h' | '24h',
+                          })
+                        }
+                        className="h-8 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs"
+                      >
+                        <option value="12h">12-hour (AM/PM)</option>
+                        <option value="24h">24-hour</option>
+                      </select>
+                    }
+                  />
+                  <CardRow
+                    title="Trash / Bin Cleanup Interval"
+                    description="Auto-purge tombstoned items after this duration."
+                    control={
+                      <select
+                        value={settings.autoPurgeDays || 30}
+                        onChange={(e) =>
+                          onUpdateSettings({
+                            autoPurgeDays: Number(e.target.value),
+                          })
+                        }
+                        className="h-8 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs tabular-nums"
+                      >
+                        <option value={7}>7 days</option>
+                        <option value={14}>14 days</option>
+                        <option value={30}>30 days (Default)</option>
+                        <option value={60}>60 days</option>
+                        <option value={90}>90 days</option>
+                      </select>
+                    }
+                  />
+                  <CardRow
+                    title="Note Version History Limit"
+                    description="Number of timestamped revision snapshots retained per note."
+                    control={
+                      <select
+                        value={settings.maxRevisionHistory ?? 50}
+                        onChange={(e) =>
+                          onUpdateSettings({
+                            maxRevisionHistory: Number(e.target.value),
+                          })
+                        }
+                        className="h-8 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs tabular-nums"
+                      >
+                        <option value={10}>10 snapshots</option>
+                        <option value={50}>50 snapshots (Default)</option>
+                        <option value={100}>100 snapshots</option>
+                        <option value={500}>500 snapshots</option>
+                        <option value={5000}>Unlimited (5000)</option>
+                      </select>
+                    }
+                  />
+                  <CardRow
+                    title="3rd-Party PDF Reader Handoff"
+                    description="Zero-bloat external PDF opening (never bundles a heavy internal PDF engine)."
+                    control={
+                      <select
+                        value={settings.pdfOpenMode || 'ask'}
+                        onChange={(e) =>
+                          onUpdateSettings({
+                            pdfOpenMode: e.target
+                              .value as WorkspaceSettings['pdfOpenMode'],
+                          })
+                        }
+                        className="h-8 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs"
+                      >
+                        <option value="ask">Always Ask 3rd-Party App</option>
+                        <option value="system_default">System Default PDF App</option>
+                        <option value="android_intent">Android / JivanOS App Chooser</option>
+                        <option value="google_viewer">External PDF Web Viewer</option>
+                      </select>
+                    }
+                  />
+                </SettingsCard>
+              </div>
+            )}
+
+            {/* 5. NOTIFICATIONS */}
+            {activeSection === 'notifications' && (
+              <SettingsCard caption="Reminders & Alerts">
+                <CardRow
+                  title="Reminder Notifications"
+                  description="Show alerts for scheduled note reminders."
+                  control={
+                    <M3Switch
+                      checked={settings.notificationsEnabled !== false}
+                      onChange={(val) =>
+                        onUpdateSettings({ notificationsEnabled: val })
+                      }
+                      label="Reminder Notifications"
+                    />
+                  }
+                />
+                <CardRow
+                  title="Test Browser Notification"
+                  description={
+                    notifStatus ||
+                    'Verify browser notification permissions on this device.'
+                  }
+                  control={
+                    <button
+                      type="button"
+                      onClick={() => void handleTestNotification()}
+                      className="h-8 px-3.5 rounded-full border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200"
+                    >
+                      Send Test
+                    </button>
+                  }
+                />
+              </SettingsCard>
+            )}
+
+            {/* 6. UNIFIED BACKUP & SYNC (Cloud Sync, Self-Hosted Servers, Backups, Export & Importer) */}
+            {activeSection === 'backup_sync' && (
+              <div className="space-y-4">
+                <SettingsCard caption="Live Auto-Sync (Silent LWW)">
+                  <CardRow
+                    title="Active Auto-Sync Provider"
+                    description={`${
+                      syncRules.activeProvider === 'none'
+                        ? 'None (Local only)'
+                        : getProviderName(syncRules.activeProvider)
+                    } · Push on edit ${syncRules.autoSyncOnEdit ? 'On' : 'Off'} · Pull every ${
+                      syncRules.intervalMinutes
+                    } min`}
+                    control={
+                      <button
+                        type="button"
+                        onClick={onOpenSyncRules}
+                        className="h-8 px-3.5 rounded-full border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200"
+                      >
+                        Sync Rules
+                      </button>
+                    }
+                  />
+                  <CardRow
+                    title="Unified Sync & Backup Hub"
+                    description="Connect Jivanlekh Cloud, Google Drive, Dropbox, WebDAV, Syncthing, MEGA, or S3."
+                    control={
+                      <button
+                        type="button"
+                        onClick={onOpenSyncBackupHub}
+                        className="h-8 px-3.5 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold inline-flex items-center gap-1.5"
+                      >
+                        <RefreshCw className="w-3.5 h-3.5" />
+                        Manage Providers
+                      </button>
+                    }
+                  />
+                </SettingsCard>
+
+                <SettingsCard caption="Self-Hosted Servers">
+                  <CardRow
+                    title="WebDAV / Nextcloud / OwnCloud"
+                    description={
+                      providers.webdav.connected
+                        ? `Connected · ${providers.webdav.accountLabel || 'Custom WebDAV'}`
+                        : 'Sync directly to your own Nextcloud or WebDAV server.'
+                    }
+                    control={
+                      <button
+                        type="button"
+                        onClick={onOpenSyncBackupHub}
+                        className="h-8 px-3.5 rounded-full border border-slate-200 dark:border-slate-700 text-xs font-semibold"
+                      >
+                        Configure
+                      </button>
+                    }
+                  />
+                  <CardRow
+                    title="S3 / MinIO / Cloudflare R2"
+                    description={
+                      providers.s3.connected
+                        ? `Connected · ${providers.s3.accountLabel || 'Custom Bucket'}`
+                        : 'Connect any S3-compatible object storage bucket for silent LWW sync.'
+                    }
+                    control={
+                      <button
+                        type="button"
+                        onClick={onOpenSyncBackupHub}
+                        className="h-8 px-3.5 rounded-full border border-slate-200 dark:border-slate-700 text-xs font-semibold"
+                      >
+                        Configure
+                      </button>
+                    }
+                  />
+                </SettingsCard>
+
+                <SettingsCard caption="Multi-Destination History Backups">
+                  <CardRow
+                    title="Scheduled Rotating Snapshots"
+                    description={`Schedule: ${backupRules.schedule} · ${backupRules.enabledDestinations.length} destination(s) · Last 5 snapshots retained`}
+                    control={
+                      <button
+                        type="button"
+                        onClick={onOpenBackupRules}
+                        className="h-8 px-3.5 rounded-full border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200"
+                      >
+                        Backup Rules
+                      </button>
+                    }
+                  />
+                  <CardRow
+                    title="Snapshot to Local Device Now"
+                    description="Create an immediate timestamped backup snapshot locally."
+                    control={
+                      <button
+                        type="button"
+                        onClick={onBackupLocalNow}
+                        className="h-8 px-3.5 rounded-full bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 text-xs font-semibold"
+                      >
+                        Backup Now
+                      </button>
+                    }
+                  />
+                </SettingsCard>
+
+                <SettingsCard caption="Export Workspace">
+                  <CardRow
+                    title="Export Full Workspace (.json)"
+                    description="Download all notes, notebooks, tags, reminders, and settings in canonical v2 format."
+                    control={
+                      <button
+                        type="button"
+                        onClick={handleExportAllJson}
+                        className="h-8 px-3.5 rounded-full border border-slate-200 dark:border-slate-700 text-xs font-semibold inline-flex items-center gap-1.5"
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                        JSON
+                      </button>
+                    }
+                  />
+                  <CardRow
+                    title="Export Markdown Folder Archive (.zip)"
+                    description="Download all unlocked notes organized into Notebook/Note.md folders with YAML frontmatter."
+                    control={
+                      <button
+                        type="button"
+                        onClick={() => void handleExportMarkdownZip()}
+                        className="h-8 px-3.5 rounded-full border border-slate-200 dark:border-slate-700 text-xs font-semibold inline-flex items-center gap-1.5"
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                        ZIP (.md)
+                      </button>
+                    }
+                  />
+                  <CardRow
+                    title="Export Notes Bundle (.md)"
+                    description="Download all unlocked notes combined into a single Markdown document."
+                    control={
+                      <button
+                        type="button"
+                        onClick={handleExportAllMarkdown}
+                        className="h-8 px-3.5 rounded-full border border-slate-200 dark:border-slate-700 text-xs font-semibold inline-flex items-center gap-1.5"
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                        Markdown
+                      </button>
+                    }
+                  />
+                </SettingsCard>
+
+                <SettingsCard caption="Encrypted Backup & Restore (JSON / Markdown / Archive)">
+                  <div className="p-4 space-y-3">
+                    <div className="flex flex-col sm:flex-row gap-2">
+                      <input
+                        type="password"
+                        value={importPass}
+                        onChange={(e) => setImportPass(e.target.value)}
+                        placeholder="Passphrase for XChaCha20-Poly1305 / AES-256 backup…"
+                        className="flex-1 h-9 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => void handleExportEncryptedBackup()}
+                        className="h-9 px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
+                      >
+                        <Lock className="w-3.5 h-3.5" />
+                        Export Encrypted
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => jsonInputRef.current?.click()}
+                        className="h-9 px-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
+                      >
+                        <Upload className="w-3.5 h-3.5" />
+                        Import JSON Backup
+                      </button>
+                      <input
+                        ref={jsonInputRef}
+                        type="file"
+                        accept=".json"
+                        className="sr-only"
+                        onChange={(e) => {
+                          const f = e.target.files?.[0];
+                          if (f) void handleImportJsonFile(f);
+                          e.target.value = '';
+                        }}
+                      />
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+                      <p className="text-xs text-slate-500">
+                        Import multiple `.md` or `.txt` files directly as Jivanlekh notes.
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => mdInputRef.current?.click()}
+                        className="h-8 px-3.5 rounded-full border border-slate-200 dark:border-slate-700 text-xs font-semibold whitespace-nowrap"
+                      >
+                        Import .md Files
+                      </button>
+                      <input
+                        ref={mdInputRef}
+                        type="file"
+                        accept=".md,.markdown,.txt"
+                        multiple
+                        className="sr-only"
+                        onChange={(e) => {
+                          if (e.target.files?.length) {
+                            void handleImportMdFiles(e.target.files);
+                          }
+                          e.target.value = '';
+                        }}
+                      />
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+                      <div className="min-w-0">
+                        <p className="text-xs font-medium text-slate-800 dark:text-slate-200">
+                          Import external archives, Markdown folders, HTML &amp; JSON backups
+                        </p>
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                          Dedicated local multi-format importer with notebook, tag &amp; checklist preservation.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setActiveSection('importer')}
+                        className="h-8 px-3.5 rounded-full bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold whitespace-nowrap shrink-0"
+                      >
+                        Open Importer
+                      </button>
+                    </div>
+
+                    {importStatus && (
+                      <p className="text-xs font-medium text-emerald-600 dark:text-emerald-400">
+                        {importStatus}
+                      </p>
+                    )}
+                  </div>
+                </SettingsCard>
+              </div>
+            )}
+
+            {/* 7. MULTI-FORMAT NOTES IMPORTER */}
+            {activeSection === 'importer' && (
+              <NotesImporterPanel
+                notebooks={workspace.notebooks}
+                onImportParsedNotes={onImportParsedNotes}
+              />
+            )}
+
+            {/* 8. SECURITY, VAULT & PRIVACY */}
+            {activeSection === 'security' && (
+              <div className="space-y-4">
+                <SettingsCard caption="App Lock (Local PIN)">
+                  <div className="p-4 space-y-3">
+                    <form
+                      onSubmit={handleSavePin}
+                      className="flex flex-col sm:flex-row gap-2"
+                    >
+                      <input
+                        type="password"
+                        value={pinDraft}
+                        onChange={(e) => setPinDraft(e.target.value)}
+                        placeholder="Set 4+ character App Lock PIN…"
+                        className="flex-1 h-9 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs"
+                      />
+                      <button
+                        type="submit"
+                        className="h-9 px-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5"
+                      >
+                        <KeyRound className="w-3.5 h-3.5" />
+                        Save PIN
+                      </button>
+                    </form>
+                    {settings.appLockEnabled && (
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={onLockAppNow}
+                          className="h-8 px-3.5 rounded-full bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 text-xs font-semibold inline-flex items-center gap-1.5"
+                        >
+                          <Lock className="w-3.5 h-3.5" />
+                          Lock Now
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onUpdateSettings({
+                              appLockEnabled: false,
+                              appLockPin: '',
+                            });
+                            setPinDraft('');
+                            setPinStatus('App Lock disabled.');
+                          }}
+                          className="h-8 px-3.5 rounded-full border border-rose-200 dark:border-rose-900 text-rose-600 dark:text-rose-400 text-xs font-semibold"
+                        >
+                          Disable Lock
+                        </button>
+                      </div>
+                    )}
+                    {pinStatus && (
+                      <p className="text-xs text-emerald-600 dark:text-emerald-400 font-medium">
+                        {pinStatus}
+                      </p>
+                    )}
+                  </div>
+                </SettingsCard>
+
+                <SettingsCard caption="Encrypted Vault & Privacy">
+                  <CardRow
+                    title="Encrypted Vault Notes"
+                    description={`${lockedNotesCount} note(s) currently encrypted at rest with AES-256-GCM + PBKDF2-SHA256.`}
+                    control={
+                      <span className="text-xs font-semibold text-emerald-600 dark:text-emerald-400 tabular-nums">
+                        {lockedNotesCount} locked
+                      </span>
+                    }
+                  />
+                  <CardRow
+                    title="Hide Note Titles in List"
+                    description="Show snippet previews without displaying note titles in the list column."
+                    control={
+                      <M3Switch
+                        checked={Boolean(settings.hideNoteTitle)}
+                        onChange={(val) =>
+                          onUpdateSettings({ hideNoteTitle: val })
+                        }
+                        label="Hide Note Titles"
+                      />
+                    }
+                  />
+                  <CardRow
+                    title="Privacy Blur Mode"
+                    description="Blur note snippets in the list until hovered to prevent shoulder-surfing."
+                    control={
+                      <M3Switch
+                        checked={Boolean(settings.privacyMode)}
+                        onChange={(val) =>
+                          onUpdateSettings({ privacyMode: val })
+                        }
+                        label="Privacy Blur Mode"
+                      />
+                    }
+                  />
+                </SettingsCard>
+              </div>
+            )}
+
+
+            {/* 10. HELP, SHORTCUTS & LEGAL */}
+            {activeSection === 'help_legal' && (
+              <div className="space-y-4">
+                <SettingsCard caption="Editor Slash Commands">
+                  <div className="p-4 grid grid-cols-2 sm:grid-cols-3 gap-2 text-xs">
+                    {[
+                      ['/h1 – /h6', 'Color-coded headings'],
+                      ['/toggle1 – 3', 'Collapsible headings'],
+                      ['/expense', 'Live Expense Checklist'],
+                      ['/sketch', 'Vector Sketchpad'],
+                      ['/voice', 'Voice Memo waveform'],
+                      ['/math', 'LaTeX Math equation'],
+                      ['/columns', '2–5 Column layout'],
+                      ['/table', 'Editable table grid'],
+                      ['/callout', 'Tip / Info / Warn box'],
+                    ].map(([cmd, desc]) => (
+                      <div
+                        key={cmd}
+                        className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200/70 dark:border-slate-700/70"
+                      >
+                        <code className="font-mono font-bold text-emerald-600 dark:text-emerald-400">
+                          {cmd}
+                        </code>
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                          {desc}
+                        </p>
+                      </div>
+                    ))}
+                  </div>
+                </SettingsCard>
+
+                <SettingsCard caption="License & Open Source">
+                  <CardRow
+                    title="GNU General Public License v3.0"
+                    description="JivanLekh-Next is a local-first encrypted workspace with zero third-party ad tracking."
+                    control={
+                      <span className="text-xs font-mono text-slate-500">
+                        GPL-3.0
+                      </span>
+                    }
+                  />
+                </SettingsCard>
+              </div>
+            )}
+
+            {/* 11. ABOUT */}
+            {activeSection === 'about' && (
+              <div className="space-y-4">
+                <SettingsCard caption="Application Info">
+                  <div className="px-4 py-3.5 flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <JivanlekhLogo variant="tile" className="w-11 h-11" />
+                      <div className="min-w-0">
+                        <div className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                          Jivan
+                          <span style={{ color: activeLogo.accent }}>Lekh</span>
+                          -Next
+                        </div>
+                        <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                          Private local-first workspace with interactive Blocks, AES-256 Vault, Themes, and silent LWW sync.
+                        </p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void navigator.clipboard.writeText('JivanLekh-Next v3.4.11');
+                        setCopiedVersion(true);
+                        window.setTimeout(() => setCopiedVersion(false), 1500);
+                      }}
+                      className="h-8 px-3 rounded-full border border-slate-200 dark:border-slate-700 text-xs font-semibold inline-flex items-center gap-1.5 shrink-0"
+                    >
+                      {copiedVersion ? (
+                        <Check className="w-3.5 h-3.5 text-emerald-600" />
+                      ) : (
+                        <Copy className="w-3.5 h-3.5" />
+                      )}
+                      v3.4.11
+                    </button>
+                  </div>
+                  <div className="p-4 grid grid-cols-2 sm:grid-cols-4 gap-2 text-center">
+                    {[
+                      ['Notes', activeNotes.length],
+                      [
+                        'Notebooks',
+                        workspace.notebooks.filter((n) => !n.deletedAt).length,
+                      ],
+                      [
+                        'Tags',
+                        workspace.tags.filter((t) => !t.deletedAt).length,
+                      ],
+                      [
+                        'Reminders',
+                        (workspace.reminders ?? []).filter((r) => !r.deletedAt)
+                          .length,
+                      ],
+                    ].map(([lbl, val]) => (
+                      <div
+                        key={lbl as string}
+                        className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/70"
+                      >
+                        <div className="text-base font-bold text-slate-900 dark:text-white tabular-nums">
+                          {val}
+                        </div>
+                        <div className="text-[11px] text-slate-500">{lbl}</div>
+                      </div>
+                    ))}
+                  </div>
+                </SettingsCard>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

@@ -390,7 +390,7 @@ export function SettingsView({
         title: 'Display & appearance',
         rightValue: activePalette.name,
         keywords:
-          'theme dark light warm sepia sage lavender midnight palette compact list appearance logo app icon brand',
+          'theme dark light warm sepia sage lavender midnight olive periwinkle coral oled black palette compact list appearance logo app icon brand',
         circleBg: 'bg-amber-500',
         icon: Palette,
       },
@@ -511,6 +511,98 @@ export function SettingsView({
         (r.rightValue?.toLowerCase().includes(q) ?? false)
     );
   }, [searchQuery, settingsRows]);
+
+  const vaultStorageBreakdown = useMemo(() => {
+    const encoder = new TextEncoder();
+    const byteLen = (value: string) => encoder.encode(value).length;
+    let notesBytes = 0;
+    let richBlocksBytes = 0;
+    let vaultBytes = 0;
+
+    for (const note of workspace.notes) {
+      if (note.locked || note.encryptedPayload || note.encryptedContent) {
+        vaultBytes += byteLen(
+          JSON.stringify(note.encryptedPayload || note.encryptedContent || note.title || '')
+        );
+        continue;
+      }
+      const content = note.content || '';
+      const richMatches = content.match(
+        /```(?:jl-sketch|jl-mermaid|jl-mindmap|jl-flowchart|jl-audio|jl-voice|jl-expense)[\s\S]*?```/g
+      );
+      let richLen = 0;
+      if (richMatches) {
+        for (const m of richMatches) richLen += byteLen(m);
+      }
+      const totalNoteLen = byteLen((note.title || '') + content);
+      richBlocksBytes += richLen;
+      notesBytes += Math.max(0, totalNoteLen - richLen);
+    }
+
+    const attachmentsBytes = (workspace.attachments || [])
+      .filter((a) => !a.deletedAt)
+      .reduce((acc, a) => acc + (a.size || 0), 0);
+
+    const totalBytes = Math.max(
+      1,
+      notesBytes + richBlocksBytes + vaultBytes + attachmentsBytes
+    );
+
+    const formatBytes = (bytes: number) => {
+      if (bytes < 1024) return `${bytes} B`;
+      if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+      return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+    };
+
+    const segments = [
+      {
+        id: 'notes',
+        label: 'Notes & Text',
+        bytes: notesBytes,
+        pct: Math.max(notesBytes > 0 ? 4 : 0, Math.round((notesBytes / totalBytes) * 100)),
+        colorClass: 'bg-emerald-500',
+        dotClass: 'bg-emerald-500',
+      },
+      {
+        id: 'rich',
+        label: 'Sketches & Blocks',
+        bytes: richBlocksBytes,
+        pct: Math.max(
+          richBlocksBytes > 0 ? 4 : 0,
+          Math.round((richBlocksBytes / totalBytes) * 100)
+        ),
+        colorClass: 'bg-indigo-500',
+        dotClass: 'bg-indigo-500',
+      },
+      {
+        id: 'vault',
+        label: 'Encrypted Vault',
+        bytes: vaultBytes,
+        pct: Math.max(vaultBytes > 0 ? 4 : 0, Math.round((vaultBytes / totalBytes) * 100)),
+        colorClass: 'bg-amber-500',
+        dotClass: 'bg-amber-500',
+      },
+      {
+        id: 'attachments',
+        label: 'Attachments',
+        bytes: attachmentsBytes,
+        pct: Math.max(
+          attachmentsBytes > 0 ? 4 : 0,
+          Math.round((attachmentsBytes / totalBytes) * 100)
+        ),
+        colorClass: 'bg-sky-500',
+        dotClass: 'bg-sky-500',
+      },
+    ];
+
+    return {
+      totalLabel: formatBytes(notesBytes + richBlocksBytes + vaultBytes + attachmentsBytes),
+      noteCount: workspace.notes.filter((n) => !n.deletedAt).length,
+      notebookCount: workspace.notebooks.filter((nb) => !nb.deletedAt).length,
+      segments,
+      formatBytes,
+    };
+  }, [workspace.notes, workspace.notebooks, workspace.attachments]);
 
   const lightPreviewPalette =
     draftPalette.colorScheme === 'light'
@@ -687,7 +779,7 @@ export function SettingsView({
       <div className="max-w-2xl mx-auto px-3.5 sm:px-6 py-4 sm:py-6 pb-16 w-full min-w-0">
         {activeSection === null ? (
           /* ===================== JIVANOS SETTINGS HUB ===================== */
-          <div className="space-y-3.5 w-full min-w-0">
+          <div className="space-y-3.5 w-full min-w-0 m3-page-enter">
             {/* Pill Search Bar */}
             <div className="h-11 px-3.5 rounded-full bg-white dark:bg-slate-900 jl-surface border border-slate-200/90 dark:border-slate-800 jl-border flex items-center gap-2.5 shadow-2xs focus-within:ring-2 focus-within:ring-emerald-500/25 focus-within:border-emerald-400 transition">
               <Search className="w-4 h-4 text-slate-400 shrink-0 pointer-events-none" />
@@ -746,23 +838,44 @@ export function SettingsView({
                 </button>
 
                 {/* Group 1: Display, Editor, Behaviour, Notifications */}
-                {renderGroupCard(
-                  settingsRows.filter((r) => r.group === 'personalize')
-                )}
+                <div className="space-y-1.5">
+                  <div className="px-1 flex items-center">
+                    <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[10.5px] font-bold uppercase tracking-wider bg-emerald-100/80 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300">
+                      Personalize
+                    </span>
+                  </div>
+                  {renderGroupCard(
+                    settingsRows.filter((r) => r.group === 'personalize')
+                  )}
+                </div>
 
                 {/* Group 2: Backup & Sync (unified) and Security & Privacy */}
-                {renderGroupCard(settingsRows.filter((r) => r.group === 'data'))}
+                <div className="space-y-1.5">
+                  <div className="px-1 flex items-center">
+                    <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[10.5px] font-bold uppercase tracking-wider bg-sky-100/80 dark:bg-sky-950/60 text-sky-700 dark:text-sky-300">
+                      Data &amp; Privacy
+                    </span>
+                  </div>
+                  {renderGroupCard(settingsRows.filter((r) => r.group === 'data'))}
+                </div>
 
                 {/* Group 3: Help, Shortcuts & About */}
-                {renderGroupCard(
-                  settingsRows.filter((r) => r.group === 'advanced')
-                )}
+                <div className="space-y-1.5">
+                  <div className="px-1 flex items-center">
+                    <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[10.5px] font-bold uppercase tracking-wider bg-slate-200/80 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
+                      Support &amp; About
+                    </span>
+                  </div>
+                  {renderGroupCard(
+                    settingsRows.filter((r) => r.group === 'advanced')
+                  )}
+                </div>
               </div>
             )}
           </div>
         ) : (
           /* ===================== JIVANOS IN-PAGE SUBSCREENS ===================== */
-          <div className="space-y-4 w-full min-w-0">
+          <div key={activeSection} className="space-y-4 w-full min-w-0 m3-page-enter">
             <SettingsSubpageHeader
               title={sectionTitles[activeSection]}
               onBack={() => setActiveSection(null)}
@@ -936,9 +1049,9 @@ export function SettingsView({
                             setDraftPalette(pal);
                             onSelectThemePalette(pal);
                           }}
-                          className={`p-2.5 rounded-2xl border text-left transition-all space-y-2 ${
+                          className={`p-2.5 rounded-2xl border text-left transition-all m3-spring active:scale-[0.97] space-y-2 ${
                             isActive
-                              ? 'ring-2 ring-emerald-500 border-emerald-500'
+                              ? 'ring-2 ring-emerald-500 border-emerald-500 shadow-xs'
                               : 'border-slate-200 dark:border-slate-700 hover:border-slate-300'
                           }`}
                           style={{ backgroundColor: pal.background }}
@@ -993,9 +1106,9 @@ export function SettingsView({
                             setDraftPalette(pal);
                             onSelectThemePalette(pal);
                           }}
-                          className={`p-2.5 rounded-2xl border text-left transition-all space-y-2 ${
+                          className={`p-2.5 rounded-2xl border text-left transition-all m3-spring active:scale-[0.97] space-y-2 ${
                             isActive
-                              ? 'ring-2 ring-emerald-500 border-emerald-500'
+                              ? 'ring-2 ring-emerald-500 border-emerald-500 shadow-xs'
                               : 'border-slate-200 dark:border-slate-700 hover:border-slate-600'
                           }`}
                           style={{ backgroundColor: pal.background }}
@@ -1447,6 +1560,57 @@ export function SettingsView({
             {/* 6. UNIFIED BACKUP & SYNC (Cloud Sync, Self-Hosted Servers, Backups, Export & Importer) */}
             {activeSection === 'backup_sync' && (
               <div className="space-y-4">
+                <SettingsCard caption="Local Vault Storage">
+                  <div className="p-4 space-y-3">
+                    <div className="flex items-baseline justify-between gap-2">
+                      <div>
+                        <p className="text-[13.5px] font-semibold text-slate-900 dark:text-white">
+                          Offline-First Local Footprint
+                        </p>
+                        <p className="text-[11.5px] text-slate-500 dark:text-slate-400">
+                          {vaultStorageBreakdown.noteCount} notes ·{' '}
+                          {vaultStorageBreakdown.notebookCount} notebooks stored on this device
+                        </p>
+                      </div>
+                      <span className="text-sm font-bold tabular-nums text-emerald-700 dark:text-emerald-300 shrink-0">
+                        {vaultStorageBreakdown.totalLabel}
+                      </span>
+                    </div>
+
+                    <div className="h-2.5 w-full rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden flex gap-0.5 p-0.5">
+                      {vaultStorageBreakdown.segments.map((seg) =>
+                        seg.bytes > 0 ? (
+                          <div
+                            key={seg.id}
+                            className={`h-full rounded-full ${seg.colorClass} transition-all duration-300`}
+                            style={{ width: `${seg.pct}%` }}
+                            title={`${seg.label}: ${vaultStorageBreakdown.formatBytes(seg.bytes)}`}
+                          />
+                        ) : null
+                      )}
+                    </div>
+
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                      {vaultStorageBreakdown.segments.map((seg) => (
+                        <div
+                          key={seg.id}
+                          className="flex items-center gap-1.5 min-w-0 text-[11px]"
+                        >
+                          <span
+                            className={`w-2 h-2 rounded-full shrink-0 ${seg.dotClass}`}
+                          />
+                          <span className="text-slate-600 dark:text-slate-300 truncate">
+                            {seg.label}
+                          </span>
+                          <span className="ml-auto font-semibold tabular-nums text-slate-800 dark:text-slate-100 shrink-0">
+                            {vaultStorageBreakdown.formatBytes(seg.bytes)}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                </SettingsCard>
+
                 <SettingsCard caption="Live Auto-Sync (Silent LWW)">
                   <CardRow
                     title="Active Auto-Sync Provider"

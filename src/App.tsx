@@ -257,6 +257,12 @@ export default function App() {
   >(null);
   const [editorHeaderSlotEl, setEditorHeaderSlotEl] =
     useState<HTMLDivElement | null>(null);
+  const [noteListHeaderSlotEl, setNoteListHeaderSlotEl] =
+    useState<HTMLDivElement | null>(null);
+  const [noteListSelectActive, setNoteListSelectActive] = useState(false);
+  const [noteListDockPage, setNoteListDockPage] = useState<
+    'calendar' | 'tags' | 'notebooks' | 'pinned' | null
+  >(null);
 
   const subscription = useSubscription();
 
@@ -2553,16 +2559,16 @@ export default function App() {
 
       {/* Unified Compact Top Navbar (mobile & desktop; hidden in Focus Mode) */}
       {!focusMode && (
-        <header className="sticky top-0 z-40 w-full max-w-full border-b border-slate-200/80 dark:border-zinc-800/90 jl-border bg-[#f3f6fc] dark:bg-zinc-950 jl-surface-secondary transition-colors shrink-0">
+        <header className="sticky top-0 z-40 w-full max-w-full border-b border-slate-200/75 dark:border-zinc-800/85 jl-border bg-[#eef3fb]/92 dark:bg-[#0b0e14]/92 jl-surface-secondary backdrop-blur-md transition-colors shrink-0">
           <div
-            className={`min-h-11 sm:min-h-12 flex items-center justify-between min-w-0 ${
-              isNotesView ? 'px-2.5 md:px-0 py-1 md:py-0' : 'px-2.5 sm:px-4 py-1 gap-2'
+            className={`min-h-12 flex items-center justify-between min-w-0 ${
+              isNotesView ? 'px-2.5 md:px-0 py-1.5 md:py-0' : 'px-2.5 sm:px-4 py-1.5 gap-2'
             }`}
           >
             <div
               className={`flex items-center gap-1.5 min-w-0 ${
                 isNotesView
-                  ? 'w-full md:w-76 lg:w-80 md:px-3 md:min-h-12 md:border-r md:border-slate-200 dark:md:border-slate-800 jl-border shrink-0'
+                  ? 'w-full md:w-76 lg:w-80 md:px-3 md:min-h-12 md:border-r md:border-slate-200/80 dark:md:border-slate-800 jl-border shrink-0'
                   : 'shrink-0'
               }`}
             >
@@ -2576,7 +2582,7 @@ export default function App() {
                     : 'Open Left Panel (Ctrl+B or Swipe Right)'
                 }
                 onClick={() => setSidebarOpen((v) => !v)}
-                className="relative w-8.5 h-8.5 rounded-full bg-white dark:bg-zinc-900 jl-surface border border-slate-200/80 dark:border-zinc-800/90 jl-border hover:bg-emerald-50/80 dark:hover:bg-zinc-800 text-slate-700 dark:text-zinc-200 flex items-center justify-center m3-spring active:scale-95 shrink-0 shadow-2xs"
+                className="relative w-9 h-9 rounded-full bg-white/95 dark:bg-zinc-900/95 jl-surface border border-slate-200/85 dark:border-zinc-800/90 jl-border hover:bg-emerald-50/90 dark:hover:bg-zinc-800 text-slate-700 dark:text-zinc-200 flex items-center justify-center m3-spring active:scale-90 shrink-0 shadow-xs"
               >
                 <Menu className="w-4 h-4 stroke-[2.2]" />
                 {pendingRemindersCount > 0 && (
@@ -2586,35 +2592,74 @@ export default function App() {
 
               {isNotesView ? (
                 <>
-                  <div className="relative flex-1 min-w-0">
-                    <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                    <input
-                      ref={searchInputRef}
-                      type="text"
-                      value={searchQuery}
-                      onChange={(e) => setSearchQuery(e.target.value)}
-                      placeholder="Search in Notes"
-                      className="w-full h-8.5 pl-8.5 pr-7 rounded-full border border-slate-200/90 dark:border-zinc-800 bg-white dark:bg-zinc-900 text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500/80 transition shadow-2xs"
-                    />
-                    {searchQuery && (
+                  {!noteListSelectActive &&
+                    (noteListDockPage !== null ||
+                      activeSection !== 'all_notes') && (
                       <button
                         type="button"
-                        onClick={() => setSearchQuery('')}
-                        aria-label="Clear search"
-                        className="w-5 h-5 rounded-full hover:bg-slate-200 dark:hover:bg-zinc-700 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 flex items-center justify-center absolute right-1.5 top-1/2 -translate-y-1/2"
+                        onClick={() => {
+                          if (noteListDockPage !== null) {
+                            setNoteListDockPage(null);
+                          } else {
+                            handleNavigateBack();
+                          }
+                        }}
+                        title={
+                          noteListDockPage !== null
+                            ? 'Back to notes'
+                            : backTooltip
+                        }
+                        aria-label={
+                          noteListDockPage !== null
+                            ? 'Back to notes'
+                            : backTooltip
+                        }
+                        className="w-9 h-9 rounded-full bg-white/95 dark:bg-zinc-900/95 jl-surface border border-slate-200/85 dark:border-zinc-800/90 jl-border hover:bg-emerald-50 dark:hover:bg-emerald-950/50 text-slate-700 dark:text-zinc-200 hover:text-emerald-700 dark:hover:text-emerald-300 flex items-center justify-center m3-spring active:scale-90 shrink-0 shadow-xs"
                       >
-                        <X className="w-3 h-3" />
+                        <ArrowLeft className="w-4 h-4 stroke-[2.2]" />
                       </button>
                     )}
-                  </div>
-                  <button
-                    type="button"
-                    onClick={handleCreateNote}
-                    className="h-8.5 px-3 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1 whitespace-nowrap shrink-0 shadow-xs m3-spring active:scale-95"
-                  >
-                    <Plus className="w-3.5 h-3.5 stroke-[2.4]" />
-                    New
-                  </button>
+                  <div
+                    ref={setNoteListHeaderSlotEl}
+                    className={
+                      noteListSelectActive
+                        ? 'flex flex-1 items-center min-w-0'
+                        : 'hidden'
+                    }
+                  />
+                  {!noteListSelectActive && (
+                    <>
+                      <div className="relative flex-1 min-w-0">
+                        <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                        <input
+                          ref={searchInputRef}
+                          type="text"
+                          value={searchQuery}
+                          onChange={(e) => setSearchQuery(e.target.value)}
+                          placeholder="Search in Notes"
+                          className="w-full h-9 pl-8.5 pr-7 rounded-full border border-slate-200/85 dark:border-zinc-800 bg-white/95 dark:bg-zinc-900/95 jl-surface text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500/80 transition shadow-xs"
+                        />
+                        {searchQuery && (
+                          <button
+                            type="button"
+                            onClick={() => setSearchQuery('')}
+                            aria-label="Clear search"
+                            className="w-5 h-5 rounded-full hover:bg-slate-200 dark:hover:bg-zinc-700 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 flex items-center justify-center absolute right-1.5 top-1/2 -translate-y-1/2"
+                          >
+                            <X className="w-3 h-3" />
+                          </button>
+                        )}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={handleCreateNote}
+                        className="h-9 px-3.5 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1 whitespace-nowrap shrink-0 shadow-sm m3-spring active:scale-92"
+                      >
+                        <Plus className="w-3.5 h-3.5 stroke-[2.5]" />
+                        New
+                      </button>
+                    </>
+                  )}
                 </>
               ) : (
                 <div className="flex items-center gap-2 min-w-0">
@@ -2623,7 +2668,7 @@ export default function App() {
                     onClick={handleNavigateBack}
                     title={backTooltip}
                     aria-label={backTooltip}
-                    className="w-8 h-8 rounded-full bg-white dark:bg-zinc-900 jl-surface border border-slate-200/80 dark:border-zinc-800/90 jl-border hover:bg-emerald-50 dark:hover:bg-emerald-950/50 text-slate-700 dark:text-zinc-200 hover:text-emerald-700 dark:hover:text-emerald-300 flex items-center justify-center m3-spring active:scale-90 shrink-0 shadow-2xs"
+                    className="w-9 h-9 rounded-full bg-white/95 dark:bg-zinc-900/95 jl-surface border border-slate-200/85 dark:border-zinc-800/90 jl-border hover:bg-emerald-50 dark:hover:bg-emerald-950/50 text-slate-700 dark:text-zinc-200 hover:text-emerald-700 dark:hover:text-emerald-300 flex items-center justify-center m3-spring active:scale-90 shrink-0 shadow-xs"
                   >
                     <ArrowLeft className="w-4 h-4 stroke-[2.2]" />
                   </button>
@@ -2729,6 +2774,16 @@ export default function App() {
               />
             )}
           </div>
+          {(runtimeStatus === 'syncing' ||
+            Boolean(syncingProviderId) ||
+            Boolean(backingUpDestId)) && (
+            <div
+              className="pointer-events-none absolute inset-x-0 bottom-0 h-[2px] overflow-hidden bg-emerald-500/15 dark:bg-emerald-400/15"
+              aria-hidden="true"
+            >
+              <div className="jl-indeterminate-bar h-full w-full" />
+            </div>
+          )}
         </header>
       )}
 
@@ -3075,6 +3130,12 @@ export default function App() {
                   onBack={
                     activeSection !== 'all_notes' ? handleNavigateBack : undefined
                   }
+                  headerSlotEl={
+                    isNotesView && !focusMode ? noteListHeaderSlotEl : null
+                  }
+                  onSelectModeChange={setNoteListSelectActive}
+                  dockPage={noteListDockPage}
+                  onDockPageChange={setNoteListDockPage}
                   tags={activeTags}
                   notebookCounts={notebookCounts}
                   tagCounts={tagCounts}

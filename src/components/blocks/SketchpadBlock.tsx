@@ -1811,6 +1811,9 @@ export function SketchpadBlock({
   const activePointsRef = useRef<SketchPoint[]>([]);
   const shapeStartPtRef = useRef<SketchPoint | null>(null);
   const liveGroupRef = useRef<SVGGElement | null>(null);
+  const [erasingDraft, setErasingDraft] = useState<SketchStroke[] | null>(null);
+  const erasingDraftRef = useRef<{ strokes: SketchStroke[]; mutated: boolean } | null>(null);
+  const renderedStrokes = erasingDraft ?? drawnStrokes;
 
   const flashStatus = useCallback((msg: string) => {
     setStatusFeedback(msg);
@@ -2103,9 +2106,10 @@ export function SketchpadBlock({
   };
 
   const eraseStrokeNearPoint = (pt: SketchPoint, precisionPointMode = false) => {
+    const sourceStrokes = erasingDraftRef.current?.strokes ?? drawnStrokes;
     const hitRadius = precisionPointMode ? Math.max(10, brush * 1.6) : 20;
     if (!precisionPointMode) {
-      const next = drawnStrokes.filter((stroke) => {
+      const next = sourceStrokes.filter((stroke) => {
         const sLayer = stroke.layerId ?? 2;
         if (hiddenLayers[sLayer]) return true;
         if (stroke.tool === 'text' || stroke.text) {
@@ -2116,16 +2120,17 @@ export function SketchpadBlock({
           (sp) => Math.hypot(sp.x - pt.x, sp.y - pt.y) <= hitRadius + stroke.width
         );
       });
-      if (next.length !== drawnStrokes.length) {
+      if (next.length !== sourceStrokes.length) {
         setSelectedIdx(null);
-        commitWithBg(next);
+        erasingDraftRef.current = { strokes: next, mutated: true };
+        setErasingDraft(next);
       }
       return;
     }
 
     let mutated = false;
     const next: SketchStroke[] = [];
-    for (const stroke of drawnStrokes) {
+    for (const stroke of sourceStrokes) {
       const sLayer = stroke.layerId ?? 2;
       if (hiddenLayers[sLayer]) {
         next.push(stroke);
@@ -2164,7 +2169,8 @@ export function SketchpadBlock({
     }
     if (mutated) {
       setSelectedIdx(null);
-      commitWithBg(next);
+      erasingDraftRef.current = { strokes: next, mutated: true };
+      setErasingDraft(next);
     }
   };
 
@@ -2309,6 +2315,16 @@ export function SketchpadBlock({
     activePointsRef.current = [];
     shapeStartPtRef.current = null;
     updateLivePathDom([]);
+
+    if (erasingDraftRef.current) {
+      const pendingErase = erasingDraftRef.current;
+      erasingDraftRef.current = null;
+      setErasingDraft(null);
+      if (commit && pendingErase.mutated && !effectiveReadOnly) {
+        commitWithBg(pendingErase.strokes);
+      }
+      return;
+    }
 
     if (activeTool === 'laser') {
       if (rawPts.length > 1) {
@@ -4246,6 +4262,7 @@ export function SketchpadBlock({
 
             if (activeTool === 'eraser' || activeTool === 'pixel_eraser') {
               activePointerIdRef.current = e.pointerId;
+              erasingDraftRef.current = { strokes: drawnStrokes, mutated: false };
               try {
                 e.currentTarget.setPointerCapture(e.pointerId);
               } catch {
@@ -4617,7 +4634,7 @@ export function SketchpadBlock({
             if (hiddenLayers[layerNum]) return null;
             return (
               <g key={`layer-${layerNum}`}>
-                {drawnStrokes.map((stroke, idx) => {
+                {renderedStrokes.map((stroke, idx) => {
                   const sLayer = stroke.layerId ?? 2;
                   if (sLayer !== layerNum) return null;
 

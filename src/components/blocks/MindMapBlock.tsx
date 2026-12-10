@@ -270,7 +270,9 @@ export const MindMapBlock = React.memo(function MindMapBlock({
   const [richTab, setRichTab] = useState<'note' | 'link' | 'style' | 'media' | 'annotations'>('note');
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
   const [pitchModeOpen, setPitchModeOpen] = useState<boolean>(false);
+  const [canvasLocked, setCanvasLocked] = useState<boolean>(false);
   const effectiveReadOnly = Boolean(readOnly || !isFullscreen);
+  const isCanvasLocked = Boolean(readOnly || canvasLocked);
   const [searchOpen, setSearchOpen] = useState<boolean>(false);
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [copiedMsg, setCopiedMsg] = useState<string | null>(null);
@@ -1576,6 +1578,7 @@ export const MindMapBlock = React.memo(function MindMapBlock({
     setThemeMenuOpen(false);
     setExportMenuOpen(false);
     setEditingId(null);
+    if (isCanvasLocked) return;
     const startX = e.clientX;
     const startY = e.clientY;
     const startPanX = panRef.current.x;
@@ -1614,6 +1617,7 @@ export const MindMapBlock = React.memo(function MindMapBlock({
   };
 
   const handleViewportTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
+    if (isCanvasLocked) return;
     if ((e.target as HTMLElement | null)?.closest('[data-mm-add-menu]')) return;
     if ((e.target as HTMLElement | null)?.closest('button, textarea, input, select, a')) return;
     if (e.touches.length === 1) {
@@ -1641,6 +1645,7 @@ export const MindMapBlock = React.memo(function MindMapBlock({
   };
 
   const handleViewportTouchMove = (e: React.TouchEvent<HTMLDivElement>) => {
+    if (isCanvasLocked) return;
     const tp = touchPanRef.current;
     if (!tp || dragState) return;
     if (e.touches.length === 1 && tp.pinchDist === null) {
@@ -1715,6 +1720,13 @@ export const MindMapBlock = React.memo(function MindMapBlock({
       return;
     }
 
+    // When canvas is locked and not actively editing nodes, allow native vertical page scroll
+    if (isCanvasLocked && effectiveReadOnly) {
+      setSelectedId(pn.node.id);
+      setBranchAddMenu(null);
+      return;
+    }
+
     const startX = e.clientX;
     const startY = e.clientY;
     const startPanX = panRef.current.x;
@@ -1723,7 +1735,10 @@ export const MindMapBlock = React.memo(function MindMapBlock({
     const startFloatY = pn.node.floatingY ?? pn.y;
     const isRoot = pn.depth === 0 && !pn.isFloating;
     const shouldPanOnDrag =
-      effectiveReadOnly || isRoot || (e.pointerType === 'touch' && !pn.isFloating);
+      !isCanvasLocked &&
+      (effectiveReadOnly || isRoot || (e.pointerType === 'touch' && !pn.isFloating));
+    const blockDragOnLocked =
+      isCanvasLocked && (isRoot || (e.pointerType === 'touch' && !pn.isFloating));
     let moved = false;
     let draggingNode = false;
 
@@ -1731,6 +1746,11 @@ export const MindMapBlock = React.memo(function MindMapBlock({
       const dx = ev.clientX - startX;
       const dy = ev.clientY - startY;
       const dist = Math.hypot(dx, dy);
+
+      if (blockDragOnLocked) {
+        if (dist > 4) moved = true;
+        return;
+      }
 
       if (shouldPanOnDrag) {
         if (dist > 4) {
@@ -1826,6 +1846,7 @@ export const MindMapBlock = React.memo(function MindMapBlock({
   };
 
   const handleWheel = (e: React.WheelEvent<HTMLDivElement>) => {
+    if (isCanvasLocked) return;
     if (layoutMode === 'outline' || layoutMode === 'matrix') return;
     if (!e.ctrlKey && !e.metaKey && !isFullscreen) return;
     e.preventDefault();
@@ -2674,6 +2695,31 @@ export const MindMapBlock = React.memo(function MindMapBlock({
               </button>
             )}
 
+            {!readOnly && (
+              <button
+                type="button"
+                title={
+                  canvasLocked
+                    ? 'Canvas pan locked — tap to unlock panning & zooming'
+                    : 'Lock canvas position to prevent accidental panning'
+                }
+                aria-label={canvasLocked ? 'Unlock canvas panning' : 'Lock canvas panning'}
+                onClick={() => setCanvasLocked((v) => !v)}
+                className={`h-7 px-2 rounded-lg border text-[11px] font-semibold inline-flex items-center gap-1 shrink-0 transition-colors ${
+                  canvasLocked
+                    ? 'border-amber-400/70 bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-300'
+                    : 'border-slate-200 dark:border-slate-700 text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
+                }`}
+              >
+                {canvasLocked ? (
+                  <Lock className="w-3.5 h-3.5" />
+                ) : (
+                  <Unlock className="w-3.5 h-3.5" />
+                )}
+                <span className="hidden sm:inline">{canvasLocked ? 'Locked' : 'Lock'}</span>
+              </button>
+            )}
+
             <button
               type="button"
               title={isFullscreen ? 'Exit Full Screen (Esc)' : 'Open Full Screen to Edit Mind Map'}
@@ -2816,7 +2862,7 @@ export const MindMapBlock = React.memo(function MindMapBlock({
       ) : (
         <div
           ref={viewportRef}
-          data-no-drawer-swipe="true"
+          data-no-drawer-swipe={isCanvasLocked ? undefined : 'true'}
           onPointerDown={handleViewportPointerDown}
           onTouchStart={handleViewportTouchStart}
           onTouchMove={handleViewportTouchMove}
@@ -2824,15 +2870,23 @@ export const MindMapBlock = React.memo(function MindMapBlock({
           onTouchCancel={handleViewportTouchEnd}
           onWheel={handleWheel}
           style={{
-            touchAction: 'none',
+            touchAction: isCanvasLocked ? 'pan-y' : 'none',
             WebkitUserSelect: 'none',
             backgroundImage:
               'radial-gradient(circle, rgba(148, 163, 184, 0.35) 1px, transparent 1px)',
             backgroundSize: `${Math.max(12, Math.round(20 * zoom))}px ${Math.max(12, Math.round(20 * zoom))}px`,
             backgroundPosition: `${pan.x}px ${pan.y}px`,
           }}
-          className={`relative overflow-hidden select-none touch-none ${
-            relatingFromId ? 'cursor-crosshair' : isPanning ? 'cursor-grabbing' : 'cursor-grab'
+          className={`relative overflow-hidden select-none ${
+            isCanvasLocked ? 'touch-pan-y cursor-default' : 'touch-none'
+          } ${
+            isCanvasLocked
+              ? ''
+              : relatingFromId
+                ? 'cursor-crosshair'
+                : isPanning
+                  ? 'cursor-grabbing'
+                  : 'cursor-grab'
           } ${isFullscreen ? 'flex-1' : 'h-[400px] sm:h-[445px]'}`}
         >
           {/* Transformed 1:1 Stage */}

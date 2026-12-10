@@ -346,7 +346,7 @@ export function Sidebar({
         data-open={isOpen ? 'true' : 'false'}
         aria-hidden="true"
         onClick={onClose}
-        className="fixed inset-0 z-[70] bg-slate-950/45"
+        className="fixed inset-0 z-[70] bg-slate-950/38 backdrop-blur-[2px]"
       />
 
       {/* Always-Mounted JivanOS M3 Expressive Slide-Over Left Navigation Panel */}
@@ -354,11 +354,11 @@ export function Sidebar({
         data-drawer-sidebar="true"
         data-open={isOpen ? 'true' : 'false'}
         aria-hidden={!isOpen}
-        className="fixed inset-y-0 left-0 z-[80] w-[288px] sm:w-[304px] bg-[#edf2fa] dark:bg-[#090b10] jl-surface-secondary border-r border-slate-200/90 dark:border-zinc-800/90 jl-border flex flex-col select-none touch-pan-y overscroll-contain shadow-2xl"
+        className="fixed inset-y-0 left-0 z-[80] w-[292px] sm:w-[308px] rounded-r-[28px] bg-[#edf2fa] dark:bg-[#090b10] jl-surface-secondary border-r border-slate-200/90 dark:border-zinc-800/90 jl-border flex flex-col select-none touch-pan-y overscroll-contain shadow-[10px_0_34px_-10px_rgba(15,23,42,0.22)] overflow-hidden"
       >
         <div className="flex flex-col h-full min-h-0 p-2.5 sm:p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] gap-2 overflow-hidden">
-          {/* 1. JIVANOS TOP HEADER CARD: Brand Emblem + Reminders Bell + PanelLeftClose */}
-          <div className="flex items-center justify-between gap-1.5 px-2 py-2 rounded-[22px] bg-white dark:bg-zinc-900/95 jl-surface border border-slate-200/80 dark:border-zinc-800/80 jl-border shadow-2xs shrink-0">
+          {/* 1. M3 EXPRESSIVE TOP HEADER CARD: Current Brand Emblem + Pill Reminders & Close */}
+          <div className="flex items-center justify-between gap-1.5 px-2.5 py-2 rounded-[24px] bg-white/95 dark:bg-zinc-900/95 jl-surface border border-slate-200/80 dark:border-zinc-800/85 jl-border shadow-xs shrink-0">
             <button
               type="button"
               id="btn-sidebar-profile"
@@ -391,12 +391,12 @@ export function Sidebar({
                     : 'Reminders'
                 }
                 aria-label="Open Reminders"
-                className={`relative w-9 h-9 rounded-2xl flex items-center justify-center transition active:scale-95 shrink-0 ${
+                className={`relative w-9 h-9 rounded-full flex items-center justify-center m3-spring active:scale-90 shrink-0 ${
                   activeSection === 'reminders'
                     ? 'bg-emerald-600 text-white shadow-xs'
                     : remindersCount > 0
-                    ? 'bg-amber-50 dark:bg-amber-950/60 text-amber-600 dark:text-amber-400 ring-1 ring-amber-300/70 dark:ring-amber-800/70'
-                    : 'bg-[#eef2fb] dark:bg-zinc-800/90 hover:bg-emerald-100/70 dark:hover:bg-zinc-700/80 text-slate-700 dark:text-zinc-300'
+                    ? 'bg-amber-100/90 dark:bg-amber-950/70 text-amber-700 dark:text-amber-300 ring-1 ring-amber-300/80 dark:ring-amber-800/70'
+                    : 'bg-[#eef2fb] dark:bg-zinc-800/90 hover:bg-emerald-100/80 dark:hover:bg-zinc-700/80 text-slate-700 dark:text-zinc-300'
                 }`}
               >
                 <Bell className="w-4 h-4" />
@@ -413,14 +413,14 @@ export function Sidebar({
                 onClick={onClose}
                 title="Close Panel (Ctrl+B or Swipe Left)"
                 aria-label="Close Left Panel"
-                className="w-9 h-9 rounded-2xl bg-[#eef2fb] dark:bg-zinc-800/90 hover:bg-emerald-100/70 dark:hover:bg-zinc-700/80 text-slate-700 dark:text-zinc-300 flex items-center justify-center transition active:scale-95 shrink-0"
+                className="w-9 h-9 rounded-full bg-[#eef2fb] dark:bg-zinc-800/90 hover:bg-emerald-100/80 dark:hover:bg-zinc-700/80 text-slate-700 dark:text-zinc-300 flex items-center justify-center m3-spring active:scale-90 shrink-0"
               >
                 <PanelLeftClose className="w-4 h-4" />
               </button>
             </div>
           </div>
 
-          {/* WORKSPACES SWITCHER (Screenshot-matched Dropdown with 3-dot Rename & Delete) */}
+          {/* WORKSPACES SWITCHER (M3 Expressive Stadium Pill) */}
           <div
             ref={wsSwitcherRef}
             data-no-drawer-swipe="true"
@@ -435,15 +435,20 @@ export function Sidebar({
                 setRenamingWsId(null);
               }}
               aria-expanded={wsDropdownOpen}
-              className="w-full px-3 py-2 rounded-[18px] bg-white dark:bg-zinc-900/95 jl-surface hover:bg-slate-50 dark:hover:bg-zinc-800 border border-slate-200/80 dark:border-zinc-800/80 jl-border shadow-2xs flex items-center justify-between gap-2 transition"
+              className="w-full px-2.5 py-1.5 rounded-full bg-white/95 dark:bg-zinc-900/95 jl-surface hover:bg-emerald-50/50 dark:hover:bg-zinc-800 border border-slate-200/85 dark:border-zinc-800/85 jl-border shadow-2xs flex items-center justify-between gap-2 m3-spring active:scale-[0.985]"
             >
-              <span className="flex items-center gap-2.5 min-w-0">
-                <Home className="w-4 h-4 text-slate-600 dark:text-zinc-300 shrink-0" />
-                <span className="text-[13px] font-semibold text-slate-900 dark:text-zinc-100 truncate">
+              <span className="flex items-center gap-2 min-w-0">
+                <span className="w-7 h-7 rounded-full bg-emerald-100/85 dark:bg-emerald-950/70 text-emerald-700 dark:text-emerald-300 flex items-center justify-center shrink-0">
+                  <Home className="w-3.5 h-3.5" />
+                </span>
+                <span className="text-[13px] font-bold text-slate-900 dark:text-zinc-100 truncate">
                   {activeWorkspace?.name ?? 'Personal'}
                 </span>
+                <span className="px-2 py-0.5 rounded-full bg-slate-100 dark:bg-zinc-800 text-[10px] font-bold text-slate-500 dark:text-zinc-400 tabular-nums shrink-0">
+                  {allNotesCount}
+                </span>
               </span>
-              <span className="w-6 h-6 rounded-lg border border-slate-200/90 dark:border-zinc-700/80 bg-slate-50/80 dark:bg-zinc-800/90 flex items-center justify-center text-slate-500 dark:text-zinc-400 shrink-0">
+              <span className="w-6 h-6 rounded-full bg-slate-100/90 dark:bg-zinc-800/90 flex items-center justify-center text-slate-500 dark:text-zinc-400 shrink-0">
                 <ChevronDown
                   className={`w-3.5 h-3.5 transition-transform duration-150 ${
                     wsDropdownOpen ? 'rotate-180' : ''
@@ -712,33 +717,33 @@ export function Sidebar({
               {pinnedNotes.length > 2 && (
                 <div
                   aria-hidden="true"
-                  className={`absolute inset-x-4 bottom-0 h-3 rounded-b-[16px] bg-white/60 dark:bg-zinc-800/60 jl-surface border border-slate-200/65 dark:border-zinc-700/65 jl-border z-0 transition-transform duration-150 ${
-                    stackPulse ? 'translate-y-0.5' : ''
+                  className={`absolute inset-x-4 bottom-0 h-3.5 rounded-b-[16px] bg-emerald-100/70 dark:bg-emerald-950/45 border border-emerald-200/70 dark:border-emerald-800/50 z-0 transition-transform duration-200 ease-out ${
+                    stackPulse ? 'translate-y-1 scale-[0.96]' : ''
                   }`}
                 />
               )}
               {pinnedNotes.length > 1 && (
                 <div
                   aria-hidden="true"
-                  className={`absolute inset-x-2 bottom-0.5 h-3 rounded-b-[18px] bg-white/85 dark:bg-zinc-800/85 jl-surface border border-slate-200/85 dark:border-zinc-700/80 jl-border z-0 transition-transform duration-150 ${
-                    stackPulse ? 'translate-y-0.5' : ''
+                  className={`absolute inset-x-2 bottom-0.5 h-3.5 rounded-b-[18px] bg-emerald-50/90 dark:bg-emerald-950/65 border border-emerald-200/80 dark:border-emerald-800/65 z-0 transition-transform duration-200 ease-out ${
+                    stackPulse ? 'translate-y-1 scale-[0.975]' : ''
                   }`}
                 />
               )}
 
               <div
-                className={`relative z-10 px-3 py-2 rounded-[22px] bg-white dark:bg-zinc-900/95 jl-surface border border-slate-200/85 dark:border-zinc-800/90 jl-border shadow-2xs flex items-center justify-between gap-2.5 m3-spring ${
+                className={`relative z-10 px-3 py-2 rounded-[24px] bg-gradient-to-br from-emerald-50/90 via-white to-white dark:from-emerald-950/45 dark:via-zinc-900/95 dark:to-zinc-900/95 border border-emerald-200/75 dark:border-emerald-900/60 shadow-2xs flex items-center justify-between gap-2.5 m3-spring ${
                   currentPinnedNote
-                    ? 'hover:border-emerald-300 dark:hover:border-emerald-800 active:scale-[0.975]'
+                    ? 'hover:border-emerald-400/80 dark:hover:border-emerald-700 hover:-translate-y-[1px] hover:shadow-xs active:scale-[0.975]'
                     : ''
-                } ${stackPulse ? 'scale-[0.985]' : ''}`}
+                } ${stackPulse ? '-translate-y-0.5 scale-[0.985]' : ''}`}
               >
                 <M3Shape
                   shape="cookie"
-                  className="w-8 h-8 shrink-0 m3-shape-interactive"
-                  fillClassName="text-emerald-100 dark:text-emerald-950/90"
+                  className="w-8.5 h-8.5 shrink-0 m3-shape-interactive"
+                  fillClassName="text-emerald-200/80 dark:text-emerald-900/90"
                 >
-                  <Pin className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                  <Pin className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-300" />
                 </M3Shape>
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-1.5">
@@ -849,33 +854,33 @@ export function Sidebar({
               {favoriteNotes.length > 2 && (
                 <div
                   aria-hidden="true"
-                  className={`absolute inset-x-4 bottom-0 h-3 rounded-b-[16px] bg-white/60 dark:bg-zinc-800/60 jl-surface border border-slate-200/65 dark:border-zinc-700/65 jl-border z-0 transition-transform duration-150 ${
-                    favStackPulse ? 'translate-y-0.5' : ''
+                  className={`absolute inset-x-4 bottom-0 h-3.5 rounded-b-[16px] bg-amber-100/70 dark:bg-amber-950/40 border border-amber-200/70 dark:border-amber-800/50 z-0 transition-transform duration-200 ease-out ${
+                    favStackPulse ? 'translate-y-1 scale-[0.96]' : ''
                   }`}
                 />
               )}
               {favoriteNotes.length > 1 && (
                 <div
                   aria-hidden="true"
-                  className={`absolute inset-x-2 bottom-0.5 h-3 rounded-b-[18px] bg-white/85 dark:bg-zinc-800/85 jl-surface border border-slate-200/85 dark:border-zinc-700/80 jl-border z-0 transition-transform duration-150 ${
-                    favStackPulse ? 'translate-y-0.5' : ''
+                  className={`absolute inset-x-2 bottom-0.5 h-3.5 rounded-b-[18px] bg-amber-50/90 dark:bg-amber-950/60 border border-amber-200/80 dark:border-amber-800/65 z-0 transition-transform duration-200 ease-out ${
+                    favStackPulse ? 'translate-y-1 scale-[0.975]' : ''
                   }`}
                 />
               )}
 
               <div
-                className={`relative z-10 px-3 py-2 rounded-[22px] bg-white dark:bg-zinc-900/95 jl-surface border border-slate-200/85 dark:border-zinc-800/90 jl-border shadow-2xs flex items-center justify-between gap-2.5 m3-spring ${
+                className={`relative z-10 px-3 py-2 rounded-[24px] bg-gradient-to-br from-amber-50/90 via-white to-white dark:from-amber-950/40 dark:via-zinc-900/95 dark:to-zinc-900/95 border border-amber-200/75 dark:border-amber-900/55 shadow-2xs flex items-center justify-between gap-2.5 m3-spring ${
                   currentFavoriteNote
-                    ? 'hover:border-amber-300 dark:hover:border-amber-800 active:scale-[0.975]'
+                    ? 'hover:border-amber-400/80 dark:hover:border-amber-700 hover:-translate-y-[1px] hover:shadow-xs active:scale-[0.975]'
                     : ''
-                } ${favStackPulse ? 'scale-[0.985]' : ''}`}
+                } ${favStackPulse ? '-translate-y-0.5 scale-[0.985]' : ''}`}
               >
                 <M3Shape
                   shape="flower"
-                  className="w-8 h-8 shrink-0 m3-shape-interactive"
-                  fillClassName="text-amber-100 dark:text-amber-950/90"
+                  className="w-8.5 h-8.5 shrink-0 m3-shape-interactive"
+                  fillClassName="text-amber-200/80 dark:text-amber-900/90"
                 >
-                  <Star className="w-3.5 h-3.5 text-amber-500 fill-amber-500" />
+                  <Star className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 fill-amber-500" />
                 </M3Shape>
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-1.5">
@@ -940,7 +945,7 @@ export function Sidebar({
           {/* 3. SCROLLABLE MATERIAL 3 EXPRESSIVE BODY */}
           <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain no-scrollbar space-y-2 pr-0.5">
 
-            {/* Quick Views: Day Notes (Daily Journal) & Knowledge Graph — M3 Expressive Shape Tiles */}
+            {/* Quick Views: Day Notes (Daily Journal) & Knowledge Graph — M3 Expressive Tonal Bento Tiles */}
             <div className="grid grid-cols-2 gap-1.5">
               <button
                 type="button"
@@ -948,38 +953,38 @@ export function Sidebar({
                   onSelectDayNotes && navigateAndClose(onSelectDayNotes)
                 }
                 title="Automated Calendar Day Notes (Year → Month → Day Journal)"
-                className={`group px-2.5 py-2 rounded-[22px] border text-left flex items-center gap-2 m3-spring active:scale-[0.96] shadow-2xs ${
+                className={`group px-2.5 py-2.5 rounded-[24px] border text-left flex items-center gap-2 m3-spring active:scale-[0.96] shadow-2xs ${
                   activeSection === 'day_notes'
-                    ? 'bg-emerald-600 text-white border-emerald-600 rounded-full'
-                    : 'bg-white dark:bg-zinc-900/95 jl-surface hover:bg-emerald-50/75 dark:hover:bg-zinc-800 text-slate-800 dark:text-zinc-200 border-slate-200/80 dark:border-zinc-800/80 jl-border'
+                    ? 'bg-emerald-600 text-white border-emerald-600 rounded-full shadow-xs'
+                    : 'bg-emerald-50/80 dark:bg-emerald-950/35 hover:bg-emerald-100/85 dark:hover:bg-emerald-950/55 text-slate-800 dark:text-zinc-100 border-emerald-200/75 dark:border-emerald-900/60'
                 }`}
               >
                 <M3Shape
                   shape="arch"
-                  className="w-7.5 h-7.5 shrink-0 m3-shape-interactive"
+                  className="w-8 h-8 shrink-0 m3-shape-interactive"
                   fillClassName={
                     activeSection === 'day_notes'
-                      ? 'text-white/20'
-                      : 'text-emerald-100 dark:text-emerald-950/90'
+                      ? 'text-white/25'
+                      : 'text-emerald-200/90 dark:text-emerald-900/90'
                   }
                 >
                   <Calendar
                     className={`w-3.5 h-3.5 shrink-0 ${
                       activeSection === 'day_notes'
                         ? 'text-white'
-                        : 'text-emerald-600 dark:text-emerald-400'
+                        : 'text-emerald-700 dark:text-emerald-300'
                     }`}
                   />
                 </M3Shape>
                 <div className="min-w-0">
-                  <div className="text-[11.5px] font-bold truncate leading-tight">
+                  <div className="text-[11.5px] font-extrabold truncate leading-tight">
                     Day Notes
                   </div>
                   <div
-                    className={`text-[9.5px] truncate ${
+                    className={`text-[9.5px] font-medium truncate ${
                       activeSection === 'day_notes'
                         ? 'text-emerald-100'
-                        : 'text-slate-400 dark:text-zinc-500'
+                        : 'text-emerald-700/75 dark:text-emerald-300/70'
                     }`}
                   >
                     Daily Journal
@@ -994,38 +999,38 @@ export function Sidebar({
                   navigateAndClose(onSelectKnowledgeGraph)
                 }
                 title="Interactive Knowledge Graph & Link / Relation Map"
-                className={`group px-2.5 py-2 rounded-[22px] border text-left flex items-center gap-2 m3-spring active:scale-[0.96] shadow-2xs ${
+                className={`group px-2.5 py-2.5 rounded-[24px] border text-left flex items-center gap-2 m3-spring active:scale-[0.96] shadow-2xs ${
                   activeSection === 'knowledge_graph'
-                    ? 'bg-indigo-600 text-white border-indigo-600 rounded-full'
-                    : 'bg-white dark:bg-zinc-900/95 jl-surface hover:bg-indigo-50/75 dark:hover:bg-zinc-800 text-slate-800 dark:text-zinc-200 border-slate-200/80 dark:border-zinc-800/80 jl-border'
+                    ? 'bg-indigo-600 text-white border-indigo-600 rounded-full shadow-xs'
+                    : 'bg-indigo-50/80 dark:bg-indigo-950/35 hover:bg-indigo-100/85 dark:hover:bg-indigo-950/55 text-slate-800 dark:text-zinc-100 border-indigo-200/75 dark:border-indigo-900/60'
                 }`}
               >
                 <M3Shape
                   shape="clover"
-                  className="w-7.5 h-7.5 shrink-0 m3-shape-interactive"
+                  className="w-8 h-8 shrink-0 m3-shape-interactive"
                   fillClassName={
                     activeSection === 'knowledge_graph'
-                      ? 'text-white/20'
-                      : 'text-indigo-100 dark:text-indigo-950/90'
+                      ? 'text-white/25'
+                      : 'text-indigo-200/90 dark:text-indigo-900/90'
                   }
                 >
                   <Network
                     className={`w-3.5 h-3.5 shrink-0 ${
                       activeSection === 'knowledge_graph'
                         ? 'text-white'
-                        : 'text-indigo-600 dark:text-indigo-400'
+                        : 'text-indigo-700 dark:text-indigo-300'
                     }`}
                   />
                 </M3Shape>
                 <div className="min-w-0">
-                  <div className="text-[11.5px] font-bold truncate leading-tight">
+                  <div className="text-[11.5px] font-extrabold truncate leading-tight">
                     Graph Map
                   </div>
                   <div
-                    className={`text-[9.5px] truncate ${
+                    className={`text-[9.5px] font-medium truncate ${
                       activeSection === 'knowledge_graph'
                         ? 'text-indigo-100'
-                        : 'text-slate-400 dark:text-zinc-500'
+                        : 'text-indigo-700/75 dark:text-indigo-300/70'
                     }`}
                   >
                     Links & Tags
@@ -1081,17 +1086,17 @@ export function Sidebar({
                             }
                           : undefined
                       }
-                      className={`w-full h-9 pl-2 pr-1.5 rounded-xl text-left text-xs flex items-center justify-between gap-2 transition-colors ${
+                      className={`group/nb w-full h-9 pl-2 pr-1.5 rounded-xl text-left text-xs flex items-center justify-between gap-2 m3-spring active:scale-[0.985] ${
                         selected
                           ? 'font-bold'
-                          : 'font-medium hover:bg-slate-100/90 dark:hover:bg-zinc-800/80'
+                          : 'font-medium hover:bg-slate-100/90 dark:hover:bg-zinc-800/80 hover:translate-x-[1px]'
                       }`}
                     >
                       <span className="flex items-center gap-2 min-w-0">
                         <NotebookCoverArt
                           notebook={nb}
                           size="xs"
-                          className="shadow-2xs"
+                          className="shrink-0"
                         />
                         <span
                           className="truncate font-semibold"
@@ -1175,9 +1180,9 @@ export function Sidebar({
             </div>
           </div>
 
-          {/* 3. M3 EXPRESSIVE CONNECTED BOTTOM CONTROLS: Sync | Theme Toggle | Settings | Bin */}
-          <div className="pt-1.5 border-t border-slate-200/80 dark:border-zinc-800/80 jl-border shrink-0">
-            <div className="flex items-center gap-[3px]">
+          {/* 3. M3 EXPRESSIVE CONNECTED BOTTOM CAPSULE DOCK: Sync | Theme Toggle | Settings | Bin */}
+          <div className="pt-1 shrink-0">
+            <div className="p-1 rounded-full bg-white/90 dark:bg-zinc-900/95 jl-surface border border-slate-200/85 dark:border-zinc-800/90 jl-border shadow-sm flex items-center gap-1">
               <button
                 type="button"
                 id="btn-sidebar-sync"
@@ -1188,10 +1193,10 @@ export function Sidebar({
                     : 'Sync & Backup'
                 }
                 aria-label="Sync & Backup"
-                className={`w-10.5 min-h-[44px] shrink-0 flex items-center justify-center m3-spring active:scale-[0.94] border shadow-2xs ${
+                className={`w-10 h-10 shrink-0 flex items-center justify-center m3-spring active:scale-[0.92] ${
                   activeSection === 'sync_backup'
-                    ? 'rounded-full bg-emerald-600 text-white border-emerald-600'
-                    : 'rounded-l-full rounded-r-[9px] bg-white dark:bg-zinc-900/95 jl-surface hover:bg-sky-50 dark:hover:bg-zinc-800 text-sky-600 dark:text-sky-400 border-slate-200/80 dark:border-zinc-800/80 jl-border'
+                    ? 'rounded-full bg-emerald-600 text-white shadow-xs'
+                    : 'rounded-full bg-sky-50/90 dark:bg-sky-950/45 hover:bg-sky-100 dark:hover:bg-sky-900/60 text-sky-600 dark:text-sky-400'
                 }`}
               >
                 <RefreshCw className="w-4 h-4" />
@@ -1203,7 +1208,7 @@ export function Sidebar({
                 onClick={onToggleTheme}
                 title={`Switch to ${theme === 'dark' ? 'Light' : 'Dark'} Mode`}
                 aria-label={`Switch to ${theme === 'dark' ? 'Light' : 'Dark'} Mode`}
-                className="w-10.5 min-h-[44px] shrink-0 rounded-[9px] flex items-center justify-center m3-spring active:scale-[0.96] border bg-white dark:bg-zinc-900/95 jl-surface hover:bg-slate-100 dark:hover:bg-zinc-800 text-slate-800 dark:text-zinc-200 border-slate-200/80 dark:border-zinc-800/80 jl-border shadow-2xs"
+                className="w-10 h-10 shrink-0 rounded-full flex items-center justify-center m3-spring active:scale-[0.92] bg-slate-100/90 dark:bg-zinc-800/90 hover:bg-amber-50 dark:hover:bg-zinc-700 text-slate-800 dark:text-zinc-200"
               >
                 {theme === 'dark' ? (
                   <Sun className="w-4 h-4 text-amber-500" />
@@ -1217,10 +1222,10 @@ export function Sidebar({
                 id="btn-sidebar-settings"
                 onClick={() => navigateAndClose(onSelectSettings)}
                 title="Open Settings"
-                className={`flex-1 min-w-0 py-2.5 px-2.5 min-h-[44px] flex items-center justify-center gap-1.5 text-xs font-bold m3-spring active:scale-[0.96] border whitespace-nowrap ${
+                className={`flex-1 min-w-0 h-10 px-3 rounded-full flex items-center justify-center gap-1.5 text-xs font-bold m3-spring active:scale-[0.95] whitespace-nowrap ${
                   activeSection === 'settings'
-                    ? 'rounded-full bg-emerald-600 text-white border-emerald-600 shadow-xs'
-                    : 'rounded-[9px] bg-white dark:bg-zinc-900/95 jl-surface hover:bg-slate-100 dark:hover:bg-zinc-800 text-slate-800 dark:text-zinc-200 border-slate-200/80 dark:border-zinc-800/80 jl-border shadow-2xs'
+                    ? 'bg-emerald-600 text-white shadow-xs'
+                    : 'bg-emerald-50/85 dark:bg-emerald-950/40 hover:bg-emerald-100/90 dark:hover:bg-emerald-950/65 text-emerald-800 dark:text-emerald-200'
                 }`}
               >
                 <Settings
@@ -1239,10 +1244,10 @@ export function Sidebar({
                 onClick={() => navigateAndClose(onSelectBin)}
                 title="Bin (30-day deleted items)"
                 aria-label="Open Bin"
-                className={`relative w-10.5 min-h-[44px] shrink-0 flex items-center justify-center m3-spring active:scale-[0.94] border shadow-2xs ${
+                className={`relative w-10 h-10 shrink-0 flex items-center justify-center m3-spring active:scale-[0.92] ${
                   activeSection === 'bin'
-                    ? 'rounded-full bg-rose-600 text-white border-rose-600'
-                    : 'rounded-r-full rounded-l-[9px] bg-white dark:bg-zinc-900/95 jl-surface hover:bg-rose-50 dark:hover:bg-rose-950/40 text-slate-600 dark:text-zinc-300 hover:text-rose-600 dark:hover:text-rose-400 border-slate-200/80 dark:border-zinc-800/80 jl-border'
+                    ? 'rounded-full bg-rose-600 text-white shadow-xs'
+                    : 'rounded-full bg-rose-50/75 dark:bg-rose-950/35 hover:bg-rose-100 dark:hover:bg-rose-950/60 text-rose-600 dark:text-rose-400'
                 }`}
               >
                 <Trash2 className="w-4 h-4" />

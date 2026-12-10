@@ -2176,6 +2176,11 @@ interface ColumnsBlockProps {
   onUpdateColumns: (patch: Partial<EditorBlock>) => void;
   onUnwrapColumns: (extractedBlocks: EditorBlock[]) => void;
   onPopOutBlock: (extracted: EditorBlock, direction: 'above' | 'below') => void;
+  onRequestUnlockEdit?: () => void;
+  noteMarkdown?: string;
+  allNotes?: Array<{ id: string; title: string; body?: string; content?: string }>;
+  noteId?: string;
+  onOpenLinkedNote?: (target: string) => void;
 }
 
 const COLUMN_SLASH_TYPES: BlockType[] = [
@@ -2249,6 +2254,11 @@ function ColumnsBlock({
   onUpdateColumns,
   onUnwrapColumns,
   onPopOutBlock,
+  onRequestUnlockEdit,
+  noteMarkdown = '',
+  allNotes = [],
+  noteId,
+  onOpenLinkedNote,
 }: ColumnsBlockProps) {
   const count = (block.columnCount || 2) as 2 | 3 | 4 | 5;
   const widths = useMemo(
@@ -3475,8 +3485,407 @@ function ColumnsBlock({
                                 className="flex-1 bg-transparent border-none text-slate-800 dark:text-slate-200"
                               />
                             </div>
+                          ) : child.type === 'expense' ? (
+                            <BlockErrorBoundary label="Expense Checklist">
+                              <Suspense fallback={BlockLoadingFallback}>
+                                <ExpenseChecklistBlock
+                                  currency={child.expenseCurrency || '₹'}
+                                  rows={child.expenseRows || []}
+                                  readOnly={readOnly}
+                                  onChange={(nextCurrency, nextRows) =>
+                                    updateInnerBlock(colIdx, child.id, {
+                                      expenseCurrency: nextCurrency,
+                                      expenseRows: nextRows,
+                                    })
+                                  }
+                                />
+                              </Suspense>
+                            </BlockErrorBoundary>
+                          ) : child.type === 'sketch' ? (
+                            <BlockErrorBoundary
+                              label="Paint & Krita Art Studio"
+                              onResetBlock={
+                                readOnly
+                                  ? undefined
+                                  : () =>
+                                      updateInnerBlock(colIdx, child.id, {
+                                        strokes: [],
+                                      })
+                              }
+                            >
+                              <Suspense fallback={BlockLoadingFallback}>
+                                <SketchpadBlock
+                                  strokes={child.strokes || []}
+                                  readOnly={readOnly}
+                                  onRequestUnlockEdit={onRequestUnlockEdit}
+                                  onChange={(nextStrokes) =>
+                                    updateInnerBlock(colIdx, child.id, {
+                                      strokes: sanitizeSketchStrokes(nextStrokes),
+                                    })
+                                  }
+                                />
+                              </Suspense>
+                            </BlockErrorBoundary>
+                          ) : child.type === 'voice' ? (
+                            <BlockErrorBoundary label="Voice Memo">
+                              <Suspense fallback={BlockLoadingFallback}>
+                                <VoiceMemoBlock
+                                  label={child.text || 'Voice Memo'}
+                                  audioDataUrl={child.audioDataUrl}
+                                  durationSec={child.audioDurationSec}
+                                  readOnly={readOnly}
+                                  onSaveAudio={({
+                                    label,
+                                    audioDataUrl,
+                                    durationSec,
+                                  }) =>
+                                    updateInnerBlock(colIdx, child.id, {
+                                      text: label,
+                                      audioDataUrl,
+                                      audioDurationSec: durationSec,
+                                    })
+                                  }
+                                />
+                              </Suspense>
+                            </BlockErrorBoundary>
+                          ) : child.type === 'video' ? (
+                            <BlockErrorBoundary
+                              label="Embedded Video"
+                              onResetBlock={
+                                readOnly
+                                  ? undefined
+                                  : () =>
+                                      updateInnerBlock(colIdx, child.id, {
+                                        text: '',
+                                      })
+                              }
+                            >
+                              <Suspense fallback={BlockLoadingFallback}>
+                                <VideoEmbedBlock
+                                  rawText={child.text}
+                                  readOnly={readOnly}
+                                  onFocus={() => onFocusParentBlock()}
+                                  onChangeRawText={(nextRaw) =>
+                                    updateInnerBlock(colIdx, child.id, {
+                                      text: nextRaw,
+                                    })
+                                  }
+                                />
+                              </Suspense>
+                            </BlockErrorBoundary>
+                          ) : child.type === 'mindmap' ? (
+                            <BlockErrorBoundary
+                              label="Mind Map"
+                              onResetBlock={
+                                readOnly
+                                  ? undefined
+                                  : () =>
+                                      updateInnerBlock(colIdx, child.id, {
+                                        text: JSON.stringify(
+                                          createDefaultMindMapRoot()
+                                        ),
+                                      })
+                              }
+                            >
+                              <Suspense fallback={BlockLoadingFallback}>
+                                <MindMapBlock
+                                  rawPayload={child.text}
+                                  readOnly={readOnly}
+                                  onRequestUnlockEdit={onRequestUnlockEdit}
+                                  noteMarkdown={noteMarkdown}
+                                  availableNotes={allNotes
+                                    .filter((n) => n.id !== noteId)
+                                    .map((n) => ({
+                                      id: n.id,
+                                      title: n.title,
+                                    }))}
+                                  onOpenNote={(targetId) =>
+                                    onOpenLinkedNote?.(targetId)
+                                  }
+                                  onChangePayload={(nextJson) =>
+                                    updateInnerBlock(colIdx, child.id, {
+                                      text: nextJson,
+                                    })
+                                  }
+                                />
+                              </Suspense>
+                            </BlockErrorBoundary>
+                          ) : child.type === 'network' ? (
+                            <BlockErrorBoundary
+                              label="Network & Firewall Lab"
+                              onResetBlock={
+                                readOnly
+                                  ? undefined
+                                  : () =>
+                                      updateInnerBlock(colIdx, child.id, {
+                                        text: JSON.stringify(
+                                          createDefaultNetworkPayload()
+                                        ),
+                                      })
+                              }
+                            >
+                              <Suspense fallback={BlockLoadingFallback}>
+                                <NetworkTopologyBlock
+                                  rawPayload={child.text}
+                                  readOnly={readOnly}
+                                  onRequestUnlockEdit={onRequestUnlockEdit}
+                                  onChangePayload={(nextJson) =>
+                                    updateInnerBlock(colIdx, child.id, {
+                                      text: nextJson,
+                                    })
+                                  }
+                                />
+                              </Suspense>
+                            </BlockErrorBoundary>
+                          ) : child.type === 'bookmark' ? (
+                            <Suspense fallback={BlockLoadingFallback}>
+                              <BookmarkCardBlock
+                                rawPayload={child.text}
+                                readOnly={readOnly}
+                                onChangePayload={(next) =>
+                                  updateInnerBlock(colIdx, child.id, {
+                                    text: next,
+                                  })
+                                }
+                              />
+                            </Suspense>
+                          ) : child.type === 'embed' ? (
+                            <Suspense fallback={BlockLoadingFallback}>
+                              <UniversalEmbedBlock
+                                rawPayload={child.text}
+                                readOnly={readOnly}
+                                onChangePayload={(next) =>
+                                  updateInnerBlock(colIdx, child.id, {
+                                    text: next,
+                                  })
+                                }
+                              />
+                            </Suspense>
+                          ) : child.type === 'mermaid' ? (
+                            <Suspense fallback={BlockLoadingFallback}>
+                              <MermaidDiagramBlock
+                                rawPayload={child.text}
+                                readOnly={readOnly}
+                                onChangePayload={(next) =>
+                                  updateInnerBlock(colIdx, child.id, {
+                                    text: next,
+                                  })
+                                }
+                              />
+                            </Suspense>
+                          ) : child.type === 'chart' ? (
+                            <BlockErrorBoundary
+                              label="Interactive Chart"
+                              onResetBlock={
+                                readOnly
+                                  ? undefined
+                                  : () =>
+                                      updateInnerBlock(colIdx, child.id, {
+                                        text: JSON.stringify(
+                                          createDefaultChartPayload()
+                                        ),
+                                      })
+                              }
+                            >
+                              <Suspense fallback={BlockLoadingFallback}>
+                                <ChartBlock
+                                  rawPayload={child.text}
+                                  readOnly={readOnly}
+                                  onChangePayload={(nextJson) =>
+                                    updateInnerBlock(colIdx, child.id, {
+                                      text: nextJson,
+                                    })
+                                  }
+                                />
+                              </Suspense>
+                            </BlockErrorBoundary>
+                          ) : child.type === 'include' ? (
+                            <Suspense fallback={BlockLoadingFallback}>
+                              <NoteTransclusionBlock
+                                rawPayload={child.text}
+                                availableNotes={allNotes
+                                  .filter((n) => n.id !== noteId)
+                                  .map((n) => ({
+                                    id: n.id,
+                                    title: n.title,
+                                    body: n.body || n.content || '',
+                                  }))}
+                                readOnly={readOnly}
+                                onChangePayload={(next) =>
+                                  updateInnerBlock(colIdx, child.id, {
+                                    text: next,
+                                  })
+                                }
+                                onOpenNote={(targetId, heading) => {
+                                  onOpenLinkedNote?.(
+                                    heading ? `${targetId}#${heading}` : targetId
+                                  );
+                                }}
+                              />
+                            </Suspense>
+                          ) : child.type === 'tabs' ? (
+                            <BlockErrorBoundary
+                              label="Tabs Container"
+                              onResetBlock={
+                                readOnly
+                                  ? undefined
+                                  : () =>
+                                      updateInnerBlock(colIdx, child.id, {
+                                        text: JSON.stringify(
+                                          createDefaultTabsPayload()
+                                        ),
+                                      })
+                              }
+                            >
+                              <Suspense fallback={BlockLoadingFallback}>
+                                <TabsBlock
+                                  rawPayload={child.text}
+                                  readOnly={readOnly}
+                                  onChangePayload={(nextJson) =>
+                                    updateInnerBlock(colIdx, child.id, {
+                                      text: nextJson,
+                                    })
+                                  }
+                                />
+                              </Suspense>
+                            </BlockErrorBoundary>
+                          ) : child.type === 'canvas' ? (
+                            <BlockErrorBoundary
+                              label="Infinite Spatial Canvas"
+                              onResetBlock={
+                                readOnly
+                                  ? undefined
+                                  : () =>
+                                      updateInnerBlock(colIdx, child.id, {
+                                        text: JSON.stringify(
+                                          createDefaultCanvasPayload()
+                                        ),
+                                      })
+                              }
+                            >
+                              <Suspense fallback={BlockLoadingFallback}>
+                                <CanvasBlock
+                                  rawPayload={child.text}
+                                  availableNotes={allNotes
+                                    .filter((n) => n.id !== noteId)
+                                    .map((n) => ({
+                                      id: n.id,
+                                      title: n.title,
+                                      body: n.body || n.content || '',
+                                    }))}
+                                  readOnly={readOnly}
+                                  onRequestUnlockEdit={onRequestUnlockEdit}
+                                  onChangePayload={(nextJson) =>
+                                    updateInnerBlock(colIdx, child.id, {
+                                      text: nextJson,
+                                    })
+                                  }
+                                  onOpenNote={(targetId) =>
+                                    onOpenLinkedNote?.(targetId)
+                                  }
+                                />
+                              </Suspense>
+                            </BlockErrorBoundary>
+                          ) : child.type === 'pdf' ? (
+                            <Suspense fallback={BlockLoadingFallback}>
+                              <PdfExternalBlock
+                                rawPayload={child.text}
+                                readOnly={readOnly}
+                                onChangePayload={(next) =>
+                                  updateInnerBlock(colIdx, child.id, {
+                                    text: next,
+                                  })
+                                }
+                              />
+                            </Suspense>
+                          ) : child.type === 'toggle' ||
+                            child.type === 'toggle_h1' ||
+                            child.type === 'toggle_h2' ||
+                            child.type === 'toggle_h3' ? (
+                            <div className="my-0.5 rounded-lg border border-slate-200/80 dark:border-slate-800 px-2 py-1.5 space-y-1">
+                              <div className="flex items-center gap-1">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    updateInnerBlock(colIdx, child.id, {
+                                      open: !child.open,
+                                    })
+                                  }
+                                  aria-label="Toggle section"
+                                  className="w-5 h-5 rounded hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center shrink-0"
+                                >
+                                  {child.open ? (
+                                    <ChevronDown className="w-3.5 h-3.5" />
+                                  ) : (
+                                    <ChevronRight className="w-3.5 h-3.5" />
+                                  )}
+                                </button>
+                                <RichTextBlock
+                                  readOnly={readOnly}
+                                  isEditable={isChildEditable}
+                                  onRequestEdit={() => {
+                                    onFocusParentBlock();
+                                    onSetEditingBlockKey(childEditKey);
+                                  }}
+                                  blockRef={(el) => {
+                                    childInputRefs.current[child.id] = el;
+                                  }}
+                                  value={child.text}
+                                  onFocus={() => onFocusParentBlock()}
+                                  onSelectionActivity={onSelectionActivity}
+                                  onRequestInlineMath={onRequestInlineMath}
+                                  onChangeValue={(val) =>
+                                    handleInnerTextChange(colIdx, child, val)
+                                  }
+                                  onKeyDown={(e) =>
+                                    handleInnerKeyDown(e, colIdx, child, childIdx)
+                                  }
+                                  placeholder="Toggle heading…"
+                                  style={{
+                                    fontSize: `${fontSize}px`,
+                                    lineHeight,
+                                    textAlign,
+                                  }}
+                                  className="flex-1 bg-transparent border-none font-semibold text-slate-900 dark:text-slate-100"
+                                />
+                              </div>
+                              {child.open && (
+                                <RichTextBlock
+                                  readOnly={readOnly}
+                                  isEditable={
+                                    !hasSelection &&
+                                    editingBlockKey === `${childEditKey}:children`
+                                  }
+                                  onRequestEdit={() => {
+                                    onFocusParentBlock();
+                                    onSetEditingBlockKey(
+                                      `${childEditKey}:children`
+                                    );
+                                  }}
+                                  value={child.childrenText || ''}
+                                  onSelectionActivity={onSelectionActivity}
+                                  onRequestInlineMath={onRequestInlineMath}
+                                  onChangeValue={(val) =>
+                                    updateInnerBlock(colIdx, child.id, {
+                                      childrenText: val,
+                                    })
+                                  }
+                                  placeholder="Collapsible details…"
+                                  style={{
+                                    fontSize: `${fontSize}px`,
+                                    lineHeight,
+                                    textAlign,
+                                  }}
+                                  className="w-full pl-5 bg-transparent border-none text-slate-700 dark:text-slate-300"
+                                />
+                              )}
+                            </div>
                           ) : (
-                            <div className="flex items-start gap-1.5">
+                            <div
+                              className={`flex items-start ${
+                                child.type === 'bullet' ? 'gap-1' : 'gap-1.5'
+                              }`}
+                            >
                               {child.type === 'todo' && (
                                 <input
                                   type="checkbox"
@@ -3491,7 +3900,7 @@ function ColumnsBlock({
                                 />
                               )}
                               {child.type === 'bullet' && (
-                                <span className="mt-1.5 w-3.5 text-center text-slate-500 dark:text-slate-400 select-none shrink-0 leading-none">
+                                <span className="mt-1.5 w-2.5 text-left text-slate-500 dark:text-slate-400 select-none shrink-0 leading-none">
                                   {formatBulletMarker(
                                     (child.listStyle &&
                                     VALID_BULLET_STYLES.has(child.listStyle)
@@ -3501,7 +3910,7 @@ function ColumnsBlock({
                                 </span>
                               )}
                               {child.type === 'numbered' && (
-                                <span className="mt-1 text-xs font-semibold text-slate-500 dark:text-slate-400 tabular-nums min-w-4 text-right select-none shrink-0">
+                                <span className="mt-1 text-xs font-semibold text-slate-500 dark:text-slate-400 tabular-nums min-w-[1.1rem] text-left select-none shrink-0">
                                   {formatNumberedMarker(
                                     childNum,
                                     (child.listStyle &&
@@ -4372,24 +4781,50 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
     [readOnly, focusedBlockId, onActiveFontSizeChange, onActiveColorsChange]
   );
 
+  const emittedMarkdownHistoryRef = useRef<string[]>([]);
+
   useEffect(() => {
-    if (
-      noteId !== lastNoteIdRef.current ||
-      markdown !== lastSerializedRef.current
-    ) {
-      const switchedNote = noteId !== lastNoteIdRef.current;
+    const switchedNote = noteId !== lastNoteIdRef.current;
+    if (switchedNote) {
       lastNoteIdRef.current = noteId;
       lastSerializedRef.current = markdown;
+      emittedMarkdownHistoryRef.current = [markdown];
       setBlocks(parseMarkdownToBlocks(markdown));
       setSlashMenu(null);
       setBlockMenuId(null);
       setSelectedBlockIds([]);
       setSelectionAnchorId(null);
       setNativeSelectionInfo(null);
-      if (switchedNote) {
-        editingBlockKeyRef.current = null;
-        setEditingBlockKey(null);
+      editingBlockKeyRef.current = null;
+      setEditingBlockKey(null);
+      return;
+    }
+
+    if (markdown !== lastSerializedRef.current) {
+      // Ignore stale in-flight echoes of our own rapid edits (e.g. sketch eraser/drag)
+      if (emittedMarkdownHistoryRef.current.includes(markdown)) {
+        return;
       }
+      lastSerializedRef.current = markdown;
+      emittedMarkdownHistoryRef.current = [
+        ...emittedMarkdownHistoryRef.current.slice(-11),
+        markdown,
+      ];
+      setBlocks((prev) => {
+        const parsed = parseMarkdownToBlocks(markdown);
+        return parsed.map((blk, idx) => {
+          const prevBlk = prev[idx];
+          if (prevBlk && prevBlk.type === blk.type) {
+            return { ...blk, id: prevBlk.id };
+          }
+          return blk;
+        });
+      });
+      setSlashMenu(null);
+      setBlockMenuId(null);
+      setSelectedBlockIds([]);
+      setSelectionAnchorId(null);
+      setNativeSelectionInfo(null);
     }
   }, [noteId, markdown]);
 
@@ -4407,6 +4842,10 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
     setBlocks(safeNext);
     const md = serializeBlocksToMarkdown(safeNext);
     lastSerializedRef.current = md;
+    emittedMarkdownHistoryRef.current = [
+      ...emittedMarkdownHistoryRef.current.slice(-11),
+      md,
+    ];
     onChangeMarkdownRef.current(md);
   }, []);
 
@@ -7358,6 +7797,11 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
                       focusBlock(extracted.id);
                     }
                   }}
+                  onRequestUnlockEdit={onRequestUnlockEdit}
+                  noteMarkdown={markdown}
+                  allNotes={allNotes}
+                  noteId={noteId}
+                  onOpenLinkedNote={onOpenLinkedNote}
                 />
               ) : block.type === 'math' ? (
                 <Suspense fallback={BlockLoadingFallback}>
@@ -7584,7 +8028,15 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
                   </Suspense>
                 </BlockErrorBoundary>
               ) : (
-                <div className="flex items-start gap-2">
+                <div
+                  className={`flex items-start ${
+                    block.type === 'bullet'
+                      ? 'gap-1'
+                      : block.type === 'numbered'
+                        ? 'gap-1.5'
+                        : 'gap-2'
+                  }`}
+                >
                   {block.type === 'todo' && (
                     <span
                       style={{
@@ -7608,7 +8060,7 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
                       style={{
                         height: `${Math.max(20, Math.round(fontSize * lineHeight) + 4)}px`,
                       }}
-                      className="w-4 flex items-center justify-center text-slate-500 dark:text-slate-400 select-none shrink-0 leading-none"
+                      className="w-2.5 flex items-center justify-start text-slate-500 dark:text-slate-400 select-none shrink-0 leading-none"
                     >
                       {formatBulletMarker(
                         (block.listStyle && VALID_BULLET_STYLES.has(block.listStyle)
@@ -7622,7 +8074,7 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
                       style={{
                         height: `${Math.max(20, Math.round(fontSize * lineHeight) + 4)}px`,
                       }}
-                      className="text-xs font-semibold text-slate-500 dark:text-slate-400 tabular-nums min-w-5 flex items-center justify-end select-none shrink-0"
+                      className="text-xs font-semibold text-slate-500 dark:text-slate-400 tabular-nums min-w-[1.1rem] flex items-center justify-start select-none shrink-0"
                     >
                       {formatNumberedMarker(
                         displayNumber,
