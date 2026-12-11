@@ -2069,37 +2069,8 @@ export const NoteEditor = React.memo(function NoteEditor({
           )}
         </div>
 
-        {/* Compact Single-Row Editor Action Cluster: Study Tape Quick Toggle, Lock, Undo, Redo, ••• More Menu */}
+        {/* Compact Single-Row Icon-Only Action Cluster: Lock | Undo | Redo | Study Masking Tape | [Markdown/Block] | 3-dot */}
         <div className="flex items-center gap-0.5 sm:gap-1 shrink-0">
-          {/* Quick Study Masking Tape Toggle Button (Direct access + also in ••• menu) */}
-          {!isLockedHidden && (
-            <TooltipHint
-              label="Study Masking Tape"
-              description="Turn highlights & bold terms into tap-to-reveal study tape"
-            >
-              <button
-                type="button"
-                onClick={() => {
-                  setStudyMaskActive((v) => !v);
-                  setStudyRevealAll(false);
-                }}
-                aria-label="Toggle Study Masking Tape"
-                className={`h-8 px-2 rounded-lg flex items-center justify-center gap-1 transition-colors text-xs font-semibold ${
-                  studyMaskActive
-                    ? 'bg-orange-100 dark:bg-orange-950/70 text-[#d96917] dark:text-[#f59d56] ring-1 ring-orange-300 dark:ring-orange-800'
-                    : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
-                }`}
-              >
-                <EyeOff className="w-3.5 h-3.5 text-[#d96917] dark:text-[#f59d56]" />
-                {keyTermsCount > 0 && (
-                  <span className="text-[10px] font-bold tabular-nums text-[#d96917] dark:text-[#f59d56]">
-                    {highlightCount > 0 ? highlightCount : keyTermsCount}
-                  </span>
-                )}
-              </button>
-            </TooltipHint>
-          )}
-
           {/* 1. Read-Only Lock Toggle */}
           {!isLockedHidden && (
             <TooltipHint
@@ -2165,6 +2136,69 @@ export const NoteEditor = React.memo(function NoteEditor({
                 </button>
               </TooltipHint>
             </>
+          )}
+
+          {/* 4. Study Masking Tape (Icon-Only) */}
+          {!isLockedHidden && (
+            <TooltipHint
+              label="Study Masking Tape"
+              description="Turn highlights & bold terms into tap-to-reveal study tape"
+            >
+              <button
+                type="button"
+                onClick={() => {
+                  setStudyMaskActive((v) => !v);
+                  setStudyRevealAll(false);
+                }}
+                aria-label="Toggle Study Masking Tape"
+                className={`w-8 h-8 rounded-lg flex items-center justify-center transition-colors ${
+                  studyMaskActive
+                    ? 'bg-orange-100 dark:bg-orange-950/70 text-[#d96917] dark:text-[#f59d56] ring-1 ring-orange-300 dark:ring-orange-800'
+                    : 'text-[#d96917] dark:text-[#f59d56] hover:bg-slate-100 dark:hover:bg-slate-800'
+                }`}
+              >
+                <EyeOff className="w-4 h-4" />
+              </button>
+            </TooltipHint>
+          )}
+
+          {/* 5. Raw Markdown / Block Edit Toggle (Icon-Only) */}
+          {!isLockedHidden && (
+            <TooltipHint
+              label={
+                editorMode === 'blocks'
+                  ? 'Raw Markdown'
+                  : 'Block Edit'
+              }
+              description={
+                editorMode === 'blocks'
+                  ? 'Switch to Raw Markdown source'
+                  : 'Switch back to interactive Block Edit'
+              }
+            >
+              <button
+                type="button"
+                onClick={() =>
+                  setEditorMode((m) => (m === 'blocks' ? 'markdown' : 'blocks'))
+                }
+                aria-label={
+                  editorMode === 'blocks'
+                    ? 'Switch to Raw Markdown'
+                    : 'Switch to Block Edit'
+                }
+                className={`w-8 h-8 rounded-lg flex items-center justify-center transition-colors ${
+                  editorMode === 'markdown'
+                    ? 'bg-indigo-100/90 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 ring-1 ring-indigo-300/70 dark:ring-indigo-800/70'
+                    : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                }`}
+              >
+                {editorMode === 'blocks' ? (
+                  <FileCode2 className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
+                ) : (
+                  <Blocks className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+                )}
+              </button>
+            </TooltipHint>
           )}
 
           {/* Hidden file input for Attach File inside More Menu */}
@@ -2486,28 +2520,6 @@ export const NoteEditor = React.memo(function NoteEditor({
                           <span className="truncate font-medium">Popup Note</span>
                         </span>
                         {showPopupNote && <Check className="w-3 h-3 shrink-0" />}
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setEditorMode((m) =>
-                            m === 'blocks' ? 'markdown' : 'blocks'
-                          );
-                          setShowMoreMenu(false);
-                        }}
-                        className="px-2.5 py-1.5 rounded-lg text-left flex items-center justify-between gap-1 text-slate-700 dark:text-slate-200 hover:bg-slate-100/80 dark:hover:bg-slate-800 transition-colors"
-                      >
-                        <span className="inline-flex items-center gap-2 min-w-0">
-                          {editorMode === 'blocks' ? (
-                            <FileCode2 className="w-3.5 h-3.5 shrink-0 text-indigo-600 dark:text-indigo-400" />
-                          ) : (
-                            <Blocks className="w-3.5 h-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
-                          )}
-                          <span className="truncate font-medium">
-                            {editorMode === 'blocks' ? 'Raw Markdown' : 'Rich Blocks'}
-                          </span>
-                        </span>
                       </button>
                     </>
                   )}
@@ -3763,44 +3775,6 @@ export const NoteEditor = React.memo(function NoteEditor({
                     <path d="M13 6.5H8l2.5 2.5L8 11.5h5" stroke="#dc2626" />
                     <path d="m6.5 15 3.5 3.5 13.5-13" stroke="#2563eb" />
                   </svg>
-                </button>
-              </TooltipHint>
-            </div>
-
-            {/* SS2 Fix: Icon-Only Blocks (/) & Markdown Mode Switch */}
-            <div className="flex items-center gap-0.5 p-0.5 rounded-lg bg-slate-200/70 dark:bg-slate-800 shrink-0">
-              <TooltipHint
-                label="Blocks Mode (/)"
-                description="Interactive drag & slash blocks"
-              >
-                <button
-                  type="button"
-                  aria-label="Blocks Mode"
-                  onClick={() => setEditorMode('blocks')}
-                  className={`w-7 h-6.5 rounded-md inline-flex items-center justify-center transition-colors ${
-                    editorMode === 'blocks'
-                      ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-2xs'
-                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
-                  }`}
-                >
-                  <Blocks className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
-                </button>
-              </TooltipHint>
-              <TooltipHint
-                label="Raw Markdown Mode"
-                description="View and edit portable Markdown source directly"
-              >
-                <button
-                  type="button"
-                  aria-label="Markdown Mode"
-                  onClick={() => setEditorMode('markdown')}
-                  className={`w-7 h-6.5 rounded-md inline-flex items-center justify-center transition-colors ${
-                    editorMode === 'markdown'
-                      ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-2xs'
-                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
-                  }`}
-                >
-                  <FileCode2 className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
                 </button>
               </TooltipHint>
             </div>

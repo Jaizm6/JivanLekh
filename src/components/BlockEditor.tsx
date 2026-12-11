@@ -302,6 +302,7 @@ export interface EditorBlock {
   rows?: string[][];
   tableMeta?: TableSheetMeta;
   listStyle?: ListStyleOption;
+  listStart?: number;
   blockColor?: EditorColorId | null;
   blockBg?: EditorColorId | null;
   // JivanLekh-Next custom block fields
@@ -662,6 +663,79 @@ function makeId(): string {
   return `blk_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
 }
 
+function splitMarkdownTableRow(rawRow: string): string[] {
+  const trimmed = rawRow.trim();
+  const withoutLeading = trimmed.startsWith('|') ? trimmed.slice(1) : trimmed;
+  const withoutTrailing =
+    withoutLeading.endsWith('|') && !withoutLeading.endsWith('\\|')
+      ? withoutLeading.slice(0, -1)
+      : withoutLeading;
+
+  const cells: string[] = [];
+  let cur = '';
+  let inCode = false;
+  for (let idx = 0; idx < withoutTrailing.length; idx++) {
+    const ch = withoutTrailing[idx];
+    if (ch === '\\' && idx + 1 < withoutTrailing.length && withoutTrailing[idx + 1] === '|') {
+      cur += '|';
+      idx++;
+      continue;
+    }
+    if (ch === '`') {
+      inCode = !inCode;
+      cur += ch;
+      continue;
+    }
+    if (ch === '|' && !inCode) {
+      cells.push(cur);
+      cur = '';
+      continue;
+    }
+    cur += ch;
+  }
+  cells.push(cur);
+
+  return cells.map((cell) =>
+    cell
+      .replace(/(?:<br\s*\/?>\s*){2,}/gi, '\n')
+      .replace(/<br\s*\/?>/gi, '\n')
+      .replace(/[ \t]*\n[ \t]*/g, '\n')
+      .replace(/\n{3,}/g, '\n\n')
+      .trim()
+  );
+}
+
+function isTableSeparatorLine(line: string): boolean {
+  const t = line.trim();
+  if (!t.includes('|') || !t.includes('-')) return false;
+  const stripped = t.replace(/^\|/, '').replace(/\|$/, '');
+  const cols = stripped.split('|').map((c) => c.trim());
+  return cols.length >= 1 && cols.every((c) => /^:?-{2,}:?$/.test(c));
+}
+
+function looksLikeMarkdownBlockText(text: string): boolean {
+  const normalized = (text || '').replace(/\r\n/g, '\n');
+  if (!normalized.trim()) return false;
+  return (
+    /(^|\n)\s*#{1,6}\s+\S/.test(normalized) ||
+    /(^|\n)\s*(`{3,}|~{3,})/.test(normalized) ||
+    /(^|\n)\s*\|.+\|\s*\n\s*\|?\s*:?-{2,}:?\s*\|/.test(normalized) ||
+    /(^|\n)\s*[-*+]\s+\S/.test(normalized) ||
+    /(^|\n)\s*\d+\.\s+\S/.test(normalized) ||
+    /(^|\n)\s*>\s+\S/.test(normalized) ||
+    /(^|\n)\s*(?:---|___|\*\*\*)\s*(\n|$)/.test(normalized) ||
+    /(^|\n)\s*:::(?:toggle|expense|sketch|voice|video|mindmap|network|chart|toc|bookmark|embed|mermaid|pdf|include|tabs|canvas|columns)\b/i.test(
+      normalized
+    )
+  );
+}
+
+function htmlHasSemanticRichStructure(html: string): boolean {
+  return /<(?:h[1-6]|ul|ol|li|table|thead|tbody|tr|th|td|pre|blockquote|hr|code-block|ms-code-block)\b/i.test(
+    html
+  );
+}
+
 export function parseMarkdownToBlocks(markdown: string): EditorBlock[] {
   const lines = (markdown || '').replace(/\r\n/g, '\n').split('\n');
   const blocks: EditorBlock[] = [];
@@ -684,10 +758,11 @@ export function parseMarkdownToBlocks(markdown: string): EditorBlock[] {
 
   while (i < lines.length) {
     const line = lines[i];
+    const trimmedLine = line.trim();
 
     // Hidden block color/background comment metadata <!-- block-style:color=...;bg=... -->
     const blockStyleMatch = /^<!--\s*block-style:([^>]+?)\s*-->$/i.exec(
-      line.trim()
+      trimmedLine
     );
     if (blockStyleMatch) {
       const parts = blockStyleMatch[1].split(';');
@@ -707,7 +782,7 @@ export function parseMarkdownToBlocks(markdown: string): EditorBlock[] {
 
     // Hidden list style comment metadata <!-- list-style:... -->
     const listStyleMatch = /^<!--\s*list-style:([a-z-]+)\s*-->$/i.exec(
-      line.trim()
+      trimmedLine
     );
     if (listStyleMatch) {
       const styleToken = listStyleMatch[1].toLowerCase();
@@ -720,20 +795,30 @@ export function parseMarkdownToBlocks(markdown: string): EditorBlock[] {
       continue;
     }
 
-    // Reset active list style runs on non-matching lines
+    // Reset active list style runs on non-matching lines (supports -, *, + bullets)
+    const isHorizontalRule = /^(?:[-*_]\s*){3,}$/.test(trimmedLine);
+    const isTodoLine = /^\s*[-*+]\s+\[( |x|X)\]\s*/.test(line);
     const isBulletLine =
-      /^\s*-\s+/.test(line) && !/^\s*-\s+\[( |x|X)\]\s*/.test(line);
+      !isHorizontalRule && !isTodoLine && /^\s*[-*+]\s+/.test(line);
     const isNumberedLine = /^\s*\d+\.\s+/.test(line);
-    if (!isBulletLine) pendingBulletStyle = undefined;
-    if (!isNumberedLine) pendingNumberedStyle = undefined;
+    if (!isBulletLine && trimmedLine !== '') pendingBulletStyle = undefined;
+    if (!isNumberedLine && trimmedLine !== '') pendingNumberedStyle = undefined;
 
-    // Code block ```lang
-    if (/^```/.test(line.trim())) {
-      const rawLang = line.trim().slice(3).trim();
+    // Code block ```lang or ````lang or ~~~lang (strict CommonMark spec, matching Joplin / markdown-it)
+    const fenceOpenMatch = /^(`{3,}|~{3,})(.*)$/.exec(trimmedLine);
+    if (
+      fenceOpenMatch &&
+      !(fenceOpenMatch[1][0] === '`' && fenceOpenMatch[2].includes('`'))
+    ) {
+      const fenceChars = fenceOpenMatch[1];
+      const fenceChar = fenceChars[0];
+      const fenceLen = fenceChars.length;
+      const rawLang = fenceOpenMatch[2].trim();
       const lang = rawLang ? normalizeCodeLanguage(rawLang) : 'auto';
+      const closeFenceRe = new RegExp(`^${fenceChar}{${fenceLen},}\\s*$`);
       const codeLines: string[] = [];
       i++;
-      while (i < lines.length && !/^```/.test(lines[i].trim())) {
+      while (i < lines.length && !closeFenceRe.test(lines[i].trim())) {
         codeLines.push(lines[i]);
         i++;
       }
@@ -1039,41 +1124,130 @@ export function parseMarkdownToBlocks(markdown: string): EditorBlock[] {
       continue;
     }
 
-    // Table block | a | b |
-    if (/^\s*\|.*\|\s*$/.test(line)) {
+    // Table block | a | b | (supports standard tables AND multi-line cells split by <br>\n\n<br>)
+    const hasFollowingSep =
+      i + 1 < lines.length &&
+      line.includes('|') &&
+      isTableSeparatorLine(lines[i + 1]);
+    if (hasFollowingSep || /^\s*\|.*\|\s*$/.test(line)) {
+      if (hasFollowingSep) {
+        const headerCells = splitMarkdownTableRow(line);
+        const sepCells = splitMarkdownTableRow(lines[i + 1]);
+        const expectedCols = Math.max(headerCells.length, sepCells.length, 1);
+        const parsedRows: string[][] = [headerCells];
+        i += 2;
+
+        while (i < lines.length) {
+          const rowStart = lines[i];
+          const rowStartTrimmed = rowStart.trim();
+          if (!rowStartTrimmed) {
+            // Stop at blank line between table and next block
+            break;
+          }
+          if (!rowStartTrimmed.startsWith('|')) {
+            break;
+          }
+          let combinedRow = rowStart;
+          i++;
+
+          // Stitch continuation lines when a cell contains `<br>\n\n<br>` wrapping across lines
+          let guard = 0;
+          while (i < lines.length && guard < 24) {
+            const curCells = splitMarkdownTableRow(combinedRow);
+            const endsWithPipe =
+              combinedRow.trimEnd().endsWith('|') &&
+              !combinedRow.trimEnd().endsWith('\\|');
+            if (endsWithPipe && curCells.length >= expectedCols) {
+              break;
+            }
+            const peek = lines[i];
+            const peekTrimmed = peek.trim();
+            // Stop if we clearly entered a new top-level block
+            if (
+              /^(?:#{1,6}\s+|`{3,}|~{3,}|(?:[-*_]\s*){3,}$|:::)/.test(peekTrimmed)
+            ) {
+              break;
+            }
+            // If peek is blank, only consume it if the next non-blank line continues this broken row (not a new `| ` row or heading)
+            if (peekTrimmed === '') {
+              let look = i + 1;
+              while (look < lines.length && lines[look].trim() === '') look++;
+              if (look >= lines.length) break;
+              const nextNonEmpty = lines[look].trim();
+              if (
+                nextNonEmpty.startsWith('|') ||
+                /^(?:#{1,6}\s+|`{3,}|~{3,}|(?:[-*_]\s*){3,}$|:::)/.test(
+                  nextNonEmpty
+                )
+              ) {
+                break;
+              }
+              // Consume the blank line(s) as a newline separator inside the cell
+              combinedRow += '\n' + lines[look];
+              i = look + 1;
+              guard++;
+              continue;
+            }
+            // If peek starts a brand-new table row AND we already look mostly done, stop
+            if (peekTrimmed.startsWith('|') && endsWithPipe) {
+              break;
+            }
+            combinedRow += '\n' + peek;
+            i++;
+            guard++;
+          }
+
+          parsedRows.push(splitMarkdownTableRow(combinedRow));
+        }
+
+        const maxCols = Math.max(
+          expectedCols,
+          ...parsedRows.map((r) => r.length)
+        );
+        const normalizedRows = parsedRows.map((r) =>
+          r.length < maxCols
+            ? [...r, ...Array(maxCols - r.length).fill('')]
+            : r.slice(0, maxCols)
+        );
+        pushBlock({
+          id: makeId(),
+          type: 'table',
+          text: '',
+          rows: normalizedRows,
+        });
+        continue;
+      }
+
       const tableLines: string[] = [];
       while (i < lines.length && /^\s*\|.*\|\s*$/.test(lines[i])) {
         tableLines.push(lines[i]);
         i++;
       }
       const parsedRows = tableLines
-        .filter((tl) => !/^\s*\|\s*[-:|\s]+\|\s*$/.test(tl))
-        .map((tl) =>
-          tl
-            .trim()
-            .replace(/^\|/, '')
-            .replace(/\|$/, '')
-            .split('|')
-            .map((cell) => cell.trim())
-        );
+        .filter((tl) => !isTableSeparatorLine(tl))
+        .map((tl) => splitMarkdownTableRow(tl));
       if (parsedRows.length > 0) {
+        const maxCols = Math.max(...parsedRows.map((r) => r.length), 1);
+        const normalizedRows = parsedRows.map((r) =>
+          r.length < maxCols ? [...r, ...Array(maxCols - r.length).fill('')] : r
+        );
         pushBlock({
           id: makeId(),
           type: 'table',
           text: '',
-          rows: parsedRows,
+          rows: normalizedRows,
         });
         continue;
       }
     }
 
-    if (/^---\s*$/.test(line.trim())) {
+    if (isHorizontalRule) {
       pushBlock({ id: makeId(), type: 'divider', text: '' });
       i++;
       continue;
     }
 
-    const headingMatch = /^(#{1,6})\s+(.*)$/.exec(line);
+    const headingMatch = /^\s*(#{1,6})\s+(.*)$/.exec(line);
     if (headingMatch) {
       const lvl = headingMatch[1].length as 1 | 2 | 3 | 4 | 5 | 6;
       pushBlock({
@@ -1085,7 +1259,7 @@ export function parseMarkdownToBlocks(markdown: string): EditorBlock[] {
       continue;
     }
 
-    const todoMatch = /^\s*-\s+\[( |x|X)\]\s*(.*)$/.exec(line);
+    const todoMatch = /^\s*[-*+]\s+\[( |x|X)\]\s*(.*)$/.exec(line);
     if (todoMatch) {
       pushBlock({
         id: makeId(),
@@ -1097,33 +1271,44 @@ export function parseMarkdownToBlocks(markdown: string): EditorBlock[] {
       continue;
     }
 
-    if (/^\s*-\s+/.test(line)) {
+    if (/^\s*[-*+]\s+/.test(line)) {
       pushBlock({
         id: makeId(),
         type: 'bullet',
-        text: line.replace(/^\s*-\s+/, ''),
+        text: line.replace(/^\s*[-*+]\s+/, ''),
         ...(pendingBulletStyle ? { listStyle: pendingBulletStyle } : {}),
       });
       i++;
       continue;
     }
 
-    if (/^\s*\d+\.\s+/.test(line)) {
+    const numberedMatch = /^\s*(\d+)\.\s+(.*)$/.exec(line);
+    if (numberedMatch) {
+      const parsedNum = Number(numberedMatch[1]);
+      const prevBlk = blocks[blocks.length - 1];
+      const isNewNumberedRun = !prevBlk || prevBlk.type !== 'numbered';
       pushBlock({
         id: makeId(),
         type: 'numbered',
-        text: line.replace(/^\s*\d+\.\s+/, ''),
+        text: numberedMatch[2],
         ...(pendingNumberedStyle ? { listStyle: pendingNumberedStyle } : {}),
+        ...(isNewNumberedRun && Number.isFinite(parsedNum) && parsedNum > 1
+          ? { listStart: parsedNum }
+          : {}),
       });
       i++;
       continue;
     }
 
     if (/^\s*>\s?/.test(line)) {
+      const rawQuote = line.replace(/^\s*>\s?/, '');
+      const formattedQuote = /^\s*[-*+]\s+/.test(rawQuote)
+        ? `• ${rawQuote.replace(/^\s*[-*+]\s+/, '')}`
+        : rawQuote;
       pushBlock({
         id: makeId(),
         type: 'quote',
-        text: line.replace(/^\s*>\s?/, ''),
+        text: formattedQuote,
       });
       i++;
       continue;
@@ -1205,8 +1390,13 @@ export function serializeBlocksToMarkdown(blocks: EditorBlock[]): string {
                 ? (b.listStyle as NumberedListStyle)
                 : 'decimal';
             const styleChanged = style !== prevNumStyle;
-            if (styleChanged) numCounter = 0;
-            numCounter += 1;
+            if (typeof b.listStart === 'number' && b.listStart > 0) {
+              numCounter = b.listStart;
+            } else if (styleChanged) {
+              numCounter = 1;
+            } else {
+              numCounter += 1;
+            }
             const needsHeader =
               styleChanged && (style !== 'decimal' || prevNumStyle !== null);
             prevNumStyle = style;
@@ -1223,7 +1413,12 @@ export function serializeBlocksToMarkdown(blocks: EditorBlock[]): string {
           case 'code': {
             const langTag =
               b.language && b.language !== 'auto' ? b.language : '';
-            return `\`\`\`${langTag}\n${b.text}\n\`\`\``;
+            const matches = (b.text || '').match(/`{3,}/g);
+            const maxRun = matches
+              ? Math.max(...matches.map((m) => m.length))
+              : 0;
+            const fence = '`'.repeat(Math.max(3, maxRun + 1));
+            return `${fence}${langTag}\n${b.text}\n${fence}`;
           }
           case 'math':
             return `$$\n${b.text}\n$$`;
@@ -1281,10 +1476,16 @@ export function serializeBlocksToMarkdown(blocks: EditorBlock[]): string {
                     ['Column 1', 'Column 2'],
                     ['', ''],
                   ];
-            const colCount = Math.max(1, rows[0].length);
-            const header = `| ${rows[0].join(' | ')} |`;
+            const colCount = Math.max(1, ...rows.map((r) => r.length));
+            const escapeCell = (val: string) =>
+              (val || '')
+                .replace(/\|/g, '\\|')
+                .replace(/\r?\n/g, '<br>');
+            const padRow = (r: string[]) =>
+              Array.from({ length: colCount }, (_, idx) => escapeCell(r[idx] ?? ''));
+            const header = `| ${padRow(rows[0]).join(' | ')} |`;
             const sep = `| ${Array(colCount).fill('---').join(' | ')} |`;
-            const body = rows.slice(1).map((r) => `| ${r.join(' | ')} |`);
+            const body = rows.slice(1).map((r) => `| ${padRow(r).join(' | ')} |`);
             return [header, sep, ...body].join('\n');
           }
           default:
@@ -2040,10 +2241,32 @@ function RichTextBlock({
         }
 
         // 3. Rich HTML clipboard payload (internal or external web/document paste)
+        // If clipboard plain text is raw Markdown wrapped in non-semantic HTML (e.g. copied from an editor/chat box),
+        // prefer full Markdown block parsing so headings, tables, lists, and code blocks convert cleanly!
         const html = e.clipboardData.getData('text/html');
+        const plain = e.clipboardData.getData('text/plain');
+        if (
+          plain &&
+          onPasteStructuredBlocks &&
+          looksLikeMarkdownBlockText(plain) &&
+          (!html || !htmlHasSemanticRichStructure(html))
+        ) {
+          const mdBlocks = parseMarkdownToBlocks(plain);
+          if (mdBlocks.length > 0) {
+            onPasteStructuredBlocks(mdBlocks);
+            return;
+          }
+        }
         if (html) {
           const parsedBlocks = clipboardHtmlToStoredBlocks(html);
-          if (parsedBlocks.length > 1 && onPasteClipboardBlocks) {
+          if (
+            (parsedBlocks.length > 1 ||
+              (parsedBlocks.length === 1 &&
+                (parsedBlocks[0].type === 'table' ||
+                  parsedBlocks[0].type === 'code' ||
+                  parsedBlocks[0].type === 'divider'))) &&
+            onPasteClipboardBlocks
+          ) {
             onPasteClipboardBlocks(parsedBlocks);
             return;
           }
@@ -2058,7 +2281,6 @@ function RichTextBlock({
         }
 
         // 4. Plain text fallback (also restores 100% lossless rich formatting when pasted via Android Gboard clipboard chips!)
-        const plain = e.clipboardData.getData('text/plain');
         if (!plain) return;
         const normPlain = normalizeClipboardPlain(plain);
         if (
@@ -2085,6 +2307,20 @@ function RichTextBlock({
             lastEmittedRef.current = nextVal;
             onChangeValue(nextVal);
             onSelectionActivity?.(el);
+            return;
+          }
+        }
+        if (
+          onPasteStructuredBlocks &&
+          (looksLikeMarkdownBlockText(plain) ||
+            plain.replace(/\r\n/g, '\n').includes('\n'))
+        ) {
+          const mdBlocks = parseMarkdownToBlocks(plain);
+          if (
+            mdBlocks.length > 1 ||
+            (mdBlocks.length === 1 && mdBlocks[0].type !== 'paragraph')
+          ) {
+            onPasteStructuredBlocks(mdBlocks);
             return;
           }
         }
@@ -5422,6 +5658,15 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
       if (pb.type === 'todo' && typeof pb.checked === 'boolean') {
         created.checked = pb.checked;
       }
+      if (pb.type === 'table' && pb.rows && pb.rows.length > 0) {
+        created.rows = pb.rows;
+      }
+      if (pb.type === 'code' && pb.language) {
+        created.language = normalizeCodeLanguage(pb.language);
+      }
+      if (pb.type === 'numbered' && typeof pb.listStart === 'number' && pb.listStart > 1) {
+        created.listStart = pb.listStart;
+      }
       return created;
     });
     insertStructuredBlocksAfterIndex(index, newBlocks, true);
@@ -6920,6 +7165,12 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
         }
       }}
       onPaste={(e) => {
+        if (
+          e.target instanceof HTMLTextAreaElement ||
+          e.target instanceof HTMLInputElement
+        ) {
+          return;
+        }
         if (readOnly || selectedBlockIds.length === 0) return;
         e.preventDefault();
         const set = new Set(selectedBlockIds);
@@ -6940,6 +7191,18 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
           }
         }
         const html = e.clipboardData.getData('text/html');
+        const plain = e.clipboardData.getData('text/plain');
+        if (
+          plain &&
+          looksLikeMarkdownBlockText(plain) &&
+          (!html || !htmlHasSemanticRichStructure(html))
+        ) {
+          const mdBlocks = parseMarkdownToBlocks(plain);
+          if (mdBlocks.length > 0) {
+            insertStructuredBlocksAfterIndex(firstIdx, mdBlocks, true);
+            return;
+          }
+        }
         if (html) {
           const parsedBlocks = clipboardHtmlToStoredBlocks(html);
           if (parsedBlocks.length > 0) {
@@ -6947,7 +7210,6 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
             return;
           }
         }
-        const plain = e.clipboardData.getData('text/plain');
         if (plain) {
           const normPlain = normalizeClipboardPlain(plain);
           if (
@@ -6965,17 +7227,20 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
             );
             return;
           }
-          const lines = plain.replace(/\r\n/g, '\n').split('\n').filter((l) => l.length > 0);
-          insertPastedClipboardBlocksAt(
-            firstIdx,
-            (lines.length > 0 ? lines : [plain]).map((l) => ({
-              type: 'paragraph',
-              text: l,
-            }))
-          );
+          const mdBlocks = parseMarkdownToBlocks(plain);
+          if (mdBlocks.length > 0) {
+            insertStructuredBlocksAfterIndex(firstIdx, mdBlocks, true);
+            return;
+          }
         }
       }}
       onKeyDown={(e) => {
+        if (
+          e.target instanceof HTMLTextAreaElement ||
+          e.target instanceof HTMLInputElement
+        ) {
+          return;
+        }
         if (selectedBlockIds.length === 0) {
           if (
             !readOnly &&
@@ -7043,7 +7308,10 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
             block.listStyle && VALID_NUMBERED_STYLES.has(block.listStyle)
               ? (block.listStyle as NumberedListStyle)
               : 'decimal';
-          if (lastRunNumStyle !== curNumStyle) {
+          if (typeof block.listStart === 'number' && block.listStart > 0) {
+            runNumber = block.listStart;
+            lastRunNumStyle = curNumStyle;
+          } else if (lastRunNumStyle !== curNumStyle) {
             runNumber = 1;
             lastRunNumStyle = curNumStyle;
           } else {
@@ -7829,7 +8097,13 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
                     textareaRef={(el) => {
                       inputRefs.current[block.id] = el;
                     }}
-                    onFocus={() => setFocusedBlockId(block.id)}
+                    onFocus={() => {
+                      setFocusedBlockId(block.id);
+                      if (selectedBlockIdsRef.current.length > 0) {
+                        setSelectedBlockIds([]);
+                        setSelectionAnchorId(null);
+                      }
+                    }}
                     onChangeCode={(nextCode) =>
                       updateBlock(block.id, { text: nextCode })
                     }

@@ -1180,9 +1180,9 @@ export function Sidebar({
             </div>
           </div>
 
-          {/* 3. M3 EXPRESSIVE CONNECTED BOTTOM CAPSULE DOCK: Sync | Theme Toggle | Settings | Bin */}
+          {/* 3. M3 EXPRESSIVE CONNECTED BOTTOM CAPSULE DOCK: Sync (Cookie) | Theme (Soft Burst) | Settings (Flower) | Bin (Gem) */}
           <div className="pt-1 shrink-0">
-            <div className="p-1 rounded-full bg-white/90 dark:bg-zinc-900/95 jl-surface border border-slate-200/85 dark:border-zinc-800/90 jl-border shadow-sm flex items-center gap-1">
+            <div className="p-1.5 rounded-full bg-white/90 dark:bg-zinc-900/95 jl-surface border border-slate-200/85 dark:border-zinc-800/90 jl-border shadow-sm flex items-center gap-1">
               <button
                 type="button"
                 id="btn-sidebar-sync"
@@ -1193,13 +1193,25 @@ export function Sidebar({
                     : 'Sync & Backup'
                 }
                 aria-label="Sync & Backup"
-                className={`w-10 h-10 shrink-0 flex items-center justify-center m3-spring active:scale-[0.92] ${
-                  activeSection === 'sync_backup'
-                    ? 'rounded-full bg-emerald-600 text-white shadow-xs'
-                    : 'rounded-full bg-sky-50/90 dark:bg-sky-950/45 hover:bg-sky-100 dark:hover:bg-sky-900/60 text-sky-600 dark:text-sky-400'
-                }`}
+                className="group w-10 h-10 shrink-0 rounded-full flex items-center justify-center m3-spring hover:scale-105 active:scale-[0.92]"
               >
-                <RefreshCw className="w-4 h-4" />
+                <M3Shape
+                  shape="cookie"
+                  className="w-9.5 h-9.5 m3-shape-interactive"
+                  fillClassName={
+                    activeSection === 'sync_backup'
+                      ? 'text-emerald-600'
+                      : 'text-sky-200/90 dark:text-sky-900/90 group-hover:text-sky-300/90 dark:group-hover:text-sky-800/90'
+                  }
+                >
+                  <RefreshCw
+                    className={`w-4 h-4 ${
+                      activeSection === 'sync_backup'
+                        ? 'text-white'
+                        : 'text-sky-600 dark:text-sky-400'
+                    }`}
+                  />
+                </M3Shape>
               </button>
 
               <button
@@ -1208,13 +1220,23 @@ export function Sidebar({
                 onClick={onToggleTheme}
                 title={`Switch to ${theme === 'dark' ? 'Light' : 'Dark'} Mode`}
                 aria-label={`Switch to ${theme === 'dark' ? 'Light' : 'Dark'} Mode`}
-                className="w-10 h-10 shrink-0 rounded-full flex items-center justify-center m3-spring active:scale-[0.92] bg-slate-100/90 dark:bg-zinc-800/90 hover:bg-amber-50 dark:hover:bg-zinc-700 text-slate-800 dark:text-zinc-200"
+                className="group w-10 h-10 shrink-0 rounded-full flex items-center justify-center m3-spring hover:scale-105 active:scale-[0.92]"
               >
-                {theme === 'dark' ? (
-                  <Sun className="w-4 h-4 text-amber-500" />
-                ) : (
-                  <Moon className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
-                )}
+                <M3Shape
+                  shape="soft-burst"
+                  className="w-9.5 h-9.5 m3-shape-interactive"
+                  fillClassName={
+                    theme === 'dark'
+                      ? 'text-amber-500/25 dark:text-amber-900/80 group-hover:text-amber-500/35'
+                      : 'text-slate-200/95 group-hover:text-amber-200/85'
+                  }
+                >
+                  {theme === 'dark' ? (
+                    <Sun className="w-4 h-4 text-amber-500" />
+                  ) : (
+                    <Moon className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+                  )}
+                </M3Shape>
               </button>
 
               <button
@@ -1222,19 +1244,29 @@ export function Sidebar({
                 id="btn-sidebar-settings"
                 onClick={() => navigateAndClose(onSelectSettings)}
                 title="Open Settings"
-                className={`flex-1 min-w-0 h-10 px-3 rounded-full flex items-center justify-center gap-1.5 text-xs font-bold m3-spring active:scale-[0.95] whitespace-nowrap ${
+                className={`group flex-1 min-w-0 h-10 pl-1.5 pr-3 rounded-full flex items-center justify-center gap-1.5 text-xs font-bold m3-spring active:scale-[0.95] whitespace-nowrap ${
                   activeSection === 'settings'
                     ? 'bg-emerald-600 text-white shadow-xs'
-                    : 'bg-emerald-50/85 dark:bg-emerald-950/40 hover:bg-emerald-100/90 dark:hover:bg-emerald-950/65 text-emerald-800 dark:text-emerald-200'
+                    : 'bg-emerald-50/85 dark:bg-emerald-950/40 hover:bg-emerald-100/90 dark:hover:bg-emerald-950/65 text-emerald-800 dark:text-emerald-200 border border-emerald-200/60 dark:border-emerald-900/50'
                 }`}
               >
-                <Settings
-                  className={`w-4 h-4 shrink-0 ${
+                <M3Shape
+                  shape="flower"
+                  className="w-7.5 h-7.5 shrink-0 m3-shape-interactive"
+                  fillClassName={
                     activeSection === 'settings'
-                      ? 'text-white'
-                      : 'text-emerald-600 dark:text-emerald-400'
-                  }`}
-                />
+                      ? 'text-white/25'
+                      : 'text-emerald-200/95 dark:text-emerald-900/90'
+                  }
+                >
+                  <Settings
+                    className={`w-3.5 h-3.5 shrink-0 ${
+                      activeSection === 'settings'
+                        ? 'text-white'
+                        : 'text-emerald-700 dark:text-emerald-300'
+                    }`}
+                  />
+                </M3Shape>
                 <span>Settings</span>
               </button>
 
@@ -1244,13 +1276,25 @@ export function Sidebar({
                 onClick={() => navigateAndClose(onSelectBin)}
                 title="Bin (30-day deleted items)"
                 aria-label="Open Bin"
-                className={`relative w-10 h-10 shrink-0 flex items-center justify-center m3-spring active:scale-[0.92] ${
-                  activeSection === 'bin'
-                    ? 'rounded-full bg-rose-600 text-white shadow-xs'
-                    : 'rounded-full bg-rose-50/75 dark:bg-rose-950/35 hover:bg-rose-100 dark:hover:bg-rose-950/60 text-rose-600 dark:text-rose-400'
-                }`}
+                className="group relative w-10 h-10 shrink-0 rounded-full flex items-center justify-center m3-spring hover:scale-105 active:scale-[0.92]"
               >
-                <Trash2 className="w-4 h-4" />
+                <M3Shape
+                  shape="gem"
+                  className="w-9.5 h-9.5 m3-shape-interactive"
+                  fillClassName={
+                    activeSection === 'bin'
+                      ? 'text-rose-600'
+                      : 'text-rose-200/90 dark:text-rose-900/85 group-hover:text-rose-300/85 dark:group-hover:text-rose-800/90'
+                  }
+                >
+                  <Trash2
+                    className={`w-4 h-4 ${
+                      activeSection === 'bin'
+                        ? 'text-white'
+                        : 'text-rose-600 dark:text-rose-400'
+                    }`}
+                  />
+                </M3Shape>
               </button>
             </div>
           </div>

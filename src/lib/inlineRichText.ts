@@ -258,17 +258,22 @@ export function markdownInlineToSafeHtml(raw: string): string {
     return inner;
   };
 
+  // Shield inline backtick code spans BEFORE DOM HTML parsing so literal tags like `<Site>` or `<br>` stay literal code text
+  const rawWithCodeStashed = raw.replace(/`([^`\n]+)`/g, (_, code) =>
+    stash(`<code>${escapeHtml(code)}</code>`)
+  );
+
   let htmlWithTags: string;
-  if (raw.includes('<') && typeof document !== 'undefined') {
+  if (rawWithCodeStashed.includes('<') && typeof document !== 'undefined') {
     const template = document.createElement('template');
-    const preSafe = raw.replace(
+    const preSafe = rawWithCodeStashed.replace(
       /<(?!\/?(?:span|u|strong|b|em|i|s|strike|del|mark|code|a|sup|sub|br)(?:\s|>|\/))/gi,
       '&lt;'
     );
     template.innerHTML = preSafe;
     htmlWithTags = Array.from(template.content.childNodes).map(sanitizeTree).join('');
   } else {
-    htmlWithTags = escapeHtml(raw);
+    htmlWithTags = escapeHtml(rawWithCodeStashed);
   }
 
   // Shield existing sanitized tags (including full inline-math chips so their inner KaTeX markup isn't mutated)
@@ -280,7 +285,6 @@ export function markdownInlineToSafeHtml(raw: string): string {
     .replace(/<[^>]+>/g, (tag) => stash(tag));
 
   let formatted = shielded
-    .replace(/`([^`\n]+)`/g, (_, code) => stash(`<code>${code}</code>`))
     .replace(
       /(^|[^\\$])\$(?!\s)((?:[^$\n\\]|\\.)+?)(?<!\s)\$(?!\d)/g,
       (full, lead, escapedExpr) => {
@@ -305,7 +309,7 @@ export function markdownInlineToSafeHtml(raw: string): string {
         );
       }
     )
-    .replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>')
+    .replace(/\*\*((?:[^\n*]|\*(?!\*))+?)\*\*/g, '<strong>$1</strong>')
     .replace(/==([^=\n]+)==/g, '<mark data-jl-bg="yellow">$1</mark>')
     .replace(/~~([^~\n]+)~~/g, '<s>$1</s>')
     .replace(/(^|[^\w*])\*([^*\n]+)\*(?!\w)/g, '$1<em>$2</em>')
@@ -2168,9 +2172,13 @@ export interface PastedClipboardBlock {
     | 'todo'
     | 'quote'
     | 'code'
+    | 'table'
     | 'divider';
   text: string;
   checked?: boolean;
+  rows?: string[][];
+  language?: string;
+  listStart?: number;
 }
 
 /**
@@ -2195,7 +2203,19 @@ export function clipboardHtmlToStoredBlocks(html: string): PastedClipboardBlock[
 
     const el = node as HTMLElement;
     const tag = el.tagName.toLowerCase();
-    if (tag === 'script' || tag === 'style' || tag === 'meta' || tag === 'link') {
+    if (
+      tag === 'script' ||
+      tag === 'style' ||
+      tag === 'meta' ||
+      tag === 'link' ||
+      tag === 'button' ||
+      tag === 'svg' ||
+      tag === 'noscript' ||
+      tag === 'template' ||
+      tag === 'select' ||
+      tag === 'textarea' ||
+      tag === 'nav'
+    ) {
       return '';
     }
     if (tag === 'br') return '\n';
@@ -2227,6 +2247,10 @@ export function clipboardHtmlToStoredBlocks(html: string): PastedClipboardBlock[
     } else if (tag === 'sub') {
       inner = `<sub>${inner}</sub>`;
     } else if (tag === 'code') {
+      if (inner.includes('\n') || inner.includes('`')) {
+        // Avoid wrapping multi-line code or raw backtick fence tokens in broken inline backticks
+        return inner;
+      }
       inner = `\`${inner}\``;
     } else if (tag === 'a') {
       const safeHref = sanitizeHref(el.getAttribute('href') || '');
@@ -2282,21 +2306,6 @@ export function clipboardHtmlToStoredBlocks(html: string): PastedClipboardBlock[
     return inner;
   };
 
-  const BLOCK_TAGS = new Set([
-    'p',
-    'div',
-    'h1',
-    'h2',
-    'h3',
-    'h4',
-    'h5',
-    'h6',
-    'li',
-    'blockquote',
-    'pre',
-    'hr',
-  ]);
-
   const blocks: PastedClipboardBlock[] = [];
   let inlineBuffer = '';
 
@@ -2312,6 +2321,185 @@ export function clipboardHtmlToStoredBlocks(html: string): PastedClipboardBlock[
     inlineBuffer = '';
   };
 
+  const serializeTableCell = (cellEl: HTMLElement): string => {
+    const parts: string[] = [];
+    for (const child of Array.from(cellEl.childNodes)) {
+      if (child.nodeType === Node.ELEMENT_NODE) {
+        const tag = (child as HTMLElement).tagName.toLowerCase();
+        if (tag === 'p' || tag === 'div' || tag === 'li') {
+          const inner = Array.from(child.childNodes).map(serializeInlineChild).join('').trim();
+          if (inner) parts.push(inner);
+          continue;
+        }
+      }
+      const txt = serializeInlineChild(child);
+      if (txt) parts.push(txt);
+    }
+    return parts
+      .join('\n')
+      .replace(/[ \t]*\n[ \t]*/g, '\n')
+      .replace(/\n{3,}/g, '\n\n')
+      .trim();
+  };
+
+  const extractListItems = (listEl: HTMLElement, isOrdered: boolean) => {
+    const startAttr = isOrdered ? Number(listEl.getAttribute('start') || '1') : 1;
+    let firstOrderedPending = isOrdered && Number.isFinite(startAttr) && startAttr > 1;
+    for (const li of Array.from(listEl.children)) {
+      if (li.tagName.toLowerCase() !== 'li') continue;
+      const checkbox = li.querySelector<HTMLInputElement>(
+        ':scope > input[type="checkbox"], :scope > p > input[type="checkbox"]'
+      );
+      const inlineNodes: Node[] = [];
+      const nestedBlocks: HTMLElement[] = [];
+
+      const NESTED_LI_BLOCK_SELECTOR =
+        'ul, ol, pre, table, blockquote, code-block, ms-code-block';
+
+      for (const child of Array.from(li.childNodes)) {
+        if (child === checkbox) continue;
+        if (child.nodeType === Node.ELEMENT_NODE) {
+          const cEl = child as HTMLElement;
+          const cTag = cEl.tagName.toLowerCase();
+          if (
+            cTag === 'ul' ||
+            cTag === 'ol' ||
+            cTag === 'pre' ||
+            cTag === 'table' ||
+            cTag === 'blockquote' ||
+            cTag === 'code-block' ||
+            cTag === 'ms-code-block' ||
+            cTag === 'figure' ||
+            cEl.classList?.contains('code-block')
+          ) {
+            nestedBlocks.push(cEl);
+            continue;
+          }
+          if (cEl.querySelector(NESTED_LI_BLOCK_SELECTOR) !== null) {
+            nestedBlocks.push(cEl);
+            continue;
+          }
+          if (cTag === 'p' || cTag === 'div') {
+            // Regular <p>/<div> inside <li> without nested block structures: serialize its children inline
+            for (const n of Array.from(cEl.childNodes)) {
+              if (n !== checkbox) inlineNodes.push(n);
+            }
+            continue;
+          }
+        }
+        inlineNodes.push(child);
+      }
+
+      const text = inlineNodes
+        .map(serializeInlineChild)
+        .join('')
+        .replace(/^\n+|\n+$/g, '')
+        .trim();
+
+      if (checkbox) {
+        blocks.push({ type: 'todo', checked: checkbox.checked, text });
+      } else if (text) {
+        const listStart = firstOrderedPending ? startAttr : undefined;
+        if (isOrdered) firstOrderedPending = false;
+        blocks.push({
+          type: isOrdered ? 'numbered' : 'bullet',
+          text,
+          ...(listStart ? { listStart } : {}),
+        });
+      }
+
+      for (const nested of nestedBlocks) {
+        const nTag = nested.tagName.toLowerCase();
+        if (nTag === 'ul' || nTag === 'ol') {
+          extractListItems(nested, nTag === 'ol');
+        } else {
+          walkBlockNodes(nested.parentElement === li ? { childNodes: [nested] } as unknown as Node : nested);
+        }
+      }
+    }
+  };
+
+  const KNOWN_CODE_LANG_LABELS = new Set([
+    'text',
+    'txt',
+    'plain',
+    'plain text',
+    'plaintext',
+    'markdown',
+    'md',
+    'bash',
+    'sh',
+    'shell',
+    'zsh',
+    'json',
+    'xml',
+    'html',
+    'css',
+    'javascript',
+    'js',
+    'typescript',
+    'ts',
+    'python',
+    'py',
+    'sql',
+    'yaml',
+    'yml',
+    'diff',
+    'java',
+    'c',
+    'cpp',
+    'c++',
+    'csharp',
+    'c#',
+    'go',
+    'rust',
+    'php',
+    'ruby',
+    'swift',
+    'kotlin',
+    'dart',
+    'code',
+    'code snippet',
+  ]);
+
+  const IGNORED_BLOCK_TAGS = new Set([
+    'script',
+    'style',
+    'meta',
+    'link',
+    'button',
+    'svg',
+    'noscript',
+    'template',
+    'select',
+    'textarea',
+    'nav',
+  ]);
+
+  const BLOCK_DESCENDANT_SELECTOR =
+    'pre, table, ul, ol, h1, h2, h3, h4, h5, h6, blockquote, hr, p, div, li, section, article, figure, aside, details, code-block, ms-code-block';
+
+  const extractCodeLanguage = (preEl: HTMLElement): string | undefined => {
+    const codeEl = preEl.querySelector('code');
+    const cls = `${preEl.className || ''} ${codeEl?.className || ''}`;
+    const langMatch = /(?:language-|lang-)([a-zA-Z0-9_+#.-]+)/i.exec(cls);
+    return langMatch ? langMatch[1].toLowerCase() : undefined;
+  };
+
+  const extractCodeText = (el: HTMLElement): string => {
+    const clone = el.cloneNode(true) as HTMLElement;
+    clone
+      .querySelectorAll('button, svg, [aria-hidden="true"]')
+      .forEach((n) => n.remove());
+    clone.querySelectorAll('br').forEach((br) => {
+      br.replaceWith(document.createTextNode('\n'));
+    });
+    return (clone.textContent || '')
+      .replace(/\u200B/g, '')
+      .replace(/\r\n/g, '\n')
+      .replace(/^\n+|\n+$/g, '');
+  };
+
   const walkBlockNodes = (parent: Node) => {
     for (const child of Array.from(parent.childNodes)) {
       if (child.nodeType === Node.TEXT_NODE) {
@@ -2325,28 +2513,66 @@ export function clipboardHtmlToStoredBlocks(html: string): PastedClipboardBlock[
 
       const el = child as HTMLElement;
       const tag = el.tagName.toLowerCase();
-      if (tag === 'script' || tag === 'style' || tag === 'meta' || tag === 'link') {
+      if (IGNORED_BLOCK_TAGS.has(tag)) {
+        continue;
+      }
+
+      // Recognize dedicated code-block wrapper elements (e.g. Gemini <code-block>, AI Studio <ms-code-block>, ChatGPT/Notion code containers)
+      if (
+        (tag === 'code-block' ||
+          tag === 'ms-code-block' ||
+          tag === 'figure' ||
+          el.classList?.contains('code-block')) &&
+        el.querySelector('pre')
+      ) {
+        const preEl = el.querySelector('pre') as HTMLElement;
+        flushInlineBuffer();
+        let lang = extractCodeLanguage(preEl);
+        if (!lang) {
+          // Check if wrapper has a language label outside <pre>
+          const labelClone = el.cloneNode(true) as HTMLElement;
+          labelClone.querySelectorAll('pre, button, svg').forEach((n) => n.remove());
+          const headerTxt = (labelClone.textContent || '').trim().toLowerCase();
+          if (headerTxt && KNOWN_CODE_LANG_LABELS.has(headerTxt)) {
+            lang = headerTxt === 'plain text' ? 'plaintext' : headerTxt;
+          }
+        }
+        const codeTxt = extractCodeText(preEl);
+        blocks.push({
+          type: 'code',
+          text: codeTxt,
+          ...(lang && lang !== 'code' && lang !== 'code snippet'
+            ? { language: lang }
+            : {}),
+        });
+        continue;
+      }
+
+      if (tag === 'table') {
+        flushInlineBuffer();
+        const rows: string[][] = [];
+        const trs = Array.from(el.querySelectorAll('tr'));
+        for (const tr of trs) {
+          const cells = Array.from(tr.children).filter((c) => {
+            const ct = c.tagName.toLowerCase();
+            return ct === 'th' || ct === 'td';
+          }) as HTMLElement[];
+          if (cells.length === 0) continue;
+          rows.push(cells.map(serializeTableCell));
+        }
+        if (rows.length > 0) {
+          const maxCols = Math.max(...rows.map((r) => r.length), 1);
+          const normalizedRows = rows.map((r) =>
+            r.length < maxCols ? [...r, ...Array(maxCols - r.length).fill('')] : r
+          );
+          blocks.push({ type: 'table', text: '', rows: normalizedRows });
+        }
         continue;
       }
 
       if (tag === 'ul' || tag === 'ol') {
         flushInlineBuffer();
-        const isOrdered = tag === 'ol';
-        for (const li of Array.from(el.children)) {
-          if (li.tagName.toLowerCase() !== 'li') continue;
-          const checkbox = li.querySelector<HTMLInputElement>('input[type="checkbox"]');
-          if (checkbox) {
-            const text = Array.from(li.childNodes)
-              .filter((n) => n !== checkbox)
-              .map(serializeInlineChild)
-              .join('')
-              .trim();
-            blocks.push({ type: 'todo', checked: checkbox.checked, text });
-          } else {
-            const text = Array.from(li.childNodes).map(serializeInlineChild).join('').trim();
-            blocks.push({ type: isOrdered ? 'numbered' : 'bullet', text });
-          }
-        }
+        extractListItems(el, tag === 'ol');
         continue;
       }
 
@@ -2358,17 +2584,57 @@ export function clipboardHtmlToStoredBlocks(html: string): PastedClipboardBlock[
 
       if (tag === 'pre') {
         flushInlineBuffer();
+        const lang = extractCodeLanguage(el);
         blocks.push({
           type: 'code',
-          text: (el.textContent || '').replace(/\u200B/g, '').replace(/\n$/, ''),
+          text: extractCodeText(el),
+          ...(lang ? { language: lang } : {}),
+        });
+        continue;
+      }
+
+      // Standalone multi-line <code> block without <pre>
+      if (tag === 'code' && (el.textContent || '').includes('\n')) {
+        flushInlineBuffer();
+        const cls = el.className || '';
+        const langMatch = /(?:language-|lang-)([a-zA-Z0-9_+#.-]+)/i.exec(cls);
+        blocks.push({
+          type: 'code',
+          text: extractCodeText(el),
+          ...(langMatch ? { language: langMatch[1].toLowerCase() } : {}),
         });
         continue;
       }
 
       if (tag === 'blockquote') {
         flushInlineBuffer();
-        const text = Array.from(el.childNodes).map(serializeInlineChild).join('').trim();
-        if (text) blocks.push({ type: 'quote', text });
+        const lines: string[] = [];
+        const extractQuoteParts = (container: HTMLElement) => {
+          for (const qChild of Array.from(container.childNodes)) {
+            if (qChild.nodeType === Node.ELEMENT_NODE) {
+              const qEl = qChild as HTMLElement;
+              const qTag = qEl.tagName.toLowerCase();
+              if (qTag === 'ul' || qTag === 'ol') {
+                for (const li of Array.from(qEl.children)) {
+                  const t = Array.from(li.childNodes).map(serializeInlineChild).join('').trim();
+                  if (t) lines.push(`• ${t}`);
+                }
+                continue;
+              }
+              if (qTag === 'p' || qTag === 'div') {
+                const t = Array.from(qEl.childNodes).map(serializeInlineChild).join('').trim();
+                if (t) lines.push(t);
+                continue;
+              }
+            }
+            const t = serializeInlineChild(qChild).trim();
+            if (t) lines.push(t);
+          }
+        };
+        extractQuoteParts(el);
+        for (const ql of lines) {
+          blocks.push({ type: 'quote', text: ql });
+        }
         continue;
       }
 
@@ -2388,21 +2654,45 @@ export function clipboardHtmlToStoredBlocks(html: string): PastedClipboardBlock[
         continue;
       }
 
-      if (tag === 'p' || tag === 'div') {
-        const hasChildBlocks = Array.from(el.children).some((c) =>
-          BLOCK_TAGS.has(c.tagName.toLowerCase()) ||
-          c.tagName.toLowerCase() === 'ul' ||
-          c.tagName.toLowerCase() === 'ol'
-        );
-        if (hasChildBlocks) {
-          flushInlineBuffer();
-          walkBlockNodes(el);
-        } else {
-          flushInlineBuffer();
-          const text = Array.from(el.childNodes).map(serializeInlineChild).join('').replace(/\n+$/g, '');
-          if (text.trim()) {
-            blocks.push({ type: 'paragraph', text });
-          }
+      // Deep check: ANY container (including custom web components, <span>, <div>, <p>, <section>, <figure>, etc.)
+      // that contains block descendants MUST be traversed recursively instead of flattened into inlineBuffer!
+      if (el.querySelector(BLOCK_DESCENDANT_SELECTOR) !== null) {
+        flushInlineBuffer();
+        walkBlockNodes(el);
+        continue;
+      }
+
+      if (
+        tag === 'p' ||
+        tag === 'div' ||
+        tag === 'section' ||
+        tag === 'article' ||
+        tag === 'header' ||
+        tag === 'main' ||
+        tag === 'aside' ||
+        tag === 'figure'
+      ) {
+        flushInlineBuffer();
+        if (
+          el.children.length === 1 &&
+          el.children[0].tagName.toLowerCase() === 'code' &&
+          (el.children[0].textContent || '').includes('\n') &&
+          (el.textContent || '').trim() === (el.children[0].textContent || '').trim()
+        ) {
+          const codeChild = el.children[0] as HTMLElement;
+          const langMatch = /(?:language-|lang-)([a-zA-Z0-9_+#.-]+)/i.exec(
+            codeChild.className || ''
+          );
+          blocks.push({
+            type: 'code',
+            text: extractCodeText(codeChild),
+            ...(langMatch ? { language: langMatch[1].toLowerCase() } : {}),
+          });
+          continue;
+        }
+        const text = Array.from(el.childNodes).map(serializeInlineChild).join('').replace(/\n+$/g, '');
+        if (text.trim()) {
+          blocks.push({ type: 'paragraph', text });
         }
         continue;
       }
@@ -2414,6 +2704,83 @@ export function clipboardHtmlToStoredBlocks(html: string): PastedClipboardBlock[
   walkBlockNodes(tpl.content);
   flushInlineBuffer();
 
-  return blocks;
+  // Post-pass 1: Absorb stray code-block header labels (e.g. a lone "markdown" / "text" / "Copy code" paragraph right before a code block)
+  const cleanedBlocks: PastedClipboardBlock[] = [];
+  for (let i = 0; i < blocks.length; i++) {
+    const cur = blocks[i];
+    const next = blocks[i + 1];
+    if (cur.type === 'paragraph' && next?.type === 'code') {
+      const t = cur.text.trim().toLowerCase();
+      if (
+        t === 'copy code' ||
+        t === 'copy' ||
+        KNOWN_CODE_LANG_LABELS.has(t)
+      ) {
+        if (!next.language && KNOWN_CODE_LANG_LABELS.has(t) && t !== 'code' && t !== 'code snippet') {
+          next.language = t === 'plain text' ? 'plaintext' : t;
+        }
+        continue;
+      }
+    }
+    cleanedBlocks.push(cur);
+  }
+
+  // Post-pass 2: Collapse fenced ``` ... ``` paragraph runs (when web HTML wrapped raw markdown fences in <p> tags)
+  const finalBlocks: PastedClipboardBlock[] = [];
+  let idx = 0;
+  while (idx < cleanedBlocks.length) {
+    const blk = cleanedBlocks[idx];
+    if (blk.type === 'paragraph') {
+      const t = blk.text.trim();
+      const openFence = /^(`{3,}|~{3,})(.*)$/.exec(t);
+      if (openFence && !(openFence[1][0] === '`' && openFence[2].includes('`'))) {
+        const fChar = openFence[1][0];
+        const fLen = openFence[1].length;
+        const lang = openFence[2].trim();
+        const closeRe = new RegExp(`^${fChar}{${fLen},}\\s*$`);
+        let closeIdx = -1;
+        for (let j = idx + 1; j < cleanedBlocks.length; j++) {
+          if (
+            cleanedBlocks[j].type === 'paragraph' &&
+            closeRe.test(cleanedBlocks[j].text.trim())
+          ) {
+            closeIdx = j;
+            break;
+          }
+        }
+        if (closeIdx > idx) {
+          const codeText = cleanedBlocks
+            .slice(idx + 1, closeIdx)
+            .map((b) => b.text)
+            .join('\n');
+          finalBlocks.push({
+            type: 'code',
+            text: codeText,
+            ...(lang ? { language: lang } : {}),
+          });
+          idx = closeIdx + 1;
+          continue;
+        }
+        // CommonMark §4.5: an unclosed fenced code block extends to the end of the document
+        if (closeIdx === -1 && idx + 1 < cleanedBlocks.length) {
+          const codeText = cleanedBlocks
+            .slice(idx + 1)
+            .map((b) => b.text)
+            .join('\n');
+          finalBlocks.push({
+            type: 'code',
+            text: codeText,
+            ...(lang ? { language: lang } : {}),
+          });
+          idx = cleanedBlocks.length;
+          continue;
+        }
+      }
+    }
+    finalBlocks.push(blk);
+    idx++;
+  }
+
+  return finalBlocks;
 }
 

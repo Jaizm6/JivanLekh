@@ -37,6 +37,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { TooltipHint } from '../TooltipHint';
+import { markdownInlineToSafeHtml } from '../../lib/inlineRichText';
 
 export type TableColAlign = 'left' | 'center' | 'right';
 export type TableSummaryFn = 'none' | 'sum' | 'avg' | 'count' | 'min' | 'max';
@@ -2136,12 +2137,16 @@ const SheetCell = React.memo(function SheetCell({
           />
         ) : (
           <div
+            data-rich-block={!isFormula && displayValue ? 'true' : undefined}
             role={readOnly ? undefined : 'textbox'}
             tabIndex={readOnly ? undefined : 0}
             onClick={
               readOnly
                 ? undefined
-                : () => onActivateCell(rIdx, cIdx)
+                : (e) => {
+                    if ((e.target as HTMLElement | null)?.closest('a')) return;
+                    onActivateCell(rIdx, cIdx);
+                  }
             }
             onFocus={
               readOnly
@@ -2152,12 +2157,20 @@ const SheetCell = React.memo(function SheetCell({
               readOnly ? 'select-text' : 'cursor-text'
             } ${alignClass} ${weightClass} ${colorClass}`}
           >
-            {displayValue || (
-              placeholder ? (
-                <span className="text-slate-400/70 select-none">{placeholder}</span>
+            {displayValue ? (
+              isFormula ? (
+                displayValue
               ) : (
-                <span className="opacity-0 select-none">&#8203;</span>
+                <span
+                  dangerouslySetInnerHTML={{
+                    __html: markdownInlineToSafeHtml(displayValue),
+                  }}
+                />
               )
+            ) : placeholder ? (
+              <span className="text-slate-400/70 select-none">{placeholder}</span>
+            ) : (
+              <span className="opacity-0 select-none">&#8203;</span>
             )}
           </div>
         )}
