@@ -70,6 +70,7 @@ import {
   STORAGE_WARNING_THRESHOLD_PERCENT,
   measureLocalStorageUsage,
 } from '../lib/storage';
+import { hashAppLockPin } from '../lib/cryptoBackup';
 
 export type SettingsSectionId =
   | 'profile'
@@ -375,7 +376,8 @@ export function SettingsView({
   };
   const [searchQuery, setSearchQuery] = useState('');
   const [draftPalette, setDraftPalette] = useState<ThemePalette>(activePalette);
-  const [pinDraft, setPinDraft] = useState(settings.appLockPin || '');
+  const [pinDraft, setPinDraft] = useState('');
+  const [pinSaving, setPinSaving] = useState(false);
   const [pinStatus, setPinStatus] = useState<string | null>(null);
   const [dictWord, setDictWord] = useState('');
   const [importPass, setImportPass] = useState('');
@@ -850,15 +852,31 @@ export function SettingsView({
     }
   };
 
-  const handleSavePin = (e: React.FormEvent) => {
+  const handleSavePin = async (e: React.FormEvent) => {
     e.preventDefault();
     const cleaned = pinDraft.trim();
     if (cleaned.length < 4) {
       setPinStatus('PIN must be at least 4 characters.');
       return;
     }
-    onUpdateSettings({ appLockEnabled: true, appLockPin: cleaned });
-    setPinStatus('App Lock enabled and saved locally.');
+    setPinSaving(true);
+    setPinStatus('Securing PIN locally…');
+    try {
+      const appLockPinHash = await hashAppLockPin(cleaned);
+      onUpdateSettings({
+        appLockEnabled: true,
+        appLockPinHash,
+        appLockPin: undefined,
+      });
+      setPinDraft('');
+      setPinStatus('App Lock enabled (stored locally as a salted PBKDF2 hash).');
+    } catch (err) {
+      setPinStatus(
+        err instanceof Error ? err.message : 'Could not save App Lock PIN.'
+      );
+    } finally {
+      setPinSaving(false);
+    }
   };
 
   const handleAddDictionaryWord = (e: React.FormEvent) => {
@@ -2130,15 +2148,20 @@ export function SettingsView({
                         type="password"
                         value={pinDraft}
                         onChange={(e) => setPinDraft(e.target.value)}
-                        placeholder="Set 4+ character App Lock PIN…"
+                        placeholder={
+                          settings.appLockEnabled
+                            ? 'Enter new 4+ character PIN to change…'
+                            : 'Set 4+ character App Lock PIN…'
+                        }
                         className="flex-1 h-9 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs"
                       />
                       <button
                         type="submit"
-                        className="h-9 px-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5"
+                        disabled={pinSaving}
+                        className="h-9 px-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5"
                       >
                         <KeyRound className="w-3.5 h-3.5" />
-                        Save PIN
+                        {pinSaving ? 'Saving…' : 'Save PIN'}
                       </button>
                     </form>
                     {settings.appLockEnabled && (
@@ -2156,7 +2179,8 @@ export function SettingsView({
                           onClick={() => {
                             onUpdateSettings({
                               appLockEnabled: false,
-                              appLockPin: '',
+                              appLockPin: undefined,
+                              appLockPinHash: undefined,
                             });
                             setPinDraft('');
                             setPinStatus('App Lock disabled.');

@@ -9,6 +9,7 @@ import type {
   SyncRulesConfig,
 } from '../types/jivanlekh';
 import { PROVIDER_CATALOG } from '../lib/providerCatalog';
+import { hasCachedSyncKey } from '../lib/cryptoBackup';
 import { ProviderLogo } from './ProviderLogos';
 
 interface Props {
@@ -47,9 +48,11 @@ export function SyncRulesModal({
     (p) => !p.secondaryBackupOnly && !p.comingSoon && providers[p.id]?.connected
   );
 
+  const hasSessionKey = hasCachedSyncKey(draft.syncSalt);
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (draft.syncEncryptionEnabled && !passphrase.trim()) {
+    if (draft.syncEncryptionEnabled && !passphrase.trim() && !hasSessionKey) {
       setPassphraseError(
         'Enter a Sync Passphrase to enable AES-256-GCM client-side encryption.'
       );
@@ -245,7 +248,7 @@ export function SyncRulesModal({
                     Client-Side AES-256-GCM Sync Encryption
                   </p>
                   <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                    Encrypts payloads locally (PBKDF2-SHA256 + AES-GCM 256-bit) before uploading to any connected drive.
+                    Encrypts payloads locally (PBKDF2-SHA256 600,000 iterations + AES-GCM 256-bit) with a fresh 12-byte IV on every push.
                   </p>
                 </div>
               </div>
@@ -276,7 +279,11 @@ export function SyncRulesModal({
                       setPassphraseError(null);
                       setPassphrase(e.target.value);
                     }}
-                    placeholder="Enter Sync Passphrase (same on all devices)"
+                    placeholder={
+                      hasSessionKey
+                        ? 'Key unlocked for this session (enter to change passphrase)'
+                        : 'Enter Sync Passphrase (same on all devices)'
+                    }
                     className="w-full h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-emerald-500"
                   />
                 </div>
@@ -298,7 +305,7 @@ export function SyncRulesModal({
                   />
                 </div>
                 <p className="text-[11px] text-slate-600 dark:text-slate-400 leading-relaxed">
-                  Use the exact same passphrase on Android and Web devices so downloads decrypt automatically before LWW merge.
+                  Your passphrase is never stored on disk. The encryption key is derived once per session using a shared sync salt and kept only as a non-extractable in-memory key.
                 </p>
                 {passphraseError && (
                   <p className="text-[11px] font-medium text-rose-600 dark:text-rose-400">

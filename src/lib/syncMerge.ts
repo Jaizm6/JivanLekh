@@ -4,6 +4,7 @@ import type {
   SyncConflictRecord,
 } from '../types/jivanlekh';
 import { stripUnreadableNoteFields } from './cryptoXChaCha';
+import { preserveLocalDeviceSettings } from './cryptoBackup';
 
 const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
 const CONCURRENT_CONFLICT_WINDOW_MS = 60 * 1000;
@@ -248,7 +249,9 @@ export function mergeJivanlekhData(
   const localSettingsTs = parseIsoMs(local.settings?.updatedAt);
   const remoteSettingsTs = parseIsoMs(remote.settings?.updatedAt);
   const mergedSettings =
-    remoteSettingsTs > localSettingsTs ? remote.settings : local.settings;
+    remoteSettingsTs > localSettingsTs && remote.settings
+      ? preserveLocalDeviceSettings(local.settings, remote.settings)
+      : local.settings;
 
   const cleanNotes = Array.from(mergedNotesMap.values()).map((n) =>
     stripUnreadableNoteFields(n)

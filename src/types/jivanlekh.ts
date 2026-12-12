@@ -201,12 +201,22 @@ export interface WorkspaceSettings {
   privacyMode?: boolean;
   notificationsEnabled?: boolean;
   appLockEnabled?: boolean;
+  /** Legacy plaintext PIN — automatically migrated to appLockPinHash on startup and stripped before sync/backup. */
   appLockPin?: string;
+  /** Device-only salted PBKDF2-SHA256 PIN hash — never synced or backed up. */
+  appLockPinHash?: AppLockPinHash | null;
   maxRevisionHistory?: number;
   pdfOpenMode?: 'ask' | 'system_default' | 'android_intent' | 'google_viewer';
   savedSearches?: SavedSearchItem[];
   autoPurgeDays: number;
   updatedAt: string;
+}
+
+export interface AppLockPinHash {
+  alg: 'PBKDF2-SHA256';
+  iterations: number;
+  salt: string;
+  hash: string;
 }
 
 export interface SyncConflictRecord {
@@ -242,6 +252,8 @@ export interface SyncRulesConfig {
   network: NetworkPreference;
   syncEncryptionEnabled?: boolean;
   syncPassphraseHint?: string;
+  /** Random base64 salt generated once when sync encryption is first enabled or adopted from remote sync bundle. */
+  syncSalt?: string | null;
 }
 
 export interface BackupRulesConfig {

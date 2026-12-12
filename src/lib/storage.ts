@@ -858,6 +858,7 @@ export const DEFAULT_SYNC_RULES: SyncRulesConfig = {
   network: 'any',
   syncEncryptionEnabled: false,
   syncPassphraseHint: '',
+  syncSalt: null,
 };
 
 export function loadSyncRules(): SyncRulesConfig {

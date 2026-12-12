@@ -73,6 +73,15 @@ import {
   mergeBackupIntoWorkspace,
   mergeJivanlekhData,
 } from './lib/syncMerge';
+import {
+  clearSyncKeyCache,
+  generateSyncSalt,
+  hasCachedSyncKey,
+  hashAppLockPin,
+  preserveLocalDeviceSettings,
+  unlockSyncAesKey,
+  verifyAppLockPin,
+} from './lib/cryptoBackup';
 import { useSubscription } from './hooks/useSubscription';
 import { useDrawerSwipe } from './hooks/useDrawerSwipe';
 import { UnifiedSyncBackupCoordinator } from './components/UnifiedSyncBackupCoordinator';
@@ -432,13 +441,8 @@ function AppWorkspace({
     Record<ConcreteProviderId, ProviderConnectionState>
   >(() => loadProviderStates());
   const [backupRuntimePassword, setBackupRuntimePassword] = useState('');
-  const [syncRuntimePassword, setSyncRuntimePassword] = useState<string>(() => {
-    try {
-      return sessionStorage.getItem('jivanlekh_sync_passphrase_v1') || '';
-    } catch {
-      return '';
-    }
-  });
+  // Passphrase is kept strictly in React memory for the active session — never stored in sessionStorage/localStorage
+  const [syncRuntimePassword, setSyncRuntimePassword] = useState<string>('');
   const syncRuntimePasswordRef = useRef(syncRuntimePassword);
   syncRuntimePasswordRef.current = syncRuntimePassword;
 
@@ -449,11 +453,13 @@ function AppWorkspace({
   const [appLocked, setAppLocked] = useState<boolean>(() =>
     Boolean(
       initialWorkspace.settings?.appLockEnabled &&
-        initialWorkspace.settings?.appLockPin
+        (initialWorkspace.settings?.appLockPinHash ||
+          initialWorkspace.settings?.appLockPin)
     )
   );
   const [unlockPinDraft, setUnlockPinDraft] = useState('');
   const [unlockPinError, setUnlockPinError] = useState<string | null>(null);
+  const [unlockVerifying, setUnlockVerifying] = useState(false);
   const [selectedNotebookId, setSelectedNotebookId] = useState<string | null>(
     null
   );
@@ -492,11 +498,46 @@ function AppWorkspace({
     useState<BackupDestinationId | null>(null);
 
   useEffect(() => {
+    try {
+      // Remove any legacy stored sync passphrase from browser storage
+      sessionStorage.removeItem('jivanlekh_sync_passphrase_v1');
+      localStorage.removeItem('jivanlekh_sync_passphrase_v1');
+    } catch {
+      // Ignore storage access issues
+    }
     void migrateLegacySnapshotsToStore();
     void import('./lib/providers').then((m) =>
       m.compactLegacyRemoteVaultMirrors()
     );
   }, []);
+
+  // Automatically migrate any existing legacy plaintext appLockPin to a salted PBKDF2 hash on startup
+  useEffect(() => {
+    const legacyPin = workspace.settings?.appLockPin;
+    if (!legacyPin) return;
+    let cancelled = false;
+    void hashAppLockPin(legacyPin)
+      .then((hashed) => {
+        if (cancelled) return;
+        setWorkspace((prev) => {
+          if (!prev.settings?.appLockPin) return prev;
+          return {
+            ...prev,
+            settings: {
+              ...prev.settings,
+              appLockPinHash: prev.settings.appLockPinHash ?? hashed,
+              appLockPin: undefined,
+            },
+          };
+        });
+      })
+      .catch(() => {
+        // Keep existing state untouched if WebCrypto fails
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [workspace.settings?.appLockPin]);
 
   // Modals
   const [syncRulesOpen, setSyncRulesOpen] = useState(false);
@@ -886,7 +927,12 @@ function AppWorkspace({
           syncRulesRef.current.syncEncryptionEnabled
         );
         const runtimePass = syncRuntimePasswordRef.current.trim();
-        if (encryptionEnabled && !runtimePass) {
+        let activeSyncSalt = syncRulesRef.current.syncSalt || null;
+        if (
+          encryptionEnabled &&
+          !runtimePass &&
+          !hasCachedSyncKey(activeSyncSalt)
+        ) {
           throw new Error(
             'Enter your Sync Passphrase in Sync Rules before encrypted multi-drive sync.'
           );
@@ -897,11 +943,23 @@ function AppWorkspace({
         const runSyncAttempt = async (providerArg: ProviderConnectionState) => {
           const currentLocal = workspaceRef.current;
           const localHash = await computeWorkspaceHash(currentLocal);
-          const remote = await pullWorkspaceFromProvider(
+          const pullResult = await pullWorkspaceFromProvider(
             providerArg,
             currentLocal,
             activeSyncPassphrase
           );
+          const remote = pullResult?.workspace ?? null;
+
+          if (
+            pullResult?.adoptedSyncSalt &&
+            pullResult.adoptedSyncSalt !== syncRulesRef.current.syncSalt
+          ) {
+            activeSyncSalt = pullResult.adoptedSyncSalt;
+            setSyncRules((prev) => ({
+              ...prev,
+              syncSalt: pullResult.adoptedSyncSalt,
+            }));
+          }
 
           let merged = currentLocal;
           let remoteHash: string | null = null;
@@ -929,7 +987,29 @@ function AppWorkspace({
             return;
           }
 
-          await pushWorkspaceToProvider(providerArg, merged, pushSyncPassphrase);
+          if (encryptionEnabled && !activeSyncSalt) {
+            activeSyncSalt = generateSyncSalt();
+            setSyncRules((prev) => ({
+              ...prev,
+              syncSalt: activeSyncSalt,
+            }));
+          }
+
+          const pushRes = await pushWorkspaceToProvider(providerArg, merged, {
+            syncPassphrase: pushSyncPassphrase,
+            syncSalt: activeSyncSalt,
+            encryptionEnabled,
+          });
+          if (
+            pushRes.syncSaltUsed &&
+            pushRes.syncSaltUsed !== syncRulesRef.current.syncSalt
+          ) {
+            activeSyncSalt = pushRes.syncSaltUsed;
+            setSyncRules((prev) => ({
+              ...prev,
+              syncSalt: pushRes.syncSaltUsed,
+            }));
+          }
           lastSyncedHashByProviderRef.current[providerId] = finalHash;
         };
 
@@ -996,7 +1076,7 @@ function AppWorkspace({
           },
         }));
         setRuntimeStatus('error');
-        setStatusNote(msg.slice(0, 100));
+        setStatusNote(msg);
       } finally {
         syncLockRef.current = false;
         setSyncingProviderId(null);
@@ -1469,13 +1549,10 @@ function AppWorkspace({
             : [],
           reminders: Array.isArray(restored.reminders) ? restored.reminders : [],
           settings: restored.settings
-            ? {
+            ? preserveLocalDeviceSettings(prev.settings, {
                 ...prev.settings,
                 ...restored.settings,
-                // Keep device-local App Lock settings intact unless explicitly replaced
-                appLockEnabled: prev.settings.appLockEnabled,
-                appLockPin: prev.settings.appLockPin,
-              }
+              })
             : prev.settings,
           conflicts: Array.isArray(restored.conflicts) ? restored.conflicts : [],
         };
@@ -3921,21 +3998,30 @@ function AppWorkspace({
             providers={providers}
             onClose={() => setSyncRulesOpen(false)}
             onSave={(next, nextPassphrase) => {
-              setSyncRules(next);
-              if (typeof nextPassphrase === 'string') {
+              const nextSalt = next.syncEncryptionEnabled
+                ? next.syncSalt || syncRulesRef.current.syncSalt || generateSyncSalt()
+                : next.syncSalt ?? syncRulesRef.current.syncSalt ?? null;
+
+              setSyncRules({
+                ...next,
+                syncSalt: nextSalt,
+              });
+
+              if (!next.syncEncryptionEnabled) {
+                clearSyncKeyCache();
+                setSyncRuntimePassword('');
+              } else if (typeof nextPassphrase === 'string') {
                 const trimmed = nextPassphrase.trim();
-                setSyncRuntimePassword(trimmed);
-                try {
-                  if (trimmed && next.syncEncryptionEnabled) {
-                    sessionStorage.setItem(
-                      'jivanlekh_sync_passphrase_v1',
-                      trimmed
-                    );
-                  } else {
-                    sessionStorage.removeItem('jivanlekh_sync_passphrase_v1');
+                if (trimmed) {
+                  if (trimmed !== syncRuntimePasswordRef.current) {
+                    clearSyncKeyCache();
                   }
-                } catch {
-                  // ignore sessionStorage write errors
+                  setSyncRuntimePassword(trimmed);
+                  if (nextSalt) {
+                    void unlockSyncAesKey(trimmed, nextSalt).catch(() => {
+                      // Key will be derived on next sync attempt if pre-derivation fails
+                    });
+                  }
                 }
               }
             }}
@@ -4094,14 +4180,39 @@ function AppWorkspace({
       {appLocked && workspace.settings?.appLockEnabled && (
         <div className="fixed inset-0 z-50 bg-slate-950/90 backdrop-blur-md flex items-center justify-center p-4">
           <form
-            onSubmit={(e) => {
+            onSubmit={async (e) => {
               e.preventDefault();
-              if (unlockPinDraft === (workspace.settings?.appLockPin || '')) {
-                setAppLocked(false);
-                setUnlockPinDraft('');
-                setUnlockPinError(null);
-              } else {
-                setUnlockPinError('Incorrect App Lock PIN.');
+              if (unlockVerifying) return;
+              setUnlockVerifying(true);
+              setUnlockPinError(null);
+              try {
+                const hashRecord = workspace.settings?.appLockPinHash;
+                let matched = false;
+                if (hashRecord) {
+                  matched = await verifyAppLockPin(unlockPinDraft, hashRecord);
+                } else if (workspace.settings?.appLockPin) {
+                  matched = unlockPinDraft === workspace.settings.appLockPin;
+                  if (matched) {
+                    const migratedHash = await hashAppLockPin(unlockPinDraft);
+                    setWorkspace((prev) => ({
+                      ...prev,
+                      settings: {
+                        ...prev.settings,
+                        appLockPinHash: migratedHash,
+                        appLockPin: undefined,
+                      },
+                    }));
+                  }
+                }
+                if (matched) {
+                  setAppLocked(false);
+                  setUnlockPinDraft('');
+                  setUnlockPinError(null);
+                } else {
+                  setUnlockPinError('Incorrect App Lock PIN.');
+                }
+              } finally {
+                setUnlockVerifying(false);
               }
             }}
             className="w-full max-w-xs rounded-2xl border border-slate-800 bg-slate-900 p-6 text-center space-y-4 shadow-2xl"
@@ -4133,9 +4244,10 @@ function AppWorkspace({
             )}
             <button
               type="submit"
-              className="w-full h-10 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold"
+              disabled={unlockVerifying}
+              className="w-full h-10 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-xs font-semibold"
             >
-              Unlock Workspace
+              {unlockVerifying ? 'Verifying…' : 'Unlock Workspace'}
             </button>
           </form>
         </div>

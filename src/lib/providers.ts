@@ -17,6 +17,8 @@ import {
   formatBackupFilename,
   serializeWorkspaceForSync,
   sha256Hex,
+  stripDeviceOnlySettings,
+  type SyncDeserializeResult,
 } from './cryptoBackup';
 import {
   serializeEncryptedBackupFile,
@@ -533,7 +535,7 @@ export async function pullWorkspaceFromProvider(
   provider: ProviderConnectionState,
   _localFallback: JivanlekhWorkspaceData,
   syncPassphrase?: string
-): Promise<JivanlekhWorkspaceData | null> {
+): Promise<SyncDeserializeResult | null> {
   if (!provider.connected) {
     throw new Error(`${getProviderName(provider.id)} is not connected.`);
   }
@@ -588,8 +590,12 @@ export async function pullWorkspaceFromProvider(
 export async function pushWorkspaceToProvider(
   provider: ProviderConnectionState,
   data: JivanlekhWorkspaceData,
-  syncPassphrase?: string
-): Promise<void> {
+  options?: {
+    syncPassphrase?: string;
+    syncSalt?: string | null;
+    encryptionEnabled?: boolean;
+  }
+): Promise<{ syncSaltUsed?: string }> {
   if (!provider.connected) {
     throw new Error(`${getProviderName(provider.id)} is not connected.`);
   }
@@ -602,10 +608,8 @@ export async function pushWorkspaceToProvider(
     );
   }
 
-  const serializedPayload = await serializeWorkspaceForSync(
-    data,
-    syncPassphrase
-  );
+  const { serialized: serializedPayload, syncSaltUsed } =
+    await serializeWorkspaceForSync(data, options);
 
   if (provider.id === 'jivanlekh_cloud') {
     const token = resolveGoogleToken(provider);
@@ -615,7 +619,7 @@ export async function pushWorkspaceToProvider(
       serializedPayload
     );
     await writeRemoteVaultMeta('jivanlekh_cloud', serializedPayload);
-    return;
+    return { syncSaltUsed };
   }
 
   if (provider.id === 'gdrive') {
@@ -626,7 +630,7 @@ export async function pushWorkspaceToProvider(
       serializedPayload
     );
     await writeRemoteVaultMeta('gdrive', serializedPayload);
-    return;
+    return { syncSaltUsed };
   }
 
   if (provider.id === 'dropbox') {
@@ -636,7 +640,7 @@ export async function pushWorkspaceToProvider(
       serializedPayload
     );
     await writeRemoteVaultMeta('dropbox', serializedPayload);
-    return;
+    return { syncSaltUsed };
   }
 
   if (provider.id === 'webdav') {
@@ -648,7 +652,7 @@ export async function pushWorkspaceToProvider(
       serializedPayload
     );
     await writeRemoteVaultMeta('webdav', serializedPayload);
-    return;
+    return { syncSaltUsed };
   }
 
   if (provider.id === 'local_folder') {
@@ -664,7 +668,7 @@ export async function pushWorkspaceToProvider(
       serializedPayload
     );
     await writeRemoteVaultMeta('local_folder', serializedPayload);
-    return;
+    return { syncSaltUsed };
   }
 
   throw new Error(`${getProviderName(provider.id)} push is not supported.`);
@@ -681,7 +685,7 @@ export async function computeWorkspaceHash(
     shortcuts: data.shortcuts,
     attachments: data.attachments,
     reminders: data.reminders ?? [],
-    settings: data.settings,
+    settings: stripDeviceOnlySettings(data.settings),
   });
   return sha256Hex(canonical);
 }

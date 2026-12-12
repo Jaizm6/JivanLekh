@@ -8,6 +8,7 @@ import {
 import {
   decryptBackupPayload,
   encryptBackupPayload,
+  stripDeviceOnlySettings,
   type EncryptedEnvelope as EncryptedBackupEnvelope,
 } from './cryptoBackup';
 import {
@@ -119,6 +120,7 @@ export function prepareWorkspaceForBackupOrExport(
   return {
     ...workspace,
     notes: cleanNotes,
+    settings: stripDeviceOnlySettings(workspace.settings),
   };
 }
 

@@ -9,7 +9,8 @@ import type {
 } from '../types/jivanlekh';
 
 const DEVICE_MWK_STORAGE_KEY = 'jivanlekh_device_mwk_v2';
-const PBKDF2_ITERATIONS = 100_000;
+export const PBKDF2_ITERATIONS_NEW = 600_000;
+const LEGACY_PBKDF2_ITERATIONS = 100_000;
 const NONCE_BYTES = 24; // 192-bit XChaCha20-Poly1305 extended nonce
 const SALT_BYTES = 16;
 
@@ -52,7 +53,6 @@ const unsealedNoteCache = new Map<
   string,
   { ciphertext: string; unsealed: NoteItem }
 >();
-const passphraseKeyCache = new Map<string, Uint8Array>();
 
 function computePlainNoteFingerprint(note: NoteItem): string {
   return `${note.id}|${note.updatedAt}|${note.deletedAt ?? ''}|${note.title.length}|${note.content.length}|${note.tags.join(',')}|${note.attributes?.length ?? 0}|${note.revisions?.length ?? 0}|${note.pinned ? 1 : 0}|${note.favorite ? 1 : 0}|${note.color ?? ''}|${note.notebookId ?? ''}|${note.locked ? 1 : 0}`;
@@ -93,18 +93,14 @@ export function setSessionMasterKey(key: Uint8Array | null): void {
 }
 
 /**
- * Derives a 256-bit key from a user passphrase via WebCrypto PBKDF2-SHA256,
- * with an in-memory cache so repeated locks/unlocks do not block the main thread.
+ * Derives a 256-bit key from a user passphrase via WebCrypto PBKDF2-SHA256.
+ * Never caches passphrases or uses passphrase text in any cache key.
  */
 export async function derivePassphraseKey256(
   passphrase: string,
   salt: Uint8Array,
-  iterations = PBKDF2_ITERATIONS
+  iterations = PBKDF2_ITERATIONS_NEW
 ): Promise<Uint8Array> {
-  const cacheKey = `${iterations}:${toBase64Fast(salt)}:${passphrase}`;
-  const cached = passphraseKeyCache.get(cacheKey);
-  if (cached) return cached;
-
   const keyMaterial = await crypto.subtle.importKey(
     'raw',
     encoder.encode(passphrase),
@@ -122,13 +118,7 @@ export async function derivePassphraseKey256(
     keyMaterial,
     256
   );
-  const derived = new Uint8Array(bits);
-  if (passphraseKeyCache.size >= 24) {
-    const oldestKey = passphraseKeyCache.keys().next().value;
-    if (oldestKey) passphraseKeyCache.delete(oldestKey);
-  }
-  passphraseKeyCache.set(cacheKey, derived);
-  return derived;
+  return new Uint8Array(bits);
 }
 
 /**
@@ -153,6 +143,7 @@ function buildNoteAad(
 
 /**
  * Encrypts a UTF-8 payload with a passphrase using XChaCha20-Poly1305.
+ * Uses a fresh 16-byte salt and 600,000 PBKDF2-SHA256 iterations per backup/lock.
  */
 export async function encryptPayloadXChaCha(
   plaintext: string,
@@ -161,7 +152,11 @@ export async function encryptPayloadXChaCha(
 ): Promise<EncryptedVaultEnvelope> {
   const salt = crypto.getRandomValues(new Uint8Array(SALT_BYTES));
   const nonce = crypto.getRandomValues(new Uint8Array(NONCE_BYTES));
-  const key = await derivePassphraseKey256(passphrase, salt, PBKDF2_ITERATIONS);
+  const key = await derivePassphraseKey256(
+    passphrase,
+    salt,
+    PBKDF2_ITERATIONS_NEW
+  );
   const aad = encoder.encode(aadContext);
 
   const cipher = xchacha20poly1305(key, nonce, aad);
@@ -171,7 +166,7 @@ export async function encryptPayloadXChaCha(
     v: 2,
     alg: 'XCHACHA20-POLY1305',
     kdf: 'PBKDF2-SHA256',
-    iterations: PBKDF2_ITERATIONS,
+    iterations: PBKDF2_ITERATIONS_NEW,
     salt: toBase64Fast(salt),
     iv: toBase64Fast(nonce),
     aad: aadContext,
@@ -181,6 +176,7 @@ export async function encryptPayloadXChaCha(
 
 /**
  * Decrypts an XChaCha20-Poly1305 envelope with a passphrase.
+ * Honors the iterations stored in the envelope (falling back to legacy 100,000).
  */
 export async function decryptPayloadXChaCha(
   envelope: EncryptedVaultEnvelope,
@@ -189,11 +185,13 @@ export async function decryptPayloadXChaCha(
   const salt = fromBase64Fast(envelope.salt);
   const nonce = fromBase64Fast(envelope.iv);
   const ciphertext = fromBase64Fast(envelope.ciphertext);
-  const key = await derivePassphraseKey256(
-    passphrase,
-    salt,
-    envelope.iterations ?? PBKDF2_ITERATIONS
-  );
+  const iterations =
+    typeof envelope.iterations === 'number' &&
+    Number.isFinite(envelope.iterations) &&
+    envelope.iterations > 0
+      ? Math.floor(envelope.iterations)
+      : LEGACY_PBKDF2_ITERATIONS;
+  const key = await derivePassphraseKey256(passphrase, salt, iterations);
   const aad = envelope.aad ? encoder.encode(envelope.aad) : undefined;
 
   const cipher = xchacha20poly1305(key, nonce, aad);
