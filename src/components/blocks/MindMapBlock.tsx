@@ -69,6 +69,7 @@ import {
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
+import { CustomColorCodeButton } from '../ui/CustomColorCodeButton';
 import {
   type MindMapBoundary,
   type MindMapBranchSide,
@@ -269,10 +270,11 @@ export const MindMapBlock = React.memo(function MindMapBlock({
   const [richDrawerOpen, setRichDrawerOpen] = useState<boolean>(false);
   const [richTab, setRichTab] = useState<'note' | 'link' | 'style' | 'media' | 'annotations'>('note');
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
+  const [localUnlock, setLocalUnlock] = useState<boolean>(false);
   const [pitchModeOpen, setPitchModeOpen] = useState<boolean>(false);
   const [canvasLocked, setCanvasLocked] = useState<boolean>(false);
-  const effectiveReadOnly = Boolean(readOnly || !isFullscreen);
-  const isCanvasLocked = Boolean(readOnly || canvasLocked);
+  const effectiveReadOnly = Boolean(readOnly && !localUnlock);
+  const isCanvasLocked = Boolean(effectiveReadOnly || canvasLocked);
   const [searchOpen, setSearchOpen] = useState<boolean>(false);
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [copiedMsg, setCopiedMsg] = useState<string | null>(null);
@@ -470,7 +472,11 @@ export const MindMapBlock = React.memo(function MindMapBlock({
     const ro = new ResizeObserver((entries) => {
       const rect = entries[0]?.contentRect;
       if (rect && rect.width > 0 && rect.height > 0) {
-        setViewportDims({ w: Math.round(rect.width), h: Math.round(rect.height) });
+        const nextW = Math.round(rect.width);
+        const nextH = Math.round(rect.height);
+        setViewportDims((prev) =>
+          prev.w === nextW && prev.h === nextH ? prev : { w: nextW, h: nextH }
+        );
       }
     });
     ro.observe(vp);
@@ -2188,7 +2194,7 @@ export const MindMapBlock = React.memo(function MindMapBlock({
     >
       {/* Top Toolbar */}
       <div className="px-3 py-2 border-b border-slate-200 dark:border-slate-800 bg-slate-50/75 dark:bg-slate-900/75 flex items-center justify-between gap-2 flex-wrap shrink-0">
-        {/* Left: Brand Title + Quiet Typographic Stats */}
+        {/* Left: Brand Title / All-in-One Studio Switcher + Quiet Typographic Stats */}
         <div className="flex items-center gap-2 min-w-0">
           <GitFork className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
           <span className="text-xs font-semibold text-slate-900 dark:text-slate-100 whitespace-nowrap">
@@ -2695,7 +2701,7 @@ export const MindMapBlock = React.memo(function MindMapBlock({
               </button>
             )}
 
-            {!readOnly && (
+            {!effectiveReadOnly && (
               <button
                 type="button"
                 title={
@@ -2720,11 +2726,26 @@ export const MindMapBlock = React.memo(function MindMapBlock({
               </button>
             )}
 
+            {effectiveReadOnly && (
+              <button
+                type="button"
+                onClick={() => {
+                  setLocalUnlock(true);
+                  onRequestUnlockEdit?.();
+                }}
+                className="h-7 px-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold inline-flex items-center gap-1 shrink-0"
+              >
+                <Unlock className="w-3 h-3" />
+                <span>Edit</span>
+              </button>
+            )}
+
             <button
               type="button"
-              title={isFullscreen ? 'Exit Full Screen (Esc)' : 'Open Full Screen to Edit Mind Map'}
+              title={isFullscreen ? 'Exit Full Screen (Esc)' : 'Open Full Screen Mind Map'}
               onClick={() => {
                 if (!isFullscreen) {
+                  setLocalUnlock(true);
                   if (readOnly) onRequestUnlockEdit?.();
                   setIsFullscreen(true);
                   return;
@@ -2750,7 +2771,7 @@ export const MindMapBlock = React.memo(function MindMapBlock({
               ) : (
                 <>
                   <Maximize2 className="w-3.5 h-3.5" />
-                  <span>Full Screen to Edit</span>
+                  <span>Full Screen</span>
                 </>
               )}
             </button>
@@ -2889,6 +2910,22 @@ export const MindMapBlock = React.memo(function MindMapBlock({
                   : 'cursor-grab'
           } ${isFullscreen ? 'flex-1' : 'h-[400px] sm:h-[445px]'}`}
         >
+          {effectiveReadOnly && !isFullscreen && (
+            <div className="pointer-events-none absolute bottom-3 inset-x-0 flex justify-center z-20">
+              <button
+                type="button"
+                onPointerDown={(e) => e.stopPropagation()}
+                onClick={() => {
+                  setLocalUnlock(true);
+                  onRequestUnlockEdit?.();
+                }}
+                className="pointer-events-auto h-8 px-3.5 rounded-full border border-emerald-400/80 bg-white/95 dark:bg-slate-900/95 hover:bg-emerald-50 dark:hover:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 shadow-lg text-xs font-semibold inline-flex items-center gap-1.5 backdrop-blur-sm"
+              >
+                <Unlock className="w-3.5 h-3.5" />
+                <span>Tap to Edit</span>
+              </button>
+            </div>
+          )}
           {/* Transformed 1:1 Stage */}
           <div
             style={{
@@ -3237,7 +3274,7 @@ export const MindMapBlock = React.memo(function MindMapBlock({
                     {pn.node.isTask && (
                       <button
                         type="button"
-                        disabled={readOnly}
+                        disabled={effectiveReadOnly}
                         onPointerDown={(e) => e.stopPropagation()}
                         onClick={(e) => {
                           e.stopPropagation();
@@ -4052,6 +4089,13 @@ export const MindMapBlock = React.memo(function MindMapBlock({
                   />
                 );
               })}
+              <CustomColorCodeButton
+                size="xs"
+                shape="circle"
+                value={selectedNode.color || '#059669'}
+                label="Custom branch color code"
+                onChange={(hex) => setNodeColor(selectedNode.id, hex)}
+              />
             </div>
 
             {/* Quick Task + Rich Node Properties Drawer Toggle */}

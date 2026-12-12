@@ -1,6 +1,10 @@
 import React from 'react';
 import type { SketchStroke } from './SketchpadBlock';
 import { createDefaultNetworkPayload } from './network/templates';
+import {
+  createDefaultExcaliScene,
+  type UnifiedStudioStarter,
+} from './excaliself/types';
 
 export { createDefaultNetworkPayload };
 
@@ -553,5 +557,17 @@ export function createDefaultCanvasPayload() {
         color: '#059669',
       },
     ],
+  };
+}
+
+export function createDefaultExcaliselfCanvasPayload(
+  starter: UnifiedStudioStarter = 'blank'
+) {
+  const excaliScene = createDefaultExcaliScene(undefined, starter);
+  return {
+    ...createDefaultCanvasPayload(),
+    title: excaliScene.title || 'Jeevan Draw',
+    visualMode: 'excaliself' as const,
+    excaliScene,
   };
 }

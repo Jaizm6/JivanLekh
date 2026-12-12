@@ -522,7 +522,11 @@ export default function App() {
     ) {
       subscription.markCloudSignedIn();
     }
-  }, [providers.jivanlekh_cloud.connected, subscription]);
+  }, [
+    providers.jivanlekh_cloud.connected,
+    subscription.meta.cloudOptInConnected,
+    subscription.markCloudSignedIn,
+  ]);
 
   // Helper: Perform Silent LWW Sync on a given provider
   const performProviderSync = useCallback(
@@ -1270,16 +1274,14 @@ export default function App() {
   const handleCloseTab = useCallback(
     (tabNoteId: string, e?: React.MouseEvent) => {
       if (e) e.stopPropagation();
-      setOpenTabNoteIds((prev) => {
-        const next = prev.filter((id) => id !== tabNoteId);
-        if (selectedNoteId === tabNoteId) {
-          const fallback = next[next.length - 1] ?? null;
-          setSelectedNoteId(fallback);
-        }
-        return next;
-      });
+      const next = openTabNoteIds.filter((id) => id !== tabNoteId);
+      setOpenTabNoteIds(next);
+      if (selectedNoteId === tabNoteId) {
+        const fallback = next[next.length - 1] ?? null;
+        setSelectedNoteId(fallback);
+      }
     },
-    [selectedNoteId]
+    [openTabNoteIds, selectedNoteId]
   );
 
   const handleOpenOrCreateDayNote = useCallback(

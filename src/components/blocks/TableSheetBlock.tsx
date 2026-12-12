@@ -38,6 +38,7 @@ import {
 } from 'lucide-react';
 import { TooltipHint } from '../TooltipHint';
 import { markdownInlineToSafeHtml } from '../../lib/inlineRichText';
+import { CustomColorCodeButton } from '../ui/CustomColorCodeButton';
 
 export type TableColAlign = 'left' | 'center' | 'right';
 export type TableSummaryFn = 'none' | 'sum' | 'avg' | 'count' | 'min' | 'max';
@@ -1599,8 +1600,17 @@ const SheetColorMenuPopover = React.memo(function SheetColorMenuPopover({
       </div>
 
       <div className="space-y-1">
-        <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-          Background Shading
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+            Background Shading
+          </span>
+          <CustomColorCodeButton
+            size="xs"
+            shape="circle"
+            value={currentBgId.startsWith('#') ? currentBgId : '#fef3c7'}
+            label="Custom cell background hex"
+            onChange={(hex) => onApplyBg(hex)}
+          />
         </div>
         <div className="grid grid-cols-5 gap-1.5">
           {CELL_BG_PALETTE.map((sw) => (
@@ -1620,8 +1630,17 @@ const SheetColorMenuPopover = React.memo(function SheetColorMenuPopover({
       </div>
 
       <div className="space-y-1 pt-1 border-t border-slate-100 dark:border-slate-800">
-        <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-          Text Color
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+            Text Color
+          </span>
+          <CustomColorCodeButton
+            size="xs"
+            shape="circle"
+            value={currentTextId.startsWith('#') ? currentTextId : '#0f172a'}
+            label="Custom cell text color hex"
+            onChange={(hex) => onApplyText(hex)}
+          />
         </div>
         <div className="flex items-center justify-between gap-1">
           {CELL_TEXT_PALETTE.map((tc) => (
@@ -1984,7 +2003,9 @@ interface SheetCellProps {
   isHeaderCol: boolean;
   colAlign: TableColAlign;
   bgClass: string;
+  bgHex?: string;
   textClass: string;
+  textHex?: string;
   isCellBold: boolean;
   colWidth: number | undefined;
   isInPickPreview: boolean;
@@ -2023,7 +2044,9 @@ const SheetCell = React.memo(function SheetCell({
   isHeaderCol,
   colAlign,
   bgClass,
+  bgHex,
   textClass,
+  textHex,
   isCellBold,
   colWidth,
   isInPickPreview,
@@ -2096,10 +2119,11 @@ const SheetCell = React.memo(function SheetCell({
       data-sheet-cell-c={cIdx}
       onPointerDownCapture={(e) => onCellPointerDownCapture(e, rIdx, cIdx)}
       style={
-        colWidth
+        colWidth || bgHex || textHex
           ? {
-              width: `${colWidth}px`,
-              minWidth: `${colWidth}px`,
+              ...(colWidth ? { width: `${colWidth}px`, minWidth: `${colWidth}px` } : {}),
+              ...(bgHex ? { backgroundColor: bgHex } : {}),
+              ...(textHex ? { color: textHex } : {}),
             }
           : undefined
       }
@@ -2294,9 +2318,11 @@ const SheetRow = React.memo(function SheetRow({
         const isHeaderCol = Boolean(hasHeaderCol && cIdx === 0 && !isHeaderRow);
         const colAlign = colAligns[cIdx] ?? 'left';
         const bgId = cellBg[key];
-        const bgClass = bgId ? CELL_BG_CLASS_MAP[bgId] ?? '' : '';
+        const bgClass = bgId && !bgId.startsWith('#') ? CELL_BG_CLASS_MAP[bgId] ?? '' : '';
+        const bgHex = bgId && bgId.startsWith('#') ? bgId : undefined;
         const textId = cellColor[key];
-        const textClass = textId ? CELL_TEXT_CLASS_MAP[textId] ?? '' : '';
+        const textClass = textId && !textId.startsWith('#') ? CELL_TEXT_CLASS_MAP[textId] ?? '' : '';
+        const textHex = textId && textId.startsWith('#') ? textId : undefined;
         const isCellBold = Boolean(cellBold[key] || isHeaderRow || isHeaderCol);
         const evaluatedFormula =
           !isFocused && evaluatedFormulaMap ? evaluatedFormulaMap.get(key) ?? null : null;
@@ -2331,7 +2357,9 @@ const SheetRow = React.memo(function SheetRow({
             isHeaderCol={isHeaderCol}
             colAlign={colAlign}
             bgClass={bgClass}
+            bgHex={bgHex}
             textClass={textClass}
+            textHex={textHex}
             isCellBold={isCellBold}
             colWidth={colWidths[cIdx]}
             isInPickPreview={isInPickPreview}
@@ -2443,6 +2471,9 @@ function TableSheetBlockInner({
 
   useEffect(() => {
     const onPointerDown = (e: PointerEvent) => {
+      if ((e.target as HTMLElement | null)?.closest('[data-custom-color-popover="true"]')) {
+        return;
+      }
       if (rootRef.current && !rootRef.current.contains(e.target as Node)) {
         setActiveCell(null);
         setColorMenuOpen(false);

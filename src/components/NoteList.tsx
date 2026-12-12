@@ -1037,6 +1037,7 @@ export const NoteList = React.memo(function NoteList({
         ) => 'calendar' | 'tags' | 'notebooks' | 'pinned' | null)
   ) => {
     const resolved = typeof next === 'function' ? next(dockPage) : next;
+    if (resolved === dockPage) return;
     if (onDockPageChange) {
       onDockPageChange(resolved);
     } else {
@@ -1044,13 +1045,26 @@ export const NoteList = React.memo(function NoteList({
     }
   };
 
+  const onSelectModeChangeRef = useRef(onSelectModeChange);
+  onSelectModeChangeRef.current = onSelectModeChange;
+  const lastSelectModeActiveRef = useRef<boolean | null>(null);
+
   useEffect(() => {
     const active = Boolean((!dockPage || dockPage === 'pinned') && selectMode);
-    onSelectModeChange?.(active);
+    if (lastSelectModeActiveRef.current !== active) {
+      lastSelectModeActiveRef.current = active;
+      onSelectModeChangeRef.current?.(active);
+    }
+  }, [dockPage, selectMode]);
+
+  useEffect(() => {
     return () => {
-      onSelectModeChange?.(false);
+      if (lastSelectModeActiveRef.current) {
+        lastSelectModeActiveRef.current = false;
+        onSelectModeChangeRef.current?.(false);
+      }
     };
-  }, [dockPage, selectMode, onSelectModeChange]);
+  }, []);
   const [dockFilterQuery, setDockFilterQuery] = useState('');
   const [calendarExpanded, setCalendarExpanded] = useState(false);
   const todayIso = useMemo(() => {
@@ -1085,22 +1099,27 @@ export const NoteList = React.memo(function NoteList({
       ...notes.map((n) => n.id),
       ...(allWorkspacePinnedNotes ?? []).map((n) => n.id),
     ]);
-    setSelectedIds((prev) => prev.filter((id) => validSet.has(id)));
+    setSelectedIds((prev) => {
+      if (prev.length === 0) return prev;
+      const next = prev.filter((id) => validSet.has(id));
+      return next.length === prev.length ? prev : next;
+    });
   }, [notes, allWorkspacePinnedNotes]);
 
   // Reset search filter & exit selection when switching to non-selectable dock pages
   useEffect(() => {
-    setDockFilterQuery('');
+    setDockFilterQuery((prev) => (prev === '' ? prev : ''));
     if (dockPage && dockPage !== 'pinned') {
-      setSelectMode(false);
-      setSelectedIds([]);
-      setMoveMenuOpen(false);
+      setSelectMode((prev) => (prev ? false : prev));
+      setSelectedIds((prev) => (prev.length === 0 ? prev : []));
+      setMoveMenuOpen((prev) => (prev ? false : prev));
     }
   }, [dockPage]);
 
   // Close in-panel page whenever the user navigates to a new filter context externally (e.g. Sidebar)
   useEffect(() => {
     setDockPage(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [contextKind, contextNotebook?.id, contextTag?.name, contextColor]);
 
   useEffect(() => {

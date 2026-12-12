@@ -139,6 +139,10 @@ export function getTagColorPreset(
   colorId?: string | null,
   fallbackId = 'teal'
 ): IconColorPreset {
+  if (colorId && /^#[0-9a-f]{3,8}$/i.test(colorId.trim())) {
+    const hex = colorId.trim().toLowerCase();
+    return { id: hex, label: hex.toUpperCase(), hex };
+  }
   const mappedId = colorId ? (LEGACY_TAG_COLOR_MAP[colorId] ?? colorId) : undefined;
   return (
     TAG_COLOR_PRESETS.find((c) => c.id === mappedId) ??
@@ -180,6 +184,10 @@ export function resolveTagColorPreset(tag?: {
   iconId?: string | null;
 } | null, fallbackName?: string | null): IconColorPreset {
   if (tag?.color) {
+    if (/^#[0-9a-f]{3,8}$/i.test(tag.color.trim())) {
+      const hex = tag.color.trim().toLowerCase();
+      return { id: hex, label: hex.toUpperCase(), hex };
+    }
     const mappedId = LEGACY_TAG_COLOR_MAP[tag.color];
     if (mappedId) {
       return getTagColorPreset(mappedId);
@@ -209,6 +217,10 @@ export function resolveNotebookColorPreset(notebook?: {
   name?: string | null;
 } | null): IconColorPreset {
   if (notebook?.iconColor) {
+    if (/^#[0-9a-f]{3,8}$/i.test(notebook.iconColor.trim())) {
+      const hex = notebook.iconColor.trim().toLowerCase();
+      return { id: hex, label: hex.toUpperCase(), hex };
+    }
     const found = ICON_COLOR_PRESETS.find((c) => c.id === notebook.iconColor);
     if (found) return found;
   }

@@ -35,6 +35,7 @@ import {
   resolveNotebookCover,
   type NotebookCoverCategory,
 } from '../lib/notebookCovers';
+import { CustomColorCodeButton } from './ui/CustomColorCodeButton';
 
 interface Props {
   initialTab: 'notebooks' | 'tags';
@@ -1066,6 +1067,13 @@ export function NotebooksTagsManagerView({
                         </button>
                       );
                     })}
+                    <CustomColorCodeButton
+                      size="sm"
+                      shape="circle"
+                      value={getTagColorPreset(newTagColor).hex}
+                      label="Custom tag color code"
+                      onChange={(hex) => setNewTagColor(hex)}
+                    />
                   </div>
                   <div className="flex items-center gap-1 flex-wrap">
                     {TAG_ICON_CATALOG.map((spec) => {
@@ -1398,6 +1406,13 @@ export function NotebooksTagsManagerView({
                               </button>
                             );
                           })}
+                          <CustomColorCodeButton
+                            size="sm"
+                            shape="circle"
+                            value={colorSpec.hex}
+                            label="Custom tag color code"
+                            onChange={(hex) => onUpdateTag(tag.id, { color: hex })}
+                          />
                         </div>
                         <div className="flex items-center gap-1 flex-wrap">
                           {TAG_ICON_CATALOG.map((spec) => {

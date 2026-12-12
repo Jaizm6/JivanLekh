@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import type {
   JivanlekhCloudMeta,
   LocalProReceipt,
@@ -191,16 +191,30 @@ export function useSubscription() {
       ? '14-Day Free Trial'
       : 'Free Plan';
 
-  return {
-    meta,
-    planTier,
-    planLabel,
-    isTrialActive,
-    isProPaidActive,
-    markCloudSignedIn,
-    markCloudSignedOut,
-    activateTrial,
-    activatePaymentReceipt,
-    updateOwnerGateway,
-  };
+  return useMemo(
+    () => ({
+      meta,
+      planTier,
+      planLabel,
+      isTrialActive,
+      isProPaidActive,
+      markCloudSignedIn,
+      markCloudSignedOut,
+      activateTrial,
+      activatePaymentReceipt,
+      updateOwnerGateway,
+    }),
+    [
+      meta,
+      planTier,
+      planLabel,
+      isTrialActive,
+      isProPaidActive,
+      markCloudSignedIn,
+      markCloudSignedOut,
+      activateTrial,
+      activatePaymentReceipt,
+      updateOwnerGateway,
+    ]
+  );
 }

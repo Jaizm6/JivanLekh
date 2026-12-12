@@ -41,6 +41,7 @@ import {
   ListOrdered,
   Mic,
   Minus,
+  PenTool,
   Pencil,
   Plus,
   Quote,
@@ -74,6 +75,7 @@ import {
   type NumberedListStyle,
   createDefaultCanvasPayload,
   createDefaultChartPayload,
+  createDefaultExcaliselfCanvasPayload,
   createDefaultMindMapRoot,
   createDefaultNetworkPayload,
   createDefaultTabsPayload,
@@ -81,6 +83,17 @@ import {
   normalizeCodeLanguage,
   sanitizeSketchStrokes,
 } from './blocks/blockHelpers';
+import {
+  type ExcaliScene,
+  type UnifiedStudioStarter,
+} from './blocks/excaliself/types';
+import {
+  convertChartPayloadToExcaliScene,
+  convertMermaidBlockToExcaliScene,
+  convertMindMapPayloadToExcaliScene,
+  convertNetworkPayloadToExcaliScene,
+  convertSketchStrokesToExcaliScene,
+} from './blocks/excaliself/legacyBridge';
 export {
   BULLET_LIST_STYLES,
   type BlockType,
@@ -105,9 +118,6 @@ const ExpenseChecklistBlock = lazy(() =>
     default: m.ExpenseChecklistBlock,
   }))
 );
-const SketchpadBlock = lazy(() =>
-  import('./blocks/SketchpadBlock').then((m) => ({ default: m.SketchpadBlock }))
-);
 const VoiceMemoBlock = lazy(() =>
   import('./blocks/VoiceMemoBlock').then((m) => ({ default: m.VoiceMemoBlock }))
 );
@@ -116,12 +126,6 @@ const VideoEmbedBlock = lazy(() =>
     default: m.VideoEmbedBlock,
   }))
 );
-const MindMapBlock = lazy(() =>
-  import('./blocks/MindMapBlock').then((m) => ({ default: m.MindMapBlock }))
-);
-const ChartBlock = lazy(() =>
-  import('./blocks/ChartBlock').then((m) => ({ default: m.ChartBlock }))
-);
 const BookmarkCardBlock = lazy(() =>
   import('./blocks/RichEmbedBlocks').then((m) => ({
     default: m.BookmarkCardBlock,
@@ -129,11 +133,6 @@ const BookmarkCardBlock = lazy(() =>
 );
 const InlineTocBlock = lazy(() =>
   import('./blocks/RichEmbedBlocks').then((m) => ({ default: m.InlineTocBlock }))
-);
-const MermaidDiagramBlock = lazy(() =>
-  import('./blocks/RichEmbedBlocks').then((m) => ({
-    default: m.MermaidDiagramBlock,
-  }))
 );
 const NoteTransclusionBlock = lazy(() =>
   import('./blocks/RichEmbedBlocks').then((m) => ({
@@ -163,11 +162,6 @@ const TabsBlock = lazy(() =>
 );
 const CanvasBlock = lazy(() =>
   import('./blocks/CanvasBlock').then((m) => ({ default: m.CanvasBlock }))
-);
-const NetworkTopologyBlock = lazy(() =>
-  import('./blocks/NetworkTopologyBlock').then((m) => ({
-    default: m.NetworkTopologyBlock,
-  }))
 );
 const InlineMathPopover = lazy(() =>
   import('./blocks/InlineMathPopover').then((m) => ({
@@ -318,6 +312,9 @@ export interface EditorBlock {
 
 interface SlashCommandItem {
   type: BlockType;
+  canvasVisualMode?: 'spatial' | 'excaliself';
+  studioStarter?: UnifiedStudioStarter;
+  studioGroup?: 'draw' | 'diagram';
   label: string;
   description: string;
   keywords: string[];
@@ -469,15 +466,6 @@ const SLASH_COMMANDS: SlashCommandItem[] = [
     icon: ChevronRight,
   },
   {
-    type: 'sketch',
-    label: 'Paint & Krita Art Studio',
-    description: 'MS Paint & Krita brushes, symmetry, 4 layers, shapes, flood fill & ruler',
-    keywords: ['sketch', 'paint', 'krita', 'draw', 'art', 'canvas', 'brush', 'pencil', 'mandala'],
-    section: 'Media & Math',
-    color: '#9333ea',
-    icon: Pencil,
-  },
-  {
     type: 'voice',
     label: 'Voice memo',
     description: 'Record audio with waveform in this note',
@@ -559,47 +547,86 @@ const SLASH_COMMANDS: SlashCommandItem[] = [
     icon: Minus,
   },
   {
-    type: 'mindmap',
-    label: 'Mind Map (Xmind Studio)',
-    description: '8 layouts, relationships, boundaries, summaries, pitch deck & multi-sheet',
-    keywords: ['mindmap', 'mind map', 'xmind', 'tree', 'brainstorm', 'nodes', 'fishbone', 'timeline', 'matrix'],
-    section: 'Study & Diagrams',
+    type: 'canvas',
+    canvasVisualMode: 'excaliself',
+    studioStarter: 'blank',
+    studioGroup: 'draw',
+    label: 'Jeevan Draw',
+    description: 'Whiteboard, Paint brushes, Miro Cards, Stickies & Shapes',
+    keywords: [
+      'draw',
+      'paint',
+      'sketch',
+      'krita',
+      'jeevan',
+      'miro',
+      'card',
+      'excaliself',
+      'excalidraw',
+      'whiteboard',
+      'canvas',
+      'brush',
+      'pencil',
+      'sticky',
+      'spatial',
+      'art',
+      'mandala',
+      'wireframe',
+      'board',
+      'studio',
+    ],
+    section: 'Jeevan Draw',
+    color: '#4f46e5',
+    icon: PenTool,
+  },
+  {
+    type: 'canvas',
+    canvasVisualMode: 'excaliself',
+    studioStarter: 'mindmap',
+    studioGroup: 'diagram',
+    label: 'Jeevan Draw · Diagram',
+    description: 'Mind Map, Live Charts, Flowchart & Network Lab on Jeevan Draw',
+    keywords: [
+      'mindmap',
+      'mind map',
+      'xmind',
+      'chart',
+      'graph',
+      'pie',
+      'donut',
+      'bar',
+      'line',
+      'area',
+      'radar',
+      'plot',
+      'flowchart',
+      'mermaid',
+      'diagram',
+      'pipeline',
+      'sequence',
+      'state',
+      'cycle',
+      'network',
+      'firewall',
+      'packet tracer',
+      'cisco',
+      'switch',
+      'router',
+      'vlan',
+      'topology',
+      'cidr',
+      'ngfw',
+    ],
+    section: 'Jeevan Draw',
     color: '#059669',
     icon: GitFork,
-  },
-  {
-    type: 'network',
-    label: 'Network & Firewall Lab',
-    description: 'Packet Tracer topology, NGFW ACL rules, VLANs, APs & live packet trace',
-    keywords: ['network', 'firewall', 'packet tracer', 'cisco', 'switch', 'router', 'vlan', 'ap', 'topology', 'cidr', 'ngfw'],
-    section: 'Study & Diagrams',
-    color: '#dc2626',
-    icon: Shield,
-  },
-  {
-    type: 'chart',
-    label: 'Chart & Graph',
-    description: '36 visual styles across Bar, Pie, Donut, Line, Area & Radar charts',
-    keywords: ['chart', 'graph', 'pie', 'donut', 'bar', 'line', 'area', 'radar', 'plot', 'progress'],
-    section: 'Study & Diagrams',
-    color: '#10b981',
-    icon: PieChart,
-  },
-  {
-    type: 'mermaid',
-    label: 'Process & Flowchart',
-    description: 'Pipeline, Hierarchy, Decision, Cycle, Sequence & State diagrams',
-    keywords: ['mermaid', 'flowchart', 'diagram', 'pipeline', 'sequence', 'state', 'cycle'],
-    section: 'Study & Diagrams',
-    color: '#0d9488',
-    icon: GitBranch,
   },
   {
     type: 'toc',
     label: 'Table of Contents',
     description: 'Live clickable outline of note headings',
     keywords: ['toc', 'outline', 'contents', 'index'],
-    section: 'Study & Diagrams',
+    section: 'Layout',
     color: '#0284c7',
     icon: ListTree,
   },
@@ -640,15 +667,6 @@ const SLASH_COMMANDS: SlashCommandItem[] = [
     icon: Layers,
   },
   {
-    type: 'canvas',
-    label: 'Infinite Spatial Canvas',
-    description: '2D board with sticky notes, shapes, connectors & note cards',
-    keywords: ['canvas', 'whiteboard', 'board', 'sticky', 'spatial', 'diagram'],
-    section: 'Study & Diagrams',
-    color: '#059669',
-    icon: LayoutGrid,
-  },
-  {
     type: 'pdf',
     label: 'PDF (3rd-Party Reader)',
     description: 'Handoff PDF to external/OS reader without bloat',
@@ -661,6 +679,15 @@ const SLASH_COMMANDS: SlashCommandItem[] = [
 
 function makeId(): string {
   return `blk_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+}
+
+function wrapExcaliScenePayload(scene: ExcaliScene): string {
+  return JSON.stringify({
+    ...createDefaultCanvasPayload(),
+    title: scene.title || 'Jeevan Draw',
+    visualMode: 'excaliself' as const,
+    excaliScene: scene,
+  });
 }
 
 function splitMarkdownTableRow(rawRow: string): string[] {
@@ -1617,7 +1644,7 @@ function RichTextBlock({
       el.innerHTML = markdownInlineToSafeHtml(value);
       lastEmittedRef.current = value;
     }
-  });
+  }, [value]);
 
   const isEmpty = stripInlineFormatting(value).trim().length === 0;
 
@@ -2496,6 +2523,17 @@ function ColumnsBlock({
   noteId,
   onOpenLinkedNote,
 }: ColumnsBlockProps) {
+  const otherNotesForColumns = useMemo(
+    () =>
+      allNotes
+        .filter((n) => n.id !== noteId)
+        .map((n) => ({
+          id: n.id,
+          title: n.title,
+          body: n.body || n.content || '',
+        })),
+    [allNotes, noteId]
+  );
   const count = (block.columnCount || 2) as 2 | 3 | 4 | 5;
   const widths = useMemo(
     () => normalizeColumnWidths(count, block.columnWidths),
@@ -3739,25 +3777,39 @@ function ColumnsBlock({
                             </BlockErrorBoundary>
                           ) : child.type === 'sketch' ? (
                             <BlockErrorBoundary
-                              label="Paint & Krita Art Studio"
+                              label="Jeevan Draw"
                               onResetBlock={
                                 readOnly
                                   ? undefined
                                   : () =>
                                       updateInnerBlock(colIdx, child.id, {
-                                        strokes: [],
+                                        type: 'canvas',
+                                        text: JSON.stringify(
+                                          createDefaultExcaliselfCanvasPayload('paint')
+                                        ),
+                                        strokes: undefined,
                                       })
                               }
                             >
                               <Suspense fallback={BlockLoadingFallback}>
-                                <SketchpadBlock
-                                  strokes={child.strokes || []}
+                                <CanvasBlock
+                                  rawPayload={wrapExcaliScenePayload(
+                                    convertSketchStrokesToExcaliScene(
+                                      child.strokes || []
+                                    )
+                                  )}
+                                  availableNotes={otherNotesForColumns}
                                   readOnly={readOnly}
                                   onRequestUnlockEdit={onRequestUnlockEdit}
-                                  onChange={(nextStrokes) =>
+                                  onChangePayload={(nextJson) =>
                                     updateInnerBlock(colIdx, child.id, {
-                                      strokes: sanitizeSketchStrokes(nextStrokes),
+                                      type: 'canvas',
+                                      text: nextJson,
+                                      strokes: undefined,
                                     })
+                                  }
+                                  onOpenNote={(targetId) =>
+                                    onOpenLinkedNote?.(targetId)
                                   }
                                 />
                               </Suspense>
@@ -3811,64 +3863,70 @@ function ColumnsBlock({
                             </BlockErrorBoundary>
                           ) : child.type === 'mindmap' ? (
                             <BlockErrorBoundary
-                              label="Mind Map"
+                              label="Jeevan Draw · Mind Map"
                               onResetBlock={
                                 readOnly
                                   ? undefined
                                   : () =>
                                       updateInnerBlock(colIdx, child.id, {
+                                        type: 'canvas',
                                         text: JSON.stringify(
-                                          createDefaultMindMapRoot()
+                                          createDefaultExcaliselfCanvasPayload('mindmap')
                                         ),
                                       })
                               }
                             >
                               <Suspense fallback={BlockLoadingFallback}>
-                                <MindMapBlock
-                                  rawPayload={child.text}
+                                <CanvasBlock
+                                  rawPayload={wrapExcaliScenePayload(
+                                    convertMindMapPayloadToExcaliScene(child.text)
+                                  )}
+                                  availableNotes={otherNotesForColumns}
                                   readOnly={readOnly}
                                   onRequestUnlockEdit={onRequestUnlockEdit}
-                                  noteMarkdown={noteMarkdown}
-                                  availableNotes={allNotes
-                                    .filter((n) => n.id !== noteId)
-                                    .map((n) => ({
-                                      id: n.id,
-                                      title: n.title,
-                                    }))}
-                                  onOpenNote={(targetId) =>
-                                    onOpenLinkedNote?.(targetId)
-                                  }
                                   onChangePayload={(nextJson) =>
                                     updateInnerBlock(colIdx, child.id, {
+                                      type: 'canvas',
                                       text: nextJson,
                                     })
+                                  }
+                                  onOpenNote={(targetId) =>
+                                    onOpenLinkedNote?.(targetId)
                                   }
                                 />
                               </Suspense>
                             </BlockErrorBoundary>
                           ) : child.type === 'network' ? (
                             <BlockErrorBoundary
-                              label="Network & Firewall Lab"
+                              label="Jeevan Draw · Network"
                               onResetBlock={
                                 readOnly
                                   ? undefined
                                   : () =>
                                       updateInnerBlock(colIdx, child.id, {
+                                        type: 'canvas',
                                         text: JSON.stringify(
-                                          createDefaultNetworkPayload()
+                                          createDefaultExcaliselfCanvasPayload('network')
                                         ),
                                       })
                               }
                             >
                               <Suspense fallback={BlockLoadingFallback}>
-                                <NetworkTopologyBlock
-                                  rawPayload={child.text}
+                                <CanvasBlock
+                                  rawPayload={wrapExcaliScenePayload(
+                                    convertNetworkPayloadToExcaliScene(child.text)
+                                  )}
+                                  availableNotes={otherNotesForColumns}
                                   readOnly={readOnly}
                                   onRequestUnlockEdit={onRequestUnlockEdit}
                                   onChangePayload={(nextJson) =>
                                     updateInnerBlock(colIdx, child.id, {
+                                      type: 'canvas',
                                       text: nextJson,
                                     })
+                                  }
+                                  onOpenNote={(targetId) =>
+                                    onOpenLinkedNote?.(targetId)
                                   }
                                 />
                               </Suspense>
@@ -3898,39 +3956,71 @@ function ColumnsBlock({
                               />
                             </Suspense>
                           ) : child.type === 'mermaid' ? (
-                            <Suspense fallback={BlockLoadingFallback}>
-                              <MermaidDiagramBlock
-                                rawPayload={child.text}
-                                readOnly={readOnly}
-                                onChangePayload={(next) =>
-                                  updateInnerBlock(colIdx, child.id, {
-                                    text: next,
-                                  })
-                                }
-                              />
-                            </Suspense>
-                          ) : child.type === 'chart' ? (
                             <BlockErrorBoundary
-                              label="Interactive Chart"
+                              label="Jeevan Draw · Flowchart"
                               onResetBlock={
                                 readOnly
                                   ? undefined
                                   : () =>
                                       updateInnerBlock(colIdx, child.id, {
+                                        type: 'canvas',
                                         text: JSON.stringify(
-                                          createDefaultChartPayload()
+                                          createDefaultExcaliselfCanvasPayload('flowchart')
                                         ),
                                       })
                               }
                             >
                               <Suspense fallback={BlockLoadingFallback}>
-                                <ChartBlock
-                                  rawPayload={child.text}
+                                <CanvasBlock
+                                  rawPayload={wrapExcaliScenePayload(
+                                    convertMermaidBlockToExcaliScene(child.text)
+                                  )}
+                                  availableNotes={otherNotesForColumns}
                                   readOnly={readOnly}
+                                  onRequestUnlockEdit={onRequestUnlockEdit}
                                   onChangePayload={(nextJson) =>
                                     updateInnerBlock(colIdx, child.id, {
+                                      type: 'canvas',
                                       text: nextJson,
                                     })
+                                  }
+                                  onOpenNote={(targetId) =>
+                                    onOpenLinkedNote?.(targetId)
+                                  }
+                                />
+                              </Suspense>
+                            </BlockErrorBoundary>
+                          ) : child.type === 'chart' ? (
+                            <BlockErrorBoundary
+                              label="Jeevan Draw · Chart"
+                              onResetBlock={
+                                readOnly
+                                  ? undefined
+                                  : () =>
+                                      updateInnerBlock(colIdx, child.id, {
+                                        type: 'canvas',
+                                        text: JSON.stringify(
+                                          createDefaultExcaliselfCanvasPayload('chart')
+                                        ),
+                                      })
+                              }
+                            >
+                              <Suspense fallback={BlockLoadingFallback}>
+                                <CanvasBlock
+                                  rawPayload={wrapExcaliScenePayload(
+                                    convertChartPayloadToExcaliScene(child.text)
+                                  )}
+                                  availableNotes={otherNotesForColumns}
+                                  readOnly={readOnly}
+                                  onRequestUnlockEdit={onRequestUnlockEdit}
+                                  onChangePayload={(nextJson) =>
+                                    updateInnerBlock(colIdx, child.id, {
+                                      type: 'canvas',
+                                      text: nextJson,
+                                    })
+                                  }
+                                  onOpenNote={(targetId) =>
+                                    onOpenLinkedNote?.(targetId)
                                   }
                                 />
                               </Suspense>
@@ -3939,13 +4029,7 @@ function ColumnsBlock({
                             <Suspense fallback={BlockLoadingFallback}>
                               <NoteTransclusionBlock
                                 rawPayload={child.text}
-                                availableNotes={allNotes
-                                  .filter((n) => n.id !== noteId)
-                                  .map((n) => ({
-                                    id: n.id,
-                                    title: n.title,
-                                    body: n.body || n.content || '',
-                                  }))}
+                                availableNotes={otherNotesForColumns}
                                 readOnly={readOnly}
                                 onChangePayload={(next) =>
                                   updateInnerBlock(colIdx, child.id, {
@@ -4002,13 +4086,7 @@ function ColumnsBlock({
                               <Suspense fallback={BlockLoadingFallback}>
                                 <CanvasBlock
                                   rawPayload={child.text}
-                                  availableNotes={allNotes
-                                    .filter((n) => n.id !== noteId)
-                                    .map((n) => ({
-                                      id: n.id,
-                                      title: n.title,
-                                      body: n.body || n.content || '',
-                                    }))}
+                                  availableNotes={otherNotesForColumns}
                                   readOnly={readOnly}
                                   onRequestUnlockEdit={onRequestUnlockEdit}
                                   onChangePayload={(nextJson) =>
@@ -4384,6 +4462,8 @@ interface Props {
   insertBlockRequest?: {
     type: BlockType;
     listStyle?: ListStyleOption;
+    canvasVisualMode?: 'spatial' | 'excaliself';
+    studioStarter?: UnifiedStudioStarter;
     nonce: number;
   } | null;
   onActiveFontSizeChange?: (sizePx: number) => void;
@@ -4415,6 +4495,18 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
     },
     ref
   ) {
+  const otherNotesForBlocks = useMemo(
+    () =>
+      allNotes
+        .filter((n) => n.id !== noteId)
+        .map((n) => ({
+          id: n.id,
+          title: n.title,
+          body: n.body || n.content || '',
+        })),
+    [allNotes, noteId]
+  );
+
   const [blocks, setBlocks] = useState<EditorBlock[]>(() =>
     parseMarkdownToBlocks(markdown)
   );
@@ -4571,7 +4663,7 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
       const sel = window.getSelection();
       const container = editorContainerRef.current;
       if (!sel || sel.rangeCount === 0) {
-        setNativeSelectionInfo(null);
+        setNativeSelectionInfo((prev) => (prev === null ? prev : null));
         return;
       }
       const r = sel.getRangeAt(0);
@@ -4591,14 +4683,14 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
       }
 
       if (sel.isCollapsed || !container) {
-        setNativeSelectionInfo(null);
+        setNativeSelectionInfo((prev) => (prev === null ? prev : null));
         return;
       }
 
       const startInside = container.contains(r.startContainer);
       const endInside = container.contains(r.endContainer);
       if (!startInside && !endInside) {
-        setNativeSelectionInfo(null);
+        setNativeSelectionInfo((prev) => (prev === null ? prev : null));
         return;
       }
 
@@ -4652,11 +4744,19 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
       }
 
       if (startBlockId && endBlockId) {
-        setNativeSelectionInfo({
-          startBlockId,
-          endBlockId,
-          isMultiBlock: startBlockId !== endBlockId,
-        });
+        const isMulti = startBlockId !== endBlockId;
+        setNativeSelectionInfo((prev) =>
+          prev &&
+          prev.startBlockId === startBlockId &&
+          prev.endBlockId === endBlockId &&
+          prev.isMultiBlock === isMulti
+            ? prev
+            : {
+                startBlockId,
+                endBlockId,
+                isMultiBlock: isMulti,
+              }
+        );
       } else {
         // E.g. Android native "Select all" started slightly before first block or ended after last block
         const cur = blocksRef.current;
@@ -4671,15 +4771,25 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
             }
           });
           if (intersecting.length > 0) {
-            setNativeSelectionInfo({
-              startBlockId: intersecting[0].id,
-              endBlockId: intersecting[intersecting.length - 1].id,
-              isMultiBlock: intersecting.length > 1,
-            });
+            const sId = intersecting[0].id;
+            const eId = intersecting[intersecting.length - 1].id;
+            const isMulti = intersecting.length > 1;
+            setNativeSelectionInfo((prev) =>
+              prev &&
+              prev.startBlockId === sId &&
+              prev.endBlockId === eId &&
+              prev.isMultiBlock === isMulti
+                ? prev
+                : {
+                    startBlockId: sId,
+                    endBlockId: eId,
+                    isMultiBlock: isMulti,
+                  }
+            );
             return;
           }
         }
-        setNativeSelectionInfo(null);
+        setNativeSelectionInfo((prev) => (prev === null ? prev : null));
       }
     };
     document.addEventListener('selectionchange', onSelChange);
@@ -5119,7 +5229,9 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
   const createBlockOfType = (
     type: BlockType,
     text = '',
-    listStyle?: ListStyleOption
+    listStyle?: ListStyleOption,
+    canvasVisualMode?: 'spatial' | 'excaliself',
+    studioStarter?: UnifiedStudioStarter
   ): EditorBlock => {
     if (type === 'table') {
       return {
@@ -5208,7 +5320,11 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
       return {
         id: makeId(),
         type: 'canvas',
-        text: JSON.stringify(createDefaultCanvasPayload()),
+        text: JSON.stringify(
+          canvasVisualMode === 'spatial'
+            ? createDefaultCanvasPayload()
+            : createDefaultExcaliselfCanvasPayload(studioStarter || 'blank')
+        ),
       };
     }
     if (type === 'network') {
@@ -5270,6 +5386,8 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
     lastNonceRef.current = insertBlockRequest.nonce;
     const reqType = insertBlockRequest.type;
     const reqStyle = insertBlockRequest.listStyle;
+    const reqCanvasMode = insertBlockRequest.canvasVisualMode;
+    const reqStarter = insertBlockRequest.studioStarter;
     setSlashMenu(null);
     setBlockMenuId(null);
     const targetIdx = focusedBlockId
@@ -5313,7 +5431,7 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
       stripInlineFormatting(focusedBlock.text).trim() === ''
     ) {
       const converted = {
-        ...createBlockOfType(reqType, '', reqStyle),
+        ...createBlockOfType(reqType, '', reqStyle, reqCanvasMode, reqStarter),
         id: focusedBlock.id,
         blockColor: focusedBlock.blockColor ?? null,
         blockBg: focusedBlock.blockBg ?? null,
@@ -5324,7 +5442,7 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
       return;
     }
 
-    const newBlk = createBlockOfType(reqType, '', reqStyle);
+    const newBlk = createBlockOfType(reqType, '', reqStyle, reqCanvasMode, reqStarter);
     const insertAt = targetIdx >= 0 ? targetIdx + 1 : blocks.length;
     const next = [...blocks];
     next.splice(insertAt, 0, newBlk);
@@ -5459,7 +5577,9 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
     id: string,
     nextType: BlockType,
     stripSlash = false,
-    targetIdsOverride?: string[]
+    targetIdsOverride?: string[],
+    canvasVisualMode?: 'spatial' | 'excaliself',
+    studioStarter?: UnifiedStudioStarter
   ) => {
     const targetSet = new Set(
       targetIdsOverride && targetIdsOverride.length > 0 ? targetIdsOverride : [id]
@@ -5483,7 +5603,13 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
         nextType === 'canvas'
           ? ''
           : cleanedText;
-      const base = createBlockOfType(nextType, textArg);
+      const base = createBlockOfType(
+        nextType,
+        textArg,
+        undefined,
+        canvasVisualMode,
+        studioStarter
+      );
       return {
         ...base,
         id: b.id,
@@ -5536,6 +5662,64 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
         openSlashMenuForBlock(fresh.id, '', true);
       });
     }
+  };
+
+  const resolveSlashCommandSelection = (
+    cmd: SlashCommandItem,
+    query: string
+  ): {
+    type: BlockType;
+    canvasVisualMode?: 'spatial' | 'excaliself';
+    studioStarter?: UnifiedStudioStarter;
+  } => {
+    const q = (query || '').trim().toLowerCase();
+    if (cmd.studioGroup === 'draw') {
+      if (/\b(paint|krita|brush|mandala|art)\b|paint|krita/.test(q)) {
+        return {
+          type: 'canvas',
+          canvasVisualMode: 'excaliself',
+          studioStarter: 'paint',
+        };
+      }
+      return {
+        type: 'canvas',
+        canvasVisualMode: 'excaliself',
+        studioStarter: 'blank',
+      };
+    }
+    if (cmd.studioGroup === 'diagram') {
+      if (/chart|graph|pie|donut|bar|line|area|radar|plot/.test(q)) {
+        return {
+          type: 'canvas',
+          canvasVisualMode: 'excaliself',
+          studioStarter: 'chart',
+        };
+      }
+      if (/flow|mermaid|sequence|state|pipeline|process|cycle/.test(q)) {
+        return {
+          type: 'canvas',
+          canvasVisualMode: 'excaliself',
+          studioStarter: 'flowchart',
+        };
+      }
+      if (/net|firewall|vlan|packet|cisco|router|switch|cidr|ngfw/.test(q)) {
+        return {
+          type: 'canvas',
+          canvasVisualMode: 'excaliself',
+          studioStarter: 'network',
+        };
+      }
+      return {
+        type: 'canvas',
+        canvasVisualMode: 'excaliself',
+        studioStarter: 'mindmap',
+      };
+    }
+    return {
+      type: cmd.type,
+      canvasVisualMode: cmd.canvasVisualMode,
+      studioStarter: cmd.studioStarter,
+    };
   };
 
   const cloneBlockFresh = (src: EditorBlock): EditorBlock => ({
@@ -6942,7 +7126,15 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
         e.preventDefault();
         const chosen = filteredSlashCommands[slashMenu.activeIndex];
         if (chosen) {
-          convertBlockType(block.id, chosen.type, true);
+          const resolved = resolveSlashCommandSelection(chosen, slashMenu.query);
+          convertBlockType(
+            block.id,
+            resolved.type,
+            true,
+            undefined,
+            resolved.canvasVisualMode,
+            resolved.studioStarter
+          );
         } else {
           setSlashMenu(null);
         }
@@ -7389,9 +7581,17 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
             ? targetedPlain.trim().split(/\s+/).length
             : 0;
           menuChars = targetedPlain.length;
-          blockTypeDisplayLabel =
-            SLASH_COMMANDS.find((c) => c.type === block.type)?.label ||
-            block.type.toUpperCase();
+          blockTypeDisplayLabel = [
+            'sketch',
+            'mindmap',
+            'network',
+            'mermaid',
+            'chart',
+            'canvas',
+          ].includes(block.type)
+            ? 'Jeevan Draw'
+            : SLASH_COMMANDS.find((c) => c.type === block.type)?.label ||
+              block.type.toUpperCase();
         }
 
         return (
@@ -7650,19 +7850,34 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
                     turnIntoOptions={SLASH_COMMANDS.filter(
                       (c) => c.type !== 'divider'
                     ).map((c) => ({
-                      type: c.type,
+                      type:
+                        c.type === 'canvas'
+                          ? `canvas:${c.studioStarter || 'blank'}`
+                          : c.type,
                       label: c.label,
                       color: c.color,
                       icon: c.icon,
                     }))}
-                    onTurnInto={(nextType) =>
+                    onTurnInto={(nextType) => {
+                      if (nextType.startsWith('canvas:')) {
+                        const starter = (nextType.split(':')[1] || 'blank') as UnifiedStudioStarter;
+                        convertBlockType(
+                          block.id,
+                          'canvas',
+                          false,
+                          isBlockSelected ? selectedBlockIds : undefined,
+                          'excaliself',
+                          starter
+                        );
+                        return;
+                      }
                       convertBlockType(
                         block.id,
                         nextType as BlockType,
                         false,
                         isBlockSelected ? selectedBlockIds : undefined
-                      )
-                    }
+                      );
+                    }}
                     onSetBlockColor={(color, mode) =>
                       setBlocksColorOrBg(
                         isBlockSelected && selectedBlockIds.length > 0
@@ -7723,21 +7938,36 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
                 </BlockErrorBoundary>
               ) : block.type === 'sketch' ? (
                 <BlockErrorBoundary
-                  label="Paint & Krita Art Studio"
+                  label="Jeevan Draw"
                   onResetBlock={
-                    readOnly ? undefined : () => updateBlock(block.id, { strokes: [] })
+                    readOnly
+                      ? undefined
+                      : () =>
+                          updateBlock(block.id, {
+                            type: 'canvas',
+                            text: JSON.stringify(
+                              createDefaultExcaliselfCanvasPayload('paint')
+                            ),
+                            strokes: undefined,
+                          })
                   }
                 >
                   <Suspense fallback={BlockLoadingFallback}>
-                    <SketchpadBlock
-                      strokes={block.strokes || []}
+                    <CanvasBlock
+                      rawPayload={wrapExcaliScenePayload(
+                        convertSketchStrokesToExcaliScene(block.strokes || [])
+                      )}
+                      availableNotes={otherNotesForBlocks}
                       readOnly={readOnly}
                       onRequestUnlockEdit={onRequestUnlockEdit}
-                      onChange={(nextStrokes) =>
+                      onChangePayload={(nextJson) =>
                         updateBlock(block.id, {
-                          strokes: sanitizeSketchStrokes(nextStrokes),
+                          type: 'canvas',
+                          text: nextJson,
+                          strokes: undefined,
                         })
                       }
+                      onOpenNote={(targetId) => onOpenLinkedNote?.(targetId)}
                     />
                   </Suspense>
                 </BlockErrorBoundary>
@@ -7779,77 +8009,67 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
                 </BlockErrorBoundary>
               ) : block.type === 'mindmap' ? (
                 <BlockErrorBoundary
-                  label="Mind Map"
+                  label="Jeevan Draw · Mind Map"
                   onResetBlock={
                     readOnly
                       ? undefined
                       : () =>
                           updateBlock(block.id, {
-                            text: JSON.stringify(createDefaultMindMapRoot()),
+                            type: 'canvas',
+                            text: JSON.stringify(
+                              createDefaultExcaliselfCanvasPayload('mindmap')
+                            ),
                           })
                   }
                 >
                   <Suspense fallback={BlockLoadingFallback}>
-                    <MindMapBlock
-                      rawPayload={block.text}
+                    <CanvasBlock
+                      rawPayload={wrapExcaliScenePayload(
+                        convertMindMapPayloadToExcaliScene(block.text)
+                      )}
+                      availableNotes={otherNotesForBlocks}
                       readOnly={readOnly}
                       onRequestUnlockEdit={onRequestUnlockEdit}
-                      noteMarkdown={markdown}
-                      availableNotes={allNotes
-                        .filter((n) => n.id !== noteId)
-                        .map((n) => ({
-                          id: n.id,
-                          title: n.title,
-                        }))}
-                      onOpenNote={(targetId) => onOpenLinkedNote?.(targetId)}
-                      onConvertToNoteBlocks={(md) => {
-                        if (readOnly) return;
-                        const generated = parseMarkdownToBlocks(md);
-                        if (generated.length === 0) return;
-                        const cur = blocksRef.current;
-                        const idx = cur.findIndex((b) => b.id === block.id);
-                        const insertAt = idx >= 0 ? idx + 1 : cur.length;
-                        const next = [...cur];
-                        next.splice(insertAt, 0, ...generated);
-                        commitBlocks(next);
-                      }}
                       onChangePayload={(nextJson) =>
-                        updateBlock(block.id, { text: nextJson })
+                        updateBlock(block.id, {
+                          type: 'canvas',
+                          text: nextJson,
+                        })
                       }
+                      onOpenNote={(targetId) => onOpenLinkedNote?.(targetId)}
                     />
                   </Suspense>
                 </BlockErrorBoundary>
               ) : block.type === 'network' ? (
                 <BlockErrorBoundary
-                  label="Network & Firewall Lab"
+                  label="Jeevan Draw · Network"
                   onResetBlock={
                     readOnly
                       ? undefined
                       : () =>
                           updateBlock(block.id, {
-                            text: JSON.stringify(createDefaultNetworkPayload()),
+                            type: 'canvas',
+                            text: JSON.stringify(
+                              createDefaultExcaliselfCanvasPayload('network')
+                            ),
                           })
                   }
                 >
                   <Suspense fallback={BlockLoadingFallback}>
-                    <NetworkTopologyBlock
-                      rawPayload={block.text}
+                    <CanvasBlock
+                      rawPayload={wrapExcaliScenePayload(
+                        convertNetworkPayloadToExcaliScene(block.text)
+                      )}
+                      availableNotes={otherNotesForBlocks}
                       readOnly={readOnly}
                       onRequestUnlockEdit={onRequestUnlockEdit}
-                      onInsertRunbookBlocks={(md) => {
-                        if (readOnly) return;
-                        const generated = parseMarkdownToBlocks(md);
-                        if (generated.length === 0) return;
-                        const cur = blocksRef.current;
-                        const idx = cur.findIndex((b) => b.id === block.id);
-                        const insertAt = idx >= 0 ? idx + 1 : cur.length;
-                        const next = [...cur];
-                        next.splice(insertAt, 0, ...generated);
-                        commitBlocks(next);
-                      }}
                       onChangePayload={(nextJson) =>
-                        updateBlock(block.id, { text: nextJson })
+                        updateBlock(block.id, {
+                          type: 'canvas',
+                          text: nextJson,
+                        })
                       }
+                      onOpenNote={(targetId) => onOpenLinkedNote?.(targetId)}
                     />
                   </Suspense>
                 </BlockErrorBoundary>
@@ -7906,34 +8126,68 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
                   />
                 </Suspense>
               ) : block.type === 'mermaid' ? (
-                <Suspense fallback={BlockLoadingFallback}>
-                  <MermaidDiagramBlock
-                    rawPayload={block.text}
-                    readOnly={readOnly}
-                    onChangePayload={(next) =>
-                      updateBlock(block.id, { text: next })
-                    }
-                  />
-                </Suspense>
-              ) : block.type === 'chart' ? (
                 <BlockErrorBoundary
-                  label="Interactive Chart"
+                  label="Jeevan Draw · Flowchart"
                   onResetBlock={
                     readOnly
                       ? undefined
                       : () =>
                           updateBlock(block.id, {
-                            text: JSON.stringify(createDefaultChartPayload()),
+                            type: 'canvas',
+                            text: JSON.stringify(
+                              createDefaultExcaliselfCanvasPayload('flowchart')
+                            ),
                           })
                   }
                 >
                   <Suspense fallback={BlockLoadingFallback}>
-                    <ChartBlock
-                      rawPayload={block.text}
+                    <CanvasBlock
+                      rawPayload={wrapExcaliScenePayload(
+                        convertMermaidBlockToExcaliScene(block.text)
+                      )}
+                      availableNotes={otherNotesForBlocks}
                       readOnly={readOnly}
+                      onRequestUnlockEdit={onRequestUnlockEdit}
                       onChangePayload={(nextJson) =>
-                        updateBlock(block.id, { text: nextJson })
+                        updateBlock(block.id, {
+                          type: 'canvas',
+                          text: nextJson,
+                        })
                       }
+                      onOpenNote={(targetId) => onOpenLinkedNote?.(targetId)}
+                    />
+                  </Suspense>
+                </BlockErrorBoundary>
+              ) : block.type === 'chart' ? (
+                <BlockErrorBoundary
+                  label="Jeevan Draw · Chart"
+                  onResetBlock={
+                    readOnly
+                      ? undefined
+                      : () =>
+                          updateBlock(block.id, {
+                            type: 'canvas',
+                            text: JSON.stringify(
+                              createDefaultExcaliselfCanvasPayload('chart')
+                            ),
+                          })
+                  }
+                >
+                  <Suspense fallback={BlockLoadingFallback}>
+                    <CanvasBlock
+                      rawPayload={wrapExcaliScenePayload(
+                        convertChartPayloadToExcaliScene(block.text)
+                      )}
+                      availableNotes={otherNotesForBlocks}
+                      readOnly={readOnly}
+                      onRequestUnlockEdit={onRequestUnlockEdit}
+                      onChangePayload={(nextJson) =>
+                        updateBlock(block.id, {
+                          type: 'canvas',
+                          text: nextJson,
+                        })
+                      }
+                      onOpenNote={(targetId) => onOpenLinkedNote?.(targetId)}
                     />
                   </Suspense>
                 </BlockErrorBoundary>
@@ -7941,13 +8195,7 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
                 <Suspense fallback={BlockLoadingFallback}>
                   <NoteTransclusionBlock
                     rawPayload={block.text}
-                    availableNotes={allNotes
-                      .filter((n) => n.id !== noteId)
-                      .map((n) => ({
-                        id: n.id,
-                        title: n.title,
-                        body: n.body || n.content || '',
-                      }))}
+                    availableNotes={otherNotesForBlocks}
                     readOnly={readOnly}
                     onChangePayload={(next) =>
                       updateBlock(block.id, { text: next })
@@ -7983,26 +8231,20 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
                 </BlockErrorBoundary>
               ) : block.type === 'canvas' ? (
                 <BlockErrorBoundary
-                  label="Infinite Spatial Canvas"
+                  label="Jeevan Draw"
                   onResetBlock={
                     readOnly
                       ? undefined
                       : () =>
                           updateBlock(block.id, {
-                            text: JSON.stringify(createDefaultCanvasPayload()),
+                            text: JSON.stringify(createDefaultExcaliselfCanvasPayload()),
                           })
                   }
                 >
                   <Suspense fallback={BlockLoadingFallback}>
                     <CanvasBlock
                       rawPayload={block.text}
-                      availableNotes={allNotes
-                        .filter((n) => n.id !== noteId)
-                        .map((n) => ({
-                          id: n.id,
-                          title: n.title,
-                          body: n.body || n.content || '',
-                        }))}
+                      availableNotes={otherNotesForBlocks}
                       readOnly={readOnly}
                       onRequestUnlockEdit={onRequestUnlockEdit}
                       onChangePayload={(nextJson) =>
@@ -8487,7 +8729,7 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
                           cmd.section !==
                           filteredSlashCommands[cmdIdx - 1]?.section;
                         return (
-                          <Fragment key={cmd.type}>
+                          <Fragment key={`${cmd.type}_${cmd.studioStarter || cmd.canvasVisualMode || ''}`}>
                             {showSection && (
                               <div className="col-span-2 px-1.5 pt-1.5 pb-0.5 text-[9.5px] font-bold uppercase tracking-wider text-slate-400">
                                 {cmd.section}
@@ -8497,7 +8739,18 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
                               type="button"
                               onMouseDown={(e) => {
                                 e.preventDefault();
-                                convertBlockType(block.id, cmd.type, true);
+                                const resolved = resolveSlashCommandSelection(
+                                  cmd,
+                                  slashMenu.query
+                                );
+                                convertBlockType(
+                                  block.id,
+                                  resolved.type,
+                                  true,
+                                  undefined,
+                                  resolved.canvasVisualMode,
+                                  resolved.studioStarter
+                                );
                               }}
                               className={`w-full px-2 py-1.5 rounded-lg text-left flex items-center gap-2 transition-colors ${
                                 active

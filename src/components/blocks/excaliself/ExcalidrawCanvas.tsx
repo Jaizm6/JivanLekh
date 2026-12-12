@@ -1,0 +1,8037 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import rough from 'roughjs';
+import type { Options as RoughOptions } from 'roughjs/bin/core';
+import {
+  Activity,
+  ArrowDown,
+  ArrowRight,
+  ArrowUp,
+  BarChart3,
+  BookOpen,
+  Cable,
+  Calculator,
+  ChevronDown,
+  Circle,
+  Copy,
+  Diamond,
+  Download,
+  Droplet,
+  Eraser,
+  ExternalLink,
+  Eye,
+  EyeOff,
+  FileText,
+  FolderOpen,
+  Frame,
+  GitBranch,
+  GitFork,
+  Grid,
+  Group,
+  Hand,
+  Hexagon,
+  Highlighter,
+  Image as ImageIcon,
+  Layers,
+  LayoutGrid,
+  Lock,
+  Maximize2,
+  MessageSquare,
+  Minimize2,
+  Minus,
+  MoreHorizontal,
+  MoveHorizontal,
+  PaintBucket,
+  Paintbrush,
+  Palette,
+  PenTool,
+  Pencil,
+  PieChart,
+  Pipette,
+  Play,
+  Plus,
+  Redo2,
+  Search,
+  Shield,
+  SlidersHorizontal,
+  Sparkles,
+  Spline,
+  Square,
+  Star,
+  StickyNote,
+  Trash2,
+  Triangle,
+  Type,
+  Undo2,
+  Ungroup,
+  Unlock,
+  Upload,
+  Wand2,
+  X,
+  ZoomIn,
+  ZoomOut,
+} from 'lucide-react';
+import {
+  DEFAULT_CHART_DATA,
+  EXCALI_BG_COLORS,
+  EXCALI_CANVAS_BGS,
+  EXCALI_COMBINED_COLORS,
+  EXCALI_STROKE_COLORS,
+  EXCALI_TEMPLATES,
+  NETWORK_CABLE_META,
+  NETWORK_DEVICE_META,
+  type ExcaliArrowhead,
+  type ExcaliBlendMode,
+  type ExcaliBoardWorkspaceRef,
+  type ExcaliBrushKind,
+  type ExcaliCableKind,
+  type ExcaliChartKind,
+  type ExcaliElement,
+  type ExcaliFillStyle,
+  type ExcaliFontFamily,
+  type ExcaliNetworkDeviceKind,
+  type ExcaliPaperKind,
+  type ExcaliPoint,
+  type ExcaliScene,
+  type ExcaliStabilizerLevel,
+  type ExcaliStrokeStyle,
+  type ExcaliSymmetryMode,
+  type ExcaliTool,
+  convertMermaidToExcaliElements,
+  createChartStarterElement,
+  createMindMapStarterElements,
+  createNetworkDeviceElement,
+  createNetworkLabStarterElements,
+  exportToOfficialExcalidrawJson,
+  importOfficialExcalidrawJson,
+  makeExcaliId,
+  makeSeed,
+} from './types';
+import { CustomColorCodeButton } from '../../ui/CustomColorCodeButton';
+import { SimpleFlowchartBuilder } from '../SimpleFlowchartBuilder';
+import {
+  drawCardElement,
+  drawChartElement,
+  drawFreedrawBrush,
+  drawMindMapNodeElement,
+  drawMultilineText,
+  drawNetworkNodeElement,
+  drawNoteCardElement,
+  drawPacketTracerLinkDecorations,
+  drawPaperPattern,
+  drawStickyElement,
+  getCloudSvgPath,
+  getCylinderSvgPaths,
+  getDocumentSvgPath,
+  getFontCss,
+  getPolygonPointsForShape,
+  resolveDisplayColor,
+} from './renderers';
+import {
+  BrushStrokeVisualSvg,
+  PaintToolIcon,
+  PhotoshopColorToolIcon,
+  SelectionToolIcon,
+  ShapeVariantPreviewSvg,
+  SymmetryToolIcon,
+  type ShapeVariantRoughness,
+} from './StudioIcons';
+import {
+  computeDrawSmartAlign,
+  computeMoveSmartAlign,
+  computeResizeSmartAlign,
+  drawSmartAlignOverlays,
+  type SmartAlignOverlay,
+} from './smartAlign';
+import { computeCidrInfo } from '../network/simulator';
+
+export interface UnifiedLinkableNote {
+  id: string;
+  title: string;
+  body?: string;
+  content?: string;
+}
+
+interface Props {
+  scene: ExcaliScene;
+  readOnly?: boolean;
+  onRequestUnlockEdit?: () => void;
+  onChangeScene: (next: ExcaliScene) => void;
+  /** Optional legacy action in More menu (e.g. import legacy spatial cards into unified canvas) */
+  onImportFromSpatial?: () => void;
+  /** Workspace notes available to embed as Live Note Cards right on the canvas */
+  availableNotes?: UnifiedLinkableNote[];
+  /** Workspace boards index for cross-board search & quick switcher */
+  workspaceBoards?: ExcaliBoardWorkspaceRef[];
+  onOpenWorkspaceNote?: (noteId: string) => void;
+}
+
+type ResizeHandle = 'nw' | 'n' | 'ne' | 'e' | 'se' | 's' | 'sw' | 'w';
+
+interface LaserPoint {
+  x: number;
+  y: number;
+  t: number;
+}
+
+interface BoundsBox {
+  minX: number;
+  minY: number;
+  maxX: number;
+  maxY: number;
+  w: number;
+  h: number;
+}
+
+const BINDABLE_TYPES = new Set([
+  'rectangle',
+  'diamond',
+  'ellipse',
+  'triangle',
+  'right_triangle',
+  'pentagon',
+  'hexagon',
+  'octagon',
+  'star',
+  'cross_plus',
+  'parallelogram',
+  'cylinder',
+  'cloud',
+  'document_box',
+  'callout_bubble',
+  'sticky',
+  'card',
+  'note_card',
+  'mindmap_node',
+  'chart',
+  'network_node',
+]);
+
+const SELECT_TOOLS = new Set<ExcaliTool>(['select', 'select_lasso', 'select_wand']);
+
+const BRUSH_TOOLS = new Set<ExcaliTool>([
+  'freedraw',
+  'pen_fine',
+  'fountain_pen',
+  'ballpoint',
+  'brush_pen',
+  'pencil_hb',
+  'pencil_2b',
+  'pencil_6b',
+  'calligraphy',
+  'marker',
+  'dry_brush',
+  'airbrush',
+  'spray_can',
+  'spatter_brush',
+  'charcoal',
+  'watercolor',
+  'oil_paint',
+  'palette_knife',
+  'crayon',
+  'neon_glow',
+  'pixel_brush',
+  'smudge_blend',
+  'ink_splatter',
+  'highlighter',
+  'stipple',
+  'tape',
+]);
+
+const PAINT_TOOLS = new Set<ExcaliTool>([
+  ...BRUSH_TOOLS,
+  'bucket',
+  'eyedropper',
+  'laser',
+]);
+
+const STUDY_TAPE_COLORS = [
+  '#f59e0b',
+  '#10b981',
+  '#0ea5e9',
+  '#f43f5e',
+  '#8b5cf6',
+  '#f97316',
+  '#14b8a6',
+  '#334155',
+  '#1e1e1e',
+];
+
+const SHAPE_TOOLS = new Set<ExcaliTool>([
+  'rectangle',
+  'rounded_rect',
+  'diamond',
+  'ellipse',
+  'triangle',
+  'right_triangle',
+  'pentagon',
+  'hexagon',
+  'octagon',
+  'star',
+  'cross_plus',
+  'parallelogram',
+  'cylinder',
+  'cloud',
+  'document_box',
+  'callout_bubble',
+  'curve',
+  's_curve',
+  'step_line',
+  'arrow',
+  'double_arrow',
+  'line',
+  'text',
+  'frame',
+  'image',
+]);
+
+const POLYGON_SHAPE_SET = new Set([
+  'triangle',
+  'right_triangle',
+  'pentagon',
+  'hexagon',
+  'octagon',
+  'star',
+  'cross_plus',
+  'parallelogram',
+  'callout_bubble',
+]);
+
+function isConnectorOrPathType(t: ExcaliElement['type']): boolean {
+  return (
+    t === 'arrow' ||
+    t === 'line' ||
+    t === 'curve' ||
+    t === 's_curve' ||
+    t === 'step_line' ||
+    t === 'freedraw'
+  );
+}
+
+function toolToBrushKind(t: ExcaliTool): ExcaliBrushKind {
+  if (t === 'freedraw') return 'pen';
+  return t as ExcaliBrushKind;
+}
+
+function getElementBounds(el: ExcaliElement): BoundsBox {
+  if (isConnectorOrPathType(el.type) && el.points && el.points.length > 0) {
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    for (const p of el.points) {
+      const px = el.x + p.x;
+      const py = el.y + p.y;
+      if (px < minX) minX = px;
+      if (py < minY) minY = py;
+      if (px > maxX) maxX = px;
+      if (py > maxY) maxY = py;
+    }
+    if (el.type === 'curve' && el.points.length === 2) {
+      const [p0, p1] = el.points;
+      const midX = el.x + (p0.x + p1.x) / 2;
+      const midY = el.y + (p0.y + p1.y) / 2;
+      const dx = p1.x - p0.x;
+      const dy = p1.y - p0.y;
+      const ctrlX = midX - dy * 0.25;
+      const ctrlY = midY + dx * 0.25;
+      minX = Math.min(minX, ctrlX);
+      maxX = Math.max(maxX, ctrlX);
+      minY = Math.min(minY, ctrlY);
+      maxY = Math.max(maxY, ctrlY);
+    }
+    const w = Math.max(8, maxX - minX);
+    const h = Math.max(8, maxY - minY);
+    return { minX, minY, maxX: minX + w, maxY: minY + h, w, h };
+  }
+  const x1 = Math.min(el.x, el.x + el.width);
+  const y1 = Math.min(el.y, el.y + el.height);
+  const x2 = Math.max(el.x, el.x + el.width);
+  const y2 = Math.max(el.y, el.y + el.height);
+  const w = Math.max(8, x2 - x1);
+  const h = Math.max(8, y2 - y1);
+  return { minX: x1, minY: y1, maxX: x1 + w, maxY: y1 + h, w, h };
+}
+
+function getUnionBounds(els: ExcaliElement[]): BoundsBox | null {
+  if (els.length === 0) return null;
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const el of els) {
+    const b = getElementBounds(el);
+    if (b.minX < minX) minX = b.minX;
+    if (b.minY < minY) minY = b.minY;
+    if (b.maxX > maxX) maxX = b.maxX;
+    if (b.maxY > maxY) maxY = b.maxY;
+  }
+  return {
+    minX,
+    minY,
+    maxX,
+    maxY,
+    w: Math.max(12, maxX - minX),
+    h: Math.max(12, maxY - minY),
+  };
+}
+
+function resizeElementFromOrig(
+  orig: ExcaliElement,
+  nextBox: { x: number; y: number; width: number; height: number },
+  handle: ResizeHandle,
+  snapFn: (v: number) => number
+): ExcaliElement {
+  const ob = getElementBounds(orig);
+  const nw = Math.max(12, Math.round(nextBox.width));
+  const nh = Math.max(12, Math.round(nextBox.height));
+  const nx = snapFn(nextBox.x);
+  const ny = snapFn(nextBox.y);
+
+  if (isConnectorOrPathType(orig.type) && orig.points && orig.points.length > 0) {
+    const scaledPts = orig.points.map((p) => {
+      const fx = ob.w > 0 ? (orig.x + p.x - ob.minX) / ob.w : 0;
+      const fy = ob.h > 0 ? (orig.y + p.y - ob.minY) / ob.h : 0;
+      return {
+        x: fx * nw,
+        y: fy * nh,
+      };
+    });
+    const last = scaledPts[scaledPts.length - 1];
+    return {
+      ...orig,
+      x: nx,
+      y: ny,
+      width: orig.type === 'freedraw' ? nw : last.x - scaledPts[0].x,
+      height: orig.type === 'freedraw' ? nh : last.y - scaledPts[0].y,
+      points: scaledPts,
+    };
+  }
+
+  let nextFontSize = orig.fontSize;
+  if (orig.type === 'text' && ['nw', 'ne', 'se', 'sw'].includes(handle)) {
+    const ratio = nh / Math.max(12, ob.h);
+    nextFontSize = Math.max(10, Math.min(96, Math.round((orig.fontSize || 16) * ratio)));
+  }
+
+  return {
+    ...orig,
+    x: nx,
+    y: ny,
+    width: nw,
+    height: nh,
+    ...(nextFontSize !== undefined ? { fontSize: nextFontSize } : {}),
+  };
+}
+
+function distToSegment(
+  px: number,
+  py: number,
+  x1: number,
+  y1: number,
+  x2: number,
+  y2: number
+): number {
+  const dx = x2 - x1;
+  const dy = y2 - y1;
+  const lenSq = dx * dx + dy * dy;
+  if (lenSq === 0) return Math.hypot(px - x1, py - y1);
+  const t = Math.max(0, Math.min(1, ((px - x1) * dx + (py - y1) * dy) / lenSq));
+  return Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy));
+}
+
+function isPointInPolygon(px: number, py: number, poly: ExcaliPoint[]): boolean {
+  if (poly.length < 3) return false;
+  let inside = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const xi = poly[i].x;
+    const yi = poly[i].y;
+    const xj = poly[j].x;
+    const yj = poly[j].y;
+    const intersect =
+      yi > py !== yj > py && px < ((xj - xi) * (py - yi)) / (yj - yi || 1e-9) + xi;
+    if (intersect) inside = !inside;
+  }
+  return inside;
+}
+
+function hitTestElement(el: ExcaliElement, wx: number, wy: number, pad = 10): boolean {
+  if (el.brushKind === 'eraser_paint') return false;
+  if (isConnectorOrPathType(el.type)) {
+    const pts = el.points || [
+      { x: 0, y: 0 },
+      { x: el.width, y: el.height },
+    ];
+    const extraW =
+      el.brushKind === 'tape' ||
+      el.brushKind === 'highlighter' ||
+      el.brushKind === 'watercolor' ||
+      el.brushKind === 'marker'
+        ? Math.max(12, el.strokeWidth * 2.5)
+        : Math.max(4, el.strokeWidth);
+    if (pts.length === 1) {
+      return Math.hypot(wx - (el.x + pts[0].x), wy - (el.y + pts[0].y)) <= pad + extraW;
+    }
+    if (el.type === 'curve' && pts.length === 2) {
+      const x1 = el.x + pts[0].x;
+      const y1 = el.y + pts[0].y;
+      const x2 = el.x + pts[1].x;
+      const y2 = el.y + pts[1].y;
+      const ctrlX = (x1 + x2) / 2 - (y2 - y1) * 0.25;
+      const ctrlY = (y1 + y2) / 2 + (x2 - x1) * 0.25;
+      return (
+        distToSegment(wx, wy, x1, y1, ctrlX, ctrlY) <= pad + extraW ||
+        distToSegment(wx, wy, ctrlX, ctrlY, x2, y2) <= pad + extraW
+      );
+    }
+    if (el.type === 'step_line' && pts.length >= 2) {
+      const x1 = el.x + pts[0].x;
+      const y1 = el.y + pts[0].y;
+      const x2 = el.x + pts[pts.length - 1].x;
+      const y2 = el.y + pts[pts.length - 1].y;
+      const mx = (x1 + x2) / 2;
+      return (
+        distToSegment(wx, wy, x1, y1, mx, y1) <= pad + extraW ||
+        distToSegment(wx, wy, mx, y1, mx, y2) <= pad + extraW ||
+        distToSegment(wx, wy, mx, y2, x2, y2) <= pad + extraW
+      );
+    }
+    if (el.type === 's_curve' && pts.length >= 2) {
+      const x1 = el.x + pts[0].x;
+      const y1 = el.y + pts[0].y;
+      const x2 = el.x + pts[pts.length - 1].x;
+      const y2 = el.y + pts[pts.length - 1].y;
+      const mx = (x1 + x2) / 2;
+      const my = (y1 + y2) / 2;
+      return (
+        distToSegment(wx, wy, x1, y1, mx, my) <= pad + extraW + 8 ||
+        distToSegment(wx, wy, mx, my, x2, y2) <= pad + extraW + 8
+      );
+    }
+    for (let i = 0; i < pts.length - 1; i++) {
+      const d = distToSegment(
+        wx,
+        wy,
+        el.x + pts[i].x,
+        el.y + pts[i].y,
+        el.x + pts[i + 1].x,
+        el.y + pts[i + 1].y
+      );
+      if (d <= pad + extraW) return true;
+    }
+    return false;
+  }
+
+  const b = getElementBounds(el);
+  if (el.type === 'frame') {
+    const inHeader =
+      wx >= b.minX && wx <= b.minX + 180 && wy >= b.minY - 28 && wy <= b.minY + 14;
+    const nearEdge =
+      wx >= b.minX - pad &&
+      wx <= b.maxX + pad &&
+      wy >= b.minY - pad &&
+      wy <= b.maxY + pad &&
+      !(wx > b.minX + pad && wx < b.maxX - pad && wy > b.minY + pad && wy < b.maxY - pad);
+    return inHeader || nearEdge;
+  }
+
+  if (el.type === 'ellipse') {
+    const cx = (b.minX + b.maxX) / 2;
+    const cy = (b.minY + b.maxY) / 2;
+    const rx = Math.max(8, b.w / 2 + pad);
+    const ry = Math.max(8, b.h / 2 + pad);
+    return ((wx - cx) * (wx - cx)) / (rx * rx) + ((wy - cy) * (wy - cy)) / (ry * ry) <= 1;
+  }
+
+  if (el.type === 'diamond') {
+    const cx = (b.minX + b.maxX) / 2;
+    const cy = (b.minY + b.maxY) / 2;
+    const rx = Math.max(8, b.w / 2 + pad);
+    const ry = Math.max(8, b.h / 2 + pad);
+    return Math.abs(wx - cx) / rx + Math.abs(wy - cy) / ry <= 1;
+  }
+
+  return wx >= b.minX - pad && wx <= b.maxX + pad && wy >= b.minY - pad && wy <= b.maxY + pad;
+}
+
+function sortElementsForPaintOrder(els: ExcaliElement[]): ExcaliElement[] {
+  const indexMap = new Map(els.map((el, idx) => [el.id, idx]));
+  return [...els].sort((a, b) => {
+    const la = a.layerId ?? 2;
+    const lb = b.layerId ?? 2;
+    if (la !== lb) return la - lb;
+    const ia = indexMap.get(a.id) ?? 0;
+    const ib = indexMap.get(b.id) ?? 0;
+    if ((a.type === 'frame') !== (b.type === 'frame')) {
+      return a.type === 'frame' ? -1 : 1;
+    }
+    if (a.brushKind === 'eraser_paint' || b.brushKind === 'eraser_paint') {
+      return ia - ib;
+    }
+    const ra = a.brushKind === 'tape' ? 2 : 1;
+    const rb = b.brushKind === 'tape' ? 2 : 1;
+    if (ra !== rb) return ra - rb;
+    return ia - ib;
+  });
+}
+
+function getResizeHandles(b: {
+  minX: number;
+  minY: number;
+  maxX: number;
+  maxY: number;
+}): { id: ResizeHandle; x: number; y: number }[] {
+  const mx = (b.minX + b.maxX) / 2;
+  const my = (b.minY + b.maxY) / 2;
+  return [
+    { id: 'nw', x: b.minX, y: b.minY },
+    { id: 'n', x: mx, y: b.minY },
+    { id: 'ne', x: b.maxX, y: b.minY },
+    { id: 'e', x: b.maxX, y: my },
+    { id: 'se', x: b.maxX, y: b.maxY },
+    { id: 's', x: mx, y: b.maxY },
+    { id: 'sw', x: b.minX, y: b.maxY },
+    { id: 'w', x: b.minX, y: my },
+  ];
+}
+
+function drawArrowheadCanvas(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  angle: number,
+  kind: ExcaliArrowhead,
+  color: string,
+  strokeWidth: number
+) {
+  if (!kind || kind === 'none') return;
+  const size = Math.max(10, strokeWidth * 5);
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(angle);
+  ctx.strokeStyle = color;
+  ctx.fillStyle = color;
+  ctx.lineWidth = strokeWidth;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+
+  if (kind === 'arrow') {
+    ctx.beginPath();
+    ctx.moveTo(-size, -size * 0.48);
+    ctx.lineTo(0, 0);
+    ctx.lineTo(-size, size * 0.48);
+    ctx.stroke();
+  } else if (kind === 'triangle') {
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(-size, -size * 0.46);
+    ctx.lineTo(-size, size * 0.46);
+    ctx.closePath();
+    ctx.fill();
+  } else if (kind === 'dot') {
+    ctx.beginPath();
+    ctx.arc(0, 0, Math.max(4, strokeWidth * 2), 0, Math.PI * 2);
+    ctx.fill();
+  } else if (kind === 'bar') {
+    ctx.beginPath();
+    ctx.moveTo(0, -size * 0.55);
+    ctx.lineTo(0, size * 0.55);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function buildRoughOptions(el: ExcaliElement, isDarkBoard: boolean): RoughOptions {
+  const stroke = resolveDisplayColor(el.strokeColor, isDarkBoard);
+  const fill =
+    el.backgroundColor && el.backgroundColor !== 'transparent'
+      ? el.backgroundColor
+      : undefined;
+  const strokeLineDash =
+    el.strokeStyle === 'dashed'
+      ? [8, 6]
+      : el.strokeStyle === 'dotted'
+        ? [2, 5]
+        : undefined;
+  return {
+    seed: el.seed || 1,
+    roughness: el.roughness === 0 ? 0 : el.roughness === 2 ? 2.4 : 1.15,
+    bowing: el.roughness === 0 ? 0 : el.roughness === 2 ? 2.2 : 1.0,
+    stroke,
+    strokeWidth: el.strokeWidth,
+    strokeLineDash,
+    fill,
+    fillStyle: el.fillStyle,
+    hachureGap: Math.max(5, 8 - el.strokeWidth * 0.5),
+    fillWeight: Math.max(0.8, el.strokeWidth * 0.55),
+  };
+}
+
+function roundedRectSvgPath(x: number, y: number, w: number, h: number, r: number): string {
+  const rr = Math.min(r, Math.abs(w) / 2, Math.abs(h) / 2);
+  const x0 = Math.min(x, x + w);
+  const y0 = Math.min(y, y + h);
+  const ww = Math.abs(w);
+  const hh = Math.abs(h);
+  return `M ${x0 + rr} ${y0} L ${x0 + ww - rr} ${y0} Q ${x0 + ww} ${y0} ${x0 + ww} ${y0 + rr} L ${x0 + ww} ${y0 + hh - rr} Q ${x0 + ww} ${y0 + hh} ${x0 + ww - rr} ${y0 + hh} L ${x0 + rr} ${y0 + hh} Q ${x0} ${y0 + hh} ${x0} ${y0 + hh - rr} L ${x0} ${y0 + rr} Q ${x0} ${y0} ${x0 + rr} ${y0} Z`;
+}
+
+function getShapeEdgeAnchor(
+  shape: ExcaliElement,
+  targetX: number,
+  targetY: number
+): { x: number; y: number } {
+  const b = getElementBounds(shape);
+  const cx = (b.minX + b.maxX) / 2;
+  const cy = (b.minY + b.maxY) / 2;
+  const dx = targetX - cx;
+  const dy = targetY - cy;
+  if (Math.abs(dx) < 1 && Math.abs(dy) < 1) return { x: b.maxX, y: cy };
+  const hw = Math.max(8, b.w / 2);
+  const hh = Math.max(8, b.h / 2);
+  const scale = 1 / Math.max(Math.abs(dx) / hw, Math.abs(dy) / hh);
+  return { x: cx + dx * scale, y: cy + dy * scale };
+}
+
+function buildSymmetryMirrors(
+  el: ExcaliElement,
+  mode: ExcaliSymmetryMode,
+  cx: number,
+  cy: number
+): ExcaliElement[] {
+  if (mode === 'off' || !el.points || el.points.length === 0) return [];
+  const absPts = el.points.map((p) => ({ x: el.x + p.x, y: el.y + p.y }));
+
+  const makeFromAbs = (ptsAbs: ExcaliPoint[], seedOff: number): ExcaliElement => {
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    for (const p of ptsAbs) {
+      if (p.x < minX) minX = p.x;
+      if (p.y < minY) minY = p.y;
+      if (p.x > maxX) maxX = p.x;
+      if (p.y > maxY) maxY = p.y;
+    }
+    return {
+      ...el,
+      id: makeExcaliId(),
+      x: minX,
+      y: minY,
+      width: Math.max(4, maxX - minX),
+      height: Math.max(4, maxY - minY),
+      seed: (el.seed || 100) + seedOff,
+      points: ptsAbs.map((p) => ({ x: p.x - minX, y: p.y - minY })),
+    };
+  };
+
+  const out: ExcaliElement[] = [];
+  if (mode === 'horizontal' || mode === 'quad') {
+    out.push(
+      makeFromAbs(
+        absPts.map((p) => ({ x: 2 * cx - p.x, y: p.y })),
+        11
+      )
+    );
+  }
+  if (mode === 'vertical' || mode === 'quad') {
+    out.push(
+      makeFromAbs(
+        absPts.map((p) => ({ x: p.x, y: 2 * cy - p.y })),
+        22
+      )
+    );
+  }
+  if (mode === 'quad') {
+    out.push(
+      makeFromAbs(
+        absPts.map((p) => ({ x: 2 * cx - p.x, y: 2 * cy - p.y })),
+        33
+      )
+    );
+  }
+  if (mode === 'mandala6' || mode === 'mandala8' || mode === 'mandala12') {
+    const n = mode === 'mandala6' ? 6 : mode === 'mandala8' ? 8 : 12;
+    for (let k = 1; k < n; k++) {
+      const ang = (k * Math.PI * 2) / n;
+      const cosA = Math.cos(ang);
+      const sinA = Math.sin(ang);
+      out.push(
+        makeFromAbs(
+          absPts.map((p) => {
+            const dx = p.x - cx;
+            const dy = p.y - cy;
+            return { x: cx + dx * cosA - dy * sinA, y: cy + dx * sinA + dy * cosA };
+          }),
+          k * 17
+        )
+      );
+    }
+  }
+  return out;
+}
+
+interface ExcaliHistorySnapshot {
+  elements: ExcaliElement[];
+  viewBackgroundColor: string;
+  viewBgImage?: string;
+  viewBgOpacity?: number;
+  showGrid: boolean;
+  snapToGrid: boolean;
+  paperPattern?: ExcaliPaperKind;
+  symmetryMode?: ExcaliSymmetryMode;
+  activeLayer?: 1 | 2 | 3 | 4;
+  hiddenLayers?: number[];
+}
+
+function snapshotFromScene(s: ExcaliScene): ExcaliHistorySnapshot {
+  return {
+    elements: s.elements,
+    viewBackgroundColor: s.viewBackgroundColor,
+    viewBgImage: s.viewBgImage,
+    viewBgOpacity: s.viewBgOpacity,
+    showGrid: s.showGrid,
+    snapToGrid: s.snapToGrid,
+    paperPattern: s.paperPattern,
+    symmetryMode: s.symmetryMode,
+    activeLayer: s.activeLayer,
+    hiddenLayers: s.hiddenLayers,
+  };
+}
+
+function applySnapshotToScene(
+  s: ExcaliScene,
+  snap: ExcaliHistorySnapshot
+): ExcaliScene {
+  return {
+    ...s,
+    elements: snap.elements,
+    viewBackgroundColor: snap.viewBackgroundColor,
+    viewBgImage: snap.viewBgImage,
+    viewBgOpacity: snap.viewBgOpacity,
+    showGrid: snap.showGrid,
+    snapToGrid: snap.snapToGrid,
+    paperPattern: snap.paperPattern,
+    symmetryMode: snap.symmetryMode,
+    activeLayer: snap.activeLayer,
+    hiddenLayers: snap.hiddenLayers,
+  };
+}
+
+type DockMenuKind =
+  | null
+  | 'selection'
+  | 'shapes'
+  | 'paint'
+  | 'eraser'
+  | 'symmetry'
+  | 'layers'
+  | 'insert'
+  | 'insert_note'
+  | 'insert_mermaid'
+  | 'insert_chart'
+  | 'insert_network'
+  | 'color'
+  | 'style'
+  | 'more'
+  | 'templates'
+  | 'boards';
+
+const MERMAID_PRESETS: Array<{ label: string; dsl: string }> = [
+  {
+    label: 'Pipeline',
+    dsl: 'graph LR\n  Input[Source Data] --> Parse[Transform]\n  Parse --> Store((Database))',
+  },
+  {
+    label: 'Decision',
+    dsl: 'graph LR\n  Start((Start)) --> Check{Valid?}\n  Check -->|Yes| Ship[Deploy]\n  Check -->|No| Fix[Fix Bug]',
+  },
+  {
+    label: 'API Flow',
+    dsl: 'graph TD\n  Client[Web App] --> GW{API Gateway}\n  GW -->|Auth OK| Svc[Service]\n  Svc --> DB((Postgres))',
+  },
+];
+
+type PaintBrushCategory = 'pens' | 'pencils' | 'brushes' | 'fx';
+
+const PAINT_BRUSH_META: Array<{
+  id: ExcaliTool;
+  label: string;
+  tag?: string;
+  cat: PaintBrushCategory;
+}> = [
+  // Pens & Inks
+  { id: 'freedraw', label: 'Round Pen', tag: 'Ink', cat: 'pens' },
+  { id: 'pen_fine', label: 'Fineliner', tag: '0.3', cat: 'pens' },
+  { id: 'fountain_pen', label: 'Fountain Pen', tag: 'PS', cat: 'pens' },
+  { id: 'ballpoint', label: 'Ballpoint', tag: 'BIC', cat: 'pens' },
+  { id: 'brush_pen', label: 'Brush Pen', tag: 'Sumi', cat: 'pens' },
+  { id: 'calligraphy', label: 'Calligraphy', cat: 'pens' },
+  // Pencils & Sketch
+  { id: 'pencil_hb', label: 'HB Draft', tag: 'Hard', cat: 'pencils' },
+  { id: 'pencil_2b', label: '2B Graphite', tag: 'PS', cat: 'pencils' },
+  { id: 'pencil_6b', label: '6B Shading', tag: 'Soft', cat: 'pencils' },
+  { id: 'charcoal', label: 'Charcoal', cat: 'pencils' },
+  { id: 'crayon', label: 'Wax Crayon', tag: 'Paint', cat: 'pencils' },
+  // Brushes & Paint
+  { id: 'marker', label: 'Chisel Marker', tag: 'PS', cat: 'brushes' },
+  { id: 'dry_brush', label: 'Dry Bristle', tag: 'PS', cat: 'brushes' },
+  { id: 'watercolor', label: 'Watercolor', tag: 'Krita', cat: 'brushes' },
+  { id: 'oil_paint', label: 'Oil Impasto', tag: 'Krita', cat: 'brushes' },
+  { id: 'palette_knife', label: 'Palette Knife', tag: 'PS', cat: 'brushes' },
+  { id: 'airbrush', label: 'Airbrush', tag: 'PS', cat: 'brushes' },
+  { id: 'spray_can', label: 'Spray Can', tag: 'Paint', cat: 'brushes' },
+  { id: 'spatter_brush', label: 'Spatter', tag: 'PS', cat: 'brushes' },
+  // FX & Study
+  { id: 'neon_glow', label: 'Neon Glow', tag: 'PS', cat: 'fx' },
+  { id: 'pixel_brush', label: '1-Bit Pixel', tag: 'PS', cat: 'fx' },
+  { id: 'smudge_blend', label: 'Smudge Stump', cat: 'fx' },
+  { id: 'ink_splatter', label: 'Ink Splatter', cat: 'fx' },
+  { id: 'highlighter', label: 'Highlighter', cat: 'fx' },
+  { id: 'stipple', label: 'Stipple Dots', cat: 'fx' },
+  { id: 'tape', label: 'Study Tape', tag: 'Mask', cat: 'fx' },
+];
+
+const PAINT_CATEGORY_LABELS: Array<{ id: PaintBrushCategory; title: string }> = [
+  { id: 'pens', title: 'Pens & Ink' },
+  { id: 'pencils', title: 'Pencils & Sketch' },
+  { id: 'brushes', title: 'Paint & Brushes' },
+  { id: 'fx', title: 'FX & Study' },
+];
+
+export function ExcalidrawCanvas({
+  scene,
+  readOnly = false,
+  onRequestUnlockEdit,
+  onChangeScene,
+  onImportFromSpatial,
+  availableNotes = [],
+  workspaceBoards = [],
+  onOpenWorkspaceNote,
+}: Props) {
+  const [localUnlock, setLocalUnlock] = useState(false);
+  const effectiveReadOnly = readOnly && !localUnlock;
+
+  const [tool, setTool] = useState<ExcaliTool>('select');
+  const [selectMode, setSelectMode] = useState<'select' | 'select_lasso' | 'select_wand'>('select');
+  const [lockTool, setLockTool] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [fullscreen, setFullscreen] = useState(false);
+  const [zenMode, setZenMode] = useState(false);
+  const [stabilizer, setStabilizer] = useState<ExcaliStabilizerLevel>('basic');
+
+  // Unified compact dropdown state
+  const [openMenu, setOpenMenu] = useState<DockMenuKind>(null);
+  const [mermaidDraft, setMermaidDraft] = useState(MERMAID_PRESETS[1].dsl);
+  const [boardSearch, setBoardSearch] = useState('');
+  const [noteSearch, setNoteSearch] = useState('');
+
+  // Eraser dedicated controls (MS Paint partial eraser vs Whole Item, PX size, Clear All)
+  const [eraseMode, setEraseMode] = useState<'paint' | 'object'>('paint');
+  const [eraserSize, setEraserSize] = useState(24);
+  const [eraserSizeDraft, setEraserSizeDraft] = useState('24');
+  const [eraserHoverPt, setEraserHoverPt] = useState<ExcaliPoint | null>(null);
+  const [confirmClearAll, setConfirmClearAll] = useState(false);
+
+  // Brush / stroke width smooth numeric draft & unified 2-box color target (stroke vs background/fill)
+  const [strokeWidthDraft, setStrokeWidthDraft] = useState('2');
+  const [activeColorTarget, setActiveColorTarget] = useState<'stroke' | 'fill'>('stroke');
+  const [tapeColor, setTapeColor] = useState('#f59e0b');
+
+  // Cisco Packet Tracer & Network Lab state
+  const [networkTab, setNetworkTab] = useState<'devices' | 'cables' | 'tools'>('devices');
+  const [activeCableKind, setActiveCableKind] = useState<ExcaliCableKind>('copper');
+  const [cableSourceId, setCableSourceId] = useState<string | null>(null);
+  const [netTraceSrcId, setNetTraceSrcId] = useState('');
+  const [netTraceDstId, setNetTraceDstId] = useState('');
+  const [netTraceProto, setNetTraceProto] = useState<'HTTPS' | 'ICMP' | 'SSH' | 'DNS'>('HTTPS');
+  const [netTraceOutput, setNetTraceOutput] = useState<{
+    ok: boolean;
+    hops: string[];
+    summary: string;
+  } | null>(null);
+  const [cidrInput, setCidrInput] = useState('10.10.0.0/24');
+
+  // In-drawing full-text search
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searchMatchIdx, setSearchMatchIdx] = useState(0);
+
+  // Toast status feedback
+  const [toastMsg, setToastMsg] = useState<string | null>(null);
+  const showToast = useCallback((msg: string) => {
+    setToastMsg(msg);
+    window.setTimeout(() => setToastMsg((cur) => (cur === msg ? null : cur)), 2100);
+  }, []);
+
+  // Active style defaults
+  const [styleDefaults, setStyleDefaults] = useState({
+    strokeColor: '#1e1e1e',
+    backgroundColor: 'transparent',
+    fillStyle: 'hachure' as ExcaliFillStyle,
+    strokeWidth: 2,
+    strokeStyle: 'solid' as ExcaliStrokeStyle,
+    roughness: 1 as 0 | 1 | 2,
+    opacity: 100,
+    roundness: 'round' as 'sharp' | 'round',
+    fontSize: 16,
+    fontFamily: 'hand' as ExcaliFontFamily,
+    textAlign: 'center' as 'left' | 'center' | 'right',
+    endArrowhead: 'arrow' as ExcaliArrowhead,
+    curved: false,
+    blendMode: 'normal' as ExcaliBlendMode,
+  });
+
+  // Undo / Redo stacks (full scene snapshots so Fill, Surface, Paper & Layer edits undo cleanly)
+  const [past, setPast] = useState<ExcaliHistorySnapshot[]>([]);
+  const [future, setFuture] = useState<ExcaliHistorySnapshot[]>([]);
+
+  // Inline text editing overlay state
+  const [editingTextId, setEditingTextId] = useState<string | null>(null);
+  const [editingTextValue, setEditingTextValue] = useState('');
+
+  // Draft element while actively drawing, marquee/lasso selection, spacebar pan, press-hold quick menu
+  const [draftElement, setDraftElement] = useState<ExcaliElement | null>(null);
+  const [marquee, setMarquee] = useState<{
+    x1: number;
+    y1: number;
+    x2: number;
+    y2: number;
+  } | null>(null);
+  const [lassoPoints, setLassoPoints] = useState<ExcaliPoint[] | null>(null);
+  const [spacePanning, setSpacePanning] = useState(false);
+  const [holdActionMenu, setHoldActionMenu] = useState<{ x: number; y: number } | null>(null);
+
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const elementsBufferCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const wrapperRef = useRef<HTMLDivElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const bgFileInputRef = useRef<HTMLInputElement | null>(null);
+  const excaliImportInputRef = useRef<HTMLInputElement | null>(null);
+  const imageCacheRef = useRef<Map<string, HTMLImageElement>>(new Map());
+  const laserTrailRef = useRef<LaserPoint[]>([]);
+  const smartAlignRef = useRef<SmartAlignOverlay | null>(null);
+  const longPressTimerRef = useRef<number | null>(null);
+  const clearLongPressTimer = useCallback(() => {
+    if (longPressTimerRef.current !== null) {
+      window.clearTimeout(longPressTimerRef.current);
+      longPressTimerRef.current = null;
+    }
+  }, []);
+  useEffect(() => () => clearLongPressTimer(), [clearLongPressTimer]);
+
+  const sceneRef = useRef(scene);
+  sceneRef.current = scene;
+  const onChangeSceneRef = useRef(onChangeScene);
+  onChangeSceneRef.current = onChangeScene;
+
+  // Detect dark mode on <html>
+  const [docDark, setDocDark] = useState(() =>
+    typeof document !== 'undefined' && document.documentElement.classList.contains('dark')
+  );
+  useEffect(() => {
+    if (typeof MutationObserver === 'undefined') return;
+    const obs = new MutationObserver(() => {
+      const next = document.documentElement.classList.contains('dark');
+      setDocDark((prev) => (prev === next ? prev : next));
+    });
+    obs.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
+    return () => obs.disconnect();
+  }, []);
+
+  const resolvedBgColor =
+    scene.viewBackgroundColor === 'auto'
+      ? docDark
+        ? '#12151c'
+        : '#fdfcf8'
+      : scene.viewBackgroundColor;
+  const isDarkBoard =
+    resolvedBgColor === '#12151c' || (scene.viewBackgroundColor === 'auto' && docDark);
+
+  const activeLayer: 1 | 2 | 3 | 4 = scene.activeLayer ?? 2;
+  const hiddenLayersSet = useMemo(
+    () => new Set(scene.hiddenLayers || []),
+    [scene.hiddenLayers]
+  );
+  const symmetryMode: ExcaliSymmetryMode = scene.symmetryMode ?? 'off';
+  const paperPattern: ExcaliPaperKind =
+    scene.paperPattern ?? (scene.showGrid ? 'dots' : 'plain');
+
+  const commitScene = useCallback(
+    (
+      updater: Partial<ExcaliScene> | ((prev: ExcaliScene) => ExcaliScene),
+      recordHistory = true
+    ) => {
+      const cur = sceneRef.current;
+      const next = typeof updater === 'function' ? updater(cur) : { ...cur, ...updater };
+      if (recordHistory) {
+        setPast((p) => [...p.slice(-49), snapshotFromScene(cur)]);
+        setFuture([]);
+      }
+      onChangeSceneRef.current(next);
+    },
+    []
+  );
+
+  const commitElements = useCallback(
+    (nextElements: ExcaliElement[], recordHistory = true) => {
+      commitScene({ elements: nextElements }, recordHistory);
+    },
+    [commitScene]
+  );
+
+  const commitViewport = useCallback((nextVp: { x: number; y: number; zoom: number }) => {
+    onChangeSceneRef.current({ ...sceneRef.current, viewport: nextVp });
+  }, []);
+
+  const handleUndo = useCallback(() => {
+    if (past.length === 0 || effectiveReadOnly) return;
+    const prev = past[past.length - 1];
+    setPast((p) => p.slice(0, -1));
+    setFuture((f) => [snapshotFromScene(sceneRef.current), ...f.slice(0, 49)]);
+    onChangeSceneRef.current(applySnapshotToScene(sceneRef.current, prev));
+    setSelectedIds([]);
+    setHoldActionMenu(null);
+  }, [past, effectiveReadOnly]);
+
+  const handleRedo = useCallback(() => {
+    if (future.length === 0 || effectiveReadOnly) return;
+    const next = future[0];
+    setFuture((f) => f.slice(1));
+    setPast((p) => [...p.slice(-49), snapshotFromScene(sceneRef.current)]);
+    onChangeSceneRef.current(applySnapshotToScene(sceneRef.current, next));
+    setSelectedIds([]);
+    setHoldActionMenu(null);
+  }, [future, effectiveReadOnly]);
+
+  const searchMatches = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return [];
+    return scene.elements.filter((el) =>
+      `${el.text || ''} ${el.cardBody || ''} ${el.ipAddress || ''} ${el.vlanTag || ''}`
+        .toLowerCase()
+        .includes(q)
+    );
+  }, [scene.elements, searchQuery]);
+
+  const focusElementInViewport = useCallback(
+    (el: ExcaliElement) => {
+      const rect = wrapperRef.current?.getBoundingClientRect();
+      if (!rect) return;
+      const b = getElementBounds(el);
+      const cx = (b.minX + b.maxX) / 2;
+      const cy = (b.minY + b.maxY) / 2;
+      const zoom = sceneRef.current.viewport.zoom;
+      commitViewport({
+        x: Math.round(rect.width / 2 - cx * zoom),
+        y: Math.round(rect.height / 2 - cy * zoom),
+        zoom,
+      });
+      setSelectedIds([el.id]);
+    },
+    [commitViewport]
+  );
+
+  const jumpToSearchMatch = useCallback(
+    (idx: number) => {
+      if (searchMatches.length === 0) return;
+      const wrapped = ((idx % searchMatches.length) + searchMatches.length) % searchMatches.length;
+      setSearchMatchIdx(wrapped);
+      focusElementInViewport(searchMatches[wrapped]);
+    },
+    [searchMatches, focusElementInViewport]
+  );
+
+  const handleFitToContent = useCallback(() => {
+    const rect = wrapperRef.current?.getBoundingClientRect();
+    if (!rect || sceneRef.current.elements.length === 0) {
+      commitViewport({ x: 0, y: 0, zoom: 1 });
+      return;
+    }
+    const ub = getUnionBounds(sceneRef.current.elements);
+    if (!ub) {
+      commitViewport({ x: 0, y: 0, zoom: 1 });
+      return;
+    }
+    const contentW = Math.max(120, ub.w + 100);
+    const contentH = Math.max(100, ub.h + 100);
+    const zoom = Math.max(
+      0.35,
+      Math.min(1.35, Math.min(rect.width / contentW, rect.height / contentH))
+    );
+    const cx = (ub.minX + ub.maxX) / 2;
+    const cy = (ub.minY + ub.maxY) / 2;
+    commitViewport({
+      x: Math.round(rect.width / 2 - cx * zoom),
+      y: Math.round(rect.height / 2 - cy * zoom),
+      zoom: Number(zoom.toFixed(2)),
+    });
+  }, [commitViewport]);
+
+  const getViewportCenterWorld = useCallback((): ExcaliPoint => {
+    const rect = wrapperRef.current?.getBoundingClientRect();
+    const { x, y, zoom } = sceneRef.current.viewport;
+    const vw = rect?.width || 560;
+    const vh = rect?.height || 380;
+    return {
+      x: Math.round((vw / 2 - x) / zoom),
+      y: Math.round((vh / 2 - y) / zoom),
+    };
+  }, []);
+
+  const screenToWorld = useCallback((clientX: number, clientY: number): ExcaliPoint => {
+    const rect = wrapperRef.current?.getBoundingClientRect();
+    if (!rect) return { x: 0, y: 0 };
+    const { x, y, zoom } = sceneRef.current.viewport;
+    return {
+      x: (clientX - rect.left - x) / zoom,
+      y: (clientY - rect.top - y) / zoom,
+    };
+  }, []);
+
+  const snapCoord = useCallback((v: number) => {
+    return sceneRef.current.snapToGrid ? Math.round(v / 20) * 20 : Math.round(v);
+  }, []);
+
+  const syncBoundArrows = useCallback((elements: ExcaliElement[]): ExcaliElement[] => {
+    const map = new Map(elements.map((e) => [e.id, e]));
+    return elements.map((el) => {
+      if (el.type !== 'arrow' || (!el.startBindingId && !el.endBindingId)) return el;
+      const startShape = el.startBindingId ? map.get(el.startBindingId) : undefined;
+      const endShape = el.endBindingId ? map.get(el.endBindingId) : undefined;
+      const pts =
+        el.points && el.points.length >= 2
+          ? el.points
+          : [
+              { x: 0, y: 0 },
+              { x: el.width, y: el.height },
+            ];
+      let x1 = el.x + pts[0].x;
+      let y1 = el.y + pts[0].y;
+      let x2 = el.x + pts[pts.length - 1].x;
+      let y2 = el.y + pts[pts.length - 1].y;
+      if (startShape && endShape) {
+        const sb = getElementBounds(startShape);
+        const eb = getElementBounds(endShape);
+        const p1 = getShapeEdgeAnchor(
+          startShape,
+          (eb.minX + eb.maxX) / 2,
+          (eb.minY + eb.maxY) / 2
+        );
+        const p2 = getShapeEdgeAnchor(
+          endShape,
+          (sb.minX + sb.maxX) / 2,
+          (sb.minY + sb.maxY) / 2
+        );
+        x1 = p1.x;
+        y1 = p1.y;
+        x2 = p2.x;
+        y2 = p2.y;
+      } else if (startShape) {
+        const p1 = getShapeEdgeAnchor(startShape, x2, y2);
+        x1 = p1.x;
+        y1 = p1.y;
+      } else if (endShape) {
+        const p2 = getShapeEdgeAnchor(endShape, x1, y1);
+        x2 = p2.x;
+        y2 = p2.y;
+      }
+      return {
+        ...el,
+        x: x1,
+        y: y1,
+        width: x2 - x1,
+        height: y2 - y1,
+        points: [
+          { x: 0, y: 0 },
+          { x: x2 - x1, y: y2 - y1 },
+        ],
+      };
+    });
+  }, []);
+
+  const drawElementOnCtx = useCallback(
+    (
+      ctx: CanvasRenderingContext2D,
+      rc: ReturnType<typeof rough.canvas>,
+      el: ExcaliElement,
+      bgFallback: string
+    ) => {
+      ctx.save();
+      ctx.globalAlpha = Math.max(0.1, Math.min(1, (el.opacity ?? 100) / 100));
+      if (el.blendMode && el.blendMode !== 'normal') {
+        ctx.globalCompositeOperation = el.blendMode;
+      }
+      const stroke = resolveDisplayColor(el.strokeColor, isDarkBoard);
+      const opts = buildRoughOptions(el, isDarkBoard);
+      const b = getElementBounds(el);
+
+      if (el.type === 'frame') {
+        ctx.save();
+        ctx.strokeStyle = isDarkBoard ? 'rgba(148,163,184,0.45)' : 'rgba(100,116,139,0.5)';
+        ctx.lineWidth = 1.5;
+        ctx.setLineDash([6, 4]);
+        ctx.beginPath();
+        ctx.roundRect(b.minX, b.minY, b.w, b.h, 12);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.fillStyle = isDarkBoard ? 'rgba(30,41,59,0.22)' : 'rgba(241,245,249,0.35)';
+        ctx.fill();
+        ctx.font = getFontCss('sans', 13);
+        ctx.fillStyle = isDarkBoard ? '#94a3b8' : '#64748b';
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'bottom';
+        ctx.fillText(el.text || 'Frame', b.minX + 6, b.minY - 6);
+        ctx.restore();
+      } else if (el.type === 'sticky') {
+        drawStickyElement(ctx, el, b, editingTextId === el.id);
+      } else if (el.type === 'card') {
+        drawCardElement(ctx, el, b, isDarkBoard, editingTextId === el.id);
+      } else if (el.type === 'note_card') {
+        drawNoteCardElement(ctx, el, b, isDarkBoard, editingTextId === el.id);
+      } else if (el.type === 'mindmap_node') {
+        drawMindMapNodeElement(ctx, el, b, editingTextId === el.id);
+      } else if (el.type === 'chart') {
+        drawChartElement(ctx, el, b, isDarkBoard);
+      } else if (el.type === 'network_node') {
+        drawNetworkNodeElement(ctx, el, b, isDarkBoard, editingTextId === el.id);
+      } else if (el.type === 'rectangle') {
+        if (el.roundness === 'round') {
+          rc.path(roundedRectSvgPath(b.minX, b.minY, b.w, b.h, 14), opts);
+        } else {
+          rc.rectangle(b.minX, b.minY, b.w, b.h, opts);
+        }
+        if (el.text && editingTextId !== el.id) {
+          drawMultilineText(
+            ctx,
+            el.text,
+            (b.minX + b.maxX) / 2,
+            (b.minY + b.maxY) / 2,
+            Math.max(20, b.w - 20),
+            el.fontSize || 16,
+            el.fontFamily || 'hand',
+            el.textAlign || 'center',
+            stroke
+          );
+        }
+      } else if (el.type === 'diamond') {
+        const mx = (b.minX + b.maxX) / 2;
+        const my = (b.minY + b.maxY) / 2;
+        rc.polygon(
+          [
+            [mx, b.minY],
+            [b.maxX, my],
+            [mx, b.maxY],
+            [b.minX, my],
+          ],
+          opts
+        );
+        if (el.text && editingTextId !== el.id) {
+          drawMultilineText(
+            ctx,
+            el.text,
+            mx,
+            my,
+            Math.max(20, b.w * 0.6),
+            el.fontSize || 15,
+            el.fontFamily || 'hand',
+            el.textAlign || 'center',
+            stroke
+          );
+        }
+      } else if (POLYGON_SHAPE_SET.has(el.type)) {
+        const polyPts = getPolygonPointsForShape(
+          el.type as
+            | 'triangle'
+            | 'right_triangle'
+            | 'pentagon'
+            | 'hexagon'
+            | 'octagon'
+            | 'star'
+            | 'cross_plus'
+            | 'parallelogram'
+            | 'callout_bubble',
+          b
+        );
+        rc.polygon(polyPts, opts);
+        if (el.text && editingTextId !== el.id) {
+          drawMultilineText(
+            ctx,
+            el.text,
+            (b.minX + b.maxX) / 2,
+            el.type === 'callout_bubble' ? b.minY + b.h * 0.38 : (b.minY + b.maxY) / 2,
+            Math.max(20, b.w * 0.65),
+            el.fontSize || 15,
+            el.fontFamily || 'hand',
+            el.textAlign || 'center',
+            stroke
+          );
+        }
+      } else if (el.type === 'cylinder') {
+        const { bodyPath, topRimPath } = getCylinderSvgPaths(b);
+        rc.path(bodyPath, opts);
+        rc.path(topRimPath, { ...opts, fill: undefined });
+        if (el.text && editingTextId !== el.id) {
+          drawMultilineText(
+            ctx,
+            el.text,
+            (b.minX + b.maxX) / 2,
+            b.minY + b.h * 0.58,
+            Math.max(20, b.w * 0.72),
+            el.fontSize || 15,
+            el.fontFamily || 'hand',
+            el.textAlign || 'center',
+            stroke
+          );
+        }
+      } else if (el.type === 'cloud') {
+        rc.path(getCloudSvgPath(b), opts);
+        if (el.text && editingTextId !== el.id) {
+          drawMultilineText(
+            ctx,
+            el.text,
+            (b.minX + b.maxX) / 2,
+            b.minY + b.h * 0.54,
+            Math.max(20, b.w * 0.65),
+            el.fontSize || 15,
+            el.fontFamily || 'hand',
+            el.textAlign || 'center',
+            stroke
+          );
+        }
+      } else if (el.type === 'document_box') {
+        rc.path(getDocumentSvgPath(b), opts);
+        if (el.text && editingTextId !== el.id) {
+          drawMultilineText(
+            ctx,
+            el.text,
+            (b.minX + b.maxX) / 2,
+            b.minY + b.h * 0.44,
+            Math.max(20, b.w * 0.72),
+            el.fontSize || 15,
+            el.fontFamily || 'hand',
+            el.textAlign || 'center',
+            stroke
+          );
+        }
+      } else if (el.type === 'ellipse') {
+        rc.ellipse((b.minX + b.maxX) / 2, (b.minY + b.maxY) / 2, b.w, b.h, opts);
+        if (el.text && editingTextId !== el.id) {
+          drawMultilineText(
+            ctx,
+            el.text,
+            (b.minX + b.maxX) / 2,
+            (b.minY + b.maxY) / 2,
+            Math.max(20, b.w * 0.72),
+            el.fontSize || 16,
+            el.fontFamily || 'hand',
+            el.textAlign || 'center',
+            stroke
+          );
+        }
+      } else if (
+        el.type === 'arrow' ||
+        el.type === 'line' ||
+        el.type === 'curve' ||
+        el.type === 's_curve' ||
+        el.type === 'step_line'
+      ) {
+        const pts =
+          el.points && el.points.length >= 2
+            ? el.points
+            : [
+                { x: 0, y: 0 },
+                { x: el.width, y: el.height },
+              ];
+        const absPts: [number, number][] = pts.map((p) => [el.x + p.x, el.y + p.y]);
+        const pStart = absPts[0];
+        const pEnd = absPts[absPts.length - 1];
+        const effectiveStroke = el.linkStatus === 'down' ? '#ef4444' : stroke;
+        const linkOpts: RoughOptions =
+          el.linkStatus === 'down'
+            ? { ...opts, stroke: '#ef4444', strokeLineDash: [6, 5], fill: undefined }
+            : { ...opts, fill: undefined };
+
+        if (el.type === 's_curve' && absPts.length >= 2) {
+          const mx = (pStart[0] + pEnd[0]) / 2;
+          rc.path(
+            `M ${pStart[0]} ${pStart[1]} C ${mx} ${pStart[1]}, ${mx} ${pEnd[1]}, ${pEnd[0]} ${pEnd[1]}`,
+            linkOpts
+          );
+        } else if (el.type === 'step_line' && absPts.length >= 2) {
+          const mx = (pStart[0] + pEnd[0]) / 2;
+          rc.linearPath([pStart, [mx, pStart[1]], [mx, pEnd[1]], pEnd], linkOpts);
+        } else if ((el.curved || el.type === 'curve') && absPts.length === 2) {
+          const midX = (pStart[0] + pEnd[0]) / 2;
+          const midY = (pStart[1] + pEnd[1]) / 2;
+          const dx = pEnd[0] - pStart[0];
+          const dy = pEnd[1] - pStart[1];
+          const curveAmt = el.type === 'curve' ? 0.25 : 0.2;
+          const ctrlX = midX - dy * curveAmt;
+          const ctrlY = midY + dx * curveAmt;
+          rc.path(
+            `M ${pStart[0]} ${pStart[1]} Q ${ctrlX} ${ctrlY} ${pEnd[0]} ${pEnd[1]}`,
+            linkOpts
+          );
+          if (el.type === 'arrow') {
+            drawArrowheadCanvas(
+              ctx,
+              pEnd[0],
+              pEnd[1],
+              Math.atan2(pEnd[1] - ctrlY, pEnd[0] - ctrlX),
+              el.endArrowhead || 'arrow',
+              effectiveStroke,
+              el.strokeWidth
+            );
+            if (el.startArrowhead && el.startArrowhead !== 'none') {
+              drawArrowheadCanvas(
+                ctx,
+                pStart[0],
+                pStart[1],
+                Math.atan2(pStart[1] - ctrlY, pStart[0] - ctrlX),
+                el.startArrowhead,
+                effectiveStroke,
+                el.strokeWidth
+              );
+            }
+          }
+        } else {
+          rc.linearPath(absPts, linkOpts);
+          if (el.type === 'arrow' && absPts.length >= 2) {
+            const prevEnd = absPts[absPts.length - 2];
+            drawArrowheadCanvas(
+              ctx,
+              pEnd[0],
+              pEnd[1],
+              Math.atan2(pEnd[1] - prevEnd[1], pEnd[0] - prevEnd[0]),
+              el.endArrowhead || 'arrow',
+              effectiveStroke,
+              el.strokeWidth
+            );
+            if (el.startArrowhead && el.startArrowhead !== 'none') {
+              const nextStart = absPts[1];
+              drawArrowheadCanvas(
+                ctx,
+                pStart[0],
+                pStart[1],
+                Math.atan2(pStart[1] - nextStart[1], pStart[0] - nextStart[0]),
+                el.startArrowhead,
+                effectiveStroke,
+                el.strokeWidth
+              );
+            }
+          }
+        }
+
+        drawPacketTracerLinkDecorations(ctx, el, pStart, pEnd, isDarkBoard);
+
+        if (el.text && editingTextId !== el.id) {
+          const lx = (pStart[0] + pEnd[0]) / 2;
+          const ly = (pStart[1] + pEnd[1]) / 2 - 12;
+          ctx.save();
+          ctx.font = getFontCss(el.fontFamily || 'hand', el.fontSize || 13);
+          const tw = ctx.measureText(el.text).width + 10;
+          ctx.fillStyle = bgFallback;
+          ctx.fillRect(lx - tw / 2, ly - 10, tw, 20);
+          ctx.fillStyle = effectiveStroke;
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(el.text, lx, ly);
+          ctx.restore();
+        }
+      } else if (el.type === 'freedraw') {
+        drawFreedrawBrush(ctx, el, isDarkBoard);
+      } else if (el.type === 'text') {
+        if (editingTextId !== el.id) {
+          drawMultilineText(
+            ctx,
+            el.text || 'Double-click to edit',
+            (b.minX + b.maxX) / 2,
+            (b.minY + b.maxY) / 2,
+            Math.max(40, b.w),
+            el.fontSize || 18,
+            el.fontFamily || 'hand',
+            el.textAlign || 'left',
+            stroke
+          );
+        }
+      } else if (el.type === 'image' && el.imageDataUrl) {
+        let img = imageCacheRef.current.get(el.imageDataUrl);
+        if (!img) {
+          img = new Image();
+          img.onload = () => renderCanvasRef.current();
+          img.src = el.imageDataUrl;
+          imageCacheRef.current.set(el.imageDataUrl, img);
+        }
+        if (img.complete && img.naturalWidth > 0) {
+          ctx.save();
+          ctx.beginPath();
+          ctx.roundRect(b.minX, b.minY, b.w, b.h, 8);
+          ctx.clip();
+          ctx.drawImage(img, b.minX, b.minY, b.w, b.h);
+          ctx.restore();
+        }
+      }
+
+      ctx.restore();
+    },
+    [isDarkBoard, editingTextId]
+  );
+
+  // Render unified canvas
+  const renderCanvas = useCallback(() => {
+    const canvas = canvasRef.current;
+    const wrapper = wrapperRef.current;
+    if (!canvas || !wrapper) return;
+
+    const width = wrapper.clientWidth;
+    const height = wrapper.clientHeight;
+    if (width <= 0 || height <= 0) return;
+
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const targetW = Math.round(width * dpr);
+    const targetH = Math.round(height * dpr);
+    if (canvas.width !== targetW || canvas.height !== targetH) {
+      canvas.width = targetW;
+      canvas.height = targetH;
+    }
+
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    ctx.save();
+    ctx.scale(dpr, dpr);
+
+    // Background fill
+    ctx.fillStyle = resolvedBgColor;
+    ctx.fillRect(0, 0, width, height);
+
+    // Reference tracing background image
+    if (scene.viewBgImage) {
+      let bgImg = imageCacheRef.current.get(scene.viewBgImage);
+      if (!bgImg) {
+        bgImg = new Image();
+        bgImg.onload = () => renderCanvasRef.current();
+        bgImg.src = scene.viewBgImage;
+        imageCacheRef.current.set(scene.viewBgImage, bgImg);
+      }
+      if (bgImg.complete && bgImg.naturalWidth > 0) {
+        ctx.save();
+        ctx.globalAlpha = scene.viewBgOpacity ?? 0.4;
+        const scale = Math.min(width / bgImg.width, height / bgImg.height);
+        const dw = bgImg.width * scale;
+        const dh = bgImg.height * scale;
+        ctx.drawImage(bgImg, (width - dw) / 2, (height - dh) / 2, dw, dh);
+        ctx.restore();
+      }
+    }
+
+    const { x: vpX, y: vpY, zoom } = scene.viewport;
+
+    // Paper Pattern / Grid guide
+    drawPaperPattern(ctx, paperPattern, width, height, vpX, vpY, zoom, isDarkBoard);
+
+    ctx.translate(vpX, vpY);
+    ctx.scale(zoom, zoom);
+
+    // Krita Symmetry axis guide lines
+    if (symmetryMode !== 'off') {
+      const symCx = (width / 2 - vpX) / zoom;
+      const symCy = (height / 2 - vpY) / zoom;
+      ctx.save();
+      ctx.strokeStyle = isDarkBoard ? 'rgba(129, 140, 248, 0.35)' : 'rgba(99, 102, 241, 0.28)';
+      ctx.lineWidth = 1.2 / zoom;
+      ctx.setLineDash([6 / zoom, 4 / zoom]);
+      const span = 2400;
+      if (symmetryMode === 'horizontal' || symmetryMode === 'quad') {
+        ctx.beginPath();
+        ctx.moveTo(symCx, symCy - span);
+        ctx.lineTo(symCx, symCy + span);
+        ctx.stroke();
+      }
+      if (symmetryMode === 'vertical' || symmetryMode === 'quad') {
+        ctx.beginPath();
+        ctx.moveTo(symCx - span, symCy);
+        ctx.lineTo(symCx + span, symCy);
+        ctx.stroke();
+      }
+      if (
+        symmetryMode === 'mandala6' ||
+        symmetryMode === 'mandala8' ||
+        symmetryMode === 'mandala12'
+      ) {
+        const spokes =
+          symmetryMode === 'mandala6' ? 6 : symmetryMode === 'mandala8' ? 8 : 12;
+        for (let k = 0; k < spokes; k++) {
+          const a = (k * Math.PI * 2) / spokes;
+          ctx.beginPath();
+          ctx.moveTo(symCx, symCy);
+          ctx.lineTo(symCx + Math.cos(a) * span, symCy + Math.sin(a) * span);
+          ctx.stroke();
+        }
+      }
+      ctx.restore();
+    }
+
+    // Draw all artwork onto offscreen elements buffer so MS Paint eraser_paint cuts cleanly without erasing grid/bg
+    if (!elementsBufferCanvasRef.current) {
+      elementsBufferCanvasRef.current = document.createElement('canvas');
+    }
+    const bufCanvas = elementsBufferCanvasRef.current;
+    if (bufCanvas.width !== targetW || bufCanvas.height !== targetH) {
+      bufCanvas.width = targetW;
+      bufCanvas.height = targetH;
+    }
+    const bCtx = bufCanvas.getContext('2d');
+    const rc = rough.canvas(bufCanvas);
+    const liveDrafts: ExcaliElement[] = [];
+    if (draftElement) {
+      liveDrafts.push(draftElement);
+      if (
+        draftElement.type === 'freedraw' &&
+        draftElement.brushKind !== 'eraser_paint' &&
+        symmetryMode !== 'off'
+      ) {
+        const symCx = (width / 2 - vpX) / zoom;
+        const symCy = (height / 2 - vpY) / zoom;
+        liveDrafts.push(
+          ...buildSymmetryMirrors(draftElement, symmetryMode, symCx, symCy)
+        );
+      }
+    }
+    const allToRender =
+      liveDrafts.length > 0 ? [...scene.elements, ...liveDrafts] : scene.elements;
+    const visibleEls = allToRender.filter(
+      (e) => !hiddenLayersSet.has(e.layerId ?? 2)
+    );
+    const searchMatchIdSet = new Set(searchMatches.map((m) => m.id));
+    const activeSearchId = searchMatches[searchMatchIdx]?.id;
+
+    // Order by layerId (1 -> 4), keeping frames behind layer items and masking tape on top,
+    // while keeping eraser_paint masks strictly in chronological z-order so MS Paint Eraser erases Study Tape too!
+    const ordered = sortElementsForPaintOrder(visibleEls);
+
+    if (bCtx) {
+      bCtx.setTransform(1, 0, 0, 1, 0, 0);
+      bCtx.clearRect(0, 0, targetW, targetH);
+      bCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      bCtx.translate(vpX, vpY);
+      bCtx.scale(zoom, zoom);
+      for (const el of ordered) {
+        drawElementOnCtx(bCtx, rc, el, resolvedBgColor);
+      }
+      ctx.save();
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.drawImage(bufCanvas, 0, 0);
+      ctx.restore();
+    } else {
+      const fallbackRc = rough.canvas(canvas);
+      for (const el of ordered) {
+        drawElementOnCtx(ctx, fallbackRc, el, resolvedBgColor);
+      }
+    }
+
+    for (const el of ordered) {
+      if (searchMatchIdSet.has(el.id)) {
+        const b = getElementBounds(el);
+        ctx.save();
+        ctx.strokeStyle = el.id === activeSearchId ? '#f59e0b' : 'rgba(245,158,11,0.55)';
+        ctx.lineWidth = el.id === activeSearchId ? 3 / zoom : 2 / zoom;
+        ctx.strokeRect(b.minX - 6, b.minY - 6, b.w + 12, b.h + 12);
+        ctx.restore();
+      }
+    }
+
+    // Selection bounding box & 8 resize handles: ONLY shown when using a Selection tool (never after drawing!)
+    if (selectedIds.length > 0 && SELECT_TOOLS.has(tool) && !effectiveReadOnly) {
+      const selectedEls = visibleEls.filter(
+        (e) => selectedIds.includes(e.id) && e.brushKind !== 'eraser_paint'
+      );
+      for (const sel of selectedEls) {
+        const b = getElementBounds(sel);
+        ctx.save();
+        ctx.strokeStyle = selectedEls.length > 1 ? 'rgba(99,102,241,0.5)' : '#6366f1';
+        ctx.lineWidth = (selectedEls.length > 1 ? 1 : 1.5) / zoom;
+        ctx.setLineDash([4 / zoom, 3 / zoom]);
+        ctx.strokeRect(b.minX - 4 / zoom, b.minY - 4 / zoom, b.w + 8 / zoom, b.h + 8 / zoom);
+        ctx.restore();
+      }
+
+      const unlockedSelected = selectedEls.filter((e) => !e.locked);
+      const handleBox =
+        unlockedSelected.length === 1
+          ? getElementBounds(unlockedSelected[0])
+          : getUnionBounds(unlockedSelected);
+
+      if (handleBox) {
+        ctx.save();
+        if (unlockedSelected.length > 1) {
+          ctx.strokeStyle = '#4f46e5';
+          ctx.lineWidth = 1.6 / zoom;
+          ctx.setLineDash([5 / zoom, 4 / zoom]);
+          ctx.strokeRect(
+            handleBox.minX - 5 / zoom,
+            handleBox.minY - 5 / zoom,
+            handleBox.w + 10 / zoom,
+            handleBox.h + 10 / zoom
+          );
+          ctx.setLineDash([]);
+        }
+        const handles = getResizeHandles(handleBox);
+        const hs = 10 / zoom;
+        ctx.fillStyle = '#ffffff';
+        ctx.strokeStyle = '#4f46e5';
+        ctx.lineWidth = 2 / zoom;
+        for (const h of handles) {
+          ctx.beginPath();
+          ctx.roundRect(h.x - hs / 2, h.y - hs / 2, hs, hs, 2.5 / zoom);
+          ctx.fill();
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+    }
+
+    // Marquee rectangular selection box
+    if (marquee) {
+      const mx = Math.min(marquee.x1, marquee.x2);
+      const my = Math.min(marquee.y1, marquee.y2);
+      const mw = Math.abs(marquee.x2 - marquee.x1);
+      const mh = Math.abs(marquee.y2 - marquee.y1);
+      ctx.save();
+      ctx.fillStyle = 'rgba(99, 102, 241, 0.1)';
+      ctx.strokeStyle = '#6366f1';
+      ctx.lineWidth = 1.2 / zoom;
+      ctx.setLineDash([4 / zoom, 3 / zoom]);
+      ctx.fillRect(mx, my, mw, mh);
+      ctx.strokeRect(mx, my, mw, mh);
+      ctx.restore();
+    }
+
+    // Free-form Lasso selection loop
+    if (lassoPoints && lassoPoints.length > 1) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.moveTo(lassoPoints[0].x, lassoPoints[0].y);
+      for (let i = 1; i < lassoPoints.length; i++) {
+        ctx.lineTo(lassoPoints[i].x, lassoPoints[i].y);
+      }
+      ctx.closePath();
+      ctx.fillStyle = 'rgba(99, 102, 241, 0.12)';
+      ctx.fill();
+      ctx.strokeStyle = '#4f46e5';
+      ctx.lineWidth = 1.5 / zoom;
+      ctx.setLineDash([5 / zoom, 4 / zoom]);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Laser pointer fading trail
+    const now = Date.now();
+    const trail = laserTrailRef.current.filter((p) => now - p.t < 750);
+    laserTrailRef.current = trail;
+    if (trail.length > 1) {
+      ctx.save();
+      ctx.lineCap = 'round';
+      for (let i = 1; i < trail.length; i++) {
+        const age = (now - trail[i].t) / 750;
+        const alpha = Math.max(0, 1 - age);
+        ctx.strokeStyle = `rgba(239, 68, 68, ${alpha})`;
+        ctx.lineWidth = (5 * alpha + 1) / zoom;
+        ctx.beginPath();
+        ctx.moveTo(trail[i - 1].x, trail[i - 1].y);
+        ctx.lineTo(trail[i].x, trail[i].y);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    // Highlight source device when linking Packet Tracer cables
+    if (tool === 'net_cable' && cableSourceId && !effectiveReadOnly) {
+      const srcEl = visibleEls.find((e) => e.id === cableSourceId);
+      if (srcEl) {
+        const sb = getElementBounds(srcEl);
+        ctx.save();
+        ctx.strokeStyle = NETWORK_CABLE_META[activeCableKind].color;
+        ctx.lineWidth = 2.4 / zoom;
+        ctx.setLineDash([5 / zoom, 3 / zoom]);
+        ctx.strokeRect(sb.minX - 6 / zoom, sb.minY - 6 / zoom, sb.w + 12 / zoom, sb.h + 12 / zoom);
+        ctx.restore();
+      }
+    }
+
+    // Eraser circular size guide cursor on hover/drag
+    if (tool === 'eraser' && eraserHoverPt && !effectiveReadOnly) {
+      ctx.save();
+      const rad = Math.max(4, eraserSize / (2 * zoom));
+      ctx.strokeStyle = '#ef4444';
+      ctx.fillStyle = eraseMode === 'paint' ? 'rgba(255, 255, 255, 0.25)' : 'rgba(239, 68, 68, 0.08)';
+      ctx.lineWidth = 1.4 / zoom;
+      ctx.setLineDash(eraseMode === 'paint' ? [] : [4 / zoom, 3 / zoom]);
+      ctx.beginPath();
+      ctx.arc(eraserHoverPt.x, eraserHoverPt.y, rad, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Canva-style smart alignment guides, diagonal 45° hints, equal spacing & dimension matches
+    if (smartAlignRef.current && !effectiveReadOnly) {
+      drawSmartAlignOverlays(ctx, smartAlignRef.current, zoom);
+    }
+
+    ctx.restore();
+  }, [
+    scene,
+    draftElement,
+    selectedIds,
+    marquee,
+    lassoPoints,
+    resolvedBgColor,
+    isDarkBoard,
+    effectiveReadOnly,
+    searchMatches,
+    searchMatchIdx,
+    paperPattern,
+    symmetryMode,
+    hiddenLayersSet,
+    drawElementOnCtx,
+    tool,
+    cableSourceId,
+    activeCableKind,
+    eraserHoverPt,
+    eraserSize,
+    eraseMode,
+  ]);
+
+  const renderCanvasRef = useRef(renderCanvas);
+  renderCanvasRef.current = renderCanvas;
+
+  useEffect(() => {
+    renderCanvas();
+  }, [renderCanvas]);
+
+  useEffect(() => {
+    const wrapper = wrapperRef.current;
+    if (!wrapper) return;
+    let rafId = 0;
+    const scheduleRedraw = () => {
+      if (rafId) window.cancelAnimationFrame(rafId);
+      rafId = window.requestAnimationFrame(() => {
+        rafId = 0;
+        renderCanvasRef.current();
+      });
+    };
+    const ro =
+      typeof ResizeObserver !== 'undefined' ? new ResizeObserver(scheduleRedraw) : null;
+    ro?.observe(wrapper);
+    const vv = typeof window !== 'undefined' ? window.visualViewport : null;
+    vv?.addEventListener('resize', scheduleRedraw);
+    window.addEventListener('resize', scheduleRedraw);
+    return () => {
+      if (rafId) window.cancelAnimationFrame(rafId);
+      ro?.disconnect();
+      vv?.removeEventListener('resize', scheduleRedraw);
+      window.removeEventListener('resize', scheduleRedraw);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (tool !== 'laser') return;
+    let raf = 0;
+    const tick = () => {
+      if (laserTrailRef.current.length > 0) {
+        renderCanvasRef.current();
+      }
+      raf = window.requestAnimationFrame(tick);
+    };
+    raf = window.requestAnimationFrame(tick);
+    return () => window.cancelAnimationFrame(raf);
+  }, [tool]);
+
+  // Pointer interaction state machine
+  const interactionRef = useRef<
+    | null
+    | { mode: 'pan'; startX: number; startY: number; origVpX: number; origVpY: number }
+    | { mode: 'draw'; startWorld: ExcaliPoint; element: ExcaliElement }
+    | {
+        mode: 'move';
+        startWorld: ExcaliPoint;
+        startScreenX: number;
+        startScreenY: number;
+        origUnion: BoundsBox | null;
+        origElements: Map<string, ExcaliElement>;
+        moved: boolean;
+      }
+    | {
+        mode: 'resize';
+        handle: ResizeHandle;
+        startWorld: ExcaliPoint;
+        origBounds: BoundsBox;
+        origElements: Map<string, ExcaliElement>;
+      }
+    | { mode: 'marquee'; startWorld: ExcaliPoint }
+    | { mode: 'lasso'; points: ExcaliPoint[] }
+    | { mode: 'erase'; erasedIds: Set<string>; origElements: ExcaliElement[] }
+    | { mode: 'paint_erase'; element: ExcaliElement }
+    | { mode: 'laser' }
+  >(null);
+
+  const commitTextEdit = useCallback(() => {
+    if (!editingTextId) return;
+    const val = editingTextValue;
+    const target = sceneRef.current.elements.find((e) => e.id === editingTextId);
+    if (target) {
+      if (target.type === 'text' && !val.trim()) {
+        commitElements(sceneRef.current.elements.filter((e) => e.id !== editingTextId));
+      } else if (target.type === 'card') {
+        const parts = val.split('\n');
+        commitElements(
+          sceneRef.current.elements.map((e) =>
+            e.id === editingTextId
+              ? { ...e, text: parts[0] || 'Card Title', cardBody: parts.slice(1).join('\n') }
+              : e
+          )
+        );
+      } else {
+        const lines = val.split('\n');
+        const longest = Math.max(4, ...lines.map((l) => l.length));
+        const fs = target.fontSize || 16;
+        commitElements(
+          sceneRef.current.elements.map((e) =>
+            e.id === editingTextId
+              ? {
+                  ...e,
+                  text: val,
+                  ...(e.type === 'text'
+                    ? {
+                        width: Math.max(80, longest * fs * 0.62 + 16),
+                        height: Math.max(30, lines.length * fs * 1.35 + 10),
+                      }
+                    : {}),
+                }
+              : e
+          )
+        );
+      }
+    }
+    setEditingTextId(null);
+    setEditingTextValue('');
+  }, [editingTextId, editingTextValue, commitElements]);
+
+  const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    clearLongPressTimer();
+    if (holdActionMenu) setHoldActionMenu(null);
+    smartAlignRef.current = null;
+    if (openMenu) setOpenMenu(null);
+    if (editingTextId) {
+      commitTextEdit();
+    }
+
+    const pt = screenToWorld(e.clientX, e.clientY);
+    const visibleEls = scene.elements.filter((el) => !hiddenLayersSet.has(el.layerId ?? 2));
+
+    const orderedVisible = sortElementsForPaintOrder(visibleEls);
+    const frontToBackVisible = [...orderedVisible].reverse();
+
+    // Read-only tap still allows Study Masking Tape peek & Live Note navigation;
+    // when inline (!fullscreen), allow native touch swipe / page scroll directly over the locked canvas
+    if (effectiveReadOnly) {
+      const topHit = frontToBackVisible.find((el) => hitTestElement(el, pt.x, pt.y));
+      if (topHit?.brushKind === 'tape') {
+        onChangeSceneRef.current({
+          ...sceneRef.current,
+          elements: sceneRef.current.elements.map((el) =>
+            el.id === topHit.id ? { ...el, tapeRevealed: !el.tapeRevealed } : el
+          ),
+        });
+        return;
+      }
+      if (topHit?.type === 'note_card' && topHit.noteId && onOpenWorkspaceNote) {
+        onOpenWorkspaceNote(topHit.noteId);
+        return;
+      }
+      if (!fullscreen) {
+        return;
+      }
+    }
+
+    const activeTool: ExcaliTool =
+      e.button === 1 || spacePanning || effectiveReadOnly ? 'hand' : tool;
+
+    try {
+      (e.currentTarget as HTMLCanvasElement).setPointerCapture(e.pointerId);
+    } catch {
+      // ignore synthetic events
+    }
+
+    if (activeTool === 'hand') {
+      interactionRef.current = {
+        mode: 'pan',
+        startX: e.clientX,
+        startY: e.clientY,
+        origVpX: scene.viewport.x,
+        origVpY: scene.viewport.y,
+      };
+      return;
+    }
+
+    if (activeTool === 'laser') {
+      laserTrailRef.current.push({ x: pt.x, y: pt.y, t: Date.now() });
+      interactionRef.current = { mode: 'laser' };
+      renderCanvas();
+      return;
+    }
+
+    if (activeTool === 'bucket') {
+      const bucketFillColor =
+        styleDefaults.backgroundColor && styleDefaults.backgroundColor !== 'transparent'
+          ? styleDefaults.backgroundColor
+          : styleDefaults.strokeColor;
+      const hit = frontToBackVisible.find(
+        (el) => !el.locked && el.type !== 'freedraw' && hitTestElement(el, pt.x, pt.y)
+      );
+      if (hit) {
+        commitElements(
+          scene.elements.map((el) =>
+            el.id === hit.id
+              ? { ...el, backgroundColor: bucketFillColor, fillStyle: 'solid' }
+              : el
+          )
+        );
+        showToast('Filled element');
+      } else {
+        commitScene({ viewBackgroundColor: bucketFillColor });
+        showToast('Filled board background');
+      }
+      return;
+    }
+
+    if (activeTool === 'eyedropper') {
+      let sampledHex: string | null = null;
+      const cvs = canvasRef.current;
+      if (cvs) {
+        const rect = cvs.getBoundingClientRect();
+        if (rect.width > 0 && rect.height > 0) {
+          const px = Math.max(
+            0,
+            Math.min(cvs.width - 1, Math.round(((e.clientX - rect.left) / rect.width) * cvs.width))
+          );
+          const py = Math.max(
+            0,
+            Math.min(cvs.height - 1, Math.round(((e.clientY - rect.top) / rect.height) * cvs.height))
+          );
+          const ctx2 = cvs.getContext('2d');
+          if (ctx2) {
+            try {
+              const pxData = ctx2.getImageData(px, py, 1, 1).data;
+              if (pxData && pxData[3] > 0) {
+                const toH = (n: number) => n.toString(16).padStart(2, '0');
+                sampledHex = `#${toH(pxData[0])}${toH(pxData[1])}${toH(pxData[2])}`;
+              }
+            } catch {
+              // ignore CORS-tainted pixels
+            }
+          }
+        }
+      }
+      const hit = frontToBackVisible.find((el) => hitTestElement(el, pt.x, pt.y));
+      const picked =
+        sampledHex ??
+        (hit
+          ? activeColorTarget === 'fill' &&
+            hit.backgroundColor &&
+            hit.backgroundColor !== 'transparent'
+            ? hit.backgroundColor
+            : hit.strokeColor
+          : resolvedBgColor);
+      if (activeColorTarget === 'fill') {
+        updateSelectedProps({
+          backgroundColor: picked,
+          ...(activeBg === 'transparent' ? { fillStyle: 'solid' } : {}),
+        });
+        showToast(`Sampled ${picked.toUpperCase()} → Background`);
+      } else {
+        updateSelectedProps({ strokeColor: picked });
+        showToast(`Sampled ${picked.toUpperCase()} → Stroke`);
+      }
+      setTool(selectMode);
+      return;
+    }
+
+    if (activeTool === 'eraser') {
+      setSelectedIds([]);
+      setEraserHoverPt(pt);
+      if (eraseMode === 'paint') {
+        const maxUnlockedLayer = visibleEls.reduce<number>(
+          (mx, el) => (el.locked ? mx : Math.max(mx, el.layerId ?? 2)),
+          activeLayer
+        );
+        const eraseLayer = (Math.min(4, Math.max(1, maxUnlockedLayer)) as 1 | 2 | 3 | 4);
+        const eraseStrokeEl: ExcaliElement = {
+          id: makeExcaliId(),
+          type: 'freedraw',
+          x: pt.x,
+          y: pt.y,
+          width: 1,
+          height: 1,
+          strokeColor: '#000000',
+          backgroundColor: 'transparent',
+          fillStyle: 'solid',
+          strokeWidth: Math.max(4, eraserSize / scene.viewport.zoom),
+          strokeStyle: 'solid',
+          roughness: 0,
+          opacity: 100,
+          seed: makeSeed(),
+          points: [{ x: 0, y: 0 }],
+          brushKind: 'eraser_paint',
+          layerId: eraseLayer,
+        };
+        setDraftElement(eraseStrokeEl);
+        interactionRef.current = { mode: 'paint_erase', element: eraseStrokeEl };
+        return;
+      }
+
+      const origSnapshot = scene.elements;
+      const erasePad = Math.max(8, eraserSize / (2 * scene.viewport.zoom));
+      const hits = [...visibleEls]
+        .reverse()
+        .filter((el) => !el.locked && hitTestElement(el, pt.x, pt.y, erasePad));
+      const erased = new Set<string>();
+      if (hits.length > 0) {
+        hits.forEach((h) => erased.add(h.id));
+        commitElements(
+          origSnapshot.filter((el) => !erased.has(el.id)),
+          false
+        );
+      }
+      interactionRef.current = { mode: 'erase', erasedIds: erased, origElements: origSnapshot };
+      return;
+    }
+
+    if (activeTool === 'net_cable') {
+      const targetEl = [...visibleEls]
+        .reverse()
+        .find((el) => BINDABLE_TYPES.has(el.type) && hitTestElement(el, pt.x, pt.y, 14));
+      if (!targetEl) {
+        setCableSourceId(null);
+        return;
+      }
+      if (!cableSourceId) {
+        setCableSourceId(targetEl.id);
+        showToast(`Source: ${targetEl.text || 'Device'} · Tap Target device`);
+        return;
+      }
+      if (cableSourceId === targetEl.id) {
+        setCableSourceId(null);
+        return;
+      }
+      const srcEl = visibleEls.find((el) => el.id === cableSourceId);
+      if (!srcEl) {
+        setCableSourceId(targetEl.id);
+        return;
+      }
+      const cm = NETWORK_CABLE_META[activeCableKind];
+      const sb = getElementBounds(srcEl);
+      const tb = getElementBounds(targetEl);
+      const x1 = (sb.minX + sb.maxX) / 2;
+      const y1 = (sb.minY + sb.maxY) / 2;
+      const x2 = (tb.minX + tb.maxX) / 2;
+      const y2 = (tb.minY + tb.maxY) / 2;
+      const newLink: ExcaliElement = {
+        id: makeExcaliId(),
+        type: 'arrow',
+        x: x1,
+        y: y1,
+        width: x2 - x1,
+        height: y2 - y1,
+        strokeColor: cm.color,
+        backgroundColor: 'transparent',
+        fillStyle: 'solid',
+        strokeWidth: 2.2,
+        strokeStyle: cm.strokeStyle,
+        roughness: 0,
+        opacity: 100,
+        seed: makeSeed(),
+        fontSize: 11,
+        fontFamily: 'mono',
+        points: [
+          { x: 0, y: 0 },
+          { x: x2 - x1, y: y2 - y1 },
+        ],
+        startArrowhead: 'none',
+        endArrowhead: 'none',
+        startBindingId: srcEl.id,
+        endBindingId: targetEl.id,
+        cableKind: activeCableKind,
+        linkStatus: 'up',
+        linkSpeed: cm.speed,
+        fromPort: cm.fromPort,
+        toPort: cm.toPort,
+        layerId: activeLayer,
+      };
+      const synced = syncBoundArrows([...sceneRef.current.elements, newLink]);
+      commitElements(synced);
+      setSelectedIds([]);
+      setCableSourceId(null);
+      showToast(`Connected ${cm.label} (${cm.speed})`);
+      return;
+    }
+
+    if (activeTool === 'text') {
+      const newEl: ExcaliElement = {
+        id: makeExcaliId(),
+        type: 'text',
+        x: snapCoord(pt.x),
+        y: snapCoord(pt.y - 14),
+        width: 160,
+        height: 32,
+        strokeColor: styleDefaults.strokeColor,
+        backgroundColor: 'transparent',
+        fillStyle: 'solid',
+        strokeWidth: 2,
+        strokeStyle: 'solid',
+        roughness: 0,
+        opacity: styleDefaults.opacity,
+        seed: makeSeed(),
+        text: '',
+        fontSize: Math.max(16, styleDefaults.fontSize),
+        fontFamily: styleDefaults.fontFamily,
+        textAlign: 'left',
+        layerId: activeLayer,
+      };
+      commitElements([...scene.elements, newEl]);
+      setSelectedIds([]);
+      setEditingTextId(newEl.id);
+      setEditingTextValue('');
+      if (!lockTool) setTool(selectMode);
+      return;
+    }
+
+    if (activeTool === 'sticky') {
+      const newEl: ExcaliElement = {
+        id: makeExcaliId(),
+        type: 'sticky',
+        x: snapCoord(pt.x - 85),
+        y: snapCoord(pt.y - 60),
+        width: 170,
+        height: 120,
+        strokeColor: '#d97706',
+        backgroundColor: '#fef3c7',
+        fillStyle: 'solid',
+        strokeWidth: 1.5,
+        strokeStyle: 'solid',
+        roughness: 0,
+        opacity: 100,
+        roundness: 'round',
+        seed: makeSeed(),
+        text: 'Sticky Note',
+        fontSize: 16,
+        fontFamily: 'hand',
+        textAlign: 'center',
+        layerId: activeLayer,
+      };
+      commitElements([...scene.elements, newEl]);
+      setSelectedIds([newEl.id]);
+      setEditingTextId(newEl.id);
+      setEditingTextValue('Sticky Note');
+      if (!lockTool) setTool(selectMode);
+      return;
+    }
+
+    if (activeTool === 'card') {
+      const newEl: ExcaliElement = {
+        id: makeExcaliId(),
+        type: 'card',
+        x: snapCoord(pt.x - 115),
+        y: snapCoord(pt.y - 72),
+        width: 230,
+        height: 145,
+        strokeColor: '#4f46e5',
+        backgroundColor: '#ffffff',
+        fillStyle: 'solid',
+        strokeWidth: 1.5,
+        strokeStyle: 'solid',
+        roughness: 0,
+        opacity: 100,
+        roundness: 'round',
+        seed: makeSeed(),
+        text: 'Card Title',
+        cardBody: 'Tap Style or double-click to edit details.',
+        fontSize: 14,
+        fontFamily: 'sans',
+        textAlign: 'left',
+        layerId: activeLayer,
+      };
+      commitElements([...scene.elements, newEl]);
+      setSelectedIds([newEl.id]);
+      if (!lockTool) setTool(selectMode);
+      return;
+    }
+
+    if (activeTool === 'mindmap_node') {
+      const newEl: ExcaliElement = {
+        id: makeExcaliId(),
+        type: 'mindmap_node',
+        mindmapRole: 'branch',
+        x: snapCoord(pt.x - 80),
+        y: snapCoord(pt.y - 26),
+        width: 160,
+        height: 52,
+        strokeColor: '#4f46e5',
+        backgroundColor: '#e0e7ff',
+        fillStyle: 'solid',
+        strokeWidth: 2,
+        strokeStyle: 'solid',
+        roughness: 1,
+        opacity: 100,
+        roundness: 'round',
+        seed: makeSeed(),
+        text: 'New Idea',
+        fontSize: 15,
+        fontFamily: 'hand',
+        textAlign: 'center',
+        layerId: activeLayer,
+      };
+      commitElements([...scene.elements, newEl]);
+      setSelectedIds([newEl.id]);
+      if (!lockTool) setTool(selectMode);
+      return;
+    }
+
+    if (activeTool === 'image') {
+      fileInputRef.current?.click();
+      return;
+    }
+
+    if (SELECT_TOOLS.has(activeTool)) {
+      const pad =
+        (e.pointerType === 'touch' || e.pointerType === 'pen' ? 16 : 10) /
+        scene.viewport.zoom;
+      const hitCandidates = frontToBackVisible.filter((el) => el.brushKind !== 'eraser_paint');
+      const paintIdxById = new Map(orderedVisible.map((el, idx) => [el.id, idx]));
+      const hit = hitCandidates.find((el) => hitTestElement(el, pt.x, pt.y, pad));
+
+      // 1. Check resize handles on unlocked selection, unless an unselected element strictly in front is clicked
+      const unlockedSelected = visibleEls.filter(
+        (el) => selectedIds.includes(el.id) && !el.locked && el.brushKind !== 'eraser_paint'
+      );
+      const maxSelectedPaintIdx = unlockedSelected.reduce(
+        (mx, el) => Math.max(mx, paintIdxById.get(el.id) ?? -1),
+        -1
+      );
+      const frontElementBlocksHandle =
+        Boolean(hit) &&
+        !selectedIds.includes(hit!.id) &&
+        (paintIdxById.get(hit!.id) ?? -1) > maxSelectedPaintIdx;
+
+      const activeBox =
+        unlockedSelected.length === 1
+          ? getElementBounds(unlockedSelected[0])
+          : getUnionBounds(unlockedSelected);
+
+      if (activeBox && unlockedSelected.length > 0 && !frontElementBlocksHandle) {
+        const handles = getResizeHandles(activeBox);
+        const hitTol =
+          (e.pointerType === 'touch' || e.pointerType === 'pen' ? 28 : 15) /
+          scene.viewport.zoom;
+        const hitHandle = handles.find((h) => Math.hypot(pt.x - h.x, pt.y - h.y) <= hitTol);
+        if (hitHandle) {
+          const origMap = new Map<string, ExcaliElement>();
+          unlockedSelected.forEach((el) =>
+            origMap.set(el.id, {
+              ...el,
+              points: el.points ? el.points.map((p) => ({ ...p })) : undefined,
+            })
+          );
+          interactionRef.current = {
+            mode: 'resize',
+            handle: hitHandle.id,
+            startWorld: pt,
+            origBounds: activeBox,
+            origElements: origMap,
+          };
+          return;
+        }
+      }
+
+      // Magic Wand: select all matching type/color elements immediately
+      if (activeTool === 'select_wand') {
+        if (hit) {
+          const matches = visibleEls.filter(
+            (el) =>
+              el.brushKind !== 'eraser_paint' &&
+              el.type === hit.type &&
+              el.strokeColor.toLowerCase() === hit.strokeColor.toLowerCase()
+          );
+          const picked =
+            matches.length > 0
+              ? matches.map((m) => m.id)
+              : visibleEls.filter((el) => el.type === hit.type).map((m) => m.id);
+          setSelectedIds(picked);
+          showToast(`Magic Wand selected ${picked.length} matching item(s)`);
+        } else {
+          setSelectedIds([]);
+        }
+        return;
+      }
+
+      // Free-form Lasso: if dragging empty canvas (or not on an already-selected item), begin lasso path
+      if (activeTool === 'select_lasso' && (!hit || !selectedIds.includes(hit.id))) {
+        if (!e.shiftKey) setSelectedIds([]);
+        const initPts = [pt];
+        setLassoPoints(initPts);
+        interactionRef.current = { mode: 'lasso', points: initPts };
+        return;
+      }
+
+      if (hit) {
+        let nextSel = selectedIds;
+        const hitClusterIds = hit.groupId
+          ? visibleEls.filter((x) => x.groupId === hit.groupId).map((x) => x.id)
+          : [hit.id];
+
+        if (e.shiftKey) {
+          nextSel = selectedIds.includes(hit.id)
+            ? selectedIds.filter((id) => !hitClusterIds.includes(id))
+            : Array.from(new Set([...selectedIds, ...hitClusterIds]));
+        } else if (!selectedIds.includes(hit.id)) {
+          nextSel = hitClusterIds;
+        }
+        setSelectedIds(nextSel);
+
+        const origMap = new Map<string, ExcaliElement>();
+        scene.elements
+          .filter((el) => nextSel.includes(el.id) && !el.locked)
+          .forEach((el) =>
+            origMap.set(el.id, { ...el, points: el.points ? [...el.points] : undefined })
+          );
+        const origArr = Array.from(origMap.values());
+        const origUnion =
+          origArr.length === 1
+            ? getElementBounds(origArr[0])
+            : getUnionBounds(origArr);
+        if (origMap.size > 0) {
+          interactionRef.current = {
+            mode: 'move',
+            startWorld: pt,
+            startScreenX: e.clientX,
+            startScreenY: e.clientY,
+            origUnion,
+            origElements: origMap,
+            moved: false,
+          };
+          const wr = wrapperRef.current?.getBoundingClientRect();
+          const localX = wr ? e.clientX - wr.left : 140;
+          const localY = wr ? e.clientY - wr.top : 140;
+          longPressTimerRef.current = window.setTimeout(() => {
+            const cur = interactionRef.current;
+            if (cur && cur.mode === 'move' && !cur.moved) {
+              interactionRef.current = null;
+              smartAlignRef.current = null;
+              setHoldActionMenu({ x: localX, y: localY });
+            }
+          }, 420);
+        } else {
+          // Even for locked selected items, allow press & hold to show quick Delete/Unlock options
+          const wr = wrapperRef.current?.getBoundingClientRect();
+          const localX = wr ? e.clientX - wr.left : 140;
+          const localY = wr ? e.clientY - wr.top : 140;
+          longPressTimerRef.current = window.setTimeout(() => {
+            setHoldActionMenu({ x: localX, y: localY });
+          }, 420);
+        }
+      } else {
+        setSelectedIds([]);
+        interactionRef.current = { mode: 'marquee', startWorld: pt };
+        setMarquee({ x1: pt.x, y1: pt.y, x2: pt.x, y2: pt.y });
+      }
+      return;
+    }
+
+    // Drawing tools: clear any previous selection so handles never clutter active drawing
+    setSelectedIds([]);
+
+    // Drawing tools: shapes, connectors, frames, and all 26 Paint & Photoshop brushes
+    const isBrush = BRUSH_TOOLS.has(activeTool);
+    const brushKind: ExcaliBrushKind | undefined = isBrush
+      ? toolToBrushKind(activeTool)
+      : undefined;
+
+    const sx = isBrush ? pt.x : snapCoord(pt.x);
+    const sy = isBrush ? pt.y : snapCoord(pt.y);
+    const isArrowTool = activeTool === 'arrow' || activeTool === 'double_arrow';
+    let startBindingId: string | undefined;
+    if (isArrowTool) {
+      const bindTarget = [...visibleEls]
+        .reverse()
+        .find((el) => BINDABLE_TYPES.has(el.type) && hitTestElement(el, pt.x, pt.y, 14));
+      if (bindTarget) startBindingId = bindTarget.id;
+    }
+
+    const elemType: ExcaliElement['type'] = isBrush
+      ? 'freedraw'
+      : activeTool === 'rounded_rect'
+        ? 'rectangle'
+        : activeTool === 'double_arrow'
+          ? 'arrow'
+          : (activeTool as ExcaliElement['type']);
+
+    const created: ExcaliElement = {
+      id: makeExcaliId(),
+      type: elemType,
+      x: sx,
+      y: sy,
+      width: 1,
+      height: 1,
+      strokeColor:
+        activeTool === 'frame'
+          ? '#868e96'
+          : activeTool === 'highlighter' && styleDefaults.strokeColor === '#1e1e1e'
+            ? '#facc15'
+            : activeTool === 'tape'
+              ? tapeColor
+              : styleDefaults.strokeColor,
+      backgroundColor: activeTool === 'frame' ? 'transparent' : styleDefaults.backgroundColor,
+      fillStyle: styleDefaults.fillStyle,
+      strokeWidth:
+        activeTool === 'frame'
+          ? 1.5
+          : activeTool === 'tape'
+            ? Math.max(4, styleDefaults.strokeWidth)
+            : styleDefaults.strokeWidth,
+      strokeStyle: activeTool === 'frame' ? 'dashed' : styleDefaults.strokeStyle,
+      roughness: activeTool === 'frame' ? 0 : styleDefaults.roughness,
+      opacity: styleDefaults.opacity,
+      roundness:
+        activeTool === 'diamond'
+          ? 'sharp'
+          : activeTool === 'rounded_rect'
+            ? 'round'
+            : styleDefaults.roundness,
+      seed: makeSeed(),
+      fontSize: styleDefaults.fontSize,
+      fontFamily: styleDefaults.fontFamily,
+      textAlign: styleDefaults.textAlign,
+      text:
+        activeTool === 'frame'
+          ? `Frame ${scene.elements.filter((x) => x.type === 'frame').length + 1}`
+          : undefined,
+      points:
+        isArrowTool ||
+        activeTool === 'line' ||
+        activeTool === 'curve' ||
+        activeTool === 's_curve' ||
+        activeTool === 'step_line' ||
+        isBrush
+          ? [{ x: 0, y: 0 }]
+          : undefined,
+      startArrowhead: activeTool === 'double_arrow' ? 'arrow' : 'none',
+      endArrowhead: isArrowTool ? styleDefaults.endArrowhead : 'none',
+      curved: activeTool === 'curve' ? true : isArrowTool ? styleDefaults.curved : false,
+      startBindingId,
+      brushKind,
+      tapeRevealed: false,
+      layerId: activeLayer,
+      blendMode: styleDefaults.blendMode,
+    };
+
+    setDraftElement(created);
+    interactionRef.current = { mode: 'draw', startWorld: { x: sx, y: sy }, element: created };
+  };
+
+  const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const pt = screenToWorld(e.clientX, e.clientY);
+    if (tool === 'eraser' && !effectiveReadOnly) {
+      setEraserHoverPt(pt);
+    } else if (eraserHoverPt) {
+      setEraserHoverPt(null);
+    }
+
+    const inter = interactionRef.current;
+    if (!inter) return;
+
+    if (inter.mode === 'pan') {
+      commitViewport({
+        ...sceneRef.current.viewport,
+        x: Math.round(inter.origVpX + (e.clientX - inter.startX)),
+        y: Math.round(inter.origVpY + (e.clientY - inter.startY)),
+      });
+      return;
+    }
+
+    if (inter.mode === 'laser') {
+      laserTrailRef.current.push({ x: pt.x, y: pt.y, t: Date.now() });
+      renderCanvas();
+      return;
+    }
+
+    if (inter.mode === 'paint_erase') {
+      const el = inter.element;
+      const prevPts = el.points || [{ x: 0, y: 0 }];
+      const last = prevPts[prevPts.length - 1];
+      const relX = pt.x - el.x;
+      const relY = pt.y - el.y;
+      if (Math.hypot(relX - last.x, relY - last.y) >= 1.8) {
+        const updated: ExcaliElement = {
+          ...el,
+          points: [...prevPts, { x: relX, y: relY }],
+        };
+        inter.element = updated;
+        setDraftElement(updated);
+      }
+      return;
+    }
+
+    if (inter.mode === 'erase') {
+      const erasePad = Math.max(8, eraserSize / (2 * sceneRef.current.viewport.zoom));
+      const hits = [...sceneRef.current.elements]
+        .reverse()
+        .filter(
+          (el) => !el.locked && !inter.erasedIds.has(el.id) && hitTestElement(el, pt.x, pt.y, erasePad)
+        );
+      if (hits.length > 0) {
+        hits.forEach((h) => inter.erasedIds.add(h.id));
+        commitElements(
+          sceneRef.current.elements.filter((el) => !inter.erasedIds.has(el.id)),
+          false
+        );
+      }
+      return;
+    }
+
+    if (inter.mode === 'marquee') {
+      setMarquee({ x1: inter.startWorld.x, y1: inter.startWorld.y, x2: pt.x, y2: pt.y });
+      return;
+    }
+
+    if (inter.mode === 'lasso') {
+      const prev = inter.points[inter.points.length - 1];
+      if (!prev || Math.hypot(pt.x - prev.x, pt.y - prev.y) >= 3) {
+        const nextPts = [...inter.points, pt];
+        inter.points = nextPts;
+        setLassoPoints(nextPts);
+      }
+      return;
+    }
+
+    if (inter.mode === 'move') {
+      if (Math.hypot(e.clientX - inter.startScreenX, e.clientY - inter.startScreenY) > 5) {
+        clearLongPressTimer();
+      }
+      const dx = pt.x - inter.startWorld.x;
+      const dy = pt.y - inter.startWorld.y;
+      if (Math.hypot(dx, dy) > 2) inter.moved = true;
+
+      let snapOffsetX = 0;
+      let snapOffsetY = 0;
+      if (inter.origUnion && !e.altKey) {
+        const others = sceneRef.current.elements
+          .filter(
+            (el) =>
+              !inter.origElements.has(el.id) &&
+              !hiddenLayersSet.has(el.layerId ?? 2) &&
+              el.brushKind !== 'eraser_paint'
+          )
+          .map((el) => getElementBounds(el));
+        const candBox = {
+          minX: inter.origUnion.minX + dx,
+          minY: inter.origUnion.minY + dy,
+          maxX: inter.origUnion.maxX + dx,
+          maxY: inter.origUnion.maxY + dy,
+          w: inter.origUnion.w,
+          h: inter.origUnion.h,
+        };
+        const aligned = computeMoveSmartAlign(
+          candBox,
+          others,
+          8 / sceneRef.current.viewport.zoom
+        );
+        snapOffsetX = aligned.dx;
+        snapOffsetY = aligned.dy;
+        smartAlignRef.current = {
+          guides: aligned.guides,
+          spacings: aligned.spacings,
+          sizeMatches: aligned.sizeMatches,
+        };
+      } else {
+        smartAlignRef.current = null;
+      }
+
+      const next = sceneRef.current.elements.map((el) => {
+        const orig = inter.origElements.get(el.id);
+        if (!orig) return el;
+        const targetX = orig.x + dx + snapOffsetX;
+        const targetY = orig.y + dy + snapOffsetY;
+        return {
+          ...el,
+          x: snapOffsetX !== 0 ? Math.round(targetX) : snapCoord(targetX),
+          y: snapOffsetY !== 0 ? Math.round(targetY) : snapCoord(targetY),
+        };
+      });
+      onChangeSceneRef.current({ ...sceneRef.current, elements: syncBoundArrows(next) });
+      return;
+    }
+
+    if (inter.mode === 'resize') {
+      const ob = inter.origBounds;
+      const dx = pt.x - inter.startWorld.x;
+      const dy = pt.y - inter.startWorld.y;
+      const minDim = 20;
+      let bx = ob.minX;
+      let by = ob.minY;
+      let bw = ob.w;
+      let bh = ob.h;
+
+      if (inter.handle.includes('e')) bw = Math.max(minDim, ob.w + dx);
+      if (inter.handle.includes('s')) bh = Math.max(minDim, ob.h + dy);
+      if (inter.handle.includes('w')) {
+        const nx = Math.min(ob.maxX - minDim, ob.minX + dx);
+        bw = ob.maxX - nx;
+        bx = nx;
+      }
+      if (inter.handle.includes('n')) {
+        const ny = Math.min(ob.maxY - minDim, ob.minY + dy);
+        bh = ob.maxY - ny;
+        by = ny;
+      }
+
+      if (!e.altKey) {
+        const others = sceneRef.current.elements
+          .filter(
+            (el) =>
+              !inter.origElements.has(el.id) &&
+              !hiddenLayersSet.has(el.layerId ?? 2) &&
+              el.brushKind !== 'eraser_paint'
+          )
+          .map((el) => getElementBounds(el));
+        const resSnap = computeResizeSmartAlign(
+          { x: bx, y: by, width: bw, height: bh },
+          inter.handle,
+          others,
+          8 / sceneRef.current.viewport.zoom
+        );
+        bx = resSnap.box.x;
+        by = resSnap.box.y;
+        bw = resSnap.box.width;
+        bh = resSnap.box.height;
+        smartAlignRef.current = {
+          guides: resSnap.guides,
+          spacings: resSnap.spacings,
+          sizeMatches: resSnap.sizeMatches,
+        };
+      } else {
+        smartAlignRef.current = null;
+      }
+
+      const next = sceneRef.current.elements.map((el) => {
+        const orig = inter.origElements.get(el.id);
+        if (!orig) return el;
+        if (inter.origElements.size === 1) {
+          return resizeElementFromOrig(
+            orig,
+            { x: bx, y: by, width: bw, height: bh },
+            inter.handle,
+            snapCoord
+          );
+        }
+        const eb = getElementBounds(orig);
+        const relX = (eb.minX - ob.minX) / Math.max(1, ob.w);
+        const relY = (eb.minY - ob.minY) / Math.max(1, ob.h);
+        const relW = eb.w / Math.max(1, ob.w);
+        const relH = eb.h / Math.max(1, ob.h);
+        return resizeElementFromOrig(
+          orig,
+          {
+            x: bx + relX * bw,
+            y: by + relY * bh,
+            width: Math.max(8, relW * bw),
+            height: Math.max(8, relH * bh),
+          },
+          inter.handle,
+          snapCoord
+        );
+      });
+      onChangeSceneRef.current({ ...sceneRef.current, elements: syncBoundArrows(next) });
+      return;
+    }
+
+    if (inter.mode === 'draw') {
+      const el = inter.element;
+      if (el.type === 'freedraw') {
+        const prevPts = el.points || [{ x: 0, y: 0 }];
+        const last = prevPts[prevPts.length - 1];
+        const rawRelX = pt.x - el.x;
+        const rawRelY = pt.y - el.y;
+        const weight = stabilizer === 'weighted' ? 0.42 : stabilizer === 'basic' ? 0.68 : 1;
+        const relX = last.x + (rawRelX - last.x) * weight;
+        const relY = last.y + (rawRelY - last.y) * weight;
+
+        if (Math.hypot(relX - last.x, relY - last.y) >= 2.2) {
+          const updated: ExcaliElement = {
+            ...el,
+            points: [...prevPts, { x: relX, y: relY }],
+          };
+          inter.element = updated;
+          setDraftElement(updated);
+        }
+      } else if (
+        el.type === 'arrow' ||
+        el.type === 'line' ||
+        el.type === 'curve' ||
+        el.type === 's_curve' ||
+        el.type === 'step_line'
+      ) {
+        let ex = snapCoord(pt.x);
+        let ey = snapCoord(pt.y);
+        if (e.shiftKey) {
+          const angle =
+            Math.round(Math.atan2(ey - el.y, ex - el.x) / (Math.PI / 4)) * (Math.PI / 4);
+          const dist = Math.hypot(ex - el.x, ey - el.y);
+          ex = el.x + Math.cos(angle) * dist;
+          ey = el.y + Math.sin(angle) * dist;
+          smartAlignRef.current = null;
+        } else if (!e.altKey) {
+          const others = sceneRef.current.elements
+            .filter(
+              (o) => !hiddenLayersSet.has(o.layerId ?? 2) && o.brushKind !== 'eraser_paint'
+            )
+            .map((o) => getElementBounds(o));
+          const aligned = computeDrawSmartAlign(
+            { x: el.x, y: el.y },
+            pt,
+            true,
+            others,
+            8 / sceneRef.current.viewport.zoom
+          );
+          ex = Math.round(aligned.x);
+          ey = Math.round(aligned.y);
+          smartAlignRef.current = {
+            guides: aligned.guides,
+            spacings: aligned.spacings,
+            sizeMatches: aligned.sizeMatches,
+          };
+        }
+        const updated: ExcaliElement = {
+          ...el,
+          width: ex - el.x,
+          height: ey - el.y,
+          points: [
+            { x: 0, y: 0 },
+            { x: ex - el.x, y: ey - el.y },
+          ],
+        };
+        inter.element = updated;
+        setDraftElement(updated);
+      } else {
+        let sx = snapCoord(pt.x);
+        let sy = snapCoord(pt.y);
+        if (e.shiftKey) {
+          let w = sx - inter.startWorld.x;
+          let h = sy - inter.startWorld.y;
+          const side = Math.max(Math.abs(w), Math.abs(h));
+          w = Math.sign(w || 1) * side;
+          h = Math.sign(h || 1) * side;
+          sx = inter.startWorld.x + w;
+          sy = inter.startWorld.y + h;
+          smartAlignRef.current = null;
+        } else if (!e.altKey) {
+          const others = sceneRef.current.elements
+            .filter(
+              (o) => !hiddenLayersSet.has(o.layerId ?? 2) && o.brushKind !== 'eraser_paint'
+            )
+            .map((o) => getElementBounds(o));
+          const aligned = computeDrawSmartAlign(
+            inter.startWorld,
+            pt,
+            false,
+            others,
+            8 / sceneRef.current.viewport.zoom
+          );
+          sx = Math.round(aligned.x);
+          sy = Math.round(aligned.y);
+          smartAlignRef.current = {
+            guides: aligned.guides,
+            spacings: aligned.spacings,
+            sizeMatches: aligned.sizeMatches,
+          };
+        }
+        const w = sx - inter.startWorld.x;
+        const h = sy - inter.startWorld.y;
+        const nx = w < 0 ? inter.startWorld.x + w : inter.startWorld.x;
+        const ny = h < 0 ? inter.startWorld.y + h : inter.startWorld.y;
+        const updated: ExcaliElement = {
+          ...el,
+          x: nx,
+          y: ny,
+          width: Math.max(8, Math.abs(w)),
+          height: Math.max(8, Math.abs(h)),
+        };
+        inter.element = updated;
+        setDraftElement(updated);
+      }
+    }
+  };
+
+  const handlePointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    clearLongPressTimer();
+    smartAlignRef.current = null;
+    const inter = interactionRef.current;
+    interactionRef.current = null;
+    if (!inter) return;
+
+    if (inter.mode === 'erase') {
+      if (inter.erasedIds.size > 0) {
+        setPast((p) => [
+          ...p.slice(-49),
+          snapshotFromScene({ ...sceneRef.current, elements: inter.origElements }),
+        ]);
+        setFuture([]);
+      }
+      renderCanvas();
+      return;
+    }
+
+    if (inter.mode === 'paint_erase') {
+      const el = inter.element;
+      setDraftElement(null);
+      if (el.points && el.points.length > 0) {
+        const b = getElementBounds(el);
+        const finalized: ExcaliElement = {
+          ...el,
+          x: b.minX,
+          y: b.minY,
+          width: b.w,
+          height: b.h,
+          points: el.points.map((p) => ({
+            x: el.x + p.x - b.minX,
+            y: el.y + p.y - b.minY,
+          })),
+        };
+        commitElements([...sceneRef.current.elements, finalized]);
+      }
+      return;
+    }
+
+    if (inter.mode === 'marquee') {
+      const pt = screenToWorld(e.clientX, e.clientY);
+      const minX = Math.min(inter.startWorld.x, pt.x);
+      const maxX = Math.max(inter.startWorld.x, pt.x);
+      const minY = Math.min(inter.startWorld.y, pt.y);
+      const maxY = Math.max(inter.startWorld.y, pt.y);
+      if (maxX - minX > 5 || maxY - minY > 5) {
+        const picked = sceneRef.current.elements
+          .filter((el) => !hiddenLayersSet.has(el.layerId ?? 2) && el.brushKind !== 'eraser_paint')
+          .filter((el) => {
+            const b = getElementBounds(el);
+            return b.maxX >= minX && b.minX <= maxX && b.maxY >= minY && b.minY <= maxY;
+          })
+          .map((el) => el.id);
+        setSelectedIds(picked);
+      }
+      setMarquee(null);
+      return;
+    }
+
+    if (inter.mode === 'lasso') {
+      const poly = inter.points;
+      setLassoPoints(null);
+      if (poly.length >= 3) {
+        const picked = sceneRef.current.elements
+          .filter((el) => !hiddenLayersSet.has(el.layerId ?? 2) && el.brushKind !== 'eraser_paint')
+          .filter((el) => {
+            const b = getElementBounds(el);
+            const cx = (b.minX + b.maxX) / 2;
+            const cy = (b.minY + b.maxY) / 2;
+            if (isPointInPolygon(cx, cy, poly)) return true;
+            if (el.points && el.points.length > 0) {
+              return el.points.some((p) => isPointInPolygon(el.x + p.x, el.y + p.y, poly));
+            }
+            return (
+              isPointInPolygon(b.minX, b.minY, poly) ||
+              isPointInPolygon(b.maxX, b.minY, poly) ||
+              isPointInPolygon(b.maxX, b.maxY, poly) ||
+              isPointInPolygon(b.minX, b.maxY, poly)
+            );
+          })
+          .map((el) => el.id);
+        setSelectedIds(picked);
+      }
+      return;
+    }
+
+    if (inter.mode === 'move') {
+      if (inter.moved) {
+        const prevElements = sceneRef.current.elements.map(
+          (el) => inter.origElements.get(el.id) ?? el
+        );
+        setPast((p) => [
+          ...p.slice(-49),
+          snapshotFromScene({ ...sceneRef.current, elements: prevElements }),
+        ]);
+        setFuture([]);
+      } else if (inter.origElements.size === 1) {
+        const onlyEl = Array.from(inter.origElements.values())[0];
+        if (onlyEl?.brushKind === 'tape') {
+          commitElements(
+            sceneRef.current.elements.map((el) =>
+              el.id === onlyEl.id ? { ...el, tapeRevealed: !el.tapeRevealed } : el
+            ),
+            false
+          );
+        }
+      }
+      renderCanvas();
+      return;
+    }
+
+    if (inter.mode === 'resize') {
+      const prevElements = sceneRef.current.elements.map(
+        (el) => inter.origElements.get(el.id) ?? el
+      );
+      setPast((p) => [
+        ...p.slice(-49),
+        snapshotFromScene({ ...sceneRef.current, elements: prevElements }),
+      ]);
+      setFuture([]);
+      renderCanvas();
+      return;
+    }
+
+    if (inter.mode === 'draw') {
+      const el = inter.element;
+      setDraftElement(null);
+      const b = getElementBounds(el);
+      if (b.w < 6 && b.h < 6 && el.type !== 'freedraw') return;
+
+      let finalized = el;
+      if (el.type === 'freedraw' && el.points && el.points.length > 0) {
+        finalized = {
+          ...el,
+          x: b.minX,
+          y: b.minY,
+          width: b.w,
+          height: b.h,
+          points: el.points.map((p) => ({
+            x: el.x + p.x - b.minX,
+            y: el.y + p.y - b.minY,
+          })),
+        };
+      } else if (el.type === 'arrow' && el.points && el.points.length >= 2) {
+        const endPt = {
+          x: el.x + el.points[el.points.length - 1].x,
+          y: el.y + el.points[el.points.length - 1].y,
+        };
+        const endTarget = [...sceneRef.current.elements]
+          .reverse()
+          .find(
+            (cand) =>
+              cand.id !== el.startBindingId &&
+              BINDABLE_TYPES.has(cand.type) &&
+              hitTestElement(cand, endPt.x, endPt.y, 14)
+          );
+        if (endTarget) {
+          finalized = { ...el, endBindingId: endTarget.id };
+        }
+      }
+
+      const added: ExcaliElement[] = [finalized];
+      if (finalized.type === 'freedraw' && symmetryMode !== 'off') {
+        const rect = wrapperRef.current?.getBoundingClientRect();
+        const { x: vpX, y: vpY, zoom } = sceneRef.current.viewport;
+        const cx = ((rect?.width || 600) / 2 - vpX) / zoom;
+        const cy = ((rect?.height || 420) / 2 - vpY) / zoom;
+        added.push(...buildSymmetryMirrors(finalized, symmetryMode, cx, cy));
+      }
+
+      const nextList = syncBoundArrows([...sceneRef.current.elements, ...added]);
+      commitElements(nextList);
+      // Never auto-select drawn items — user selects manually with the Selection tool
+      setSelectedIds([]);
+      if (!lockTool && finalized.type !== 'freedraw') {
+        setTool(selectMode);
+      }
+    }
+  };
+
+  const handleDoubleClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
+    if (effectiveReadOnly) return;
+    const pt = screenToWorld(e.clientX, e.clientY);
+    const visibleEls = scene.elements.filter((el) => !hiddenLayersSet.has(el.layerId ?? 2));
+    const hit = [...sortElementsForPaintOrder(visibleEls)]
+      .reverse()
+      .find(
+        (el) => el.type !== 'image' && el.type !== 'freedraw' && hitTestElement(el, pt.x, pt.y)
+      );
+
+    if (hit && !hit.locked) {
+      setSelectedIds([hit.id]);
+      if (hit.type === 'chart' || hit.type === 'network_node') {
+        setOpenMenu('style');
+        return;
+      }
+      setEditingTextId(hit.id);
+      if (hit.type === 'card') {
+        setEditingTextValue(
+          [hit.text || 'Card Title', hit.cardBody || ''].filter(Boolean).join('\n')
+        );
+      } else {
+        setEditingTextValue(hit.text || '');
+      }
+      return;
+    }
+
+    const newEl: ExcaliElement = {
+      id: makeExcaliId(),
+      type: 'text',
+      x: snapCoord(pt.x),
+      y: snapCoord(pt.y - 14),
+      width: 160,
+      height: 32,
+      strokeColor: styleDefaults.strokeColor,
+      backgroundColor: 'transparent',
+      fillStyle: 'solid',
+      strokeWidth: 2,
+      strokeStyle: 'solid',
+      roughness: 0,
+      opacity: styleDefaults.opacity,
+      seed: makeSeed(),
+      text: '',
+      fontSize: Math.max(16, styleDefaults.fontSize),
+      fontFamily: styleDefaults.fontFamily,
+      textAlign: 'left',
+      layerId: activeLayer,
+    };
+    commitElements([...scene.elements, newEl]);
+    setSelectedIds([newEl.id]);
+    setEditingTextId(newEl.id);
+    setEditingTextValue('');
+  };
+
+  const handleWheel = (e: React.WheelEvent<HTMLCanvasElement>) => {
+    if (e.ctrlKey || e.metaKey) {
+      e.preventDefault();
+      const rect = wrapperRef.current?.getBoundingClientRect();
+      if (!rect) return;
+      const oldZoom = scene.viewport.zoom;
+      const factor = e.deltaY < 0 ? 1.1 : 0.91;
+      const newZoom = Math.max(0.25, Math.min(3, Number((oldZoom * factor).toFixed(2))));
+      const mx = e.clientX - rect.left;
+      const my = e.clientY - rect.top;
+      const wx = (mx - scene.viewport.x) / oldZoom;
+      const wy = (my - scene.viewport.y) / oldZoom;
+      commitViewport({
+        x: Math.round(mx - wx * newZoom),
+        y: Math.round(my - wy * newZoom),
+        zoom: newZoom,
+      });
+    } else if (fullscreen) {
+      e.preventDefault();
+      commitViewport({
+        ...scene.viewport,
+        x: Math.round(scene.viewport.x - e.deltaX),
+        y: Math.round(scene.viewport.y - e.deltaY),
+      });
+    }
+  };
+
+  const selectedElements = useMemo(
+    () => scene.elements.filter((el) => selectedIds.includes(el.id)),
+    [scene.elements, selectedIds]
+  );
+  const primarySelected = selectedElements[0] ?? null;
+
+  const updateSelectedProps = useCallback(
+    (patch: Partial<ExcaliElement>) => {
+      if (
+        patch.strokeColor !== undefined &&
+        (tool === 'tape' ||
+          sceneRef.current.elements.some(
+            (el) => selectedIds.includes(el.id) && el.brushKind === 'tape'
+          ))
+      ) {
+        setTapeColor(patch.strokeColor);
+      }
+      setStyleDefaults((prev) => ({
+        ...prev,
+        ...(patch.strokeColor !== undefined ? { strokeColor: patch.strokeColor } : {}),
+        ...(patch.backgroundColor !== undefined ? { backgroundColor: patch.backgroundColor } : {}),
+        ...(patch.fillStyle !== undefined ? { fillStyle: patch.fillStyle } : {}),
+        ...(patch.strokeWidth !== undefined ? { strokeWidth: patch.strokeWidth } : {}),
+        ...(patch.strokeStyle !== undefined ? { strokeStyle: patch.strokeStyle } : {}),
+        ...(patch.roughness !== undefined ? { roughness: patch.roughness } : {}),
+        ...(patch.opacity !== undefined ? { opacity: patch.opacity } : {}),
+        ...(patch.roundness !== undefined ? { roundness: patch.roundness } : {}),
+        ...(patch.fontSize !== undefined ? { fontSize: patch.fontSize } : {}),
+        ...(patch.fontFamily !== undefined ? { fontFamily: patch.fontFamily } : {}),
+        ...(patch.textAlign !== undefined ? { textAlign: patch.textAlign } : {}),
+        ...(patch.endArrowhead !== undefined ? { endArrowhead: patch.endArrowhead } : {}),
+        ...(patch.curved !== undefined ? { curved: patch.curved } : {}),
+        ...(patch.blendMode !== undefined ? { blendMode: patch.blendMode } : {}),
+      }));
+      if (selectedIds.length === 0 || effectiveReadOnly) return;
+      const idSet = new Set(selectedIds);
+      commitElements(
+        sceneRef.current.elements.map((el) =>
+          idSet.has(el.id) && !el.locked ? { ...el, ...patch } : el
+        )
+      );
+    },
+    [selectedIds, effectiveReadOnly, commitElements, tool]
+  );
+
+  // Collection Group / Ungroup actions
+  const handleGroupSelected = useCallback(() => {
+    if (selectedIds.length < 2 || effectiveReadOnly) return;
+    const gid = `grp_${Date.now().toString(36)}`;
+    const idSet = new Set(selectedIds);
+    commitElements(
+      sceneRef.current.elements.map((el) => (idSet.has(el.id) ? { ...el, groupId: gid } : el))
+    );
+    showToast('Grouped collection');
+  }, [selectedIds, effectiveReadOnly, commitElements, showToast]);
+
+  const handleUngroupSelected = useCallback(() => {
+    if (selectedIds.length === 0 || effectiveReadOnly) return;
+    const idSet = new Set(selectedIds);
+    commitElements(
+      sceneRef.current.elements.map((el) =>
+        idSet.has(el.id) ? { ...el, groupId: undefined } : el
+      )
+    );
+    showToast('Ungrouped selection');
+  }, [selectedIds, effectiveReadOnly, commitElements, showToast]);
+
+  // Mind Map quick-grow helpers
+  const addMindMapBranch = useCallback(
+    (mode: 'child' | 'sibling') => {
+      if (!primarySelected || primarySelected.type !== 'mindmap_node' || effectiveReadOnly) return;
+      const cur = sceneRef.current.elements;
+      const parentNode =
+        mode === 'child'
+          ? primarySelected
+          : cur.find((e) => e.id === primarySelected.parentId) ?? primarySelected;
+
+      const existingChildren = cur.filter(
+        (e) => e.type === 'mindmap_node' && e.parentId === parentNode.id
+      );
+      const offsetIdx = existingChildren.length;
+      const palette = [
+        { stroke: '#059669', bg: '#d1fae5' },
+        { stroke: '#f08c00', bg: '#ffec99' },
+        { stroke: '#0284c7', bg: '#e0f2fe' },
+        { stroke: '#7c3aed', bg: '#ede9fe' },
+        { stroke: '#e11d48', bg: '#ffe4e6' },
+      ];
+      const pal =
+        parentNode.mindmapRole === 'root'
+          ? palette[offsetIdx % palette.length]
+          : { stroke: parentNode.strokeColor, bg: parentNode.backgroundColor };
+
+      const newX = parentNode.x + parentNode.width + 78;
+      const newY =
+        existingChildren.length > 0
+          ? Math.max(...existingChildren.map((c) => c.y)) + 68
+          : parentNode.y;
+
+      const newNodeId = makeExcaliId();
+      const newNode: ExcaliElement = {
+        id: newNodeId,
+        type: 'mindmap_node',
+        mindmapRole: parentNode.mindmapRole === 'root' ? 'branch' : 'leaf',
+        parentId: parentNode.id,
+        x: newX,
+        y: newY,
+        width: 150,
+        height: 48,
+        strokeColor: pal.stroke,
+        backgroundColor: pal.bg,
+        fillStyle: 'solid',
+        strokeWidth: 1.9,
+        strokeStyle: 'solid',
+        roughness: 1,
+        opacity: 100,
+        roundness: 'round',
+        seed: makeSeed(),
+        text: mode === 'child' ? 'Sub-topic' : 'Sibling Idea',
+        fontSize: 14,
+        fontFamily: 'hand',
+        textAlign: 'center',
+        layerId: parentNode.layerId ?? activeLayer,
+      };
+      const connector: ExcaliElement = {
+        id: makeExcaliId(),
+        type: 'arrow',
+        x: parentNode.x + parentNode.width,
+        y: parentNode.y + parentNode.height / 2,
+        width: newX - (parentNode.x + parentNode.width),
+        height: newY + 24 - (parentNode.y + parentNode.height / 2),
+        strokeColor: pal.stroke,
+        backgroundColor: 'transparent',
+        fillStyle: 'solid',
+        strokeWidth: 2,
+        strokeStyle: 'solid',
+        roughness: 1,
+        opacity: 100,
+        seed: makeSeed(),
+        points: [
+          { x: 0, y: 0 },
+          {
+            x: newX - (parentNode.x + parentNode.width),
+            y: newY + 24 - (parentNode.y + parentNode.height / 2),
+          },
+        ],
+        curved: true,
+        startArrowhead: 'none',
+        endArrowhead: 'dot',
+        startBindingId: parentNode.id,
+        endBindingId: newNodeId,
+        layerId: parentNode.layerId ?? activeLayer,
+      };
+      commitElements(syncBoundArrows([...cur, newNode, connector]));
+      setSelectedIds([newNodeId]);
+      showToast(mode === 'child' ? 'Added child branch' : 'Added sibling branch');
+    },
+    [primarySelected, effectiveReadOnly, commitElements, syncBoundArrows, showToast, activeLayer]
+  );
+
+  const addFlowchartStep = useCallback(
+    (shapeKind: 'rectangle' | 'diamond', direction: 'right' | 'down' = 'right') => {
+      if (
+        !primarySelected ||
+        effectiveReadOnly ||
+        !['rectangle', 'diamond', 'ellipse'].includes(primarySelected.type)
+      ) {
+        return;
+      }
+      const cur = sceneRef.current.elements;
+      const existingOut = cur.filter(
+        (e) => e.type === 'arrow' && e.startBindingId === primarySelected.id
+      );
+      const branchIdx = existingOut.length;
+      const newW = shapeKind === 'diamond' ? 148 : 156;
+      const newH = shapeKind === 'diamond' ? 84 : 62;
+      const newX =
+        direction === 'right'
+          ? primarySelected.x + primarySelected.width + 78
+          : primarySelected.x + (primarySelected.width - newW) / 2 + branchIdx * 175;
+      const newY =
+        direction === 'right'
+          ? primarySelected.y +
+            (primarySelected.height - newH) / 2 +
+            (branchIdx === 0 ? 0 : branchIdx % 2 === 1 ? 105 : -105)
+          : primarySelected.y + primarySelected.height + 76;
+
+      const isFromDiamond = primarySelected.type === 'diamond';
+      const arrowLabel = isFromDiamond
+        ? branchIdx === 0
+          ? 'Yes'
+          : branchIdx === 1
+            ? 'No'
+            : ''
+        : '';
+
+      const newNodeId = makeExcaliId();
+      const newNode: ExcaliElement = {
+        id: newNodeId,
+        type: shapeKind,
+        x: newX,
+        y: newY,
+        width: newW,
+        height: newH,
+        strokeColor: shapeKind === 'diamond' ? '#d97706' : '#0f766e',
+        backgroundColor: shapeKind === 'diamond' ? '#fef3c7' : '#ccfbf1',
+        fillStyle: 'solid',
+        strokeWidth: 2,
+        strokeStyle: 'solid',
+        roughness: 1,
+        opacity: 100,
+        roundness: shapeKind === 'rectangle' ? 'round' : 'sharp',
+        seed: makeSeed(),
+        text: shapeKind === 'diamond' ? 'Check Condition?' : 'Next Step',
+        fontSize: 15,
+        fontFamily: 'hand',
+        textAlign: 'center',
+        layerId: primarySelected.layerId ?? activeLayer,
+      };
+      const connector: ExcaliElement = {
+        id: makeExcaliId(),
+        type: 'arrow',
+        x: primarySelected.x + primarySelected.width / 2,
+        y: primarySelected.y + primarySelected.height / 2,
+        width: newX - primarySelected.x,
+        height: newY - primarySelected.y,
+        strokeColor: '#475569',
+        backgroundColor: 'transparent',
+        fillStyle: 'solid',
+        strokeWidth: 2,
+        strokeStyle: 'solid',
+        roughness: 1,
+        opacity: 100,
+        seed: makeSeed(),
+        text: arrowLabel || undefined,
+        points: [
+          { x: 0, y: 0 },
+          { x: newX - primarySelected.x, y: newY - primarySelected.y },
+        ],
+        startArrowhead: 'none',
+        endArrowhead: 'arrow',
+        startBindingId: primarySelected.id,
+        endBindingId: newNodeId,
+        layerId: primarySelected.layerId ?? activeLayer,
+      };
+      commitElements(syncBoundArrows([...cur, newNode, connector]));
+      setSelectedIds([newNodeId]);
+      showToast(
+        shapeKind === 'diamond' ? 'Added connected Question step' : 'Added connected Next Step'
+      );
+    },
+    [primarySelected, effectiveReadOnly, commitElements, syncBoundArrows, showToast, activeLayer]
+  );
+
+  const handleDuplicateSelected = useCallback(() => {
+    if (selectedIds.length === 0 || effectiveReadOnly) return;
+    const idSet = new Set(selectedIds);
+    const clones: ExcaliElement[] = sceneRef.current.elements
+      .filter((e) => idSet.has(e.id))
+      .map((e) => ({
+        ...e,
+        id: makeExcaliId(),
+        x: e.x + 24,
+        y: e.y + 24,
+        seed: makeSeed(),
+        locked: false,
+        startBindingId: undefined,
+        endBindingId: undefined,
+        groupId: undefined,
+      }));
+    commitElements([...sceneRef.current.elements, ...clones]);
+    setSelectedIds(clones.map((c) => c.id));
+  }, [selectedIds, effectiveReadOnly, commitElements]);
+
+  const handleDeleteSelected = useCallback(() => {
+    if (selectedIds.length === 0 || effectiveReadOnly) return;
+    const idSet = new Set(selectedIds);
+    commitElements(sceneRef.current.elements.filter((e) => !idSet.has(e.id) || e.locked));
+    setSelectedIds([]);
+  }, [selectedIds, effectiveReadOnly, commitElements]);
+
+  const handleReorderLayer = useCallback(
+    (dir: 'front' | 'back' | 'forward' | 'backward') => {
+      if (selectedIds.length === 0 || effectiveReadOnly) return;
+      const cur = [...sceneRef.current.elements];
+      const idSet = new Set(selectedIds);
+      const picked = cur.filter((e) => idSet.has(e.id));
+      const rest = cur.filter((e) => !idSet.has(e.id));
+      if (dir === 'front') {
+        const maxLayer = Math.max(
+          2,
+          ...cur.map((e) => e.layerId ?? 2)
+        ) as 1 | 2 | 3 | 4;
+        const promoted = picked.map((e) => ({ ...e, layerId: maxLayer }));
+        commitElements([...rest, ...promoted]);
+      } else if (dir === 'back') {
+        const minLayer = Math.min(
+          4,
+          ...cur.map((e) => e.layerId ?? 2)
+        ) as 1 | 2 | 3 | 4;
+        const demoted = picked.map((e) => ({ ...e, layerId: minLayer }));
+        commitElements([...demoted, ...rest]);
+      } else if (dir === 'forward') {
+        let movedWithinArray = false;
+        for (let i = cur.length - 2; i >= 0; i--) {
+          if (idSet.has(cur[i].id) && !idSet.has(cur[i + 1].id)) {
+            const la = cur[i].layerId ?? 2;
+            const lb = cur[i + 1].layerId ?? 2;
+            if (la === lb) {
+              [cur[i], cur[i + 1]] = [cur[i + 1], cur[i]];
+              movedWithinArray = true;
+            }
+          }
+        }
+        if (!movedWithinArray) {
+          const pickedMaxLayer = Math.max(...picked.map((e) => e.layerId ?? 2));
+          if (pickedMaxLayer < 4) {
+            const nextLayer = (pickedMaxLayer + 1) as 1 | 2 | 3 | 4;
+            commitElements(
+              cur.map((e) => (idSet.has(e.id) ? { ...e, layerId: nextLayer } : e))
+            );
+            return;
+          }
+        }
+        commitElements(cur);
+      } else {
+        let movedWithinArray = false;
+        for (let i = 1; i < cur.length; i++) {
+          if (idSet.has(cur[i].id) && !idSet.has(cur[i - 1].id)) {
+            const la = cur[i].layerId ?? 2;
+            const lb = cur[i - 1].layerId ?? 2;
+            if (la === lb) {
+              [cur[i], cur[i - 1]] = [cur[i - 1], cur[i]];
+              movedWithinArray = true;
+            }
+          }
+        }
+        if (!movedWithinArray) {
+          const pickedMinLayer = Math.min(...picked.map((e) => e.layerId ?? 2));
+          if (pickedMinLayer > 1) {
+            const nextLayer = (pickedMinLayer - 1) as 1 | 2 | 3 | 4;
+            commitElements(
+              cur.map((e) => (idSet.has(e.id) ? { ...e, layerId: nextLayer } : e))
+            );
+            return;
+          }
+        }
+        commitElements(cur);
+      }
+    },
+    [selectedIds, effectiveReadOnly, commitElements]
+  );
+
+  // Quick Insert actions (Sticky, Card, Frame Collection, Live Note, Mind Map, Flowchart, Chart, Network)
+  const handleInsertSticky = (bg = '#fef3c7', stroke = '#d97706') => {
+    const c = getViewportCenterWorld();
+    const el: ExcaliElement = {
+      id: makeExcaliId(),
+      type: 'sticky',
+      x: c.x - 85,
+      y: c.y - 60,
+      width: 170,
+      height: 120,
+      strokeColor: stroke,
+      backgroundColor: bg,
+      fillStyle: 'solid',
+      strokeWidth: 1.5,
+      strokeStyle: 'solid',
+      roughness: 0,
+      opacity: 100,
+      roundness: 'round',
+      seed: makeSeed(),
+      text: 'Sticky Note\nDouble-click to edit',
+      fontSize: 15,
+      fontFamily: 'hand',
+      textAlign: 'center',
+      layerId: activeLayer,
+    };
+    commitElements([...sceneRef.current.elements, el]);
+    setSelectedIds([el.id]);
+    setTool('select');
+    setOpenMenu(null);
+    showToast('Added Sticky Note');
+  };
+
+  const handleInsertCard = () => {
+    const c = getViewportCenterWorld();
+    const el: ExcaliElement = {
+      id: makeExcaliId(),
+      type: 'card',
+      x: c.x - 115,
+      y: c.y - 72,
+      width: 230,
+      height: 145,
+      strokeColor: '#4f46e5',
+      backgroundColor: '#ffffff',
+      fillStyle: 'solid',
+      strokeWidth: 1.5,
+      strokeStyle: 'solid',
+      roughness: 0,
+      opacity: 100,
+      roundness: 'round',
+      seed: makeSeed(),
+      text: 'Project Card',
+      cardBody: 'Drag handles to resize.\nDouble-click or Style to edit.',
+      fontSize: 14,
+      fontFamily: 'sans',
+      textAlign: 'left',
+      layerId: activeLayer,
+    };
+    commitElements([...sceneRef.current.elements, el]);
+    setSelectedIds([el.id]);
+    setTool('select');
+    setOpenMenu(null);
+    showToast('Inserted Resizable Card');
+  };
+
+  const handleInsertFrame = () => {
+    const c = getViewportCenterWorld();
+    const el: ExcaliElement = {
+      id: makeExcaliId(),
+      type: 'frame',
+      x: c.x - 210,
+      y: c.y - 135,
+      width: 420,
+      height: 270,
+      strokeColor: '#868e96',
+      backgroundColor: 'transparent',
+      fillStyle: 'solid',
+      strokeWidth: 1.5,
+      strokeStyle: 'dashed',
+      roughness: 0,
+      opacity: 100,
+      roundness: 'round',
+      seed: makeSeed(),
+      text: `Collection Frame ${sceneRef.current.elements.filter((x) => x.type === 'frame').length + 1}`,
+      fontSize: 13,
+      fontFamily: 'sans',
+      textAlign: 'left',
+      layerId: 1,
+    };
+    commitElements([...sceneRef.current.elements, el]);
+    setSelectedIds([el.id]);
+    setTool('select');
+    setOpenMenu(null);
+    showToast('Inserted Collection Frame');
+  };
+
+  const handleInsertLiveNote = (n: UnifiedLinkableNote) => {
+    const c = getViewportCenterWorld();
+    const el: ExcaliElement = {
+      id: makeExcaliId(),
+      type: 'note_card',
+      noteId: n.id,
+      noteSnippet: (n.body || n.content || '').slice(0, 140),
+      x: c.x - 115,
+      y: c.y - 55,
+      width: 230,
+      height: 112,
+      strokeColor: '#059669',
+      backgroundColor: '#ffffff',
+      fillStyle: 'solid',
+      strokeWidth: 1.5,
+      strokeStyle: 'solid',
+      roughness: 0,
+      opacity: 100,
+      roundness: 'round',
+      seed: makeSeed(),
+      text: n.title || 'Untitled Note',
+      fontSize: 14,
+      fontFamily: 'sans',
+      textAlign: 'left',
+      layerId: activeLayer,
+    };
+    commitElements([...sceneRef.current.elements, el]);
+    setSelectedIds([el.id]);
+    setTool('select');
+    setOpenMenu(null);
+    showToast(`Embedded "${n.title || 'Untitled Note'}"`);
+  };
+
+  const handleInsertChart = (kind: ExcaliChartKind) => {
+    const c = getViewportCenterWorld();
+    const el: ExcaliElement = {
+      ...createChartStarterElement(kind, c.x - 190, c.y - 125),
+      layerId: activeLayer,
+    };
+    commitElements([...sceneRef.current.elements, el]);
+    setSelectedIds([el.id]);
+    setTool('select');
+    setOpenMenu(null);
+    showToast(`Added ${kind.toUpperCase()} chart`);
+  };
+
+  const handleInsertNetworkDevice = (kind: ExcaliNetworkDeviceKind) => {
+    const c = getViewportCenterWorld();
+    const el: ExcaliElement = {
+      ...createNetworkDeviceElement(kind, c.x - 76, c.y - 37),
+      layerId: activeLayer,
+    };
+    commitElements([...sceneRef.current.elements, el]);
+    setSelectedIds([el.id]);
+    setTool('select');
+    setOpenMenu(null);
+    showToast(`Added ${NETWORK_DEVICE_META[kind].label}`);
+  };
+
+  // Keyboard shortcuts
+  const handleContainerKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (editingTextId) return;
+    const target = e.target as HTMLElement | null;
+    if (target && ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName)) return;
+
+    if (e.code === 'Space') {
+      e.preventDefault();
+      setSpacePanning(true);
+      return;
+    }
+
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.shiftKey) handleRedo();
+      else handleUndo();
+      return;
+    }
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') {
+      e.preventDefault();
+      e.stopPropagation();
+      handleRedo();
+      return;
+    }
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'd') {
+      e.preventDefault();
+      e.stopPropagation();
+      handleDuplicateSelected();
+      return;
+    }
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'g') {
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.shiftKey) handleUngroupSelected();
+      else handleGroupSelected();
+      return;
+    }
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') {
+      e.preventDefault();
+      e.stopPropagation();
+      setSelectedIds(scene.elements.filter((el) => el.brushKind !== 'eraser_paint').map((el) => el.id));
+      return;
+    }
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') {
+      e.preventDefault();
+      e.stopPropagation();
+      setSearchOpen(true);
+      return;
+    }
+    if ((e.key === 'Delete' || e.key === 'Backspace') && selectedIds.length > 0) {
+      e.preventDefault();
+      e.stopPropagation();
+      handleDeleteSelected();
+      return;
+    }
+    if (e.key === 'Escape') {
+      setSelectedIds([]);
+      setOpenMenu(null);
+      setSearchOpen(false);
+      setTool('select');
+      return;
+    }
+
+    if (effectiveReadOnly || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.key === 'Tab' && primarySelected?.type === 'mindmap_node') {
+      e.preventDefault();
+      addMindMapBranch('child');
+      return;
+    }
+    const keyMap: Record<string, ExcaliTool> = {
+      h: 'hand',
+      v: 'select',
+      r: 'rectangle',
+      d: 'diamond',
+      o: 'ellipse',
+      a: 'arrow',
+      l: 'line',
+      p: 'freedraw',
+      t: 'text',
+      f: 'frame',
+      e: 'eraser',
+      k: 'laser',
+      s: 'sticky',
+      b: 'bucket',
+      i: 'eyedropper',
+    };
+    const nextTool = keyMap[e.key.toLowerCase()];
+    if (nextTool) {
+      e.preventDefault();
+      e.stopPropagation();
+      setTool(nextTool);
+    }
+  };
+
+  const handleInsertImageFile = (file: File) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const dataUrl = String(reader.result || '');
+      if (!dataUrl) return;
+      const img = new Image();
+      img.onload = () => {
+        const scale = Math.min(1, 360 / Math.max(img.width, img.height, 1));
+        const w = Math.max(80, Math.round(img.width * scale));
+        const h = Math.max(60, Math.round(img.height * scale));
+        const c = getViewportCenterWorld();
+        const newEl: ExcaliElement = {
+          id: makeExcaliId(),
+          type: 'image',
+          x: c.x - Math.round(w / 2),
+          y: c.y - Math.round(h / 2),
+          width: w,
+          height: h,
+          strokeColor: 'transparent',
+          backgroundColor: 'transparent',
+          fillStyle: 'solid',
+          strokeWidth: 1,
+          strokeStyle: 'solid',
+          roughness: 0,
+          opacity: 100,
+          seed: makeSeed(),
+          imageDataUrl: dataUrl,
+          layerId: activeLayer,
+        };
+        commitElements([...sceneRef.current.elements, newEl]);
+        setSelectedIds([newEl.id]);
+        setTool('select');
+      };
+      img.src = dataUrl;
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleUploadTracingImage = (file: File) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const dataUrl = String(reader.result || '');
+      if (!dataUrl) return;
+      commitScene({
+        viewBgImage: dataUrl,
+        viewBgOpacity: sceneRef.current.viewBgOpacity ?? 0.4,
+      });
+      showToast('Added tracing background image');
+    };
+    reader.readAsDataURL(file);
+  };
+
+  // Export PNG / Copy PNG / SVG / .excalidraw
+  const buildExportCanvas = (): HTMLCanvasElement => {
+    const c = document.createElement('canvas');
+    const els = scene.elements.filter((e) => !hiddenLayersSet.has(e.layerId ?? 2));
+    const paintEls = els.filter((e) => e.brushKind !== 'eraser_paint');
+    const ub = getUnionBounds(paintEls.length > 0 ? paintEls : els) ?? {
+      minX: 0,
+      minY: 0,
+      maxX: 800,
+      maxY: 480,
+      w: 800,
+      h: 480,
+    };
+    const pad = 40;
+    const w = Math.max(320, Math.ceil(ub.maxX - ub.minX + pad * 2));
+    const h = Math.max(200, Math.ceil(ub.maxY - ub.minY + pad * 2));
+    c.width = w * 2;
+    c.height = h * 2;
+    const ctx = c.getContext('2d');
+    if (!ctx) return c;
+    ctx.scale(2, 2);
+    ctx.fillStyle = resolvedBgColor;
+    ctx.fillRect(0, 0, w, h);
+
+    const buf = document.createElement('canvas');
+    buf.width = c.width;
+    buf.height = c.height;
+    const bCtx = buf.getContext('2d');
+    const ordered = [...els].sort((a, b) => (a.layerId ?? 2) - (b.layerId ?? 2));
+    if (bCtx) {
+      bCtx.scale(2, 2);
+      bCtx.translate(pad - ub.minX, pad - ub.minY);
+      const rc = rough.canvas(buf);
+      for (const el of ordered) {
+        drawElementOnCtx(bCtx, rc, el, resolvedBgColor);
+      }
+      ctx.save();
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.drawImage(buf, 0, 0);
+      ctx.restore();
+    } else {
+      ctx.translate(pad - ub.minX, pad - ub.minY);
+      const rc = rough.canvas(c);
+      for (const el of ordered) {
+        drawElementOnCtx(ctx, rc, el, resolvedBgColor);
+      }
+    }
+    return c;
+  };
+
+  const handleExportPng = () => {
+    const c = buildExportCanvas();
+    c.toBlob((blob) => {
+      if (!blob) return;
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${scene.title.toLowerCase().replace(/[^a-z0-9]+/g, '-') || 'jeevan-draw'}.png`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      showToast('Exported PNG');
+    }, 'image/png');
+    setOpenMenu(null);
+  };
+
+  const handleCopyPng = async () => {
+    const c = buildExportCanvas();
+    c.toBlob(async (blob) => {
+      if (!blob) return;
+      try {
+        await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+        showToast('Copied PNG to clipboard');
+      } catch {
+        showToast('Clipboard PNG unsupported');
+      }
+    }, 'image/png');
+    setOpenMenu(null);
+  };
+
+  const handleExportSvg = () => {
+    const svgNS = 'http://www.w3.org/2000/svg';
+    const els = scene.elements.filter((e) => !hiddenLayersSet.has(e.layerId ?? 2) && e.brushKind !== 'eraser_paint');
+    const ub = getUnionBounds(els) ?? {
+      minX: 0,
+      minY: 0,
+      maxX: 800,
+      maxY: 480,
+      w: 800,
+      h: 480,
+    };
+    const pad = 36;
+    const w = Math.max(320, Math.ceil(ub.maxX - ub.minX + pad * 2));
+    const h = Math.max(200, Math.ceil(ub.maxY - ub.minY + pad * 2));
+    const svg = document.createElementNS(svgNS, 'svg');
+    svg.setAttribute('xmlns', svgNS);
+    svg.setAttribute('viewBox', `${ub.minX - pad} ${ub.minY - pad} ${w} ${h}`);
+    svg.setAttribute('width', String(w));
+    svg.setAttribute('height', String(h));
+
+    const bgRect = document.createElementNS(svgNS, 'rect');
+    bgRect.setAttribute('x', String(ub.minX - pad));
+    bgRect.setAttribute('y', String(ub.minY - pad));
+    bgRect.setAttribute('width', String(w));
+    bgRect.setAttribute('height', String(h));
+    bgRect.setAttribute('fill', resolvedBgColor);
+    svg.appendChild(bgRect);
+
+    const rs = rough.svg(svg);
+    for (const el of els) {
+      const b = getElementBounds(el);
+      const stroke = resolveDisplayColor(el.strokeColor, isDarkBoard);
+      const opts = buildRoughOptions(el, isDarkBoard);
+      let node: SVGGElement | null = null;
+      if (
+        el.type === 'rectangle' ||
+        el.type === 'sticky' ||
+        el.type === 'card' ||
+        el.type === 'note_card' ||
+        el.type === 'mindmap_node' ||
+        el.type === 'chart' ||
+        el.type === 'network_node'
+      ) {
+        node = rs.path(roundedRectSvgPath(b.minX, b.minY, b.w, b.h, 12), opts);
+      } else if (el.type === 'diamond') {
+        const mx = (b.minX + b.maxX) / 2;
+        const my = (b.minY + b.maxY) / 2;
+        node = rs.polygon(
+          [
+            [mx, b.minY],
+            [b.maxX, my],
+            [mx, b.maxY],
+            [b.minX, my],
+          ],
+          opts
+        );
+      } else if (POLYGON_SHAPE_SET.has(el.type)) {
+        node = rs.polygon(
+          getPolygonPointsForShape(
+            el.type as
+              | 'triangle'
+              | 'right_triangle'
+              | 'pentagon'
+              | 'hexagon'
+              | 'octagon'
+              | 'star'
+              | 'cross_plus'
+              | 'parallelogram'
+              | 'callout_bubble',
+            b
+          ),
+          opts
+        );
+      } else if (el.type === 'cylinder') {
+        node = rs.path(getCylinderSvgPaths(b).bodyPath, opts);
+      } else if (el.type === 'cloud') {
+        node = rs.path(getCloudSvgPath(b), opts);
+      } else if (el.type === 'document_box') {
+        node = rs.path(getDocumentSvgPath(b), opts);
+      } else if (el.type === 'ellipse') {
+        node = rs.ellipse((b.minX + b.maxX) / 2, (b.minY + b.maxY) / 2, b.w, b.h, opts);
+      } else if (isConnectorOrPathType(el.type)) {
+        const pts = (
+          el.points || [
+            { x: 0, y: 0 },
+            { x: el.width, y: el.height },
+          ]
+        ).map((p) => [el.x + p.x, el.y + p.y] as [number, number]);
+        node = rs.linearPath(pts, { ...opts, fill: undefined });
+      }
+      if (node) svg.appendChild(node);
+      if (el.text) {
+        const textNode = document.createElementNS(svgNS, 'text');
+        textNode.setAttribute('x', String((b.minX + b.maxX) / 2));
+        textNode.setAttribute('y', String((b.minY + b.maxY) / 2));
+        textNode.setAttribute('text-anchor', 'middle');
+        textNode.setAttribute('dominant-baseline', 'middle');
+        textNode.setAttribute('fill', stroke);
+        textNode.setAttribute('font-size', String(el.fontSize || 15));
+        textNode.setAttribute('font-family', el.fontFamily === 'mono' ? 'monospace' : 'sans-serif');
+        textNode.textContent = el.text;
+        svg.appendChild(textNode);
+      }
+    }
+
+    const xml = new XMLSerializer().serializeToString(svg);
+    const blob = new Blob([xml], { type: 'image/svg+xml;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${scene.title.toLowerCase().replace(/[^a-z0-9]+/g, '-') || 'jeevan-draw'}.svg`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+    showToast('Exported SVG');
+    setOpenMenu(null);
+  };
+
+  const handleExportExcalidrawFile = () => {
+    const json = exportToOfficialExcalidrawJson(scene);
+    const blob = new Blob([json], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${scene.title.toLowerCase().replace(/[^a-z0-9]+/g, '-') || 'jeevan-draw'}.excalidraw`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+    showToast('Saved .excalidraw');
+    setOpenMenu(null);
+  };
+
+  const handleImportExcalidrawFile = (file: File) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const imported = importOfficialExcalidrawJson(String(reader.result || ''));
+      if (imported) {
+        commitScene({
+          ...imported,
+          title: imported.title || sceneRef.current.title,
+        });
+        setSelectedIds([]);
+        showToast(`Imported ${imported.elements.length} items`);
+      } else {
+        showToast('Invalid .excalidraw file');
+      }
+    };
+    reader.readAsText(file);
+  };
+
+  const filteredBoards = useMemo(() => {
+    const q = boardSearch.trim().toLowerCase();
+    return workspaceBoards.filter((b) => !q || b.searchableText.includes(q));
+  }, [workspaceBoards, boardSearch]);
+
+  const filteredNotes = useMemo(() => {
+    const q = noteSearch.trim().toLowerCase();
+    return availableNotes
+      .filter((n) => !q || (n.title || '').toLowerCase().includes(q))
+      .slice(0, 16);
+  }, [availableNotes, noteSearch]);
+
+  const editingElement = useMemo(
+    () => (editingTextId ? scene.elements.find((e) => e.id === editingTextId) ?? null : null),
+    [editingTextId, scene.elements]
+  );
+
+  const activeStroke = primarySelected?.strokeColor ?? styleDefaults.strokeColor;
+  const activeBg = primarySelected?.backgroundColor ?? styleDefaults.backgroundColor;
+  const activeFillStyle = primarySelected?.fillStyle ?? styleDefaults.fillStyle;
+  const activeStrokeWidth = primarySelected?.strokeWidth ?? styleDefaults.strokeWidth;
+  const activeStrokeStyle = primarySelected?.strokeStyle ?? styleDefaults.strokeStyle;
+  const activeRoughness = primarySelected?.roughness ?? styleDefaults.roughness;
+  const activeRoundness = primarySelected?.roundness ?? styleDefaults.roundness;
+  const activeOpacity = primarySelected?.opacity ?? styleDefaults.opacity;
+  const activeFontFamily = primarySelected?.fontFamily ?? styleDefaults.fontFamily;
+  const activeArrowhead = primarySelected?.endArrowhead ?? styleDefaults.endArrowhead;
+  const activeCurved = primarySelected?.curved ?? styleDefaults.curved;
+  const activeBlendMode = primarySelected?.blendMode ?? styleDefaults.blendMode;
+
+  useEffect(() => {
+    const next = String(Number(activeStrokeWidth.toFixed(2)));
+    setStrokeWidthDraft((prev) => (prev === next ? prev : next));
+  }, [activeStrokeWidth]);
+
+  const containerCls = fullscreen
+    ? 'fixed inset-0 sm:inset-3 z-[120] h-[100dvh] sm:h-auto rounded-none sm:rounded-2xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-2xl flex flex-col overflow-hidden outline-none'
+    : 'my-1.5 rounded-2xl border border-slate-200 dark:border-slate-700/90 bg-white dark:bg-slate-900/95 shadow-2xs flex flex-col overflow-hidden outline-none';
+
+  const selectionMenuActive = SELECT_TOOLS.has(tool) || openMenu === 'selection';
+  const shapeMenuActive = SHAPE_TOOLS.has(tool) || openMenu === 'shapes';
+  const paintMenuActive = PAINT_TOOLS.has(tool) || openMenu === 'paint';
+  const eraserMenuActive = tool === 'eraser' || openMenu === 'eraser';
+  const symmetryMenuActive = symmetryMode !== 'off' || openMenu === 'symmetry';
+  const layersMenuActive = openMenu === 'layers';
+  const insertMenuActive =
+    openMenu === 'insert' ||
+    openMenu === 'insert_note' ||
+    openMenu === 'insert_mermaid' ||
+    openMenu === 'insert_chart' ||
+    openMenu === 'insert_network' ||
+    tool === 'net_cable' ||
+    tool === 'sticky' ||
+    tool === 'card' ||
+    tool === 'mindmap_node';
+
+  const activeShapePreviewId: ExcaliTool =
+    SHAPE_TOOLS.has(tool) && tool !== 'text' && tool !== 'frame' ? tool : 'rectangle';
+  const activePaintToolForIcon: ExcaliTool = PAINT_TOOLS.has(tool) ? tool : 'freedraw';
+
+  const boardUi = (
+    <div
+      tabIndex={0}
+      data-no-drawer-swipe={effectiveReadOnly && !fullscreen ? undefined : 'true'}
+      onKeyDown={handleContainerKeyDown}
+      onKeyUp={(e) => {
+        if (e.code === 'Space') setSpacePanning(false);
+      }}
+      className={containerCls}
+    >
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept="image/*"
+        className="hidden"
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          if (f) handleInsertImageFile(f);
+          e.target.value = '';
+        }}
+      />
+      <input
+        ref={bgFileInputRef}
+        type="file"
+        accept="image/*"
+        className="hidden"
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          if (f) handleUploadTracingImage(f);
+          e.target.value = '';
+        }}
+      />
+      <input
+        ref={excaliImportInputRef}
+        type="file"
+        accept=".excalidraw,.json,application/json"
+        className="hidden"
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          if (f) handleImportExcalidrawFile(f);
+          e.target.value = '';
+        }}
+      />
+
+      {/* Compact Single-Row Jeevan Draw Header */}
+      {!zenMode && (
+        <div className="px-2.5 py-1.5 border-b border-slate-200 dark:border-slate-800 bg-slate-50/90 dark:bg-slate-950/75 flex items-center justify-between gap-1.5">
+          <div className="flex items-center gap-1.5 min-w-0 flex-1">
+            <span className="h-6.5 px-1.5 rounded-lg bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-200/80 dark:border-indigo-800/70 text-indigo-700 dark:text-indigo-300 inline-flex items-center gap-1 shrink-0">
+              <PenTool className="w-3.5 h-3.5" />
+              <span className="text-[10.5px] font-bold tracking-tight hidden sm:inline">
+                Jeevan Draw
+              </span>
+            </span>
+            {!effectiveReadOnly ? (
+              <input
+                type="text"
+                value={scene.title}
+                onChange={(e) => onChangeScene({ ...scene, title: e.target.value })}
+                aria-label="Jeevan Draw board title"
+                className="w-full max-w-44 h-7 px-1.5 rounded-lg bg-transparent hover:bg-white dark:hover:bg-slate-900 focus:bg-white dark:focus:bg-slate-900 text-xs font-bold text-slate-800 dark:text-slate-100 outline-none border border-transparent focus:border-indigo-500"
+              />
+            ) : (
+              <span className="text-xs font-bold text-slate-800 dark:text-slate-100 truncate">
+                {scene.title}
+              </span>
+            )}
+            <span className="text-[10.5px] text-slate-400 tabular-nums hidden md:inline shrink-0">
+              {scene.elements.length}
+            </span>
+          </div>
+
+          <div className="flex items-center gap-1 shrink-0">
+            {!effectiveReadOnly && (
+              <div className="inline-flex items-center rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 overflow-hidden">
+                <button
+                  type="button"
+                  disabled={past.length === 0}
+                  onClick={handleUndo}
+                  title="Undo (Ctrl+Z)"
+                  aria-label="Undo"
+                  className="w-7 h-7 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 disabled:opacity-35 flex items-center justify-center transition-colors"
+                >
+                  <Undo2 className="w-3.5 h-3.5" />
+                </button>
+                <span className="w-px h-4 bg-slate-200 dark:bg-slate-700" />
+                <button
+                  type="button"
+                  disabled={future.length === 0}
+                  onClick={handleRedo}
+                  title="Redo (Ctrl+Y)"
+                  aria-label="Redo"
+                  className="w-7 h-7 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 disabled:opacity-35 flex items-center justify-center transition-colors"
+                >
+                  <Redo2 className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            )}
+            <button
+              type="button"
+              onClick={() => setSearchOpen((v) => !v)}
+              title="Find text in canvas (Ctrl+F)"
+              aria-label="Find text in canvas"
+              className={`w-7 h-7 rounded-lg border flex items-center justify-center transition-colors ${
+                searchOpen
+                  ? 'border-amber-400 bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300'
+                  : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+              }`}
+            >
+              <Search className="w-3.5 h-3.5" />
+            </button>
+
+            {/* Compact More Menu (Templates, Boards, Grid, Zen, Export, Import) */}
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() =>
+                  setOpenMenu(
+                    openMenu === 'more' || openMenu === 'templates' || openMenu === 'boards'
+                      ? null
+                      : 'more'
+                  )
+                }
+                title="Templates, Boards, Grid & Export"
+                aria-label="Jeevan Draw options"
+                className={`h-7 px-1.5 rounded-lg border flex items-center gap-0.5 transition-colors ${
+                  openMenu === 'more' || openMenu === 'templates' || openMenu === 'boards'
+                    ? 'border-indigo-500 bg-indigo-50 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-300'
+                    : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                }`}
+              >
+                <MoreHorizontal className="w-3.5 h-3.5" />
+              </button>
+
+              {openMenu === 'more' && (
+                <div className="absolute right-0 top-full mt-1 z-50 w-56 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-2xl p-1 text-xs space-y-0.5">
+                  {!effectiveReadOnly && (
+                    <button
+                      type="button"
+                      onClick={() => setOpenMenu('templates')}
+                      className="w-full px-2.5 py-1.5 rounded-lg text-left hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 flex items-center justify-between"
+                    >
+                      <span className="inline-flex items-center gap-2 font-medium">
+                        <BookOpen className="w-3.5 h-3.5 text-indigo-500" />
+                        <span>Templates & Kits</span>
+                      </span>
+                      <ChevronDown className="w-3 h-3 -rotate-90 opacity-60" />
+                    </button>
+                  )}
+                  {workspaceBoards.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setOpenMenu('boards')}
+                      className="w-full px-2.5 py-1.5 rounded-lg text-left hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 flex items-center justify-between"
+                    >
+                      <span className="inline-flex items-center gap-2 font-medium">
+                        <FolderOpen className="w-3.5 h-3.5 text-emerald-500" />
+                        <span>Workspace Boards ({workspaceBoards.length})</span>
+                      </span>
+                      <ChevronDown className="w-3 h-3 -rotate-90 opacity-60" />
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const nextShow = !scene.showGrid;
+                      commitScene({
+                        showGrid: nextShow,
+                        snapToGrid: nextShow,
+                        paperPattern: nextShow ? (paperPattern === 'plain' ? 'dots' : paperPattern) : 'plain',
+                      });
+                      setOpenMenu(null);
+                    }}
+                    className="w-full px-2.5 py-1.5 rounded-lg text-left hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 flex items-center justify-between"
+                  >
+                    <span className="inline-flex items-center gap-2">
+                      <Grid className="w-3.5 h-3.5 text-slate-500" />
+                      <span>Grid & Snap</span>
+                    </span>
+                    <span className="text-[10px] font-bold text-indigo-600 dark:text-indigo-400">
+                      {scene.showGrid ? 'ON' : 'OFF'}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setZenMode(true);
+                      setOpenMenu(null);
+                    }}
+                    className="w-full px-2.5 py-1.5 rounded-lg text-left hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 flex items-center gap-2"
+                  >
+                    <Eye className="w-3.5 h-3.5 text-slate-500" />
+                    <span>Zen Mode</span>
+                  </button>
+
+                  <div className="border-t border-slate-100 dark:border-slate-800 my-1" />
+                  <button
+                    type="button"
+                    onClick={handleExportPng}
+                    className="w-full px-2.5 py-1.5 rounded-lg text-left hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 flex items-center gap-2"
+                  >
+                    <Download className="w-3.5 h-3.5 text-indigo-500" />
+                    <span>Export PNG</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyPng()}
+                    className="w-full px-2.5 py-1.5 rounded-lg text-left hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 flex items-center gap-2"
+                  >
+                    <Copy className="w-3.5 h-3.5 text-emerald-500" />
+                    <span>Copy PNG</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleExportSvg}
+                    className="w-full px-2.5 py-1.5 rounded-lg text-left hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 flex items-center gap-2"
+                  >
+                    <Download className="w-3.5 h-3.5 text-sky-500" />
+                    <span>Export SVG</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleExportExcalidrawFile}
+                    className="w-full px-2.5 py-1.5 rounded-lg text-left hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 flex items-center gap-2"
+                  >
+                    <Download className="w-3.5 h-3.5 text-violet-500" />
+                    <span>Save .excalidraw</span>
+                  </button>
+                  {!effectiveReadOnly && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setOpenMenu(null);
+                        excaliImportInputRef.current?.click();
+                      }}
+                      className="w-full px-2.5 py-1.5 rounded-lg text-left hover:bg-indigo-50 dark:hover:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 font-semibold flex items-center gap-2"
+                    >
+                      <Upload className="w-3.5 h-3.5" />
+                      <span>Import .excalidraw…</span>
+                    </button>
+                  )}
+                  {!effectiveReadOnly && onImportFromSpatial && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onImportFromSpatial();
+                        setOpenMenu(null);
+                        showToast('Imported spatial cards');
+                      }}
+                      className="w-full px-2.5 py-1.5 rounded-lg text-left hover:bg-sky-50 dark:hover:bg-sky-950/40 text-sky-700 dark:text-sky-300 font-semibold flex items-center gap-2"
+                    >
+                      <Layers className="w-3.5 h-3.5" />
+                      <span>Import Spatial Cards</span>
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {openMenu === 'templates' && (
+                <div className="absolute right-0 top-full mt-1 z-50 w-64 max-w-[calc(100vw-1.5rem)] rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-2xl p-1.5 space-y-1">
+                  <div className="px-2 py-1 flex items-center justify-between">
+                    <span className="text-[11px] font-bold text-slate-700 dark:text-slate-200">
+                      Templates & Starter Kits
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setOpenMenu('more')}
+                      className="text-[10.5px] text-indigo-600 font-semibold"
+                    >
+                      Back
+                    </button>
+                  </div>
+                  {EXCALI_TEMPLATES.map((tpl) => (
+                    <button
+                      key={tpl.id}
+                      type="button"
+                      onClick={() => {
+                        const built = tpl.build();
+                        commitElements([...scene.elements, ...built]);
+                        setOpenMenu(null);
+                        showToast(`Inserted ${tpl.label}`);
+                      }}
+                      className="w-full px-2 py-1.5 rounded-lg text-left hover:bg-indigo-50 dark:hover:bg-indigo-950/40 transition-colors"
+                    >
+                      <div className="text-xs font-semibold text-slate-800 dark:text-slate-100">
+                        {tpl.label}
+                      </div>
+                      <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
+                        {tpl.description}
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {openMenu === 'boards' && (
+                <div className="absolute right-0 top-full mt-1 z-50 w-68 max-w-[calc(100vw-1.5rem)] rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-2xl p-2 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-bold text-slate-700 dark:text-slate-200">
+                      Workspace Boards
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setOpenMenu('more')}
+                      className="text-[10.5px] text-indigo-600 font-semibold"
+                    >
+                      Back
+                    </button>
+                  </div>
+                  <input
+                    type="text"
+                    autoFocus
+                    value={boardSearch}
+                    onChange={(e) => setBoardSearch(e.target.value)}
+                    placeholder="Search across all boards…"
+                    className="w-full h-7 px-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs outline-none focus:border-indigo-500"
+                  />
+                  <div className="max-h-48 overflow-y-auto space-y-0.5">
+                    {filteredBoards.length === 0 ? (
+                      <p className="text-[11px] text-slate-400 px-1 py-2">No matching boards</p>
+                    ) : (
+                      filteredBoards.map((b, i) => (
+                        <button
+                          key={`${b.noteId}_${i}`}
+                          type="button"
+                          onClick={() => {
+                            onOpenWorkspaceNote?.(b.noteId);
+                            setOpenMenu(null);
+                          }}
+                          className="w-full px-2 py-1.5 rounded-lg text-left hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-between gap-2"
+                        >
+                          <div className="min-w-0">
+                            <div className="text-xs font-semibold text-slate-800 dark:text-slate-100 truncate">
+                              {b.boardTitle}
+                            </div>
+                            <div className="text-[10px] text-slate-500 truncate">{b.noteTitle}</div>
+                          </div>
+                          <span className="text-[10px] text-slate-400 tabular-nums shrink-0">
+                            {b.elementCount}
+                          </span>
+                        </button>
+                      ))
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setFullscreen((v) => !v)}
+              title={fullscreen ? 'Exit Fullscreen' : 'Fullscreen Jeevan Draw'}
+              aria-label={fullscreen ? 'Exit Fullscreen' : 'Fullscreen Jeevan Draw'}
+              className="w-7 h-7 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 flex items-center justify-center"
+            >
+              {fullscreen ? (
+                <Minimize2 className="w-3.5 h-3.5" />
+              ) : (
+                <Maximize2 className="w-3.5 h-3.5" />
+              )}
+            </button>
+
+            {readOnly && !localUnlock && (
+              <button
+                type="button"
+                onClick={() => {
+                  setLocalUnlock(true);
+                  onRequestUnlockEdit?.();
+                }}
+                className="h-7 px-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-semibold inline-flex items-center gap-1"
+              >
+                <Unlock className="w-3 h-3" />
+                <span>Edit</span>
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Main Infinite Interactive Canvas Viewport */}
+      <div
+        ref={wrapperRef}
+        className={`relative w-full overflow-hidden select-none ${
+          fullscreen ? 'flex-1 min-h-0' : 'h-[430px] sm:h-[490px]'
+        }`}
+        style={{ backgroundColor: resolvedBgColor }}
+      >
+        <canvas
+          ref={canvasRef}
+          onPointerDown={handlePointerDown}
+          onPointerMove={handlePointerMove}
+          onPointerUp={handlePointerUp}
+          onPointerCancel={() => {
+            clearLongPressTimer();
+            smartAlignRef.current = null;
+            interactionRef.current = null;
+          }}
+          onPointerLeave={() => {
+            clearLongPressTimer();
+            if (eraserHoverPt) setEraserHoverPt(null);
+          }}
+          onContextMenu={(e) => {
+            if (effectiveReadOnly) return;
+            const wr = wrapperRef.current?.getBoundingClientRect();
+            const pt = screenToWorld(e.clientX, e.clientY);
+            const visibleEls = scene.elements.filter((el) => !hiddenLayersSet.has(el.layerId ?? 2));
+            const hit = [...sortElementsForPaintOrder(visibleEls)]
+              .reverse()
+              .find((el) => hitTestElement(el, pt.x, pt.y, 12));
+            if (hit || selectedIds.length > 0) {
+              e.preventDefault();
+              if (hit && !selectedIds.includes(hit.id)) {
+                setSelectedIds([hit.id]);
+              }
+              setHoldActionMenu({
+                x: wr ? e.clientX - wr.left : 140,
+                y: wr ? e.clientY - wr.top : 140,
+              });
+            }
+          }}
+          onDoubleClick={handleDoubleClick}
+          onWheel={handleWheel}
+          className={`block w-full h-full ${
+            effectiveReadOnly && !fullscreen
+              ? 'touch-auto cursor-default'
+              : `touch-none ${
+                  spacePanning || tool === 'hand' || effectiveReadOnly
+                    ? 'cursor-grab active:cursor-grabbing'
+                    : SELECT_TOOLS.has(tool)
+                      ? 'cursor-default'
+                      : tool === 'text'
+                        ? 'cursor-text'
+                        : tool === 'eraser'
+                          ? 'cursor-none'
+                          : 'cursor-crosshair'
+                }`
+          }`}
+        />
+
+        {/* Floating Tap-to-Edit Pill on Inline Read-Only Canvas (especially mobile) */}
+        {effectiveReadOnly && !fullscreen && (
+          <div className="pointer-events-none absolute bottom-3 inset-x-0 flex justify-center z-20">
+            <button
+              type="button"
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={() => {
+                setLocalUnlock(true);
+                onRequestUnlockEdit?.();
+              }}
+              className="pointer-events-auto h-8 px-3.5 rounded-full border border-indigo-400/80 bg-white/95 dark:bg-slate-900/95 hover:bg-indigo-50 dark:hover:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 shadow-lg text-xs font-semibold inline-flex items-center gap-1.5 backdrop-blur-sm"
+            >
+              <Unlock className="w-3.5 h-3.5" />
+              <span>Tap to Edit</span>
+            </button>
+          </div>
+        )}
+
+        {/* Active Color Picker / Eyedropper Instruction Banner */}
+        {!effectiveReadOnly && tool === 'eyedropper' && (
+          <div className="pointer-events-none absolute top-13 inset-x-2 flex justify-center z-20">
+            <div className="pointer-events-auto px-3 py-1 rounded-full border border-indigo-300/90 dark:border-indigo-700/90 bg-white/95 dark:bg-slate-900/95 shadow-md text-[11px] font-semibold text-slate-700 dark:text-slate-200 flex items-center gap-2">
+              <Pipette className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
+              <span>
+                Color Picker: Tap anywhere on canvas to copy color to{' '}
+                <strong className="text-indigo-600 dark:text-indigo-400">
+                  {activeColorTarget === 'fill' ? 'Background' : 'Stroke'}
+                </strong>
+              </span>
+              <button
+                type="button"
+                onClick={() => setTool(selectMode)}
+                className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 text-[10px] font-bold"
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Compact Mobile-Optimized All-in-One Grouped Dropdown Dock */}
+        {!effectiveReadOnly && !zenMode && (
+          <div className="pointer-events-none absolute top-2 inset-x-1.5 flex justify-center z-20">
+            <div className="pointer-events-auto relative px-1 py-1 rounded-xl border border-slate-200/90 dark:border-slate-700/90 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md shadow-lg flex flex-wrap items-center justify-center gap-0.5 max-w-full">
+              {/* Selection Dropdown (Rect Marquee, Free Lasso, Magic Wand) */}
+              <button
+                type="button"
+                onClick={() => {
+                  setTool(selectMode);
+                  setCableSourceId(null);
+                  setOpenMenu(openMenu === 'selection' ? null : 'selection');
+                }}
+                title="Selection Modes: Pointer Box, Free-Form Lasso, Magic Wand (V)"
+                className={`h-7.5 px-1 sm:px-1.5 rounded-lg inline-flex items-center gap-0.5 transition-colors ${
+                  selectionMenuActive
+                    ? 'bg-indigo-600 text-white shadow-xs'
+                    : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
+                }`}
+              >
+                <SelectionToolIcon mode={selectMode} className="w-3.5 h-3.5" />
+                <ChevronDown className="w-2.5 h-2.5 opacity-80" />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setTool('hand');
+                  setCableSourceId(null);
+                  setOpenMenu(null);
+                }}
+                title="Pan Canvas (H / Space)"
+                className={`w-7 h-7.5 rounded-lg flex items-center justify-center transition-colors ${
+                  tool === 'hand'
+                    ? 'bg-indigo-600 text-white shadow-xs'
+                    : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
+                }`}
+              >
+                <Hand className="w-3.5 h-3.5" />
+              </button>
+
+              <span className="w-px h-4 bg-slate-200 dark:bg-slate-700 mx-0.5" />
+
+              {/* 1. Shapes, Curves & Text Dropdown */}
+              <button
+                type="button"
+                onClick={() => setOpenMenu(openMenu === 'shapes' ? null : 'shapes')}
+                title="Shapes, Curves, Lines, Text, Frame & Image (Crisp / Sketch / Wild)"
+                className={`h-7.5 px-1 sm:px-1.5 rounded-lg text-[11px] font-semibold inline-flex items-center gap-0.5 transition-colors ${
+                  shapeMenuActive
+                    ? 'bg-indigo-600 text-white shadow-xs'
+                    : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
+                }`}
+              >
+                {tool === 'text' ? (
+                  <Type className="w-3.5 h-3.5" />
+                ) : tool === 'frame' ? (
+                  <Frame className="w-3.5 h-3.5" />
+                ) : (
+                  <ShapeVariantPreviewSvg
+                    shapeId={activeShapePreviewId}
+                    roughness={activeRoughness}
+                    className="w-4.5 h-3.5"
+                  />
+                )}
+                <span className="hidden md:inline">Shapes</span>
+                <ChevronDown className="w-2.5 h-2.5 opacity-80" />
+              </button>
+
+              {/* 2. Photoshop, MS Paint & Krita Brushes Dropdown */}
+              <button
+                type="button"
+                onClick={() => setOpenMenu(openMenu === 'paint' ? null : 'paint')}
+                title="Photoshop, Paint & Krita Pens, Pencils & Brushes"
+                className={`h-7.5 px-1 sm:px-1.5 rounded-lg text-[11px] font-semibold inline-flex items-center gap-0.5 transition-colors ${
+                  paintMenuActive
+                    ? 'bg-purple-600 text-white shadow-xs'
+                    : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
+                }`}
+              >
+                <PaintToolIcon tool={activePaintToolForIcon} className="w-3.5 h-3.5" />
+                <span className="hidden md:inline">Paint</span>
+                <ChevronDown className="w-2.5 h-2.5 opacity-80" />
+              </button>
+
+              {/* 3. Dedicated Separate Eraser (MS Paint Path + Whole Item + Clear All) */}
+              <button
+                type="button"
+                onClick={() => {
+                  setTool('eraser');
+                  setCableSourceId(null);
+                  setConfirmClearAll(false);
+                  setOpenMenu(openMenu === 'eraser' ? null : 'eraser');
+                }}
+                title="Eraser (MS Paint Path / Whole Object) & Clear Canvas (E)"
+                className={`h-7.5 px-1 sm:px-1.5 rounded-lg text-[11px] font-semibold inline-flex items-center gap-0.5 transition-colors ${
+                  eraserMenuActive
+                    ? 'bg-rose-600 text-white shadow-xs'
+                    : 'text-slate-700 dark:text-slate-200 hover:bg-rose-50 dark:hover:bg-rose-950/40'
+                }`}
+              >
+                <PaintToolIcon tool="eraser" className="w-3.5 h-3.5" />
+                <ChevronDown className="w-2.5 h-2.5 opacity-80" />
+              </button>
+
+              {/* 4. Dedicated Symmetry Dock Button */}
+              <button
+                type="button"
+                onClick={() => setOpenMenu(openMenu === 'symmetry' ? null : 'symmetry')}
+                title={`Symmetry & Mandala Mirror (${symmetryMode === 'off' ? 'Off' : symmetryMode})`}
+                className={`h-7.5 px-1 sm:px-1.5 rounded-lg text-[10px] font-bold inline-flex items-center gap-0.5 transition-colors ${
+                  symmetryMenuActive
+                    ? 'bg-violet-600 text-white shadow-xs'
+                    : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
+                }`}
+              >
+                <SymmetryToolIcon className="w-3.5 h-3.5" />
+                {symmetryMode !== 'off' && (
+                  <span className="text-[9px] font-mono leading-none">
+                    {symmetryMode === 'horizontal'
+                      ? 'H'
+                      : symmetryMode === 'vertical'
+                        ? 'V'
+                        : symmetryMode === 'quad'
+                          ? '4×'
+                          : symmetryMode === 'mandala6'
+                            ? '6×'
+                            : symmetryMode === 'mandala8'
+                              ? '8×'
+                              : '12×'}
+                  </span>
+                )}
+              </button>
+
+              {/* 5. Dedicated Layers Dock Button */}
+              <button
+                type="button"
+                onClick={() => setOpenMenu(openMenu === 'layers' ? null : 'layers')}
+                title={`Canvas Layers (Active: Layer ${activeLayer})`}
+                className={`h-7.5 px-1 sm:px-1.5 rounded-lg text-[10px] font-bold inline-flex items-center gap-0.5 transition-colors ${
+                  layersMenuActive
+                    ? 'bg-sky-600 text-white shadow-xs'
+                    : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
+                }`}
+              >
+                <Layers className="w-3.5 h-3.5" />
+                <span className="text-[9px] font-mono leading-none">L{activeLayer}</span>
+              </button>
+
+              {/* 6. All-in-One Insert Dropdown */}
+              <button
+                type="button"
+                onClick={() =>
+                  setOpenMenu(
+                    openMenu && openMenu.startsWith('insert') ? null : 'insert'
+                  )
+                }
+                title="Insert Sticky, Card, Collection Frame, Live Note, Mind Map, Flowchart, Chart or Packet Tracer Network Lab"
+                className={`h-7.5 px-1 sm:px-1.5 rounded-lg text-[11px] font-semibold inline-flex items-center gap-0.5 transition-colors ${
+                  insertMenuActive
+                    ? 'bg-emerald-600 text-white shadow-xs'
+                    : 'text-emerald-700 dark:text-emerald-300 bg-emerald-50/80 dark:bg-emerald-950/40 hover:bg-emerald-100 dark:hover:bg-emerald-950/70'
+                }`}
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <ChevronDown className="w-2.5 h-2.5 opacity-80" />
+              </button>
+
+              <span className="w-px h-4 bg-slate-200 dark:bg-slate-700 mx-0.5" />
+
+              {/* 7. Photoshop-Style Separate Color Tools Dropdown (Picker, Bucket Fill, Swatches & Swap) */}
+              <button
+                type="button"
+                onClick={() => setOpenMenu(openMenu === 'color' ? null : 'color')}
+                title="Color Tools: Stroke, Fill, Eyedropper Picker & Paint Bucket"
+                aria-label="Color Tools"
+                className={`h-7.5 px-1 sm:px-1.5 rounded-lg text-[11px] font-semibold inline-flex items-center gap-0.5 transition-colors ${
+                  openMenu === 'color' || tool === 'bucket' || tool === 'eyedropper'
+                    ? 'bg-indigo-600 text-white shadow-xs'
+                    : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
+                }`}
+              >
+                <PhotoshopColorToolIcon
+                  strokeColor={activeStroke}
+                  bgColor={activeBg}
+                  className="w-4.5 h-4.5"
+                />
+                <ChevronDown className="w-2.5 h-2.5 opacity-80" />
+              </button>
+
+              {/* 8. Style, Paper & Contextual Inspector */}
+              <button
+                type="button"
+                onClick={() => setOpenMenu(openMenu === 'style' ? null : 'style')}
+                title="Properties, Stroke PX, Paper Guide, Tracing & Item Settings"
+                aria-label="Inspector & Settings"
+                className={`h-7.5 px-1 sm:px-1.5 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 transition-colors ${
+                  openMenu === 'style'
+                    ? 'bg-slate-800 dark:bg-slate-100 text-white dark:text-slate-900'
+                    : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
+                }`}
+              >
+                <SlidersHorizontal className="w-3.5 h-3.5" />
+              </button>
+
+              {/* Lock Tool Toggle */}
+              <button
+                type="button"
+                onClick={() => setLockTool((v) => !v)}
+                title={lockTool ? 'Tool locked active' : 'Keep tool active after drawing'}
+                className={`w-6.5 h-7.5 rounded-lg flex items-center justify-center transition-colors ${
+                  lockTool
+                    ? 'bg-amber-100 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300'
+                    : 'text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
+                }`}
+              >
+                {lockTool ? <Lock className="w-3 h-3" /> : <Unlock className="w-3 h-3" />}
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Active Packet Tracer Cable Wiring Helper Pill */}
+        {tool === 'net_cable' && !effectiveReadOnly && !zenMode && (
+          <div className="absolute top-12 left-1/2 -translate-x-1/2 z-20 px-2.5 py-1 rounded-full border border-rose-300 dark:border-rose-700 bg-white/95 dark:bg-slate-900/95 shadow-lg flex items-center gap-2 text-[11px] font-semibold text-slate-800 dark:text-slate-100">
+            <span
+              className="w-3 h-1 rounded-full shrink-0"
+              style={{ backgroundColor: NETWORK_CABLE_META[activeCableKind].color }}
+            />
+            <span className="truncate max-w-[210px] sm:max-w-none">
+              {cableSourceId
+                ? `${NETWORK_CABLE_META[activeCableKind].label}: Tap destination device`
+                : `${NETWORK_CABLE_META[activeCableKind].label}: Tap Source → Target`}
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                setCableSourceId(null);
+                setTool('select');
+              }}
+              className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 hover:bg-rose-100 text-[10px] font-bold text-rose-600 dark:text-rose-400"
+            >
+              Done
+            </button>
+          </div>
+        )}
+
+        {/* Dropdown Panel: SHAPES & CURVES (Grouped Box per Shape with 3 Live Crisp / Sketch / Wild Previews) */}
+        {openMenu === 'shapes' && !effectiveReadOnly && (
+          <div className="absolute top-12 left-1/2 -translate-x-1/2 z-30 w-[22.5rem] sm:w-[27.5rem] max-w-[calc(100%-1rem)] max-h-[calc(100%-4.25rem)] overflow-y-auto no-scrollbar rounded-xl border border-slate-200 dark:border-slate-700 bg-white/98 dark:bg-slate-900/98 backdrop-blur-md shadow-2xl p-2 space-y-2">
+            <div className="flex items-center justify-between px-1">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                Shapes, Curves &amp; Flowchart · Pick Style Box
+              </span>
+              <button
+                type="button"
+                onClick={() => setOpenMenu(null)}
+                className="p-0.5 text-slate-400 hover:text-slate-700"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+              {(
+                [
+                  { id: 'line', label: 'Line' },
+                  { id: 'arrow', label: 'Arrow' },
+                  { id: 'double_arrow', label: '2-Way Arrow' },
+                  { id: 'curve', label: 'Arc Curve' },
+                  { id: 's_curve', label: 'S-Curve' },
+                  { id: 'step_line', label: 'Elbow Step' },
+                  { id: 'rectangle', label: 'Rectangle' },
+                  { id: 'rounded_rect', label: 'Round Box' },
+                  { id: 'diamond', label: 'Diamond' },
+                  { id: 'ellipse', label: 'Ellipse' },
+                  { id: 'triangle', label: 'Triangle' },
+                  { id: 'right_triangle', label: 'Right Tri' },
+                  { id: 'pentagon', label: 'Pentagon' },
+                  { id: 'hexagon', label: 'Hexagon' },
+                  { id: 'octagon', label: 'Octagon' },
+                  { id: 'star', label: 'Star' },
+                  { id: 'cross_plus', label: 'Plus / Cross' },
+                  { id: 'parallelogram', label: 'Parallelogram' },
+                  { id: 'cylinder', label: 'Database' },
+                  { id: 'cloud', label: 'Cloud' },
+                  { id: 'document_box', label: 'Document' },
+                  { id: 'callout_bubble', label: 'Callout' },
+                ] as Array<{ id: ExcaliTool; label: string }>
+              ).map((item) => {
+                const groupActive = tool === item.id;
+                return (
+                  <div
+                    key={item.id}
+                    className={`rounded-lg border p-1.5 transition-colors ${
+                      groupActive
+                        ? 'border-indigo-400 bg-indigo-50/70 dark:bg-indigo-950/35'
+                        : 'border-slate-200/80 dark:border-slate-700/80 bg-slate-50/70 dark:bg-slate-800/50'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-1 px-0.5 mb-1">
+                      <div className="inline-flex items-center gap-1.5 min-w-0">
+                        <ShapeVariantPreviewSvg
+                          shapeId={item.id}
+                          roughness={0}
+                          className="w-5 h-3.5 text-slate-700 dark:text-slate-200 shrink-0"
+                        />
+                        <span className="text-[10.5px] font-bold text-slate-800 dark:text-slate-100 truncate">
+                          {item.label}
+                        </span>
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-3 gap-1">
+                      {(
+                        [
+                          { v: 0 as ShapeVariantRoughness, label: 'Crisp' },
+                          { v: 1 as ShapeVariantRoughness, label: 'Sketch' },
+                          { v: 2 as ShapeVariantRoughness, label: 'Wild' },
+                        ] as const
+                      ).map((variant) => {
+                        const isPicked = groupActive && activeRoughness === variant.v;
+                        return (
+                          <button
+                            key={variant.v}
+                            type="button"
+                            onClick={() => {
+                              if (item.id === 'rounded_rect') {
+                                setStyleDefaults((s) => ({
+                                  ...s,
+                                  roundness: 'round',
+                                  roughness: variant.v,
+                                }));
+                              } else if (item.id === 'rectangle') {
+                                setStyleDefaults((s) => ({
+                                  ...s,
+                                  roundness: 'sharp',
+                                  roughness: variant.v,
+                                }));
+                              } else {
+                                setStyleDefaults((s) => ({ ...s, roughness: variant.v }));
+                              }
+                              if (selectedIds.length > 0) {
+                                updateSelectedProps({ roughness: variant.v });
+                              }
+                              setTool(item.id);
+                              setOpenMenu(null);
+                            }}
+                            className={`py-1 px-1 rounded-md border flex flex-col items-center gap-0.5 transition-colors ${
+                              isPicked
+                                ? 'border-indigo-600 bg-indigo-600 text-white shadow-xs'
+                                : 'border-slate-200/80 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:border-indigo-400 hover:bg-indigo-50/60 dark:hover:bg-indigo-950/40'
+                            }`}
+                          >
+                            <ShapeVariantPreviewSvg
+                              shapeId={item.id}
+                              roughness={variant.v}
+                              className="w-7 h-4.5"
+                            />
+                            <span className="text-[9px] font-semibold leading-none">
+                              {variant.label}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Quick Text, Frame & Image Strip */}
+            <div className="grid grid-cols-3 gap-1.5 pt-1 border-t border-slate-100 dark:border-slate-800">
+              {(
+                [
+                  { id: 'text', label: 'Text', icon: Type },
+                  { id: 'frame', label: 'Frame', icon: Frame },
+                  { id: 'image', label: 'Image', icon: ImageIcon },
+                ] as Array<{
+                  id: ExcaliTool;
+                  label: string;
+                  icon: React.ComponentType<{ className?: string }>;
+                }>
+              ).map((extra) => {
+                const ExtraIcon = extra.icon;
+                const active = tool === extra.id;
+                return (
+                  <button
+                    key={extra.id}
+                    type="button"
+                    onClick={() => {
+                      if (extra.id === 'image') {
+                        setOpenMenu(null);
+                        fileInputRef.current?.click();
+                      } else {
+                        setTool(extra.id);
+                        setOpenMenu(null);
+                      }
+                    }}
+                    className={`py-1.5 px-2 rounded-lg flex items-center justify-center gap-1.5 text-[10.5px] font-semibold transition-colors ${
+                      active
+                        ? 'bg-indigo-600 text-white'
+                        : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-indigo-50 dark:hover:bg-indigo-950/40'
+                    }`}
+                  >
+                    <ExtraIcon className="w-3.5 h-3.5" />
+                    <span>{extra.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {/* Dropdown Panel: MULTIPLE SELECTION MODES (Photoshop & MS Paint Style) */}
+        {openMenu === 'selection' && !effectiveReadOnly && (
+          <div className="absolute top-12 left-1/2 -translate-x-1/2 z-30 w-72 max-w-[calc(100%-1rem)] max-h-[calc(100%-4.25rem)] overflow-y-auto no-scrollbar rounded-xl border border-slate-200 dark:border-slate-700 bg-white/98 dark:bg-slate-900/98 backdrop-blur-md shadow-2xl p-2 space-y-2">
+            <div className="flex items-center justify-between px-0.5">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                Selection Tools
+              </span>
+              <button
+                type="button"
+                onClick={() => setOpenMenu(null)}
+                className="p-0.5 text-slate-400 hover:text-slate-700"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+
+            <div className="space-y-1">
+              {(
+                [
+                  {
+                    id: 'select',
+                    label: 'Rectangular / Pointer',
+                    desc: 'Tap items to move/resize or drag rectangular marquee',
+                  },
+                  {
+                    id: 'select_lasso',
+                    label: 'Free-Form Lasso',
+                    desc: 'Draw any freehand loop around items to select them',
+                  },
+                  {
+                    id: 'select_wand',
+                    label: 'Magic Wand',
+                    desc: 'Tap an item to select all similar type & color items',
+                  },
+                ] as const
+              ).map((mode) => {
+                const active = tool === mode.id;
+                return (
+                  <button
+                    key={mode.id}
+                    type="button"
+                    onClick={() => {
+                      setSelectMode(mode.id);
+                      setTool(mode.id);
+                      setCableSourceId(null);
+                      setOpenMenu(null);
+                    }}
+                    className={`w-full p-2 rounded-lg border text-left flex items-start gap-2 transition-colors ${
+                      active
+                        ? 'border-indigo-600 bg-indigo-50/90 dark:bg-indigo-950/50 text-indigo-800 dark:text-indigo-200'
+                        : 'border-slate-200/80 dark:border-slate-700/80 hover:bg-slate-50 dark:hover:bg-slate-800/70 text-slate-700 dark:text-slate-200'
+                    }`}
+                  >
+                    <span
+                      className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 ${
+                        active
+                          ? 'bg-indigo-600 text-white'
+                          : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
+                      }`}
+                    >
+                      <SelectionToolIcon mode={mode.id} className="w-4 h-4" />
+                    </span>
+                    <div className="min-w-0">
+                      <div className="text-[11px] font-bold">{mode.label}</div>
+                      <div className="text-[9.5px] text-slate-500 dark:text-slate-400 leading-tight">
+                        {mode.desc}
+                      </div>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="pt-1.5 border-t border-slate-100 dark:border-slate-800 grid grid-cols-3 gap-1">
+              <button
+                type="button"
+                onClick={() => {
+                  const ids = scene.elements
+                    .filter((el) => !hiddenLayersSet.has(el.layerId ?? 2) && el.brushKind !== 'eraser_paint')
+                    .map((el) => el.id);
+                  setSelectedIds(ids);
+                  setTool(selectMode);
+                  setOpenMenu(null);
+                }}
+                className="h-6.5 rounded-md bg-slate-100 dark:bg-slate-800 hover:bg-indigo-50 dark:hover:bg-indigo-950/40 text-[10px] font-semibold text-slate-700 dark:text-slate-200"
+              >
+                Select All
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const curSet = new Set(selectedIds);
+                  const inverted = scene.elements
+                    .filter(
+                      (el) =>
+                        !hiddenLayersSet.has(el.layerId ?? 2) &&
+                        el.brushKind !== 'eraser_paint' &&
+                        !curSet.has(el.id)
+                    )
+                    .map((el) => el.id);
+                  setSelectedIds(inverted);
+                  setTool(selectMode);
+                  setOpenMenu(null);
+                }}
+                className="h-6.5 rounded-md bg-slate-100 dark:bg-slate-800 hover:bg-indigo-50 dark:hover:bg-indigo-950/40 text-[10px] font-semibold text-slate-700 dark:text-slate-200"
+              >
+                Invert
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedIds([]);
+                  setOpenMenu(null);
+                }}
+                className="h-6.5 rounded-md bg-slate-100 dark:bg-slate-800 hover:bg-rose-50 dark:hover:bg-rose-950/40 text-[10px] font-semibold text-slate-700 dark:text-slate-200"
+              >
+                Deselect
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Dropdown Panel: PHOTOSHOP, PAINT & KRITA STUDIO (26 Brushes + Live Visual Specimens, Integer Drag Slider) */}
+        {openMenu === 'paint' && !effectiveReadOnly && (
+          <div className="absolute top-12 left-1/2 -translate-x-1/2 z-30 w-[22.5rem] sm:w-[25rem] max-w-[calc(100%-1rem)] max-h-[calc(100%-4.25rem)] overflow-y-auto no-scrollbar rounded-xl border border-slate-200 dark:border-slate-700 bg-white/98 dark:bg-slate-900/98 backdrop-blur-md shadow-2xl p-2 space-y-2">
+            <div className="flex items-center justify-between px-1">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                Pens, Pencils &amp; Paint Brushes
+              </span>
+              <button
+                type="button"
+                onClick={() => setOpenMenu(null)}
+                className="p-0.5 text-slate-400 hover:text-slate-700"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+
+            {PAINT_CATEGORY_LABELS.map((cat) => {
+              const items = PAINT_BRUSH_META.filter((b) => b.cat === cat.id);
+              return (
+                <div key={cat.id} className="space-y-1">
+                  <div className="text-[9.5px] font-bold uppercase tracking-wider text-slate-400 px-1">
+                    {cat.title}
+                  </div>
+                  <div className="grid grid-cols-2 gap-1">
+                    {items.map((item) => {
+                      const active = tool === item.id;
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          onClick={() => {
+                            setTool(item.id);
+                            setOpenMenu(null);
+                          }}
+                          className={`p-1.5 rounded-lg border text-left flex flex-col gap-1 transition-colors ${
+                            active
+                              ? 'border-purple-600 bg-purple-600 text-white shadow-xs'
+                              : 'border-slate-200/80 dark:border-slate-700/80 bg-slate-50/80 dark:bg-slate-800/60 text-slate-700 dark:text-slate-200 hover:bg-purple-50 dark:hover:bg-purple-950/40'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-1 w-full">
+                            <span className="inline-flex items-center gap-1.5 min-w-0">
+                              <PaintToolIcon tool={item.id} className="w-3.5 h-3.5 shrink-0" />
+                              <span className="text-[10.5px] font-semibold truncate">{item.label}</span>
+                            </span>
+                            {item.tag && (
+                              <span
+                                className={`px-1 rounded text-[8.5px] font-bold shrink-0 ${
+                                  active
+                                    ? 'bg-white/20 text-white'
+                                    : 'bg-purple-100 dark:bg-purple-900/60 text-purple-700 dark:text-purple-300'
+                                }`}
+                              >
+                                {item.tag}
+                              </span>
+                            )}
+                          </div>
+                          <div
+                            className={`w-full rounded px-1 py-0.5 ${
+                              active ? 'bg-white/15' : 'bg-white/80 dark:bg-slate-900/70'
+                            }`}
+                          >
+                            <BrushStrokeVisualSvg tool={item.id} className="w-full h-3.5" />
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })}
+
+            {/* Utility Tools: Fill, Color Picker (Eyedropper), Laser */}
+            <div className="grid grid-cols-3 gap-1 pt-1 border-t border-slate-100 dark:border-slate-800">
+              {(
+                [
+                  { id: 'bucket', label: 'Fill' },
+                  { id: 'eyedropper', label: 'Color Picker' },
+                  { id: 'laser', label: 'Laser' },
+                ] as Array<{ id: ExcaliTool; label: string }>
+              ).map((item) => {
+                const active = tool === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => {
+                      setTool(item.id);
+                      setOpenMenu(null);
+                    }}
+                    className={`py-1.5 px-1.5 rounded-lg flex items-center justify-center gap-1.5 text-[10.5px] font-semibold transition-colors ${
+                      active
+                        ? 'bg-purple-600 text-white'
+                        : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-purple-50 dark:hover:bg-purple-950/40'
+                    }`}
+                  >
+                    <PaintToolIcon tool={item.id} className="w-3.5 h-3.5" />
+                    <span>{item.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Study Tape Colors */}
+            <div className="pt-1.5 border-t border-slate-100 dark:border-slate-800 space-y-1">
+              <div className="flex items-center justify-between">
+                <span className="text-[9.5px] font-bold uppercase tracking-wider text-amber-700 dark:text-amber-300">
+                  Study Tape Color
+                </span>
+                <span className="text-[9px] font-mono text-slate-400 uppercase">{tapeColor}</span>
+              </div>
+              <div className="flex items-center gap-1 flex-wrap">
+                {STUDY_TAPE_COLORS.map((hex) => (
+                  <button
+                    key={hex}
+                    type="button"
+                    title={`Study Tape ${hex}`}
+                    onClick={() => {
+                      setTapeColor(hex);
+                      setTool('tape');
+                      if (selectedIds.length > 0) {
+                        const idSet = new Set(selectedIds);
+                        commitElements(
+                          sceneRef.current.elements.map((el) =>
+                            idSet.has(el.id) && el.brushKind === 'tape' && !el.locked
+                              ? { ...el, strokeColor: hex }
+                              : el
+                          )
+                        );
+                      }
+                    }}
+                    style={{ backgroundColor: hex }}
+                    className={`w-5 h-5 rounded-md border transition-transform hover:scale-110 ${
+                      tapeColor.toLowerCase() === hex
+                        ? 'ring-2 ring-amber-500 ring-offset-1 dark:ring-offset-slate-900'
+                        : 'border-slate-300/80 dark:border-slate-600'
+                    }`}
+                  />
+                ))}
+                <CustomColorCodeButton
+                  size="sm"
+                  value={tapeColor}
+                  label="Study Tape Color"
+                  title="Custom Study Tape color & code"
+                  onChange={(hex) => {
+                    setTapeColor(hex);
+                    setTool('tape');
+                    if (selectedIds.length > 0) {
+                      const idSet = new Set(selectedIds);
+                      commitElements(
+                        sceneRef.current.elements.map((el) =>
+                          idSet.has(el.id) && el.brushKind === 'tape' && !el.locked
+                            ? { ...el, strokeColor: hex }
+                            : el
+                        )
+                      );
+                    }
+                  }}
+                />
+              </div>
+            </div>
+
+            {/* Integer Drag Size Slider (1, 2, 3...) + Editable Decimal Numeric Input (.3, .5, .7) + Stabilizer */}
+            <div className="pt-1.5 border-t border-slate-100 dark:border-slate-800 space-y-2">
+              <div className="flex items-center gap-2">
+                <span className="text-[10px] font-semibold text-slate-500 w-9 shrink-0">Size</span>
+                <input
+                  type="range"
+                  min={1}
+                  max={64}
+                  step={1}
+                  value={Math.round(Math.min(64, Math.max(1, activeStrokeWidth)))}
+                  onChange={(e) => {
+                    const v = Math.round(Number(e.target.value));
+                    setStrokeWidthDraft(String(v));
+                    updateSelectedProps({ strokeWidth: v });
+                  }}
+                  aria-label="Brush size in pixels"
+                  className="flex-1 min-w-0 accent-purple-600 h-1.5"
+                />
+                <div className="inline-flex items-center rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-1.5 h-6 shrink-0">
+                  <input
+                    type="number"
+                    min={0.5}
+                    max={64}
+                    step="any"
+                    value={strokeWidthDraft}
+                    onChange={(e) => {
+                      const raw = e.target.value;
+                      setStrokeWidthDraft(raw);
+                      const n = parseFloat(raw);
+                      if (Number.isFinite(n) && n >= 0.5 && n <= 64) {
+                        updateSelectedProps({ strokeWidth: Number(n.toFixed(2)) });
+                      }
+                    }}
+                    onBlur={() => {
+                      const n = parseFloat(strokeWidthDraft);
+                      const clamped = Number.isFinite(n)
+                        ? Math.min(64, Math.max(0.5, Number(n.toFixed(2))))
+                        : activeStrokeWidth;
+                      setStrokeWidthDraft(String(clamped));
+                      updateSelectedProps({ strokeWidth: clamped });
+                    }}
+                    aria-label="Brush size px"
+                    className="w-10 bg-transparent text-[11px] font-mono font-bold text-slate-800 dark:text-slate-100 outline-none text-right"
+                  />
+                  <span className="text-[9.5px] font-mono text-slate-400 ml-0.5">px</span>
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[10px] font-semibold text-slate-500">Stabilizer</span>
+                <div className="flex items-center gap-1">
+                  {(
+                    [
+                      { id: 'off', label: 'Off' },
+                      { id: 'basic', label: 'Basic' },
+                      { id: 'weighted', label: 'Smooth' },
+                    ] as Array<{ id: ExcaliStabilizerLevel; label: string }>
+                  ).map((st) => (
+                    <button
+                      key={st.id}
+                      type="button"
+                      onClick={() => setStabilizer(st.id)}
+                      className={`px-2 h-5.5 rounded text-[9.5px] font-bold ${
+                        stabilizer === st.id
+                          ? 'bg-purple-600 text-white'
+                          : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
+                      }`}
+                    >
+                      {st.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Dropdown Panel: DEDICATED SYMMETRY & MANDALA STUDIO */}
+        {openMenu === 'symmetry' && !effectiveReadOnly && (
+          <div className="absolute top-12 left-1/2 -translate-x-1/2 z-30 w-72 max-w-[calc(100%-1rem)] max-h-[calc(100%-4.25rem)] overflow-y-auto no-scrollbar rounded-xl border border-slate-200 dark:border-slate-700 bg-white/98 dark:bg-slate-900/98 backdrop-blur-md shadow-2xl p-2.5 space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-bold text-slate-800 dark:text-slate-100 inline-flex items-center gap-1.5">
+                <SymmetryToolIcon className="w-3.5 h-3.5 text-violet-600" />
+                <span>Symmetry &amp; Mandala Axis</span>
+              </span>
+              <button
+                type="button"
+                onClick={() => setOpenMenu(null)}
+                className="p-0.5 text-slate-400 hover:text-slate-700"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+            <div className="grid grid-cols-2 gap-1.5">
+              {(
+                [
+                  { id: 'off', label: 'Off', desc: 'Single brush stroke' },
+                  { id: 'horizontal', label: 'Mirror Vertical Axis', desc: 'Left ⇄ Right symmetry' },
+                  { id: 'vertical', label: 'Mirror Horizontal Axis', desc: 'Top ⇅ Bottom symmetry' },
+                  { id: 'quad', label: 'Quad Mirror (4×)', desc: 'Both H + V axes' },
+                  { id: 'mandala6', label: 'Mandala ×6', desc: '6 radial petals' },
+                  { id: 'mandala8', label: 'Mandala ×8', desc: '8 radial kaleidoscope' },
+                  { id: 'mandala12', label: 'Mandala ×12', desc: '12 radial kaleidoscope' },
+                ] as Array<{ id: ExcaliSymmetryMode; label: string; desc: string }>
+              ).map((sym) => {
+                const active = symmetryMode === sym.id;
+                return (
+                  <button
+                    key={sym.id}
+                    type="button"
+                    onClick={() => {
+                      commitScene({ symmetryMode: sym.id });
+                      setOpenMenu(null);
+                    }}
+                    className={`p-2 rounded-lg border text-left transition-colors ${
+                      active
+                        ? 'border-violet-600 bg-violet-600 text-white shadow-xs'
+                        : 'border-slate-200/80 dark:border-slate-700/80 bg-slate-50/70 dark:bg-slate-800/60 text-slate-700 dark:text-slate-200 hover:bg-violet-50 dark:hover:bg-violet-950/40'
+                    }`}
+                  >
+                    <div className="text-[11px] font-bold truncate">{sym.label}</div>
+                    <div
+                      className={`text-[9px] truncate ${
+                        active ? 'text-violet-100' : 'text-slate-400'
+                      }`}
+                    >
+                      {sym.desc}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {/* Dropdown Panel: DEDICATED LAYERS MANAGER (L1 - L4) */}
+        {openMenu === 'layers' && !effectiveReadOnly && (
+          <div className="absolute top-12 left-1/2 -translate-x-1/2 z-30 w-72 max-w-[calc(100%-1rem)] max-h-[calc(100%-4.25rem)] overflow-y-auto no-scrollbar rounded-xl border border-slate-200 dark:border-slate-700 bg-white/98 dark:bg-slate-900/98 backdrop-blur-md shadow-2xl p-2.5 space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-bold text-slate-800 dark:text-slate-100 inline-flex items-center gap-1.5">
+                <Layers className="w-3.5 h-3.5 text-sky-600" />
+                <span>Canvas Layers (Bottom → Top)</span>
+              </span>
+              <button
+                type="button"
+                onClick={() => setOpenMenu(null)}
+                className="p-0.5 text-slate-400 hover:text-slate-700"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+            <div className="space-y-1.5">
+              {([4, 3, 2, 1] as const).map((lid) => {
+                const isActive = activeLayer === lid;
+                const isHidden = hiddenLayersSet.has(lid);
+                const count = scene.elements.filter((el) => (el.layerId ?? 2) === lid).length;
+                const layerName =
+                  lid === 1
+                    ? 'Background / Sketch'
+                    : lid === 2
+                      ? 'Main Drawing'
+                      : lid === 3
+                        ? 'Ink & Details'
+                        : 'Highlights & Notes';
+                return (
+                  <div
+                    key={lid}
+                    className={`flex items-center gap-1.5 p-1.5 rounded-lg border transition-colors ${
+                      isActive
+                        ? 'border-sky-500 bg-sky-50/80 dark:bg-sky-950/40'
+                        : 'border-slate-200/80 dark:border-slate-700/80 bg-slate-50/60 dark:bg-slate-800/50'
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => onChangeScene({ ...scene, activeLayer: lid })}
+                      className="flex-1 min-w-0 flex items-center gap-2 text-left"
+                    >
+                      <span
+                        className={`w-6 h-6 rounded-md text-[10px] font-bold flex items-center justify-center shrink-0 ${
+                          isActive
+                            ? 'bg-sky-600 text-white'
+                            : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+                        }`}
+                      >
+                        L{lid}
+                      </span>
+                      <div className="min-w-0">
+                        <div className="text-[11px] font-bold text-slate-800 dark:text-slate-100 truncate">
+                          {layerName}
+                        </div>
+                        <div className="text-[9.5px] text-slate-400">
+                          {count} item{count === 1 ? '' : 's'}
+                          {isActive ? ' · Active' : ''}
+                        </div>
+                      </div>
+                    </button>
+                    {selectedIds.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          updateSelectedProps({ layerId: lid });
+                          showToast(`Moved ${selectedIds.length} item(s) to L${lid}`);
+                        }}
+                        title={`Move selected items to Layer ${lid}`}
+                        className="px-1.5 h-6 rounded bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-[9.5px] font-bold text-sky-700 dark:text-sky-300 hover:bg-sky-50"
+                      >
+                        Move
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const nextHidden = isHidden
+                          ? (scene.hiddenLayers || []).filter((x) => x !== lid)
+                          : [...(scene.hiddenLayers || []), lid];
+                        commitScene({ hiddenLayers: nextHidden });
+                      }}
+                      title={isHidden ? `Show Layer ${lid}` : `Hide Layer ${lid}`}
+                      className="w-7 h-7 rounded-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 flex items-center justify-center text-slate-500 hover:text-slate-800"
+                    >
+                      {isHidden ? (
+                        <EyeOff className="w-3.5 h-3.5 text-rose-500" />
+                      ) : (
+                        <Eye className="w-3.5 h-3.5" />
+                      )}
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {/* Dropdown Panel: DEDICATED ERASER (MS Paint Path Eraser vs Whole Object + PX Size + Clear All Canvas) */}
+        {openMenu === 'eraser' && !effectiveReadOnly && (
+          <div className="absolute top-12 left-1/2 -translate-x-1/2 z-30 w-76 max-w-[calc(100%-1rem)] max-h-[calc(100%-4.25rem)] overflow-y-auto no-scrollbar rounded-xl border border-slate-200 dark:border-slate-700 bg-white/98 dark:bg-slate-900/98 backdrop-blur-md shadow-2xl p-2.5 space-y-2.5">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-bold text-slate-800 dark:text-slate-100 inline-flex items-center gap-1.5">
+                <PaintToolIcon tool="eraser" className="w-3.5 h-3.5 text-rose-600" />
+                <span>Eraser &amp; Clear Canvas</span>
+              </span>
+              <button
+                type="button"
+                onClick={() => setOpenMenu(null)}
+                className="p-0.5 text-slate-400 hover:text-slate-700"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+
+            {/* MS Paint Partial-Path Mode vs Whole Item Mode */}
+            <div className="grid grid-cols-2 gap-1.5">
+              <button
+                type="button"
+                onClick={() => {
+                  setEraseMode('paint');
+                  setTool('eraser');
+                }}
+                className={`p-1.5 rounded-lg border text-left transition-colors ${
+                  eraseMode === 'paint'
+                    ? 'border-rose-600 bg-rose-50 dark:bg-rose-950/40 text-rose-800 dark:text-rose-200'
+                    : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
+                }`}
+              >
+                <div className="text-[10.5px] font-bold">MS Paint Eraser</div>
+                <div className="text-[9px] opacity-80 leading-tight">
+                  Erases only where it touches
+                </div>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setEraseMode('object');
+                  setTool('eraser');
+                }}
+                className={`p-1.5 rounded-lg border text-left transition-colors ${
+                  eraseMode === 'object'
+                    ? 'border-rose-600 bg-rose-50 dark:bg-rose-950/40 text-rose-800 dark:text-rose-200'
+                    : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
+                }`}
+              >
+                <div className="text-[10.5px] font-bold">Whole Object</div>
+                <div className="text-[9px] opacity-80 leading-tight">
+                  Deletes entire touched box/line
+                </div>
+              </button>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <div className="w-9 h-9 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 flex items-center justify-center shrink-0">
+                <span
+                  className="rounded-full border-2 border-rose-500 bg-rose-500/15 block"
+                  style={{
+                    width: `${Math.max(6, Math.min(28, eraserSize * 0.36))}px`,
+                    height: `${Math.max(6, Math.min(28, eraserSize * 0.36))}px`,
+                  }}
+                />
+              </div>
+              <div className="flex-1 min-w-0 space-y-1">
+                <div className="flex items-center justify-between text-[10px] font-semibold text-slate-500">
+                  <span>Eraser Size</span>
+                  <span className="font-mono text-rose-600 dark:text-rose-400">{eraserSize}px</span>
+                </div>
+                <input
+                  type="range"
+                  min={4}
+                  max={80}
+                  step={1}
+                  value={eraserSize}
+                  onChange={(e) => {
+                    const v = Number(e.target.value);
+                    setEraserSize(v);
+                    setEraserSizeDraft(String(v));
+                  }}
+                  aria-label="Eraser size in pixels"
+                  className="w-full accent-rose-600 h-1.5"
+                />
+              </div>
+              <div className="inline-flex items-center rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-1.5 h-6.5 shrink-0">
+                <input
+                  type="number"
+                  min={4}
+                  max={80}
+                  step={1}
+                  value={eraserSizeDraft}
+                  onChange={(e) => {
+                    const raw = e.target.value;
+                    setEraserSizeDraft(raw);
+                    const n = parseFloat(raw);
+                    if (Number.isFinite(n) && n >= 4 && n <= 80) {
+                      setEraserSize(Math.round(n));
+                    }
+                  }}
+                  onBlur={() => {
+                    const n = parseFloat(eraserSizeDraft);
+                    const clamped = Number.isFinite(n)
+                      ? Math.min(80, Math.max(4, Math.round(n)))
+                      : eraserSize;
+                    setEraserSize(clamped);
+                    setEraserSizeDraft(String(clamped));
+                  }}
+                  aria-label="Eraser size px"
+                  className="w-9 bg-transparent text-[11px] font-mono font-bold text-slate-800 dark:text-slate-100 outline-none text-right"
+                />
+                <span className="text-[9.5px] font-mono text-slate-400 ml-0.5">px</span>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-4 gap-1">
+              {[10, 24, 48, 72].map((presetPx) => (
+                <button
+                  key={presetPx}
+                  type="button"
+                  onClick={() => {
+                    setEraserSize(presetPx);
+                    setEraserSizeDraft(String(presetPx));
+                    setTool('eraser');
+                  }}
+                  className={`h-6 rounded-md text-[10px] font-mono font-bold transition-colors ${
+                    eraserSize === presetPx
+                      ? 'bg-rose-600 text-white'
+                      : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-rose-50 dark:hover:bg-rose-950/40'
+                  }`}
+                >
+                  {presetPx}px
+                </button>
+              ))}
+            </div>
+
+            <div className="pt-2 border-t border-slate-100 dark:border-slate-800">
+              {!confirmClearAll ? (
+                <button
+                  type="button"
+                  disabled={scene.elements.length === 0}
+                  onClick={() => setConfirmClearAll(true)}
+                  className="w-full h-7.5 rounded-lg border border-rose-200 dark:border-rose-800/70 bg-rose-50/80 dark:bg-rose-950/30 hover:bg-rose-100 dark:hover:bg-rose-950/60 disabled:opacity-40 text-rose-700 dark:text-rose-300 text-[11px] font-bold inline-flex items-center justify-center gap-1.5"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>Clear All Canvas ({scene.elements.length})</span>
+                </button>
+              ) : (
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      commitElements([]);
+                      setSelectedIds([]);
+                      setCableSourceId(null);
+                      setConfirmClearAll(false);
+                      setOpenMenu(null);
+                      showToast('Cleared canvas — tap Undo to restore');
+                    }}
+                    className="flex-1 h-7.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-bold"
+                  >
+                    Confirm Clear ({scene.elements.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmClearAll(false)}
+                    className="px-2.5 h-7.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 text-[11px] font-semibold"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* Dropdown Panel: ALL-IN-ONE INSERT (Sticky + Colors, Resizable Card, Frame Collection, Live Note, Mind Map, Flowchart, Chart, Network) */}
+        {openMenu === 'insert' && !effectiveReadOnly && (
+          <div className="absolute top-12 left-1/2 -translate-x-1/2 z-30 w-76 max-w-[calc(100%-1rem)] max-h-[calc(100%-4.25rem)] overflow-y-auto no-scrollbar rounded-xl border border-slate-200 dark:border-slate-700 bg-white/98 dark:bg-slate-900/98 backdrop-blur-md shadow-2xl p-1.5 space-y-1.5">
+            <div className="flex items-center justify-between px-2 pt-0.5">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                Insert onto Canvas
+              </span>
+              <div className="flex items-center gap-1">
+                {[
+                  { bg: '#fef3c7', stroke: '#d97706', label: 'Yellow Sticky' },
+                  { bg: '#d1fae5', stroke: '#059669', label: 'Green Sticky' },
+                  { bg: '#dbeafe', stroke: '#2563eb', label: 'Blue Sticky' },
+                  { bg: '#fce7f3', stroke: '#db2777', label: 'Pink Sticky' },
+                ].map((c) => (
+                  <button
+                    key={c.bg}
+                    type="button"
+                    title={c.label}
+                    onClick={() => handleInsertSticky(c.bg, c.stroke)}
+                    style={{ backgroundColor: c.bg, borderColor: c.stroke }}
+                    className="w-3.5 h-3.5 rounded-full border"
+                  />
+                ))}
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-1">
+              <button
+                type="button"
+                onClick={() => handleInsertSticky('#fef3c7', '#d97706')}
+                className="p-2 rounded-lg bg-amber-50/80 dark:bg-amber-950/30 hover:bg-amber-100/80 dark:hover:bg-amber-950/60 border border-amber-200/70 dark:border-amber-800/50 text-left flex items-center gap-2"
+              >
+                <StickyNote className="w-4 h-4 text-amber-600 shrink-0" />
+                <div className="min-w-0">
+                  <div className="text-[11.5px] font-bold text-slate-800 dark:text-slate-100">
+                    Sticky Note
+                  </div>
+                  <div className="text-[9.5px] text-slate-500 truncate">Color paper note</div>
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleInsertCard}
+                className="p-2 rounded-lg bg-violet-50/80 dark:bg-violet-950/30 hover:bg-violet-100/80 dark:hover:bg-violet-950/60 border border-violet-200/70 dark:border-violet-800/50 text-left flex items-center gap-2"
+              >
+                <LayoutGrid className="w-4 h-4 text-violet-600 shrink-0" />
+                <div className="min-w-0">
+                  <div className="text-[11.5px] font-bold text-slate-800 dark:text-slate-100">
+                    Miro Card
+                  </div>
+                  <div className="text-[9.5px] text-slate-500 truncate">Resizable card box</div>
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setOpenMenu('insert_note')}
+                className="p-2 rounded-lg bg-emerald-50/80 dark:bg-emerald-950/30 hover:bg-emerald-100/80 dark:hover:bg-emerald-950/60 border border-emerald-200/70 dark:border-emerald-800/50 text-left flex items-center gap-2"
+              >
+                <FileText className="w-4 h-4 text-emerald-600 shrink-0" />
+                <div className="min-w-0">
+                  <div className="text-[11.5px] font-bold text-slate-800 dark:text-slate-100">
+                    Live Note
+                  </div>
+                  <div className="text-[9.5px] text-slate-500 truncate">Embed linked note</div>
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleInsertFrame}
+                className="p-2 rounded-lg bg-slate-100/80 dark:bg-slate-800/60 hover:bg-slate-200/70 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-700 text-left flex items-center gap-2"
+              >
+                <Frame className="w-4 h-4 text-slate-600 dark:text-slate-300 shrink-0" />
+                <div className="min-w-0">
+                  <div className="text-[11.5px] font-bold text-slate-800 dark:text-slate-100">
+                    Frame
+                  </div>
+                  <div className="text-[9.5px] text-slate-500 truncate">Section container</div>
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  const c = getViewportCenterWorld();
+                  const els = createMindMapStarterElements(c.x - 240, c.y - 80);
+                  commitElements([...sceneRef.current.elements, ...els]);
+                  setSelectedIds([els[0].id]);
+                  setTool('select');
+                  setOpenMenu(null);
+                  showToast('Inserted Mind Map — select a node to + Child');
+                }}
+                className="p-2 rounded-lg bg-indigo-50/80 dark:bg-indigo-950/30 hover:bg-indigo-100/80 dark:hover:bg-indigo-950/60 border border-indigo-200/70 dark:border-indigo-800/50 text-left flex items-center gap-2"
+              >
+                <GitFork className="w-4 h-4 text-indigo-600 shrink-0" />
+                <div className="min-w-0">
+                  <div className="text-[11.5px] font-bold text-slate-800 dark:text-slate-100">
+                    Mind Map
+                  </div>
+                  <div className="text-[9.5px] text-slate-500 truncate">Tree + branch nodes</div>
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setOpenMenu('insert_mermaid')}
+                className="p-2 rounded-lg bg-teal-50/80 dark:bg-teal-950/30 hover:bg-teal-100/80 dark:hover:bg-teal-950/60 border border-teal-200/70 dark:border-teal-800/50 text-left flex items-center gap-2"
+              >
+                <GitBranch className="w-4 h-4 text-teal-600 shrink-0" />
+                <div className="min-w-0">
+                  <div className="text-[11.5px] font-bold text-slate-800 dark:text-slate-100">
+                    Flowchart
+                  </div>
+                  <div className="text-[9.5px] text-slate-500 truncate">Easy step builder</div>
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setOpenMenu('insert_chart')}
+                className="p-2 rounded-lg bg-sky-50/80 dark:bg-sky-950/30 hover:bg-sky-100/80 dark:hover:bg-sky-950/60 border border-sky-200/70 dark:border-sky-800/50 text-left flex items-center gap-2"
+              >
+                <PieChart className="w-4 h-4 text-sky-600 shrink-0" />
+                <div className="min-w-0">
+                  <div className="text-[11.5px] font-bold text-slate-800 dark:text-slate-100">
+                    Live Chart
+                  </div>
+                  <div className="text-[9.5px] text-slate-500 truncate">Bar, Pie, Line, Radar</div>
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setOpenMenu('insert_network')}
+                className="p-2 rounded-lg bg-rose-50/80 dark:bg-rose-950/30 hover:bg-rose-100/80 dark:hover:bg-rose-950/60 border border-rose-200/70 dark:border-rose-800/50 text-left flex items-center gap-2"
+              >
+                <Shield className="w-4 h-4 text-rose-600 shrink-0" />
+                <div className="min-w-0">
+                  <div className="text-[11.5px] font-bold text-slate-800 dark:text-slate-100">
+                    Network Lab
+                  </div>
+                  <div className="text-[9.5px] text-slate-500 truncate">NGFW, Router, VLAN</div>
+                </div>
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Sub-Panel: INSERT LIVE NOTE CARD */}
+        {openMenu === 'insert_note' && !effectiveReadOnly && (
+          <div className="absolute top-12 left-1/2 -translate-x-1/2 z-30 w-72 max-w-[calc(100%-1rem)] max-h-[calc(100%-4.25rem)] overflow-y-auto no-scrollbar rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-2xl p-2 space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-bold text-slate-800 dark:text-slate-100">
+                Embed Workspace Note
+              </span>
+              <button
+                type="button"
+                onClick={() => setOpenMenu('insert')}
+                className="text-[11px] font-semibold text-indigo-600"
+              >
+                Back
+              </button>
+            </div>
+            <input
+              type="text"
+              autoFocus
+              value={noteSearch}
+              onChange={(e) => setNoteSearch(e.target.value)}
+              placeholder="Search notes to embed…"
+              className="w-full h-7 px-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs outline-none focus:border-emerald-500"
+            />
+            <div className="max-h-44 overflow-y-auto space-y-0.5">
+              {filteredNotes.length === 0 ? (
+                <p className="text-[11px] text-slate-400 p-1.5">No other workspace notes found</p>
+              ) : (
+                filteredNotes.map((n) => (
+                  <button
+                    key={n.id}
+                    type="button"
+                    onClick={() => handleInsertLiveNote(n)}
+                    className="w-full px-2 py-1.5 rounded-lg text-left text-xs hover:bg-emerald-50 dark:hover:bg-emerald-950/40 text-slate-700 dark:text-slate-200 truncate flex items-center gap-1.5"
+                  >
+                    <FileText className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                    <span className="truncate">{n.title || 'Untitled Note'}</span>
+                  </button>
+                ))
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* Sub-Panel: EASY FLOWCHART BUILDER → CANVAS */}
+        {openMenu === 'insert_mermaid' && !effectiveReadOnly && (
+          <div className="absolute top-12 left-1/2 -translate-x-1/2 z-30 w-[26rem] max-w-[calc(100%-1rem)] rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-2xl p-3 space-y-2.5 max-h-[calc(100%-4.25rem)] overflow-y-auto no-scrollbar">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-bold text-slate-800 dark:text-slate-100 inline-flex items-center gap-1.5">
+                <Wand2 className="w-3.5 h-3.5 text-teal-600" />
+                <span>Easy Flowchart Builder</span>
+              </span>
+              <button
+                type="button"
+                onClick={() => setOpenMenu('insert')}
+                className="text-[11px] font-semibold text-indigo-600 hover:underline"
+              >
+                Back
+              </button>
+            </div>
+            <SimpleFlowchartBuilder
+              compact
+              value={mermaidDraft}
+              onChange={(nextDsl) => setMermaidDraft(nextDsl)}
+              actionButton={
+                <button
+                  type="button"
+                  onClick={() => {
+                    const c = getViewportCenterWorld();
+                    const els = convertMermaidToExcaliElements(mermaidDraft);
+                    if (els.length > 0) {
+                      let minX = Infinity;
+                      let minY = Infinity;
+                      let maxX = -Infinity;
+                      let maxY = -Infinity;
+                      for (const el of els) {
+                        minX = Math.min(minX, el.x);
+                        minY = Math.min(minY, el.y);
+                        maxX = Math.max(maxX, el.x + Math.max(0, el.width));
+                        maxY = Math.max(maxY, el.y + Math.max(0, el.height));
+                      }
+                      const cx = (minX + maxX) / 2;
+                      const cy = (minY + maxY) / 2;
+                      const dx = Math.round(c.x - cx);
+                      const dy = Math.round(c.y - cy);
+                      for (const el of els) {
+                        el.x += dx;
+                        el.y += dy;
+                        el.layerId = activeLayer;
+                      }
+                    }
+                    commitElements([...sceneRef.current.elements, ...els]);
+                    setOpenMenu(null);
+                    setTool('select');
+                    showToast('Placed flowchart — select any box to + Next Step');
+                  }}
+                  className="h-7 px-3 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold shadow-2xs"
+                >
+                  Place on Canvas
+                </button>
+              }
+            />
+          </div>
+        )}
+
+        {/* Sub-Panel: INSERT LIVE CHART */}
+        {openMenu === 'insert_chart' && !effectiveReadOnly && (
+          <div className="absolute top-12 left-1/2 -translate-x-1/2 z-30 w-68 max-w-[calc(100%-1rem)] max-h-[calc(100%-4.25rem)] overflow-y-auto no-scrollbar rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-2xl p-2 space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-bold text-slate-800 dark:text-slate-100 inline-flex items-center gap-1.5">
+                <BarChart3 className="w-3.5 h-3.5 text-sky-600" />
+                <span>Pick Chart Type</span>
+              </span>
+              <button
+                type="button"
+                onClick={() => setOpenMenu('insert')}
+                className="text-[11px] font-semibold text-indigo-600"
+              >
+                Back
+              </button>
+            </div>
+            <div className="grid grid-cols-3 gap-1">
+              {(['bar', 'pie', 'donut', 'line', 'area', 'radar'] as ExcaliChartKind[]).map((k) => (
+                <button
+                  key={k}
+                  type="button"
+                  onClick={() => handleInsertChart(k)}
+                  className="py-2 px-2 rounded-lg bg-sky-50/80 dark:bg-sky-950/30 hover:bg-sky-100 dark:hover:bg-sky-950/60 border border-sky-200/70 dark:border-sky-800/60 text-xs font-bold capitalize text-sky-800 dark:text-sky-200"
+                >
+                  {k}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* Sub-Panel: CISCO PACKET TRACER & NETWORK DRAW LAB */}
+        {openMenu === 'insert_network' && !effectiveReadOnly && (() => {
+          const netNodes = scene.elements.filter((el) => el.type === 'network_node');
+          const cidrStats = computeCidrInfo(cidrInput);
+          const runPacketTrace = () => {
+            const srcNode = netNodes.find((n) => n.id === netTraceSrcId) ?? netNodes[0];
+            const dstNode = netNodes.find((n) => n.id === netTraceDstId) ?? netNodes[netNodes.length - 1];
+            if (!srcNode || !dstNode) {
+              setNetTraceOutput({
+                ok: false,
+                hops: [],
+                summary: 'Place at least 2 network devices on the canvas first.',
+              });
+              return;
+            }
+            if (srcNode.id === dstNode.id) {
+              setNetTraceOutput({
+                ok: true,
+                hops: [`${srcNode.text || srcNode.deviceKind} (${srcNode.ipAddress || 'local'})`],
+                summary: `${netTraceProto} loopback 127.0.0.1 OK (0.1ms)`,
+              });
+              return;
+            }
+            const adj = new Map<string, Array<{ to: string; label: string }>>();
+            for (const el of scene.elements) {
+              if (!isConnectorOrPathType(el.type) || !el.startBindingId || !el.endBindingId) continue;
+              if (el.linkStatus === 'down') continue;
+              const cableLabel =
+                el.cableKind && NETWORK_CABLE_META[el.cableKind]
+                  ? NETWORK_CABLE_META[el.cableKind].short
+                  : 'L2/L3';
+              if (!adj.has(el.startBindingId)) adj.set(el.startBindingId, []);
+              if (!adj.has(el.endBindingId)) adj.set(el.endBindingId, []);
+              adj.get(el.startBindingId)!.push({ to: el.endBindingId, label: cableLabel });
+              adj.get(el.endBindingId)!.push({ to: el.startBindingId, label: cableLabel });
+            }
+            const visited = new Set<string>([srcNode.id]);
+            const queue: Array<{ id: string; path: string[] }> = [
+              { id: srcNode.id, path: [srcNode.text || NETWORK_DEVICE_META[srcNode.deviceKind ?? 'router'].short] },
+            ];
+            let foundPath: string[] | null = null;
+            while (queue.length > 0) {
+              const cur = queue.shift()!;
+              if (cur.id === dstNode.id) {
+                foundPath = cur.path;
+                break;
+              }
+              for (const edge of adj.get(cur.id) ?? []) {
+                if (!visited.has(edge.to)) {
+                  visited.add(edge.to);
+                  const nextNode = netNodes.find((n) => n.id === edge.to);
+                  const nodeName = nextNode
+                    ? `${nextNode.text || NETWORK_DEVICE_META[nextNode.deviceKind ?? 'router'].short}${nextNode.ipAddress ? ` (${nextNode.ipAddress})` : ''}`
+                    : edge.to;
+                  queue.push({ id: edge.to, path: [...cur.path, `--[${edge.label}]--> ${nodeName}`] });
+                }
+              }
+            }
+            if (foundPath) {
+              const hopsCount = foundPath.length - 1;
+              setNetTraceOutput({
+                ok: true,
+                hops: foundPath,
+                summary: `${netTraceProto} 200 OK · ${hopsCount} hop${hopsCount === 1 ? '' : 's'} · RTT ${(hopsCount * 2.4).toFixed(1)}ms`,
+              });
+            } else {
+              setNetTraceOutput({
+                ok: false,
+                hops: [srcNode.text || 'Source', '✗ No UP cable path to target (check DOWN links)'],
+                summary: `${netTraceProto} Request timed out (100% packet loss)`,
+              });
+            }
+          };
+
+          return (
+            <div className="absolute top-12 left-1/2 -translate-x-1/2 z-30 w-84 max-w-[calc(100%-1rem)] max-h-[calc(100%-4.25rem)] overflow-y-auto no-scrollbar rounded-xl border border-slate-200 dark:border-slate-700 bg-white/98 dark:bg-slate-900/98 backdrop-blur-md shadow-2xl p-2 space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-bold text-slate-800 dark:text-slate-100 inline-flex items-center gap-1.5">
+                  <Shield className="w-3.5 h-3.5 text-rose-600" />
+                  <span>Packet Tracer &amp; Network Lab</span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setOpenMenu('insert')}
+                  className="text-[11px] font-semibold text-indigo-600"
+                >
+                  Back
+                </button>
+              </div>
+
+              {/* 3 Tabs: Devices | Cables | Ping & CIDR */}
+              <div className="grid grid-cols-3 gap-1 bg-slate-100 dark:bg-slate-800 p-0.5 rounded-lg">
+                {(
+                  [
+                    { id: 'devices', label: 'Devices' },
+                    { id: 'cables', label: 'Cables' },
+                    { id: 'tools', label: 'Ping & CIDR' },
+                  ] as const
+                ).map((t) => (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() => setNetworkTab(t.id)}
+                    className={`h-6 rounded-md text-[10.5px] font-bold transition-colors ${
+                      networkTab === t.id
+                        ? 'bg-white dark:bg-slate-900 text-rose-600 dark:text-rose-400 shadow-xs'
+                        : 'text-slate-600 dark:text-slate-300'
+                    }`}
+                  >
+                    {t.label}
+                  </button>
+                ))}
+              </div>
+
+              {networkTab === 'devices' && (
+                <div className="space-y-1.5">
+                  <div className="grid grid-cols-2 gap-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const c = getViewportCenterWorld();
+                        const els = createNetworkLabStarterElements(c.x - 320, c.y - 100);
+                        commitElements([...sceneRef.current.elements, ...els]);
+                        setTool('select');
+                        setOpenMenu(null);
+                        window.requestAnimationFrame(() => handleFitToContent());
+                        showToast('Inserted Full Cisco Topology');
+                      }}
+                      className="py-1.5 px-2 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-[10.5px] font-semibold text-center"
+                    >
+                      + Full Topology
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const c = getViewportCenterWorld();
+                        const zoneEl: ExcaliElement = {
+                          id: makeExcaliId(),
+                          type: 'frame',
+                          x: c.x - 210,
+                          y: c.y - 125,
+                          width: 420,
+                          height: 250,
+                          strokeColor: '#e11d48',
+                          backgroundColor: 'transparent',
+                          fillStyle: 'solid',
+                          strokeWidth: 1.5,
+                          strokeStyle: 'dashed',
+                          roughness: 0,
+                          opacity: 100,
+                          roundness: 'round',
+                          seed: makeSeed(),
+                          text: 'Security Zone · DMZ / VLAN',
+                          fontSize: 13,
+                          fontFamily: 'mono',
+                          textAlign: 'left',
+                          layerId: 1,
+                        };
+                        commitElements([...sceneRef.current.elements, zoneEl]);
+                        setSelectedIds([zoneEl.id]);
+                        setTool('select');
+                        setOpenMenu(null);
+                        showToast('Added Security Zone Frame');
+                      }}
+                      className="py-1.5 px-2 rounded-lg border border-rose-200 dark:border-rose-800 bg-rose-50/70 dark:bg-rose-950/30 hover:bg-rose-100 text-rose-700 dark:text-rose-300 text-[10.5px] font-semibold text-center"
+                    >
+                      + Security Zone
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-2 gap-1">
+                    {(Object.keys(NETWORK_DEVICE_META) as ExcaliNetworkDeviceKind[]).map((dk) => {
+                      const m = NETWORK_DEVICE_META[dk];
+                      return (
+                        <button
+                          key={dk}
+                          type="button"
+                          onClick={() => handleInsertNetworkDevice(dk)}
+                          className="px-2 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-left flex items-center gap-1.5"
+                        >
+                          <span
+                            className="px-1 py-0.5 rounded text-[9px] font-mono font-bold shrink-0"
+                            style={{ backgroundColor: m.bg, color: m.stroke }}
+                          >
+                            {m.short}
+                          </span>
+                          <span className="text-[10.5px] font-semibold text-slate-700 dark:text-slate-200 truncate">
+                            {m.label}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {networkTab === 'cables' && (
+                <div className="space-y-1">
+                  <p className="text-[10px] text-slate-500 px-0.5">
+                    Pick a Packet Tracer cable, then tap Source → Target devices on canvas:
+                  </p>
+                  {(Object.keys(NETWORK_CABLE_META) as ExcaliCableKind[]).map((ck) => {
+                    const meta = NETWORK_CABLE_META[ck];
+                    const isPicked = tool === 'net_cable' && activeCableKind === ck;
+                    return (
+                      <button
+                        key={ck}
+                        type="button"
+                        onClick={() => {
+                          setActiveCableKind(ck);
+                          setCableSourceId(null);
+                          setTool('net_cable');
+                          setOpenMenu(null);
+                          showToast(`${meta.label}: Tap source device, then target device`);
+                        }}
+                        className={`w-full px-2 py-1.5 rounded-lg border text-left flex items-center justify-between gap-2 transition-colors ${
+                          isPicked
+                            ? 'border-rose-500 bg-rose-50 dark:bg-rose-950/40'
+                            : 'border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800'
+                        }`}
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span
+                            className="w-6 h-0.5 rounded-full shrink-0"
+                            style={{
+                              backgroundColor: meta.strokeStyle === 'solid' ? meta.color : 'transparent',
+                              borderTop:
+                                meta.strokeStyle === 'dashed'
+                                  ? `2px dashed ${meta.color}`
+                                  : meta.strokeStyle === 'dotted'
+                                    ? `2px dotted ${meta.color}`
+                                    : undefined,
+                            }}
+                          />
+                          <div className="min-w-0">
+                            <div className="text-[11px] font-bold text-slate-800 dark:text-slate-100 truncate">
+                              {meta.label}
+                            </div>
+                            <div className="text-[9.5px] font-mono text-slate-500 truncate">
+                              {meta.short} · {meta.fromPort} ↔ {meta.toPort}
+                            </div>
+                          </div>
+                        </div>
+                        <span className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 font-mono text-[9px] font-bold text-slate-600 dark:text-slate-300 shrink-0">
+                          {meta.speed}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
+              {networkTab === 'tools' && (
+                <div className="space-y-2.5 text-[11px]">
+                  <div className="p-2 rounded-lg bg-slate-50 dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-700 space-y-1.5">
+                    <div className="flex items-center gap-1.5 font-bold text-slate-700 dark:text-slate-200 text-[10.5px]">
+                      <Activity className="w-3.5 h-3.5 text-emerald-600" />
+                      <span>Ping &amp; Path Trace Simulator</span>
+                    </div>
+                    <div className="grid grid-cols-2 gap-1">
+                      <select
+                        value={netTraceSrcId || netNodes[0]?.id || ''}
+                        onChange={(e) => setNetTraceSrcId(e.target.value)}
+                        className="h-6.5 px-1.5 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-[10.5px]"
+                      >
+                        {netNodes.length === 0 && <option value="">No devices</option>}
+                        {netNodes.map((n) => (
+                          <option key={n.id} value={n.id}>
+                            {n.text || n.deviceKind}
+                          </option>
+                        ))}
+                      </select>
+                      <select
+                        value={netTraceDstId || netNodes[netNodes.length - 1]?.id || ''}
+                        onChange={(e) => setNetTraceDstId(e.target.value)}
+                        className="h-6.5 px-1.5 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-[10.5px]"
+                      >
+                        {netNodes.length === 0 && <option value="">No devices</option>}
+                        {netNodes.map((n) => (
+                          <option key={n.id} value={n.id}>
+                            {n.text || n.deviceKind}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div className="flex items-center gap-1">
+                      <select
+                        value={netTraceProto}
+                        onChange={(e) =>
+                          setNetTraceProto(e.target.value as 'HTTPS' | 'ICMP' | 'SSH' | 'DNS')
+                        }
+                        className="h-6.5 px-1.5 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono text-[10.5px]"
+                      >
+                        <option value="HTTPS">HTTPS</option>
+                        <option value="ICMP">ICMP</option>
+                        <option value="SSH">SSH</option>
+                        <option value="DNS">DNS</option>
+                      </select>
+                      <button
+                        type="button"
+                        onClick={runPacketTrace}
+                        className="flex-1 h-6.5 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white text-[10.5px] font-bold inline-flex items-center justify-center gap-1"
+                      >
+                        <Play className="w-3 h-3" />
+                        <span>Run Trace</span>
+                      </button>
+                    </div>
+                    {netTraceOutput && (
+                      <div
+                        className={`p-1.5 rounded border text-[10px] font-mono space-y-0.5 ${
+                          netTraceOutput.ok
+                            ? 'bg-emerald-50/80 dark:bg-emerald-950/30 border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-200'
+                            : 'bg-rose-50/80 dark:bg-rose-950/30 border-rose-200 dark:border-rose-800 text-rose-800 dark:text-rose-200'
+                        }`}
+                      >
+                        <div className="font-bold">{netTraceOutput.summary}</div>
+                        {netTraceOutput.hops.map((h, i) => (
+                          <div key={i} className="truncate opacity-90">
+                            {h}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="p-2 rounded-lg bg-slate-50 dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-700 space-y-1.5">
+                    <div className="flex items-center gap-1.5 font-bold text-slate-700 dark:text-slate-200 text-[10.5px]">
+                      <Calculator className="w-3.5 h-3.5 text-indigo-600" />
+                      <span>CIDR Subnet Calculator</span>
+                    </div>
+                    <input
+                      type="text"
+                      value={cidrInput}
+                      onChange={(e) => setCidrInput(e.target.value)}
+                      placeholder="10.10.0.0/24"
+                      className="w-full h-6.5 px-2 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono text-[10.5px]"
+                    />
+                    {cidrStats.valid ? (
+                      <div className="grid grid-cols-2 gap-x-2 gap-y-0.5 text-[9.5px] font-mono text-slate-600 dark:text-slate-300">
+                        <span>Net: {cidrStats.network}</span>
+                        <span>Mask: {cidrStats.netmask}</span>
+                        <span>Bcast: {cidrStats.broadcast}</span>
+                        <span>Hosts: {cidrStats.usableCount}</span>
+                        <span className="col-span-2 truncate">
+                          Range: {cidrStats.firstUsable} – {cidrStats.lastUsable}
+                        </span>
+                      </div>
+                    ) : (
+                      <div className="text-[10px] text-rose-500 font-mono">
+                        Enter IPv4 CIDR (e.g. 192.168.10.0/24)
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+          );
+        })()}
+
+        {/* Photoshop-Style Separate COLOR TOOLS Dropdown */}
+        {openMenu === 'color' && !effectiveReadOnly && (
+          <div className="absolute top-12 left-1/2 -translate-x-1/2 z-30 w-80 max-w-[calc(100%-0.75rem)] max-h-[calc(100%-4.5rem)] overflow-y-auto no-scrollbar rounded-xl border border-slate-200/90 dark:border-slate-700/90 bg-white/98 dark:bg-slate-900/98 backdrop-blur-md shadow-2xl p-3 space-y-2.5 text-[11px]">
+            <div className="flex items-center justify-between">
+              <div className="inline-flex items-center gap-2">
+                <PhotoshopColorToolIcon
+                  strokeColor={activeStroke}
+                  bgColor={activeBg}
+                  className="w-5 h-5"
+                />
+                <span className="text-xs font-bold text-slate-800 dark:text-slate-100">
+                  Photoshop Color Tools
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setOpenMenu(null)}
+                className="p-0.5 text-slate-400 hover:text-slate-700"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+
+            {/* 2-Box Color Target (1. Stroke / 2. Background) + Eyedropper, Bucket & Modern Custom Picker */}
+            <div className="p-2 rounded-lg bg-slate-50 dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-700 space-y-2">
+              <div className="grid grid-cols-[1fr_1fr_auto] gap-1.5 items-stretch">
+                {/* Box 1: Stroke */}
+                <button
+                  type="button"
+                  onClick={() => setActiveColorTarget('stroke')}
+                  className={`p-1.5 rounded-lg border text-left flex items-center gap-1.5 transition-all ${
+                    activeColorTarget === 'stroke'
+                      ? 'border-indigo-600 bg-indigo-50/90 dark:bg-indigo-950/60 ring-2 ring-indigo-500/25 shadow-2xs'
+                      : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  <span
+                    className="w-5.5 h-5.5 rounded-md border border-slate-300 dark:border-slate-600 shadow-2xs shrink-0 flex items-center justify-center"
+                    style={{ backgroundColor: activeStroke }}
+                  >
+                    <span className="w-2 h-2 rounded-xs border border-white/80" />
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <div
+                      className={`text-[10px] font-bold leading-tight truncate ${
+                        activeColorTarget === 'stroke'
+                          ? 'text-indigo-700 dark:text-indigo-300'
+                          : 'text-slate-700 dark:text-slate-200'
+                      }`}
+                    >
+                      1. Stroke
+                    </div>
+                    <div className="text-[9px] font-mono text-slate-500 dark:text-slate-400 truncate uppercase">
+                      {activeStroke}
+                    </div>
+                  </div>
+                </button>
+
+                {/* Box 2: Background / Fill */}
+                <button
+                  type="button"
+                  onClick={() => setActiveColorTarget('fill')}
+                  className={`p-1.5 rounded-lg border text-left flex items-center gap-1.5 transition-all ${
+                    activeColorTarget === 'fill'
+                      ? 'border-indigo-600 bg-indigo-50/90 dark:bg-indigo-950/60 ring-2 ring-indigo-500/25 shadow-2xs'
+                      : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  <span
+                    className="w-5.5 h-5.5 rounded-md border border-slate-300 dark:border-slate-600 shadow-2xs shrink-0"
+                    style={{
+                      backgroundColor: activeBg === 'transparent' ? undefined : activeBg,
+                      backgroundImage:
+                        activeBg === 'transparent'
+                          ? 'linear-gradient(45deg, #cbd5e1 25%, transparent 25%, transparent 75%, #cbd5e1 75%, #cbd5e1)'
+                          : undefined,
+                      backgroundSize: activeBg === 'transparent' ? '6px 6px' : undefined,
+                    }}
+                  />
+                  <div className="min-w-0 flex-1">
+                    <div
+                      className={`text-[10px] font-bold leading-tight truncate ${
+                        activeColorTarget === 'fill'
+                          ? 'text-indigo-700 dark:text-indigo-300'
+                          : 'text-slate-700 dark:text-slate-200'
+                      }`}
+                    >
+                      2. Background
+                    </div>
+                    <div className="text-[9px] font-mono text-slate-500 dark:text-slate-400 truncate uppercase">
+                      {activeBg === 'transparent' ? 'No Fill' : activeBg}
+                    </div>
+                  </div>
+                </button>
+
+                {/* Swap Stroke <-> Background */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    const prevStroke = activeStroke;
+                    const prevBg = activeBg === 'transparent' ? '#ffffff' : activeBg;
+                    updateSelectedProps({ strokeColor: prevBg, backgroundColor: prevStroke });
+                    showToast('Swapped Stroke & Background');
+                  }}
+                  title="Swap Stroke & Background"
+                  className="px-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center shrink-0"
+                >
+                  <MoveHorizontal className="w-3.5 h-3.5" />
+                </button>
+              </div>
+
+              <div className="grid grid-cols-3 gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTool('eyedropper');
+                    setOpenMenu(null);
+                  }}
+                  className={`h-8 px-1.5 rounded-lg border text-[10px] font-bold flex items-center justify-center gap-1.5 transition-colors ${
+                    tool === 'eyedropper'
+                      ? 'border-indigo-600 bg-indigo-600 text-white'
+                      : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-indigo-50 dark:hover:bg-indigo-950/40'
+                  }`}
+                >
+                  <Pipette className="w-3.5 h-3.5" />
+                  <span>Eyedropper</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTool('bucket');
+                    setOpenMenu(null);
+                  }}
+                  className={`h-8 px-1.5 rounded-lg border text-[10px] font-bold flex items-center justify-center gap-1.5 transition-colors ${
+                    tool === 'bucket'
+                      ? 'border-indigo-600 bg-indigo-600 text-white'
+                      : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-indigo-50 dark:hover:bg-indigo-950/40'
+                  }`}
+                >
+                  <PaintBucket className="w-3.5 h-3.5" />
+                  <span>Bucket Fill</span>
+                </button>
+                <CustomColorCodeButton
+                  value={activeColorTarget === 'stroke' ? activeStroke : activeBg}
+                  label={
+                    activeColorTarget === 'stroke'
+                      ? 'Custom Stroke Color'
+                      : 'Custom Background Color'
+                  }
+                  onChange={(hex) => {
+                    if (activeColorTarget === 'stroke') {
+                      updateSelectedProps({ strokeColor: hex });
+                    } else {
+                      updateSelectedProps({
+                        backgroundColor: hex,
+                        ...(activeBg === 'transparent' ? { fillStyle: 'solid' } : {}),
+                      });
+                    }
+                  }}
+                  renderTrigger={({ toggle }) => (
+                    <button
+                      type="button"
+                      onClick={toggle}
+                      title="Open Modern Custom Color Picker & Code Input"
+                      className="w-full h-8 px-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-indigo-50 dark:hover:bg-indigo-950/40 text-[10px] font-bold flex items-center justify-center gap-1.5 cursor-pointer"
+                    >
+                      <Palette className="w-3.5 h-3.5 text-fuchsia-600" />
+                      <span>Custom</span>
+                    </button>
+                  )}
+                />
+              </div>
+            </div>
+
+            {/* Combined Color Options (Applies to selected Stroke or Background box) */}
+            <div>
+              <div className="flex items-center justify-between mb-1.5">
+                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                  Color Palette →{' '}
+                  <span className="text-indigo-600 dark:text-indigo-400">
+                    {activeColorTarget === 'stroke' ? 'Stroke' : 'Background'}
+                  </span>
+                </span>
+                <CustomColorCodeButton
+                  size="sm"
+                  value={activeColorTarget === 'stroke' ? activeStroke : activeBg}
+                  label={
+                    activeColorTarget === 'stroke'
+                      ? 'Stroke Color Code'
+                      : 'Background Color Code'
+                  }
+                  title="Enter custom color code (#HEX / RGB)"
+                  onChange={(hex) => {
+                    if (activeColorTarget === 'stroke') {
+                      updateSelectedProps({ strokeColor: hex });
+                    } else {
+                      updateSelectedProps({
+                        backgroundColor: hex,
+                        ...(activeBg === 'transparent' ? { fillStyle: 'solid' } : {}),
+                      });
+                    }
+                  }}
+                />
+              </div>
+              <div className="grid grid-cols-8 gap-1.5">
+                {EXCALI_COMBINED_COLORS.map((hex) => {
+                  const targetVal = activeColorTarget === 'stroke' ? activeStroke : activeBg;
+                  const isActive = targetVal === hex;
+                  return (
+                    <button
+                      key={hex}
+                      type="button"
+                      title={hex === 'transparent' ? 'No Fill (Background)' : hex}
+                      onClick={() => {
+                        if (hex === 'transparent') {
+                          setActiveColorTarget('fill');
+                          updateSelectedProps({ backgroundColor: 'transparent' });
+                        } else if (activeColorTarget === 'stroke') {
+                          updateSelectedProps({ strokeColor: hex });
+                        } else {
+                          updateSelectedProps({
+                            backgroundColor: hex,
+                            ...(activeBg === 'transparent' ? { fillStyle: 'solid' } : {}),
+                          });
+                        }
+                      }}
+                      style={{
+                        backgroundColor: hex === 'transparent' ? undefined : hex,
+                        backgroundImage:
+                          hex === 'transparent'
+                            ? 'linear-gradient(45deg, #cbd5e1 25%, transparent 25%, transparent 75%, #cbd5e1 75%, #cbd5e1)'
+                            : undefined,
+                        backgroundSize: hex === 'transparent' ? '6px 6px' : undefined,
+                      }}
+                      className={`w-full aspect-square rounded-md border transition-transform hover:scale-105 ${
+                        isActive
+                          ? 'ring-2 ring-indigo-500 ring-offset-1 dark:ring-offset-slate-900'
+                          : 'border-slate-300/80 dark:border-slate-600'
+                      }`}
+                    />
+                  );
+                })}
+                <CustomColorCodeButton
+                  size="sm"
+                  className="!w-full !h-full aspect-square"
+                  value={activeColorTarget === 'stroke' ? activeStroke : activeBg}
+                  label={
+                    activeColorTarget === 'stroke'
+                      ? 'Stroke Color Code'
+                      : 'Background Color Code'
+                  }
+                  title="Custom color picker & code"
+                  onChange={(hex) => {
+                    if (activeColorTarget === 'stroke') {
+                      updateSelectedProps({ strokeColor: hex });
+                    } else {
+                      updateSelectedProps({
+                        backgroundColor: hex,
+                        ...(activeBg === 'transparent' ? { fillStyle: 'solid' } : {}),
+                      });
+                    }
+                  }}
+                />
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Broad Popover: STYLE, PAPER & CONTEXTUAL INSPECTOR */}
+        {openMenu === 'style' && !effectiveReadOnly && (
+          <div className="absolute top-12 right-1.5 sm:right-2.5 z-30 w-[348px] sm:w-[372px] max-w-[calc(100%-0.75rem)] max-h-[calc(100%-4.5rem)] overflow-y-auto no-scrollbar rounded-xl border border-slate-200/90 dark:border-slate-700/90 bg-white/98 dark:bg-slate-900/98 backdrop-blur-md shadow-2xl p-3 space-y-2.5 text-[11px]">
+            <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-1.5">
+              <span className="text-xs font-bold text-slate-800 dark:text-slate-100">
+                {primarySelected
+                  ? primarySelected.type === 'chart'
+                    ? 'Chart Editor & Style'
+                    : primarySelected.type === 'card'
+                      ? 'Miro Card Editor & Style'
+                      : primarySelected.type === 'network_node'
+                        ? 'Network Device Inspector'
+                        : primarySelected.type === 'mindmap_node'
+                          ? 'Mind Map Node Inspector'
+                          : 'Selected Item Inspector'
+                  : 'Canvas & Brush Properties'}
+              </span>
+              <button
+                type="button"
+                onClick={() => setOpenMenu(null)}
+                className="p-0.5 text-slate-400 hover:text-slate-700"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+
+            {/* Contextual Resizable Miro Card Editor */}
+            {primarySelected?.type === 'card' && (
+              <div className="p-2.5 rounded-lg bg-violet-50/70 dark:bg-violet-950/30 border border-violet-200/70 dark:border-violet-800/60 space-y-2">
+                <div>
+                  <label className="block text-[9.5px] font-bold uppercase tracking-wider text-violet-700 dark:text-violet-300 mb-0.5">
+                    Card Title
+                  </label>
+                  <input
+                    type="text"
+                    value={primarySelected.text || ''}
+                    onChange={(e) => updateSelectedProps({ text: e.target.value })}
+                    placeholder="Card Title"
+                    className="w-full h-7 px-2 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[9.5px] font-bold uppercase tracking-wider text-violet-700 dark:text-violet-300 mb-0.5">
+                    Card Body Notes
+                  </label>
+                  <textarea
+                    rows={3}
+                    value={primarySelected.cardBody || ''}
+                    onChange={(e) => updateSelectedProps({ cardBody: e.target.value })}
+                    placeholder="Card body notes…"
+                    className="w-full p-2 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-[11px] outline-none resize-none"
+                  />
+                </div>
+              </div>
+            )}
+
+            {/* Contextual Chart Data & Type Editor */}
+            {primarySelected?.type === 'chart' && (
+              <div className="p-2.5 rounded-lg bg-sky-50/70 dark:bg-sky-950/30 border border-sky-200/70 dark:border-sky-800/60 space-y-2">
+                <div>
+                  <label className="block text-[9.5px] font-bold uppercase tracking-wider text-sky-700 dark:text-sky-300 mb-0.5">
+                    Chart Title
+                  </label>
+                  <input
+                    type="text"
+                    value={primarySelected.text || ''}
+                    onChange={(e) => updateSelectedProps({ text: e.target.value })}
+                    placeholder="Chart Title"
+                    className="w-full h-7 px-2 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold outline-none"
+                  />
+                </div>
+                <div>
+                  <div className="text-[9.5px] font-bold uppercase tracking-wider text-sky-700 dark:text-sky-300 mb-1">
+                    Chart Type
+                  </div>
+                  <div className="grid grid-cols-3 gap-1">
+                    {(['bar', 'pie', 'donut', 'line', 'area', 'radar'] as ExcaliChartKind[]).map(
+                      (ck) => (
+                        <button
+                          key={ck}
+                          type="button"
+                          onClick={() => updateSelectedProps({ chartKind: ck })}
+                          className={`h-6 rounded-md text-[10px] font-bold capitalize ${
+                            (primarySelected.chartKind ?? 'bar') === ck
+                              ? 'bg-sky-600 text-white'
+                              : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300'
+                          }`}
+                        >
+                          {ck}
+                        </button>
+                      )
+                    )}
+                  </div>
+                </div>
+                <div className="space-y-1 max-h-36 overflow-y-auto">
+                  {(primarySelected.chartData ?? DEFAULT_CHART_DATA).map((row, idx, arr) => (
+                    <div key={idx} className="flex items-center gap-1">
+                      <input
+                        type="text"
+                        value={row.label}
+                        onChange={(e) => {
+                          const next = arr.map((r, i) =>
+                            i === idx ? { ...r, label: e.target.value } : r
+                          );
+                          updateSelectedProps({ chartData: next });
+                        }}
+                        className="flex-1 min-w-0 h-6 px-1.5 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-[11px]"
+                      />
+                      <input
+                        type="number"
+                        value={row.value}
+                        onChange={(e) => {
+                          const next = arr.map((r, i) =>
+                            i === idx ? { ...r, value: Number(e.target.value) || 0 } : r
+                          );
+                          updateSelectedProps({ chartData: next });
+                        }}
+                        className="w-16 h-6 px-1.5 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-[11px] font-mono"
+                      />
+                      {arr.length > 2 && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            updateSelectedProps({
+                              chartData: arr.filter((_, i) => i !== idx),
+                            })
+                          }
+                          className="w-5 h-6 text-rose-500 flex items-center justify-center"
+                        >
+                          <X className="w-3 h-3" />
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const cur = primarySelected.chartData ?? DEFAULT_CHART_DATA;
+                    const colors = ['#4f46e5', '#059669', '#f59e0b', '#e11d48', '#0284c7', '#7c3aed'];
+                    updateSelectedProps({
+                      chartData: [
+                        ...cur,
+                        {
+                          label: `Item ${cur.length + 1}`,
+                          value: 30,
+                          color: colors[cur.length % colors.length],
+                        },
+                      ],
+                    });
+                  }}
+                  className="w-full h-6.5 rounded-md bg-white dark:bg-slate-800 border border-sky-200 dark:border-sky-800 text-[10.5px] font-semibold text-sky-700 dark:text-sky-300"
+                >
+                  + Add Data Row
+                </button>
+              </div>
+            )}
+
+            {/* Contextual Packet Tracer Network Device Editor */}
+            {primarySelected?.type === 'network_node' && (
+              <div className="p-2.5 rounded-lg bg-rose-50/70 dark:bg-rose-950/30 border border-rose-200/70 dark:border-rose-800/60 space-y-2">
+                <div>
+                  <label className="block text-[9.5px] font-bold uppercase tracking-wider text-rose-700 dark:text-rose-300 mb-0.5">
+                    Device Name / Hostname
+                  </label>
+                  <input
+                    type="text"
+                    value={primarySelected.text || ''}
+                    onChange={(e) => updateSelectedProps({ text: e.target.value })}
+                    placeholder="Core-Router-1"
+                    className="w-full h-7 px-2 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[9.5px] font-bold uppercase tracking-wider text-rose-700 dark:text-rose-300 mb-0.5">
+                    Device Type / Role
+                  </label>
+                  <select
+                    value={primarySelected.deviceKind ?? 'router'}
+                    onChange={(e) => {
+                      const dk = e.target.value as ExcaliNetworkDeviceKind;
+                      const meta = NETWORK_DEVICE_META[dk];
+                      updateSelectedProps({
+                        deviceKind: dk,
+                        strokeColor: meta.stroke,
+                        backgroundColor: meta.bg,
+                      });
+                    }}
+                    className="w-full h-7 px-1.5 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold"
+                  >
+                    {(Object.keys(NETWORK_DEVICE_META) as ExcaliNetworkDeviceKind[]).map((dk) => (
+                      <option key={dk} value={dk}>
+                        {NETWORK_DEVICE_META[dk].label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="grid grid-cols-2 gap-1.5">
+                  <div>
+                    <label className="block text-[9.5px] font-bold uppercase tracking-wider text-rose-700 dark:text-rose-300 mb-0.5">
+                      IP / Subnet
+                    </label>
+                    <input
+                      type="text"
+                      value={primarySelected.ipAddress || ''}
+                      onChange={(e) => updateSelectedProps({ ipAddress: e.target.value })}
+                      placeholder="10.0.1.1/24"
+                      className="w-full h-7 px-2 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono text-[10.5px]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[9.5px] font-bold uppercase tracking-wider text-rose-700 dark:text-rose-300 mb-0.5">
+                      Gateway IP
+                    </label>
+                    <input
+                      type="text"
+                      value={primarySelected.netGateway || ''}
+                      onChange={(e) => updateSelectedProps({ netGateway: e.target.value })}
+                      placeholder="10.0.1.254"
+                      className="w-full h-7 px-2 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono text-[10.5px]"
+                    />
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 gap-1.5">
+                  <div>
+                    <label className="block text-[9.5px] font-bold uppercase tracking-wider text-rose-700 dark:text-rose-300 mb-0.5">
+                      VLAN / ACL
+                    </label>
+                    <input
+                      type="text"
+                      value={primarySelected.vlanTag || ''}
+                      onChange={(e) => updateSelectedProps({ vlanTag: e.target.value })}
+                      placeholder="VLAN 10"
+                      className="w-full h-7 px-2 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-[10.5px]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[9.5px] font-bold uppercase tracking-wider text-rose-700 dark:text-rose-300 mb-0.5">
+                      Interfaces / Ports
+                    </label>
+                    <input
+                      type="text"
+                      value={primarySelected.netPorts || ''}
+                      onChange={(e) => updateSelectedProps({ netPorts: e.target.value })}
+                      placeholder="Gi0/0-1"
+                      className="w-full h-7 px-2 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono text-[10.5px]"
+                    />
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* Contextual Packet Tracer Cable / Link Inspector */}
+            {primarySelected && isConnectorOrPathType(primarySelected.type) && (
+              <div className="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-700 space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-[10px] font-bold text-slate-600 dark:text-slate-300 inline-flex items-center gap-1">
+                    <Cable className="w-3 h-3 text-rose-500" />
+                    <span>Packet Tracer Link</span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateSelectedProps({
+                        linkStatus: primarySelected.linkStatus === 'down' ? 'up' : 'down',
+                      })
+                    }
+                    className={`px-2 h-5 rounded text-[9.5px] font-bold ${
+                      primarySelected.linkStatus === 'down'
+                        ? 'bg-rose-600 text-white'
+                        : 'bg-emerald-600 text-white'
+                    }`}
+                  >
+                    {primarySelected.linkStatus === 'down' ? 'LINK DOWN' : 'LINK UP'}
+                  </button>
+                </div>
+                <div className="grid grid-cols-2 gap-1.5">
+                  <select
+                    value={primarySelected.cableKind ?? ''}
+                    onChange={(e) => {
+                      const val = e.target.value as ExcaliCableKind | '';
+                      if (!val) {
+                        updateSelectedProps({ cableKind: undefined });
+                      } else {
+                        const cm = NETWORK_CABLE_META[val];
+                        updateSelectedProps({
+                          cableKind: val,
+                          strokeColor: cm.color,
+                          strokeStyle: cm.strokeStyle,
+                          linkSpeed: primarySelected.linkSpeed || cm.speed,
+                          linkStatus: primarySelected.linkStatus ?? 'up',
+                        });
+                      }
+                    }}
+                    className="h-6.5 px-1 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-[10px] font-semibold"
+                  >
+                    <option value="">Standard Line</option>
+                    {(Object.keys(NETWORK_CABLE_META) as ExcaliCableKind[]).map((ck) => (
+                      <option key={ck} value={ck}>
+                        {NETWORK_CABLE_META[ck].label}
+                      </option>
+                    ))}
+                  </select>
+                  <input
+                    type="text"
+                    value={primarySelected.linkSpeed || ''}
+                    onChange={(e) => updateSelectedProps({ linkSpeed: e.target.value })}
+                    placeholder="Speed (1G / 10G)"
+                    className="h-6.5 px-1.5 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono text-[10px]"
+                  />
+                </div>
+                <div className="grid grid-cols-2 gap-1.5">
+                  <input
+                    type="text"
+                    value={primarySelected.fromPort || ''}
+                    onChange={(e) => updateSelectedProps({ fromPort: e.target.value })}
+                    placeholder="From Port (Gi0/0)"
+                    className="h-6.5 px-1.5 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono text-[10px]"
+                  />
+                  <input
+                    type="text"
+                    value={primarySelected.toPort || ''}
+                    onChange={(e) => updateSelectedProps({ toPort: e.target.value })}
+                    placeholder="To Port (Gi0/1)"
+                    className="h-6.5 px-1.5 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono text-[10px]"
+                  />
+                </div>
+              </div>
+            )}
+
+            {/* Contextual Mind Map quick buttons */}
+            {primarySelected?.type === 'mindmap_node' && (
+              <div className="grid grid-cols-2 gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => addMindMapBranch('child')}
+                  className="h-7 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-semibold"
+                >
+                  + Child Branch
+                </button>
+                <button
+                  type="button"
+                  onClick={() => addMindMapBranch('sibling')}
+                  className="h-7 rounded-lg bg-indigo-50 dark:bg-indigo-950/50 border border-indigo-200 dark:border-indigo-800 text-indigo-700 dark:text-indigo-300 text-[11px] font-semibold"
+                >
+                  + Sibling
+                </button>
+              </div>
+            )}
+
+            {/* 2-Box Color Selector (1. Stroke / 2. Background) + Combined Color Palette */}
+            <div className="space-y-1.5">
+              <div className="grid grid-cols-[1fr_1fr_auto] gap-1.5 items-stretch">
+                <button
+                  type="button"
+                  onClick={() => setActiveColorTarget('stroke')}
+                  className={`px-2 py-1 rounded-lg border text-left flex items-center gap-1.5 transition-all ${
+                    activeColorTarget === 'stroke'
+                      ? 'border-indigo-600 bg-indigo-50/90 dark:bg-indigo-950/60 ring-1 ring-indigo-500/30'
+                      : 'border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/60 hover:bg-slate-100/80'
+                  }`}
+                >
+                  <span
+                    className="w-4.5 h-4.5 rounded border border-slate-300 dark:border-slate-600 shrink-0"
+                    style={{ backgroundColor: activeStroke }}
+                  />
+                  <div className="min-w-0">
+                    <div
+                      className={`text-[9.5px] font-bold leading-tight ${
+                        activeColorTarget === 'stroke'
+                          ? 'text-indigo-700 dark:text-indigo-300'
+                          : 'text-slate-700 dark:text-slate-200'
+                      }`}
+                    >
+                      1. Stroke
+                    </div>
+                    <div className="text-[8.5px] font-mono text-slate-400 truncate uppercase">
+                      {activeStroke}
+                    </div>
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setActiveColorTarget('fill')}
+                  className={`px-2 py-1 rounded-lg border text-left flex items-center gap-1.5 transition-all ${
+                    activeColorTarget === 'fill'
+                      ? 'border-indigo-600 bg-indigo-50/90 dark:bg-indigo-950/60 ring-1 ring-indigo-500/30'
+                      : 'border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/60 hover:bg-slate-100/80'
+                  }`}
+                >
+                  <span
+                    className="w-4.5 h-4.5 rounded border border-slate-300 dark:border-slate-600 shrink-0"
+                    style={{
+                      backgroundColor: activeBg === 'transparent' ? undefined : activeBg,
+                      backgroundImage:
+                        activeBg === 'transparent'
+                          ? 'linear-gradient(45deg, #cbd5e1 25%, transparent 25%, transparent 75%, #cbd5e1 75%, #cbd5e1)'
+                          : undefined,
+                      backgroundSize: activeBg === 'transparent' ? '6px 6px' : undefined,
+                    }}
+                  />
+                  <div className="min-w-0">
+                    <div
+                      className={`text-[9.5px] font-bold leading-tight ${
+                        activeColorTarget === 'fill'
+                          ? 'text-indigo-700 dark:text-indigo-300'
+                          : 'text-slate-700 dark:text-slate-200'
+                      }`}
+                    >
+                      2. Background
+                    </div>
+                    <div className="text-[8.5px] font-mono text-slate-400 truncate uppercase">
+                      {activeBg === 'transparent' ? 'None' : activeBg}
+                    </div>
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    const prevStroke = activeStroke;
+                    const prevBg = activeBg === 'transparent' ? '#ffffff' : activeBg;
+                    updateSelectedProps({ strokeColor: prevBg, backgroundColor: prevStroke });
+                    showToast('Swapped Stroke & Background');
+                  }}
+                  title="Swap Stroke & Background"
+                  className="px-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:bg-slate-100 flex items-center justify-center shrink-0"
+                >
+                  <MoveHorizontal className="w-3 h-3" />
+                </button>
+              </div>
+
+              <div className="flex items-center justify-between">
+                <span className="text-[9.5px] font-bold uppercase tracking-wider text-slate-500">
+                  Color Options →{' '}
+                  <span className="text-indigo-600 dark:text-indigo-400">
+                    {activeColorTarget === 'stroke' ? 'Stroke' : 'Background'}
+                  </span>
+                </span>
+                <CustomColorCodeButton
+                  size="sm"
+                  value={activeColorTarget === 'stroke' ? activeStroke : activeBg}
+                  label={
+                    activeColorTarget === 'stroke'
+                      ? 'Stroke Color Code'
+                      : 'Background Color Code'
+                  }
+                  title="Custom color picker & code"
+                  onChange={(hex) => {
+                    if (activeColorTarget === 'stroke') {
+                      updateSelectedProps({ strokeColor: hex });
+                    } else {
+                      updateSelectedProps({
+                        backgroundColor: hex,
+                        ...(activeBg === 'transparent' ? { fillStyle: 'solid' } : {}),
+                      });
+                    }
+                  }}
+                />
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1">
+                {EXCALI_COMBINED_COLORS.map((hex) => {
+                  const targetVal = activeColorTarget === 'stroke' ? activeStroke : activeBg;
+                  const isActive = targetVal === hex;
+                  return (
+                    <button
+                      key={hex}
+                      type="button"
+                      title={hex === 'transparent' ? 'No Fill (Background)' : hex}
+                      onClick={() => {
+                        if (hex === 'transparent') {
+                          setActiveColorTarget('fill');
+                          updateSelectedProps({ backgroundColor: 'transparent' });
+                        } else if (activeColorTarget === 'stroke') {
+                          updateSelectedProps({ strokeColor: hex });
+                        } else {
+                          updateSelectedProps({
+                            backgroundColor: hex,
+                            ...(activeBg === 'transparent' ? { fillStyle: 'solid' } : {}),
+                          });
+                        }
+                      }}
+                      style={{
+                        backgroundColor: hex === 'transparent' ? undefined : hex,
+                        backgroundImage:
+                          hex === 'transparent'
+                            ? 'linear-gradient(45deg, #cbd5e1 25%, transparent 25%, transparent 75%, #cbd5e1 75%, #cbd5e1)'
+                            : undefined,
+                        backgroundSize: hex === 'transparent' ? '6px 6px' : undefined,
+                      }}
+                      className={`w-5 h-5 rounded-md border ${
+                        isActive
+                          ? 'ring-2 ring-indigo-500 ring-offset-1 dark:ring-offset-slate-900'
+                          : 'border-slate-300/80 dark:border-slate-600'
+                      }`}
+                    />
+                  );
+                })}
+                <CustomColorCodeButton
+                  size="sm"
+                  value={activeColorTarget === 'stroke' ? activeStroke : activeBg}
+                  label={
+                    activeColorTarget === 'stroke'
+                      ? 'Stroke Color Code'
+                      : 'Background Color Code'
+                  }
+                  title="Custom color picker & code"
+                  onChange={(hex) => {
+                    if (activeColorTarget === 'stroke') {
+                      updateSelectedProps({ strokeColor: hex });
+                    } else {
+                      updateSelectedProps({
+                        backgroundColor: hex,
+                        ...(activeBg === 'transparent' ? { fillStyle: 'solid' } : {}),
+                      });
+                    }
+                  }}
+                />
+              </div>
+            </div>
+
+            {/* Fill Pattern & Sketch Style */}
+            <div className="grid grid-cols-2 gap-2.5">
+              <div>
+                <div className="text-[9.5px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                  Fill Pattern
+                </div>
+                <div className="grid grid-cols-3 gap-1">
+                  {(['hachure', 'cross-hatch', 'solid'] as ExcaliFillStyle[]).map((fs) => (
+                    <button
+                      key={fs}
+                      type="button"
+                      onClick={() => updateSelectedProps({ fillStyle: fs })}
+                      className={`h-6.5 rounded-md text-[9.5px] font-semibold ${
+                        activeFillStyle === fs
+                          ? 'bg-indigo-600 text-white'
+                          : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
+                      }`}
+                    >
+                      {fs === 'cross-hatch' ? 'Cross' : fs === 'hachure' ? 'Hatch' : 'Solid'}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div>
+                <div className="text-[9.5px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                  Sketch Style
+                </div>
+                <div className="grid grid-cols-3 gap-1">
+                  {[
+                    { v: 0 as const, label: 'Crisp' },
+                    { v: 1 as const, label: 'Art' },
+                    { v: 2 as const, label: 'Wild' },
+                  ].map((opt) => (
+                    <button
+                      key={opt.v}
+                      type="button"
+                      onClick={() => updateSelectedProps({ roughness: opt.v })}
+                      className={`h-6.5 rounded-md text-[9.5px] font-semibold ${
+                        activeRoughness === opt.v
+                          ? 'bg-indigo-600 text-white'
+                          : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            {/* Stroke Width PX Slider & Direct Numeric Input */}
+            <div>
+              <div className="text-[9.5px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                Stroke Width (PX)
+              </div>
+              <div className="flex items-center gap-2">
+                <input
+                  type="range"
+                  min={1}
+                  max={64}
+                  step={1}
+                  value={Math.round(Math.min(64, Math.max(1, activeStrokeWidth)))}
+                  onChange={(e) => {
+                    const v = Math.round(Number(e.target.value));
+                    setStrokeWidthDraft(String(v));
+                    updateSelectedProps({ strokeWidth: v });
+                  }}
+                  aria-label="Stroke width in pixels"
+                  className="flex-1 min-w-0 accent-indigo-600 h-1.5"
+                />
+                <div className="inline-flex items-center rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-1.5 h-6.5 shrink-0">
+                  <input
+                    type="number"
+                    min={0.5}
+                    max={64}
+                    step="any"
+                    value={strokeWidthDraft}
+                    onChange={(e) => {
+                      const raw = e.target.value;
+                      setStrokeWidthDraft(raw);
+                      const n = parseFloat(raw);
+                      if (Number.isFinite(n) && n >= 0.5 && n <= 64) {
+                        updateSelectedProps({ strokeWidth: Number(n.toFixed(2)) });
+                      }
+                    }}
+                    onBlur={() => {
+                      const n = parseFloat(strokeWidthDraft);
+                      const clamped = Number.isFinite(n)
+                        ? Math.min(64, Math.max(0.5, Number(n.toFixed(2))))
+                        : activeStrokeWidth;
+                      setStrokeWidthDraft(String(clamped));
+                      updateSelectedProps({ strokeWidth: clamped });
+                    }}
+                    aria-label="Stroke width px"
+                    className="w-11 bg-transparent text-[11px] font-mono font-bold text-slate-800 dark:text-slate-100 outline-none text-right"
+                  />
+                  <span className="text-[9.5px] font-mono text-slate-400 ml-0.5">px</span>
+                </div>
+              </div>
+            </div>
+
+            {/* Line Style & Font Style */}
+            <div className="grid grid-cols-2 gap-2.5">
+              <div>
+                <div className="text-[9.5px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                  Line Style
+                </div>
+                <div className="grid grid-cols-3 gap-1">
+                  {(['solid', 'dashed', 'dotted'] as ExcaliStrokeStyle[]).map((ss) => (
+                    <button
+                      key={ss}
+                      type="button"
+                      onClick={() => updateSelectedProps({ strokeStyle: ss })}
+                      className={`h-6.5 rounded-md text-[10px] font-mono font-bold ${
+                        activeStrokeStyle === ss
+                          ? 'bg-indigo-600 text-white'
+                          : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
+                      }`}
+                    >
+                      {ss === 'solid' ? '—' : ss === 'dashed' ? '--' : '··'}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div>
+                <div className="text-[9.5px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                  Font Style
+                </div>
+                <div className="grid grid-cols-3 gap-1">
+                  {(
+                    [
+                      { id: 'hand', label: 'Hand' },
+                      { id: 'sans', label: 'Sans' },
+                      { id: 'mono', label: 'Mono' },
+                    ] as const
+                  ).map((f) => (
+                    <button
+                      key={f.id}
+                      type="button"
+                      onClick={() => updateSelectedProps({ fontFamily: f.id })}
+                      className={`h-6.5 rounded-md text-[9.5px] font-semibold ${
+                        activeFontFamily === f.id
+                          ? 'bg-indigo-600 text-white'
+                          : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
+                      }`}
+                    >
+                      {f.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            {/* Arrow style */}
+            {(tool === 'arrow' ||
+              tool === 'double_arrow' ||
+              primarySelected?.type === 'arrow') && (
+              <div>
+                <div className="text-[9.5px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                  Arrow Options
+                </div>
+                <div className="grid grid-cols-2 gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => updateSelectedProps({ curved: !activeCurved })}
+                    className="h-6.5 rounded-md bg-slate-100 dark:bg-slate-800 text-[10px] font-semibold text-slate-700 dark:text-slate-200"
+                  >
+                    {activeCurved ? 'Curved Arrow' : 'Straight Arrow'}
+                  </button>
+                  <select
+                    value={activeArrowhead}
+                    onChange={(e) =>
+                      updateSelectedProps({ endArrowhead: e.target.value as ExcaliArrowhead })
+                    }
+                    className="h-6.5 px-1.5 rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-[10px] font-semibold"
+                  >
+                    <option value="arrow">Arrowhead</option>
+                    <option value="triangle">Triangle</option>
+                    <option value="dot">Dot</option>
+                    <option value="none">None</option>
+                  </select>
+                </div>
+              </div>
+            )}
+
+            {/* Static Non-Shifting Corners, Blend Mode & Opacity */}
+            <div className="space-y-1.5">
+              <div className="grid grid-cols-2 gap-2.5">
+                <div>
+                  <div className="text-[9.5px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                    Corners
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateSelectedProps({
+                        roundness: activeRoundness === 'round' ? 'sharp' : 'round',
+                      })
+                    }
+                    className="w-full h-6.5 px-2 rounded-md bg-slate-100 dark:bg-slate-800 text-[10px] font-semibold text-slate-700 dark:text-slate-200 text-center"
+                  >
+                    {activeRoundness === 'round' ? 'Rounded' : 'Sharp'}
+                  </button>
+                </div>
+                <div>
+                  <div className="text-[9.5px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                    Blend Mode
+                  </div>
+                  <select
+                    value={activeBlendMode}
+                    onChange={(e) =>
+                      updateSelectedProps({ blendMode: e.target.value as ExcaliBlendMode })
+                    }
+                    title="Layer Blend Mode"
+                    className="w-full h-6.5 px-1.5 rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-[10px] font-semibold"
+                  >
+                    <option value="normal">Normal</option>
+                    <option value="multiply">Multiply</option>
+                    <option value="screen">Screen</option>
+                    <option value="overlay">Overlay</option>
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <div className="flex items-center justify-between mb-1">
+                  <span className="text-[9.5px] font-bold uppercase tracking-wider text-slate-500">
+                    Opacity
+                  </span>
+                  <span className="text-[10px] font-mono tabular-nums font-bold text-slate-600 dark:text-slate-300 w-9 text-right shrink-0">
+                    {activeOpacity}%
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={15}
+                  max={100}
+                  step={5}
+                  value={activeOpacity}
+                  onChange={(e) => updateSelectedProps({ opacity: Number(e.target.value) })}
+                  aria-label="Opacity percentage"
+                  className="w-full accent-indigo-600 h-1.5 block"
+                />
+              </div>
+            </div>
+
+            {/* Board Surface Color & Paper Guide Pattern */}
+            <div className="space-y-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+              <div>
+                <div className="flex items-center justify-between mb-1">
+                  <span className="text-[9.5px] font-bold uppercase tracking-wider text-slate-500">
+                    Board Surface Color
+                  </span>
+                  <CustomColorCodeButton
+                    size="xs"
+                    value={resolvedBgColor}
+                    label="Board Surface Color"
+                    title="Custom board background color & code"
+                    onChange={(hex) => commitScene({ viewBackgroundColor: hex })}
+                  />
+                </div>
+                <div className="flex flex-wrap items-center gap-1">
+                  {EXCALI_CANVAS_BGS.map((bg) => (
+                    <button
+                      key={bg.id}
+                      type="button"
+                      title={bg.label}
+                      onClick={() => commitScene({ viewBackgroundColor: bg.value })}
+                      style={{
+                        backgroundColor:
+                          bg.value === 'auto' ? (docDark ? '#1e293b' : '#f5f5f4') : bg.value,
+                      }}
+                      className={`w-5 h-5 rounded-md border ${
+                        scene.viewBackgroundColor === bg.value
+                          ? 'ring-2 ring-indigo-500 ring-offset-1 dark:ring-offset-slate-900'
+                          : 'border-slate-300 dark:border-slate-600'
+                      }`}
+                    />
+                  ))}
+                  <CustomColorCodeButton
+                    size="sm"
+                    value={resolvedBgColor}
+                    label="Board Surface Color"
+                    title="Custom board background color & code"
+                    onChange={(hex) => commitScene({ viewBackgroundColor: hex })}
+                  />
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[9.5px] font-bold uppercase tracking-wider text-slate-500 shrink-0">
+                  Paper Guide
+                </span>
+                <select
+                  value={paperPattern}
+                  onChange={(e) => {
+                    const pat = e.target.value as ExcaliPaperKind;
+                    commitScene({
+                      paperPattern: pat,
+                      showGrid: pat !== 'plain',
+                    });
+                  }}
+                  className="h-6.5 px-2 rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-[10.5px] font-semibold"
+                >
+                  <option value="plain">Plain Canvas</option>
+                  <option value="dots">Dotted Grid</option>
+                  <option value="grid">Square Grid</option>
+                  <option value="ruled">Ruled Notebook</option>
+                  <option value="isometric">Isometric 3D</option>
+                  <option value="cornell">Cornell Study</option>
+                  <option value="perspective">1-Pt Perspective</option>
+                </select>
+              </div>
+
+              {/* Tracing Reference Photo */}
+              <div className="flex items-center justify-between gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => bgFileInputRef.current?.click()}
+                  className="h-6.5 px-2 rounded-md bg-slate-100 dark:bg-slate-800 text-[10px] font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1"
+                >
+                  <ImageIcon className="w-3 h-3" />
+                  <span>{scene.viewBgImage ? 'Replace Trace' : 'Trace Photo'}</span>
+                </button>
+                {scene.viewBgImage && (
+                  <>
+                    <input
+                      type="range"
+                      min={0.1}
+                      max={0.9}
+                      step={0.1}
+                      value={scene.viewBgOpacity ?? 0.4}
+                      onChange={(e) =>
+                        commitScene({ viewBgOpacity: Number(e.target.value) })
+                      }
+                      className="flex-1 accent-indigo-600 h-1.5"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => commitScene({ viewBgImage: undefined })}
+                      title="Remove Tracing Photo"
+                      className="w-5.5 h-5.5 rounded text-rose-500 flex items-center justify-center"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  </>
+                )}
+              </div>
+            </div>
+
+            {/* Canva-Style Arrange / Z-Order, Group, Duplicate, Lock & Delete */}
+            {selectedIds.length > 0 && (
+              <div className="pt-2 border-t border-slate-100 dark:border-slate-800 space-y-2">
+                {(selectedIds.length > 1 || primarySelected?.groupId) && (
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {selectedIds.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={handleGroupSelected}
+                        className="h-6.5 rounded-md bg-indigo-50 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-300 text-[10px] font-bold inline-flex items-center justify-center gap-1"
+                      >
+                        <Group className="w-3 h-3" />
+                        <span>Group</span>
+                      </button>
+                    )}
+                    {primarySelected?.groupId && (
+                      <button
+                        type="button"
+                        onClick={handleUngroupSelected}
+                        className="h-6.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-[10px] font-bold inline-flex items-center justify-center gap-1"
+                      >
+                        <Ungroup className="w-3 h-3" />
+                        <span>Ungroup</span>
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                <div>
+                  <div className="text-[9.5px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                    Arrange / Layer Order
+                  </div>
+                  <div className="grid grid-cols-4 gap-1">
+                    {(
+                      [
+                        { dir: 'back', label: 'To Back' },
+                        { dir: 'backward', label: 'Backward' },
+                        { dir: 'forward', label: 'Forward' },
+                        { dir: 'front', label: 'To Front' },
+                      ] as const
+                    ).map((item) => (
+                      <button
+                        key={item.dir}
+                        type="button"
+                        onClick={() => handleReorderLayer(item.dir)}
+                        className="h-6.5 px-1 rounded-md bg-slate-100 dark:bg-slate-800 hover:bg-indigo-50 dark:hover:bg-indigo-950/40 text-[9.5px] font-bold text-slate-700 dark:text-slate-200"
+                      >
+                        {item.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-3 gap-1.5">
+                  <button
+                    type="button"
+                    onClick={handleDuplicateSelected}
+                    title="Duplicate (Ctrl+D)"
+                    className="h-7 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-[10px] font-semibold flex items-center justify-center gap-1"
+                  >
+                    <Copy className="w-3.5 h-3.5" />
+                    <span>Clone</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const nextLocked = !primarySelected?.locked;
+                      const idSet = new Set(selectedIds);
+                      commitElements(
+                        scene.elements.map((el) =>
+                          idSet.has(el.id) ? { ...el, locked: nextLocked } : el
+                        )
+                      );
+                    }}
+                    title={primarySelected?.locked ? 'Unlock' : 'Lock'}
+                    className="h-7 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-[10px] font-semibold flex items-center justify-center gap-1"
+                  >
+                    {primarySelected?.locked ? (
+                      <Lock className="w-3.5 h-3.5 text-amber-600" />
+                    ) : (
+                      <Unlock className="w-3.5 h-3.5" />
+                    )}
+                    <span>{primarySelected?.locked ? 'Unlock' : 'Lock'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleDeleteSelected}
+                    title="Delete"
+                    className="h-7 rounded-md bg-rose-50 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400 text-[10px] font-bold flex items-center justify-center gap-1"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>Delete</span>
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* In-Drawing Search Bar */}
+        {searchOpen && (
+          <div className="absolute top-12 right-2.5 z-30 w-64 max-w-[calc(100%-1.25rem)] rounded-xl border border-slate-200 dark:border-slate-700 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md shadow-xl p-1.5 flex items-center gap-1">
+            <Search className="w-3.5 h-3.5 text-slate-400 ml-1 shrink-0" />
+            <input
+              type="text"
+              autoFocus
+              value={searchQuery}
+              onChange={(e) => {
+                setSearchQuery(e.target.value);
+                setSearchMatchIdx(0);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  jumpToSearchMatch(e.shiftKey ? searchMatchIdx - 1 : searchMatchIdx + 1);
+                } else if (e.key === 'Escape') {
+                  setSearchOpen(false);
+                }
+              }}
+              placeholder="Find text in canvas…"
+              className="flex-1 min-w-0 h-6 bg-transparent text-xs text-slate-800 dark:text-slate-100 outline-none"
+            />
+            {searchQuery && (
+              <span className="text-[10px] font-mono text-slate-400 shrink-0">
+                {searchMatches.length > 0 ? `${searchMatchIdx + 1}/${searchMatches.length}` : '0'}
+              </span>
+            )}
+            <button
+              type="button"
+              onClick={() => jumpToSearchMatch(searchMatchIdx - 1)}
+              disabled={searchMatches.length === 0}
+              className="w-5.5 h-5.5 rounded hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-500 disabled:opacity-35 flex items-center justify-center"
+            >
+              <ArrowUp className="w-3 h-3" />
+            </button>
+            <button
+              type="button"
+              onClick={() => jumpToSearchMatch(searchMatchIdx + 1)}
+              disabled={searchMatches.length === 0}
+              className="w-5.5 h-5.5 rounded hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-500 disabled:opacity-35 flex items-center justify-center"
+            >
+              <ArrowDown className="w-3 h-3" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setSearchOpen(false)}
+              className="w-5.5 h-5.5 rounded hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-400 flex items-center justify-center"
+            >
+              <X className="w-3 h-3" />
+            </button>
+          </div>
+        )}
+
+        {/* Inline On-Canvas Text Editor */}
+        {editingElement && !effectiveReadOnly && (() => {
+          const b = getElementBounds(editingElement);
+          const wrapW = wrapperRef.current?.clientWidth || 560;
+          const wrapH = wrapperRef.current?.clientHeight || 420;
+          const screenW = Math.max(120, b.w * scene.viewport.zoom);
+          const screenH =
+            editingElement.type === 'frame'
+              ? 28
+              : Math.max(36, b.h * scene.viewport.zoom);
+          const rawX = b.minX * scene.viewport.zoom + scene.viewport.x;
+          const rawY =
+            (editingElement.type === 'frame' ? b.minY - 28 : b.minY) * scene.viewport.zoom +
+            scene.viewport.y;
+          const screenX = Math.max(8, Math.min(rawX, Math.max(8, wrapW - screenW - 8)));
+          const screenY = Math.max(8, Math.min(rawY, Math.max(8, wrapH - screenH - 8)));
+          return (
+            <textarea
+              autoFocus
+              value={editingTextValue}
+              onChange={(e) => setEditingTextValue(e.target.value)}
+              onBlur={commitTextEdit}
+              onKeyDown={(e) => {
+                e.stopPropagation();
+                if (e.key === 'Escape' || (e.key === 'Enter' && (e.ctrlKey || e.metaKey))) {
+                  commitTextEdit();
+                }
+              }}
+              style={{
+                left: `${screenX}px`,
+                top: `${screenY}px`,
+                width: `${screenW}px`,
+                height: `${screenH}px`,
+                font: getFontCss(
+                  editingElement.fontFamily || 'hand',
+                  Math.max(12, (editingElement.fontSize || 16) * scene.viewport.zoom)
+                ),
+                color: resolveDisplayColor(editingElement.strokeColor, isDarkBoard),
+                textAlign: editingElement.textAlign || 'center',
+              }}
+              className="absolute z-40 p-1.5 rounded-lg bg-white/95 dark:bg-slate-900/95 border-2 border-indigo-500 shadow-lg outline-none resize-none"
+            />
+          );
+        })()}
+
+        {/* Press & Hold Floating Quick Action Bar (Delete, Duplicate & Canva Layer Order) */}
+        {!zenMode && holdActionMenu && primarySelected && !effectiveReadOnly && (() => {
+          const wrapW = wrapperRef.current?.clientWidth || 520;
+          const wrapH = wrapperRef.current?.clientHeight || 400;
+          const menuW = 246;
+          const menuH = 82;
+          const left = Math.max(8, Math.min(holdActionMenu.x - menuW / 2, wrapW - menuW - 8));
+          const top = Math.max(50, Math.min(holdActionMenu.y - menuH - 14, wrapH - menuH - 44));
+          return (
+            <div
+              style={{ left: `${left}px`, top: `${top}px` }}
+              onPointerDown={(e) => e.stopPropagation()}
+              className="absolute z-40 w-[246px] rounded-xl border border-slate-200 dark:border-slate-700 bg-white/98 dark:bg-slate-900/98 backdrop-blur-md shadow-2xl p-1.5 space-y-1.5"
+            >
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    handleDeleteSelected();
+                    setHoldActionMenu(null);
+                  }}
+                  className="flex-1 h-7 px-2 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-[10.5px] font-bold inline-flex items-center justify-center gap-1"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>Delete</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    handleDuplicateSelected();
+                    setHoldActionMenu(null);
+                  }}
+                  className="h-7 px-2 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 text-slate-700 dark:text-slate-200 text-[10.5px] font-semibold inline-flex items-center gap-1"
+                >
+                  <Copy className="w-3 h-3" />
+                  <span>Copy</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOpenMenu('style');
+                    setHoldActionMenu(null);
+                  }}
+                  className="h-7 px-2 rounded-lg bg-indigo-50 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-300 text-[10.5px] font-semibold"
+                >
+                  Style
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setHoldActionMenu(null)}
+                  className="w-6 h-7 rounded-lg text-slate-400 hover:text-slate-700 flex items-center justify-center"
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              </div>
+              <div className="grid grid-cols-4 gap-1">
+                {(
+                  [
+                    { dir: 'back', label: 'To Back' },
+                    { dir: 'backward', label: 'Back' },
+                    { dir: 'forward', label: 'Forward' },
+                    { dir: 'front', label: 'To Front' },
+                  ] as const
+                ).map((item) => (
+                  <button
+                    key={item.dir}
+                    type="button"
+                    onClick={() => {
+                      handleReorderLayer(item.dir);
+                      setHoldActionMenu(null);
+                    }}
+                    className="h-6 rounded-md bg-slate-100 dark:bg-slate-800 hover:bg-indigo-50 dark:hover:bg-indigo-950/40 text-[9.5px] font-bold text-slate-700 dark:text-slate-200"
+                  >
+                    {item.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          );
+        })()}
+
+        {/* Bottom-Left Compact Zoom Bar (Undo/Redo moved to Top Header) */}
+        <div className="absolute bottom-2 left-2 z-20 flex items-center gap-1">
+          <div className="px-0.5 py-0.5 rounded-lg border border-slate-200/90 dark:border-slate-700/90 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md shadow-sm flex items-center gap-0.5">
+            <button
+              type="button"
+              onClick={() =>
+                commitViewport({
+                  ...scene.viewport,
+                  zoom: Math.max(0.25, Number((scene.viewport.zoom - 0.15).toFixed(2))),
+                })
+              }
+              title="Zoom out"
+              className="w-6 h-6 rounded-md hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 flex items-center justify-center"
+            >
+              <ZoomOut className="w-3 h-3" />
+            </button>
+            <button
+              type="button"
+              onClick={handleFitToContent}
+              title="Fit content"
+              className="h-6 px-1 rounded-md hover:bg-slate-100 dark:hover:bg-slate-800 text-[10.5px] font-mono tabular-nums font-semibold text-slate-700 dark:text-slate-200"
+            >
+              {Math.round(scene.viewport.zoom * 100)}%
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                commitViewport({
+                  ...scene.viewport,
+                  zoom: Math.min(3, Number((scene.viewport.zoom + 0.15).toFixed(2))),
+                })
+              }
+              title="Zoom in"
+              className="w-6 h-6 rounded-md hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 flex items-center justify-center"
+            >
+              <ZoomIn className="w-3 h-3" />
+            </button>
+          </div>
+        </div>
+
+        {/* Bottom-Right Contextual Action Pill */}
+        {!zenMode && primarySelected && !effectiveReadOnly && (
+          <div className="absolute bottom-2 right-2 z-20 flex items-center gap-1">
+            {selectedIds.length > 1 && (
+              <button
+                type="button"
+                onClick={handleGroupSelected}
+                className="h-7 px-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-semibold shadow-md inline-flex items-center gap-1"
+              >
+                <Group className="w-3 h-3" />
+                <span>Group ({selectedIds.length})</span>
+              </button>
+            )}
+            {primarySelected.groupId && (
+              <button
+                type="button"
+                onClick={handleUngroupSelected}
+                className="h-7 px-2 rounded-lg bg-white/95 dark:bg-slate-900/95 border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-[11px] font-semibold shadow-md inline-flex items-center gap-1"
+              >
+                <Ungroup className="w-3 h-3" />
+                <span>Ungroup</span>
+              </button>
+            )}
+            {primarySelected.type === 'mindmap_node' && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => addMindMapBranch('child')}
+                  className="h-7 px-2.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-semibold shadow-md"
+                >
+                  + Child
+                </button>
+                <button
+                  type="button"
+                  onClick={() => addMindMapBranch('sibling')}
+                  className="h-7 px-2 rounded-lg bg-white/95 dark:bg-slate-900/95 border border-indigo-300 dark:border-indigo-700 text-indigo-700 dark:text-indigo-300 text-[11px] font-semibold shadow-md"
+                >
+                  + Sibling
+                </button>
+              </>
+            )}
+            {(primarySelected.type === 'rectangle' ||
+              primarySelected.type === 'diamond' ||
+              primarySelected.type === 'ellipse') && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => addFlowchartStep('rectangle', 'right')}
+                  title="Add next connected step box"
+                  className="h-7 px-2.5 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-[11px] font-semibold shadow-md"
+                >
+                  + Next Step
+                </button>
+                <button
+                  type="button"
+                  onClick={() => addFlowchartStep('diamond', 'right')}
+                  title="Add connected Yes/No question diamond"
+                  className="h-7 px-2 rounded-lg bg-white/95 dark:bg-slate-900/95 border border-amber-300 dark:border-amber-700 text-amber-700 dark:text-amber-300 text-[11px] font-semibold shadow-md"
+                >
+                  + Question
+                </button>
+              </>
+            )}
+            {primarySelected.type === 'chart' && (
+              <button
+                type="button"
+                onClick={() => setOpenMenu('style')}
+                className="h-7 px-2.5 rounded-lg bg-sky-600 hover:bg-sky-700 text-white text-[11px] font-semibold shadow-md"
+              >
+                Edit Chart Data
+              </button>
+            )}
+            {primarySelected.type === 'card' && (
+              <button
+                type="button"
+                onClick={() => setOpenMenu('style')}
+                className="h-7 px-2.5 rounded-lg bg-violet-600 hover:bg-violet-700 text-white text-[11px] font-semibold shadow-md"
+              >
+                Edit Card
+              </button>
+            )}
+            {primarySelected.type === 'network_node' && (
+              <button
+                type="button"
+                onClick={() => setOpenMenu('style')}
+                className="h-7 px-2.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-semibold shadow-md"
+              >
+                Edit IP / VLAN
+              </button>
+            )}
+            {primarySelected.type === 'note_card' && primarySelected.noteId && onOpenWorkspaceNote && (
+              <button
+                type="button"
+                onClick={() => onOpenWorkspaceNote(primarySelected.noteId!)}
+                className="h-7 px-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold shadow-md inline-flex items-center gap-1"
+              >
+                <span>Open Note</span>
+                <ExternalLink className="w-3 h-3" />
+              </button>
+            )}
+            {primarySelected.brushKind === 'tape' && (
+              <button
+                type="button"
+                onClick={() =>
+                  updateSelectedProps({ tapeRevealed: !primarySelected.tapeRevealed })
+                }
+                className="h-7 px-2.5 rounded-lg bg-amber-500 hover:bg-amber-600 text-white text-[11px] font-semibold shadow-md"
+              >
+                {primarySelected.tapeRevealed ? 'Mask Tape' : 'Peek Tape'}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => handleReorderLayer('front')}
+              title="Bring to Front"
+              className="h-7 px-2 rounded-lg bg-white/95 dark:bg-slate-900/95 border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-[10.5px] font-semibold shadow-md"
+            >
+              Front
+            </button>
+            <button
+              type="button"
+              onClick={() => handleReorderLayer('back')}
+              title="Send to Back"
+              className="h-7 px-2 rounded-lg bg-white/95 dark:bg-slate-900/95 border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-[10.5px] font-semibold shadow-md"
+            >
+              Back
+            </button>
+            <button
+              type="button"
+              onClick={handleDeleteSelected}
+              title="Delete Selected"
+              aria-label="Delete Selected"
+              className="h-7 px-2 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-semibold shadow-md inline-flex items-center gap-1"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Delete</span>
+            </button>
+          </div>
+        )}
+
+        {/* Exit Zen Mode */}
+        {zenMode && (
+          <button
+            type="button"
+            onClick={() => setZenMode(false)}
+            className="absolute bottom-2.5 right-2.5 z-30 h-7.5 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white/95 dark:bg-slate-900/95 shadow-md text-xs font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1.5"
+          >
+            <Eye className="w-3.5 h-3.5" />
+            <span>Exit Zen</span>
+          </button>
+        )}
+
+        {toastMsg && (
+          <div className="pointer-events-none absolute top-12 left-1/2 -translate-x-1/2 z-40 px-3 py-1 rounded-lg bg-slate-900/90 dark:bg-slate-100/95 text-white dark:text-slate-900 text-[11px] font-semibold shadow-lg">
+            {toastMsg}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+
+  if (fullscreen && typeof document !== 'undefined') {
+    return createPortal(boardUi, document.body);
+  }
+  return boardUi;
+}

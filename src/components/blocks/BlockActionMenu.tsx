@@ -224,12 +224,20 @@ export function BlockActionMenu({
       );
     }
 
-    setCoords({ mainLeft, mainTop, subLeft, subTop, ready: true });
+    setCoords((prev) =>
+      prev.ready &&
+      prev.mainLeft === mainLeft &&
+      prev.mainTop === mainTop &&
+      prev.subLeft === subLeft &&
+      prev.subTop === subTop
+        ? prev
+        : { mainLeft, mainTop, subLeft, subTop, ready: true }
+    );
   }, [anchorEl, anchorPoint, activeSubmenu]);
 
   useLayoutEffect(() => {
     updatePosition();
-  }, [updatePosition, actionQuery, turnQuery, colorQuery, visibleMainActions.size]);
+  }, [updatePosition, actionQuery, turnQuery, colorQuery]);
 
   useEffect(() => {
     const onViewportChange = () => updatePosition();

@@ -42,6 +42,7 @@ import {
   ZoomOut,
   BookOpen,
 } from 'lucide-react';
+import { CustomColorCodeButton } from '../ui/CustomColorCodeButton';
 import {
   CABLE_CATALOG,
   type CableType,
@@ -151,7 +152,8 @@ export const NetworkTopologyBlock = React.memo(function NetworkTopologyBlock({
   }, []);
 
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
-  const effectiveReadOnly = Boolean(readOnly || !isFullscreen);
+  const [localUnlock, setLocalUnlock] = useState<boolean>(false);
+  const effectiveReadOnly = Boolean(readOnly && !localUnlock);
   const [zoom, setZoom] = useState<number>(0.92);
   const [pan, setPan] = useState<{ x: number; y: number }>({ x: 24, y: 20 });
   const panRef = useRef(pan);
@@ -731,17 +733,32 @@ export const NetworkTopologyBlock = React.memo(function NetworkTopologyBlock({
             )}
           </div>
 
+          {effectiveReadOnly && (
+            <button
+              type="button"
+              onClick={() => {
+                setLocalUnlock(true);
+                onRequestUnlockEdit?.();
+              }}
+              className="h-7 px-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold inline-flex items-center gap-1 shrink-0"
+            >
+              <Unlock className="w-3 h-3" />
+              <span>Edit</span>
+            </button>
+          )}
+
           <button
             type="button"
             onClick={() => {
-              if (!isFullscreen && readOnly) {
-                onRequestUnlockEdit?.();
+              if (!isFullscreen) {
+                setLocalUnlock(true);
+                if (readOnly) onRequestUnlockEdit?.();
               }
               setIsFullscreen((v) => !v);
               setConnectCableMode(false);
               setConnectFromDeviceId(null);
             }}
-            title={isFullscreen ? 'Exit Full Screen' : 'Open Full Screen to Edit Network Lab'}
+            title={isFullscreen ? 'Exit Full Screen' : 'Open Full Screen Network Lab'}
             className={`h-7 px-2.5 rounded-lg border text-[11px] font-semibold inline-flex items-center gap-1.5 shrink-0 transition-colors ${
               isFullscreen
                 ? 'border-emerald-500/50 bg-emerald-600 text-white hover:bg-emerald-700'
@@ -757,7 +774,7 @@ export const NetworkTopologyBlock = React.memo(function NetworkTopologyBlock({
             ) : (
               <>
                 <Maximize2 className="w-3.5 h-3.5" />
-                <span>Full Screen to Edit</span>
+                <span>Full Screen</span>
               </>
             )}
           </button>
@@ -945,16 +962,34 @@ export const NetworkTopologyBlock = React.memo(function NetworkTopologyBlock({
         onPointerDown={handleViewportPointerDown}
         onWheel={handleWheel}
         style={{
-          touchAction: 'none',
+          touchAction: effectiveReadOnly && !isFullscreen ? 'pan-y' : 'none',
           backgroundImage:
             'radial-gradient(circle, rgba(148, 163, 184, 0.35) 1px, transparent 1px)',
           backgroundSize: `${Math.max(12, Math.round(20 * zoom))}px ${Math.max(12, Math.round(20 * zoom))}px`,
           backgroundPosition: `${pan.x}px ${pan.y}px`,
         }}
-        className={`relative overflow-hidden select-none touch-none ${
+        className={`relative overflow-hidden select-none ${
+          effectiveReadOnly && !isFullscreen ? 'touch-pan-y' : 'touch-none'
+        } ${
           connectCableMode ? 'cursor-crosshair' : isPanning ? 'cursor-grabbing' : 'cursor-grab'
         } ${isFullscreen ? 'flex-1' : 'h-[395px] sm:h-[430px]'}`}
       >
+        {effectiveReadOnly && !isFullscreen && (
+          <div className="pointer-events-none absolute bottom-3 inset-x-0 flex justify-center z-20">
+            <button
+              type="button"
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={() => {
+                setLocalUnlock(true);
+                onRequestUnlockEdit?.();
+              }}
+              className="pointer-events-auto h-8 px-3.5 rounded-full border border-emerald-400/80 bg-white/95 dark:bg-slate-900/95 hover:bg-emerald-50 dark:hover:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 shadow-lg text-xs font-semibold inline-flex items-center gap-1.5 backdrop-blur-sm"
+            >
+              <Unlock className="w-3.5 h-3.5" />
+              <span>Tap to Edit</span>
+            </button>
+          </div>
+        )}
         <div
           style={{
             transform: `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${zoom})`,
@@ -1271,16 +1306,29 @@ export const NetworkTopologyBlock = React.memo(function NetworkTopologyBlock({
           />
           {!effectiveReadOnly && (
             <>
-              <input
-                type="color"
+              <CustomColorCodeButton
                 value={selectedZone.color}
-                onChange={(e) =>
+                label="Zone Color"
+                onChange={(hex) =>
                   commit({
                     ...payload,
-                    zones: payload.zones.map((z) => (z.id === selectedZone.id ? { ...z, color: e.target.value } : z)),
+                    zones: payload.zones.map((z) => (z.id === selectedZone.id ? { ...z, color: hex } : z)),
                   }, true)
                 }
-                className="w-6 h-6 rounded border-0 bg-transparent cursor-pointer"
+                renderTrigger={({ toggle }) => (
+                  <button
+                    type="button"
+                    onClick={toggle}
+                    title="Pick or enter zone color code"
+                    className="h-6 px-1.5 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 inline-flex items-center gap-1 cursor-pointer hover:border-slate-300"
+                  >
+                    <span
+                      className="w-3.5 h-3.5 rounded-sm border border-slate-300 dark:border-slate-600"
+                      style={{ backgroundColor: selectedZone.color }}
+                    />
+                    <span className="font-mono text-[10px] text-slate-600 dark:text-slate-300">#</span>
+                  </button>
+                )}
               />
               <button
                 type="button"

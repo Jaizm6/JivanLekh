@@ -16,6 +16,7 @@ import {
   Trash2,
   Unlock,
 } from 'lucide-react';
+import { CustomColorCodeButton } from '../ui/CustomColorCodeButton';
 
 export type ChartKind = 'bar' | 'line' | 'pie' | 'donut' | 'area' | 'radar';
 
@@ -2615,15 +2616,25 @@ export const ChartBlock = React.memo(function ChartBlock({
           <div className="space-y-1.5 max-h-56 overflow-y-auto pr-1">
             {payload.data.map((d, idx) => (
               <div key={d.id} className="flex items-center gap-2">
-                <input
-                  type="color"
+                <CustomColorCodeButton
                   value={d.color}
-                  onChange={(e) => {
+                  label={`${d.label || 'Series'} color`}
+                  onChange={(hex) => {
                     const next = [...payload.data];
-                    next[idx] = { ...d, color: e.target.value };
+                    next[idx] = { ...d, color: hex };
                     commit({ data: next });
                   }}
-                  className="w-6 h-6 rounded cursor-pointer border-0 bg-transparent shrink-0"
+                  renderTrigger={({ toggle }) => (
+                    <button
+                      type="button"
+                      onClick={toggle}
+                      title="Pick or enter custom color code"
+                      className="w-6 h-6 rounded-md border border-slate-300 dark:border-slate-600 cursor-pointer shrink-0 flex items-center justify-center relative group"
+                      style={{ backgroundColor: d.color }}
+                    >
+                      <span className="opacity-0 group-hover:opacity-100 text-[9px] font-black text-white drop-shadow">#</span>
+                    </button>
+                  )}
                 />
                 <input
                   type="text"

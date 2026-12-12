@@ -189,13 +189,13 @@ export function Sidebar({
   }, [wsDropdownOpen]);
 
   useEffect(() => {
-    if (stackIndex >= pinnedNotes.length) {
+    if (stackIndex > 0 && stackIndex >= pinnedNotes.length) {
       setStackIndex(0);
     }
   }, [pinnedNotes.length, stackIndex]);
 
   useEffect(() => {
-    if (favStackIndex >= favoriteNotes.length) {
+    if (favStackIndex > 0 && favStackIndex >= favoriteNotes.length) {
       setFavStackIndex(0);
     }
   }, [favoriteNotes.length, favStackIndex]);

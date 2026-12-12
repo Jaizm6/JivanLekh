@@ -12,6 +12,7 @@ import React, {
 import { createPortal } from 'react-dom';
 import {
   ArrowRight,
+  Check,
   ChevronDown,
   Circle,
   Compass,
@@ -39,6 +40,7 @@ import {
   MoveHorizontal,
   PaintBucket,
   Palette,
+  PenTool,
   Pencil,
   Pipette,
   Redo2,
@@ -58,6 +60,10 @@ import {
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
+import {
+  CustomColorCodeButton,
+  normalizeColorCodeInput,
+} from '../ui/CustomColorCodeButton';
 
 export interface SketchPoint {
   x: number;
@@ -203,6 +209,18 @@ const MS_PAINT_PALETTE = [
   '#e0e7ff',
   '#f3e8ff',
   '#fce7f3',
+];
+
+const SKETCH_TAPE_COLORS = [
+  '#f59e0b',
+  '#10b981',
+  '#0ea5e9',
+  '#f43f5e',
+  '#8b5cf6',
+  '#f97316',
+  '#14b8a6',
+  '#334155',
+  '#1e293b',
 ];
 
 const BASE_CENTER_X = 500;
@@ -1471,23 +1489,47 @@ function dashArrayFor(
  * Parses custom user-entered color string (#RGB, #RRGGBB, rgb(r,g,b)) into normalized #rrggbb hex.
  */
 function normalizeCustomColorCode(raw: string): string | null {
-  const s = raw.trim();
-  if (!s) return null;
-  const hex6 = /^#?([0-9a-fA-F]{6})$/.exec(s);
-  if (hex6) return `#${hex6[1].toLowerCase()}`;
-  const hex3 = /^#?([0-9a-fA-F]{3})$/.exec(s);
-  if (hex3) {
-    const [r, g, b] = hex3[1].toLowerCase().split('');
-    return `#${r}${r}${g}${g}${b}${b}`;
+  return normalizeColorCodeInput(raw);
+}
+
+function distToSegment(px: number, py: number, x1: number, y1: number, x2: number, y2: number): number {
+  const dx = x2 - x1;
+  const dy = y2 - y1;
+  const lenSq = dx * dx + dy * dy;
+  if (lenSq === 0) return Math.hypot(px - x1, py - y1);
+  const t = Math.max(0, Math.min(1, ((px - x1) * dx + (py - y1) * dy) / lenSq));
+  return Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy));
+}
+
+function strokeNearPoint(stroke: SketchStroke, pt: SketchPoint, threshold: number): boolean {
+  const pts = stroke.points;
+  if (pts.length === 0) return false;
+  if (pts.length === 1) return Math.hypot(pts[0].x - pt.x, pts[0].y - pt.y) <= threshold;
+  for (let i = 0; i < pts.length - 1; i++) {
+    if (distToSegment(pt.x, pt.y, pts[i].x, pts[i].y, pts[i + 1].x, pts[i + 1].y) <= threshold) {
+      return true;
+    }
   }
-  const rgbMatch = /^rgba?\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})(?:\s*,\s*[\d.]+)?\s*\)$/i.exec(
-    s
-  );
-  if (rgbMatch) {
-    const clamp = (n: number) => Math.max(0, Math.min(255, n)).toString(16).padStart(2, '0');
-    return `#${clamp(Number(rgbMatch[1]))}${clamp(Number(rgbMatch[2]))}${clamp(Number(rgbMatch[3]))}`;
+  return false;
+}
+
+function densifyStrokePoints(points: SketchPoint[], maxStep = 10): SketchPoint[] {
+  if (points.length < 2) return points;
+  const out: SketchPoint[] = [points[0]];
+  for (let i = 0; i < points.length - 1; i++) {
+    const a = points[i];
+    const b = points[i + 1];
+    const d = Math.hypot(b.x - a.x, b.y - a.y);
+    if (d > maxStep) {
+      const steps = Math.min(80, Math.ceil(d / maxStep));
+      for (let s = 1; s < steps; s++) {
+        const t = s / steps;
+        out.push({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t });
+      }
+    }
+    out.push(b);
   }
-  return null;
+  return out;
 }
 
 /**
@@ -1644,11 +1686,12 @@ export function SketchpadBlock({
     };
   }, [safeStrokes]);
 
-  // Editing is enabled exclusively in Full Screen Studio Mode (no lock button needed)
   const [isFullscreen, setIsFullscreen] = useState(false);
-  const effectiveReadOnly = Boolean(readOnly || !isFullscreen);
+  const [localUnlock, setLocalUnlock] = useState(false);
+  const effectiveReadOnly = Boolean(readOnly && !localUnlock);
 
   const openFullscreenToEdit = useCallback(() => {
+    setLocalUnlock(true);
     if (readOnly) {
       onRequestUnlockEdit?.();
     }
@@ -2116,9 +2159,11 @@ export function SketchpadBlock({
           const b = computeStrokeBounds(stroke);
           return !(pt.x >= b.minX && pt.x <= b.maxX && pt.y >= b.minY && pt.y <= b.maxY);
         }
-        return !stroke.points.some(
-          (sp) => Math.hypot(sp.x - pt.x, sp.y - pt.y) <= hitRadius + stroke.width
-        );
+        const effectiveThr =
+          stroke.tool === 'tape'
+            ? hitRadius + Math.max(stroke.width * 0.55, 14)
+            : hitRadius + stroke.width * 0.65;
+        return !strokeNearPoint(stroke, pt, effectiveThr);
       });
       if (next.length !== sourceStrokes.length) {
         setSelectedIdx(null);
@@ -2137,9 +2182,7 @@ export function SketchpadBlock({
         continue;
       }
       if (stroke.tool === 'text' || (stroke.tool && GEOMETRIC_TOOLS.has(stroke.tool))) {
-        const hit = stroke.points.some(
-          (sp) => Math.hypot(sp.x - pt.x, sp.y - pt.y) <= hitRadius + stroke.width
-        );
+        const hit = strokeNearPoint(stroke, pt, hitRadius + stroke.width);
         if (hit) {
           mutated = true;
         } else {
@@ -2147,10 +2190,17 @@ export function SketchpadBlock({
         }
         continue;
       }
+      const splitRadius =
+        stroke.tool === 'tape'
+          ? hitRadius + Math.max(stroke.width * 0.5, 12)
+          : hitRadius + stroke.width * 0.6;
+      const workingPts = strokeNearPoint(stroke, pt, splitRadius)
+        ? densifyStrokePoints(stroke.points, 10)
+        : stroke.points;
       let currentRun: SketchPoint[] = [];
       let strokeTouched = false;
-      for (const sp of stroke.points) {
-        if (Math.hypot(sp.x - pt.x, sp.y - pt.y) <= hitRadius + stroke.width * 0.6) {
+      for (const sp of workingPts) {
+        if (Math.hypot(sp.x - pt.x, sp.y - pt.y) <= splitRadius) {
           strokeTouched = true;
           mutated = true;
           if (currentRun.length >= 2) {
@@ -2175,19 +2225,19 @@ export function SketchpadBlock({
   };
 
   const findStrokeAtPoint = (pt: SketchPoint): number | null => {
-    for (let i = drawnStrokes.length - 1; i >= 0; i--) {
-      const s = drawnStrokes[i];
-      const sLayer = s.layerId ?? 2;
-      if (hiddenLayers[sLayer]) continue;
-      const b = computeStrokeBounds(s);
-      if (pt.x >= b.minX && pt.x <= b.maxX && pt.y >= b.minY && pt.y <= b.maxY) {
-        if (s.tool === 'text' || (s.tool && CLOSED_SHAPE_TOOLS.has(s.tool))) {
-          return i;
+    for (const layerNum of [4, 3, 2, 1]) {
+      if (hiddenLayers[layerNum]) continue;
+      for (let i = drawnStrokes.length - 1; i >= 0; i--) {
+        const s = drawnStrokes[i];
+        const sLayer = s.layerId ?? 2;
+        if (sLayer !== layerNum) continue;
+        const b = computeStrokeBounds(s);
+        if (pt.x >= b.minX && pt.x <= b.maxX && pt.y >= b.minY && pt.y <= b.maxY) {
+          if (s.tool === 'text' || (s.tool && CLOSED_SHAPE_TOOLS.has(s.tool))) {
+            return i;
+          }
+          if (strokeNearPoint(s, pt, Math.max(18, s.width * 0.65 + 12))) return i;
         }
-        const nearPt = s.points.some(
-          (sp) => Math.hypot(sp.x - pt.x, sp.y - pt.y) <= Math.max(18, s.width + 12)
-        );
-        if (nearPt) return i;
       }
     }
     return null;
@@ -2596,7 +2646,7 @@ export function SketchpadBlock({
     >
       {/* Top Studio Header & Ribbon Toolbar */}
       <div className="flex flex-wrap items-center justify-between gap-1.5 sm:gap-2 shrink-0">
-        {/* Left: Studio Brand Title + Stats */}
+        {/* Left: Studio Brand Title / Switcher Dropdown + Stats */}
         <div className="flex items-center gap-1.5 min-w-0">
           <Palette className="w-4 h-4 text-purple-600 dark:text-purple-400 shrink-0" />
           <span className="text-xs font-bold text-slate-800 dark:text-slate-100 whitespace-nowrap">
@@ -2764,6 +2814,44 @@ export function SketchpadBlock({
                         </button>
                       );
                     })}
+                    <div className="pt-1.5 mt-1 border-t border-slate-100 dark:border-slate-800 px-1 space-y-1">
+                      <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                        Study Tape Colors
+                      </div>
+                      <div className="flex items-center gap-1 flex-wrap">
+                        {SKETCH_TAPE_COLORS.map((tc) => (
+                          <button
+                            key={tc}
+                            type="button"
+                            onClick={() => {
+                              setActiveColorSlot(1);
+                              setColor(tc);
+                              setLastBrushTool('tape');
+                              setActiveTool('tape');
+                            }}
+                            title={`Use ${tc} Study Tape`}
+                            className={`w-5 h-5 rounded-full border transition-transform hover:scale-110 ${
+                              activeTool === 'tape' && color === tc
+                                ? 'ring-2 ring-amber-500 border-white scale-110'
+                                : 'border-slate-300 dark:border-slate-600'
+                            }`}
+                            style={{ backgroundColor: tc }}
+                          />
+                        ))}
+                        <CustomColorCodeButton
+                          size="xs"
+                          shape="circle"
+                          value={color}
+                          label="Custom Study Tape color code"
+                          onChange={(hex) => {
+                            setActiveColorSlot(1);
+                            setColor(hex);
+                            setLastBrushTool('tape');
+                            setActiveTool('tape');
+                          }}
+                        />
+                      </div>
+                    </div>
                   </div>
                 )}
               </div>
@@ -2935,7 +3023,7 @@ export function SketchpadBlock({
 
                 <button
                   type="button"
-                  title="Color Picker / Eyedropper (sample color from any stroke on canvas)"
+                  title="Color Picker: Tap any stroke or background color on canvas to copy it"
                   onClick={() => {
                     setSelectedIdx(null);
                     setActiveTool('eyedropper');
@@ -2948,6 +3036,7 @@ export function SketchpadBlock({
                   }`}
                 >
                   <Pipette className="w-3 h-3" />
+                  <span className="hidden lg:inline">Pick</span>
                 </button>
 
                 <button
@@ -3533,7 +3622,7 @@ export function SketchpadBlock({
                     />
                     <span className="hidden xl:inline">C2</span>
                   </button>
-                  <div className="hidden sm:flex items-center gap-0.5 px-1">
+                  <div className="hidden sm:flex items-center gap-1 px-1">
                     {MS_PAINT_PALETTE.slice(0, 8).map((c) => (
                       <button
                         key={c}
@@ -3543,6 +3632,13 @@ export function SketchpadBlock({
                         style={{ backgroundColor: c }}
                       />
                     ))}
+                    <CustomColorCodeButton
+                      size="xs"
+                      shape="circle"
+                      value={activeColorSlot === 1 ? color : secondaryColor}
+                      label={`Insert custom color code for Color ${activeColorSlot}`}
+                      onChange={(hex) => applyColorChoice(hex)}
+                    />
                   </div>
                   <button
                     type="button"
@@ -3634,15 +3730,24 @@ export function SketchpadBlock({
                     </form>
 
                     <div className="pt-1.5 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between gap-2">
-                      <label className="flex-1 h-7 px-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-[11px] font-semibold inline-flex items-center justify-between cursor-pointer">
-                        <span>Custom Color Wheel</span>
-                        <input
-                          type="color"
-                          value={activeColorSlot === 1 ? color : secondaryColor}
-                          onChange={(e) => applyColorChoice(e.target.value)}
-                          className="w-5 h-5 cursor-pointer border-0 bg-transparent"
-                        />
-                      </label>
+                      <CustomColorCodeButton
+                        value={activeColorSlot === 1 ? color : secondaryColor}
+                        label={`Color ${activeColorSlot} Picker`}
+                        onChange={(hex) => applyColorChoice(hex)}
+                        renderTrigger={({ toggle }) => (
+                          <button
+                            type="button"
+                            onClick={toggle}
+                            className="flex-1 h-7 px-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-[11px] font-semibold inline-flex items-center justify-between cursor-pointer"
+                          >
+                            <span>Modern Color Picker</span>
+                            <span
+                              className="w-4 h-4 rounded-full border border-slate-300 dark:border-slate-600 shrink-0"
+                              style={{ backgroundColor: activeColorSlot === 1 ? color : secondaryColor }}
+                            />
+                          </button>
+                        )}
+                      />
                       {bgMeta.canvasBgColor && (
                         <button
                           type="button"
@@ -3766,14 +3871,17 @@ export function SketchpadBlock({
               )}
             </div>
 
-            {isFullscreen && readOnly && onRequestUnlockEdit && (
+            {effectiveReadOnly && (
               <button
                 type="button"
-                onClick={onRequestUnlockEdit}
-                className="h-7 px-2.5 rounded-lg border border-amber-400 bg-amber-500 text-white text-[11px] font-semibold inline-flex items-center gap-1 shadow-xs"
+                onClick={() => {
+                  setLocalUnlock(true);
+                  onRequestUnlockEdit?.();
+                }}
+                className="h-7 px-2.5 rounded-lg border border-amber-400 bg-amber-500 hover:bg-amber-600 text-white text-[11px] font-semibold inline-flex items-center gap-1 shadow-xs"
               >
                 <Unlock className="w-3 h-3" />
-                <span>Unlock to Edit</span>
+                <span>Edit</span>
               </button>
             )}
 
@@ -3782,7 +3890,7 @@ export function SketchpadBlock({
               title={
                 isFullscreen
                   ? 'Exit Full Screen Studio (Esc)'
-                  : 'Open Full Screen Studio to Draw & Edit'
+                  : 'Open Full Screen Studio'
               }
               onClick={() => {
                 if (!isFullscreen) {
@@ -3812,7 +3920,7 @@ export function SketchpadBlock({
               ) : (
                 <>
                   <Maximize2 className="w-3.5 h-3.5" />
-                  <span>Full Screen to Edit</span>
+                  <span>Full Screen</span>
                 </>
               )}
             </button>
@@ -4115,6 +4223,68 @@ export function SketchpadBlock({
           isFullscreen ? 'flex-1 min-h-[200px] flex flex-col' : ''
         } ${effectiveReadOnly ? '' : 'touch-none overscroll-contain'}`}
       >
+        {effectiveReadOnly && !isFullscreen && (
+          <div className="pointer-events-none absolute bottom-3 inset-x-0 flex justify-center z-20">
+            <button
+              type="button"
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={() => {
+                setLocalUnlock(true);
+                onRequestUnlockEdit?.();
+              }}
+              className="pointer-events-auto h-8 px-3.5 rounded-full border border-purple-400/80 bg-white/95 dark:bg-slate-900/95 hover:bg-purple-50 dark:hover:bg-purple-950/60 text-purple-700 dark:text-purple-300 shadow-lg text-xs font-semibold inline-flex items-center gap-1.5 backdrop-blur-sm"
+            >
+              <Unlock className="w-3.5 h-3.5" />
+              <span>Tap to Edit</span>
+            </button>
+          </div>
+        )}
+        {!effectiveReadOnly && activeTool === 'eyedropper' && (
+          <div className="absolute top-2.5 left-1/2 -translate-x-1/2 z-20 px-3 py-1 rounded-full bg-sky-600/95 text-white text-[11px] font-semibold shadow-lg flex items-center gap-2 pointer-events-auto">
+            <Pipette className="w-3.5 h-3.5 shrink-0" />
+            <span>Color Picker: Tap any stroke or background on canvas to copy color</span>
+            <button
+              type="button"
+              onClick={() => setActiveTool(lastBrushTool)}
+              className="px-1.5 py-0.5 rounded bg-white/20 hover:bg-white/30 text-[10px]"
+            >
+              Cancel
+            </button>
+          </div>
+        )}
+        {!effectiveReadOnly && activeTool === 'tape' && (
+          <div className="absolute top-2.5 left-2.5 z-20 px-2.5 py-1 rounded-full bg-white/95 dark:bg-slate-900/95 border border-amber-300 dark:border-amber-700 shadow-md flex items-center gap-1.5 pointer-events-auto">
+            <span className="text-[10px] font-bold uppercase tracking-wider text-amber-700 dark:text-amber-300">
+              Tape:
+            </span>
+            {SKETCH_TAPE_COLORS.map((tc) => (
+              <button
+                key={tc}
+                type="button"
+                onClick={() => {
+                  setActiveColorSlot(1);
+                  setColor(tc);
+                }}
+                className={`w-4 h-4 rounded-full border transition-transform hover:scale-110 ${
+                  color === tc
+                    ? 'ring-2 ring-amber-500 border-white scale-110'
+                    : 'border-slate-300 dark:border-slate-600'
+                }`}
+                style={{ backgroundColor: tc }}
+              />
+            ))}
+            <CustomColorCodeButton
+              size="xs"
+              shape="circle"
+              value={color}
+              label="Custom Study Tape color code"
+              onChange={(hex) => {
+                setActiveColorSlot(1);
+                setColor(hex);
+              }}
+            />
+          </div>
+        )}
         <svg
           ref={svgRef}
           viewBox={dynamicViewBox.str}
@@ -4150,8 +4320,9 @@ export function SketchpadBlock({
                 : 'touch-none'
           }`}
           onDoubleClick={() => {
-            if (!isFullscreen) {
-              openFullscreenToEdit();
+            if (effectiveReadOnly) {
+              setLocalUnlock(true);
+              onRequestUnlockEdit?.();
             }
           }}
           onPointerDown={(e) => {
@@ -4738,6 +4909,8 @@ export function SketchpadBlock({
                               if (
                                 (activeTool === 'eraser' ||
                                   activeTool === 'pixel_eraser' ||
+                                  activeTool === 'eyedropper' ||
+                                  activeTool === 'bucket' ||
                                   activeTool === 'select') &&
                                 !effectiveReadOnly
                               ) {
@@ -5096,7 +5269,7 @@ export function SketchpadBlock({
               </button>
             </div>
             <div className="grid grid-cols-6 gap-1">
-              {MS_PAINT_PALETTE.slice(0, 12).map((c) => (
+              {MS_PAINT_PALETTE.slice(0, 11).map((c) => (
                 <button
                   key={c}
                   type="button"
@@ -5108,6 +5281,16 @@ export function SketchpadBlock({
                   style={{ backgroundColor: c }}
                 />
               ))}
+              <CustomColorCodeButton
+                size="sm"
+                shape="circle"
+                value={activeColorSlot === 1 ? color : secondaryColor}
+                label="Custom color code"
+                onChange={(hex) => {
+                  applyColorChoice(hex);
+                  setKritaPopupPalette(null);
+                }}
+              />
             </div>
             <div className="grid grid-cols-2 gap-1 pt-1 border-t border-slate-100 dark:border-slate-800">
               {BRUSH_PRESETS.slice(0, 8).map((b) => (
@@ -5137,7 +5320,7 @@ export function SketchpadBlock({
       {/* Bottom Status Bar */}
       <div className="pt-0.5 flex flex-wrap items-center justify-between gap-2 text-[10.5px] text-slate-500 dark:text-slate-400 shrink-0">
         <div className="flex items-center gap-2 flex-wrap">
-          {isFullscreen ? (
+          {!effectiveReadOnly ? (
             <>
               <span className="font-semibold text-slate-700 dark:text-slate-300 capitalize">
                 Tool: {activeTool.replace('_', ' ')}
@@ -5156,7 +5339,7 @@ export function SketchpadBlock({
             </>
           ) : (
             <span className="text-slate-400">
-              Preview mode · Click <strong className="text-purple-600 dark:text-purple-400">Full Screen to Edit</strong> (or double-click canvas) to launch Paint & Krita Art Studio
+              Read-only · Tap <strong className="text-purple-600 dark:text-purple-400">Edit</strong> to draw inline
             </span>
           )}
         </div>

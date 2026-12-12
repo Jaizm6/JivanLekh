@@ -44,6 +44,7 @@ import {
   Minus,
   MoreVertical,
   Paperclip,
+  PenTool,
   Pencil,
   Pin,
   Plus,
@@ -84,6 +85,7 @@ import {
   Tag,
   Terminal,
   Shield,
+  Palette,
 } from 'lucide-react';
 import type {
   AttachmentMeta,
@@ -106,11 +108,12 @@ import {
   type ListStyleOption,
   NUMBERED_LIST_STYLES,
   type NumberedListStyle,
-  createDefaultCanvasPayload,
   createDefaultChartPayload,
+  createDefaultExcaliselfCanvasPayload,
   createDefaultNetworkPayload,
   createDefaultTabsPayload,
 } from './blocks/blockHelpers';
+import type { UnifiedStudioStarter } from './blocks/excaliself/types';
 
 const FloatingPopupNote = lazy(() =>
   import('./FloatingPopupNote').then((m) => ({ default: m.FloatingPopupNote }))
@@ -296,6 +299,8 @@ interface InsertMenuGroup {
   label: string;
   items: {
     type: BlockType;
+    canvasVisualMode?: 'spatial' | 'excaliself';
+    studioStarter?: UnifiedStudioStarter;
     label: string;
     hint: string;
     color: string;
@@ -303,6 +308,59 @@ interface InsertMenuGroup {
     icon: React.ComponentType<{ className?: string; style?: React.CSSProperties }>;
   }[];
 }
+
+interface UnifiedStudioStarterOption {
+  id: UnifiedStudioStarter;
+  label: string;
+  hint: string;
+  color: string;
+  icon: React.ComponentType<{ className?: string; style?: React.CSSProperties }>;
+}
+
+const UNIFIED_STUDIO_STARTERS: UnifiedStudioStarterOption[] = [
+  {
+    id: 'blank',
+    label: 'Whiteboard & Cards',
+    hint: 'Hand-drawn shapes, Miro cards, stickies & arrows',
+    color: '#4f46e5',
+    icon: PenTool,
+  },
+  {
+    id: 'paint',
+    label: 'Paint & Krita Studio',
+    hint: '12 brushes, mandala symmetry, 4 layers & fill',
+    color: '#9333ea',
+    icon: Palette,
+  },
+  {
+    id: 'mindmap',
+    label: 'Mind Map Canvas',
+    hint: 'Central topic with + Child & + Sibling',
+    color: '#059669',
+    icon: GitFork,
+  },
+  {
+    id: 'chart',
+    label: 'Live Chart Widget',
+    hint: 'Bar, Pie, Donut, Line, Area & Radar',
+    color: '#10b981',
+    icon: PieChart,
+  },
+  {
+    id: 'flowchart',
+    label: 'Flowchart & Mermaid',
+    hint: 'Process flow, decisions & connectors',
+    color: '#0d9488',
+    icon: GitBranch,
+  },
+  {
+    id: 'network',
+    label: 'Network & Firewall',
+    hint: 'NGFW, Router, Switch, VLAN & CIDR',
+    color: '#dc2626',
+    icon: Shield,
+  },
+];
 
 const INSERT_BLOCK_GROUPS: InsertMenuGroup[] = [
   {
@@ -336,15 +394,11 @@ const INSERT_BLOCK_GROUPS: InsertMenuGroup[] = [
     ],
   },
   {
-    label: 'Study, Mind-Map, Charts & Diagrams',
+    label: 'Jeevan Draw & Outline',
     items: [
-      { type: 'chart', label: 'Chart & Graph', hint: '36 styles: Bar, Pie, Donut, Line, Area & Radar', color: '#059669', badge: '36', icon: PieChart },
-      { type: 'mindmap', label: 'Mind Map (Xmind Studio)', hint: '8 layouts, relationships, boundaries, summaries & pitch', color: '#059669', icon: GitFork },
-      { type: 'network', label: 'Network & Firewall Lab', hint: 'Packet Tracer topology, NGFW rules, VLANs & CIDR trace', color: '#dc2626', icon: Shield },
-      { type: 'mermaid', label: 'Process & Flowchart', hint: 'Pipeline, Tree, Decision, Cycle, Sequence & State', color: '#0d9488', icon: GitBranch },
-      { type: 'canvas', label: 'Spatial Canvas Board', hint: 'Infinite 2D whiteboard, stickies & note cards', color: '#059669', icon: LayoutGrid },
+      { type: 'canvas', canvasVisualMode: 'excaliself', studioStarter: 'blank', label: 'Jeevan Draw', hint: 'Whiteboard, Paint brushes, Miro cards, stickies & shapes', color: '#4f46e5', icon: PenTool },
+      { type: 'canvas', canvasVisualMode: 'excaliself', studioStarter: 'mindmap', label: 'Jeevan Draw · Diagram', hint: 'Opens Jeevan Draw on Mind Map, Chart, Flowchart or Network', color: '#059669', icon: GitFork },
       { type: 'toc', label: 'Table of Contents', hint: 'Live H1–H6 outline', color: '#0284c7', icon: ListTree },
-      { type: 'sketch', label: 'Paint & Krita Art Studio', hint: 'MS Paint & Krita brushes, symmetry, layers, shapes & fill', color: '#9333ea', icon: Pencil },
     ],
   },
   {
@@ -510,12 +564,16 @@ export const NoteEditor = React.memo(function NoteEditor({
   const [insertRequest, setInsertRequest] = useState<{
     type: BlockType;
     listStyle?: ListStyleOption;
+    canvasVisualMode?: 'spatial' | 'excaliself';
+    studioStarter?: UnifiedStudioStarter;
     nonce: number;
   } | null>(null);
   const [activeNumberedStyle, setActiveNumberedStyle] =
     useState<NumberedListStyle>('decimal');
   const [activeBulletStyle, setActiveBulletStyle] =
     useState<BulletListStyle>('disc');
+  const [activeVisualStarter, setActiveVisualStarter] =
+    useState<UnifiedStudioStarter>('blank');
   const [showColors, setShowColors] = useState(false);
   const [showMoreMenu, setShowMoreMenu] = useState(false);
   const [showMoveNotebookList, setShowMoveNotebookList] = useState(false);
@@ -554,7 +612,8 @@ export const NoteEditor = React.memo(function NoteEditor({
       | 'link'
       | 'dateTime'
       | 'numberedStyle'
-      | 'bulletStyle';
+      | 'bulletStyle'
+      | 'drawStudio';
     left: number;
   } | null>(null);
   const [lastTextColor, setLastTextColor] = useState<EditorColorId | null>(null);
@@ -616,12 +675,16 @@ export const NoteEditor = React.memo(function NoteEditor({
 
   useEffect(() => {
     activeToolbarFontSizeRef.current = editorFontSize;
-    setActiveToolbarFontSize(editorFontSize);
-    setCustomFontSizeDraft(String(editorFontSize));
+    setActiveToolbarFontSize((prev) =>
+      prev === editorFontSize ? prev : editorFontSize
+    );
+    const nextDraft = String(editorFontSize);
+    setCustomFontSizeDraft((prev) => (prev === nextDraft ? prev : nextDraft));
   }, [editorFontSize, note?.id]);
 
   useEffect(() => {
-    setCustomFontSizeDraft(String(activeToolbarFontSize));
+    const nextDraft = String(activeToolbarFontSize);
+    setCustomFontSizeDraft((prev) => (prev === nextDraft ? prev : nextDraft));
   }, [activeToolbarFontSize]);
 
   const prevNoteIdRef = useRef<string | null>(null);
@@ -760,7 +823,8 @@ export const NoteEditor = React.memo(function NoteEditor({
       | 'link'
       | 'dateTime'
       | 'numberedStyle'
-      | 'bulletStyle',
+      | 'bulletStyle'
+      | 'drawStudio',
     triggerEl: HTMLElement,
     menuWidth: number
   ) => {
@@ -1085,8 +1149,10 @@ export const NoteEditor = React.memo(function NoteEditor({
     const revealed = allTargets.filter(
       (el) => el.dataset.maskRevealed === 'true'
     ).length;
-    setStudyTotalTargets(allTargets.length);
-    setStudyRevealedCount(studyRevealAll ? allTargets.length : revealed);
+    const nextTotal = allTargets.length;
+    const nextRevealed = studyRevealAll ? allTargets.length : revealed;
+    setStudyTotalTargets((prev) => (prev === nextTotal ? prev : nextTotal));
+    setStudyRevealedCount((prev) => (prev === nextRevealed ? prev : nextRevealed));
   }, [studyMaskScope, studyRevealAll]);
 
   useEffect(() => {
@@ -1168,6 +1234,42 @@ export const NoteEditor = React.memo(function NoteEditor({
       }
     },
     [onOpenLinkedNote]
+  );
+
+  const handleActiveFontSizeChange = useCallback((detectedSize: number) => {
+    if (performance.now() < suppressFontSizeEchoUntilRef.current) {
+      return;
+    }
+    activeToolbarFontSizeRef.current = detectedSize;
+    setActiveToolbarFontSize((prev) => (prev === detectedSize ? prev : detectedSize));
+  }, []);
+
+  const handleActiveColorsChange = useCallback(
+    (next: { textColor: EditorColorId | null; highlightColor: EditorColorId | null }) => {
+      setActiveSelectionColors((prev) =>
+        prev.textColor === next.textColor && prev.highlightColor === next.highlightColor
+          ? prev
+          : next
+      );
+    },
+    []
+  );
+
+  const handleActiveMarksChange = useCallback(
+    (next: Partial<Record<InlineMarkKind, boolean>>) => {
+      setActiveSelectionMarks((prev) => {
+        const prevKeys = Object.keys(prev) as InlineMarkKind[];
+        const nextKeys = Object.keys(next) as InlineMarkKind[];
+        if (
+          prevKeys.length === nextKeys.length &&
+          nextKeys.every((k) => Boolean(prev[k]) === Boolean(next[k]))
+        ) {
+          return prev;
+        }
+        return next;
+      });
+    },
+    []
   );
 
   const vimActive = Boolean(vimModeEnabled || note?.vimMode);
@@ -1309,7 +1411,9 @@ export const NoteEditor = React.memo(function NoteEditor({
 
   const triggerInsertBlock = (
     type: BlockType,
-    listStyle?: ListStyleOption
+    listStyle?: ListStyleOption,
+    canvasVisualMode?: 'spatial' | 'excaliself',
+    studioStarter?: UnifiedStudioStarter
   ) => {
     if (isReadOnly) return;
     setActiveToolbarMenu(null);
@@ -1322,6 +1426,7 @@ export const NoteEditor = React.memo(function NoteEditor({
         listStyle && listStyle !== 'decimal'
           ? `\n<!-- list-style:${listStyle} -->\n1. Step one\n`
           : '\n1. Step one\n';
+      const canvasPayload = createDefaultExcaliselfCanvasPayload(studioStarter || 'blank');
       const snippets: Record<BlockType, string> = {
         paragraph: '\n',
         h1: '\n# Heading 1\n',
@@ -1353,7 +1458,7 @@ export const NoteEditor = React.memo(function NoteEditor({
         chart: `\n:::chart\n${JSON.stringify(createDefaultChartPayload())}\n:::\n`,
         include: '\n:::include\n{"noteId":"","heading":"","showHeader":true}\n:::\n',
         tabs: `\n:::tabs\n${JSON.stringify(createDefaultTabsPayload())}\n:::\n`,
-        canvas: `\n:::canvas\n${JSON.stringify(createDefaultCanvasPayload())}\n:::\n`,
+        canvas: `\n:::canvas\n${JSON.stringify(canvasPayload)}\n:::\n`,
         network: `\n:::network\n${JSON.stringify(createDefaultNetworkPayload())}\n:::\n`,
         pdf: '\n:::pdf\n{"title":"Document.pdf","url":""}\n:::\n',
         columns: '\n:::columns 2\nColumn 1\n|||\nColumn 2\n:::\n',
@@ -1363,7 +1468,18 @@ export const NoteEditor = React.memo(function NoteEditor({
       commitBodyChange(activeBody + snippets[type]);
       return;
     }
-    setInsertRequest({ type, listStyle, nonce: Date.now() });
+    setInsertRequest({
+      type,
+      listStyle,
+      canvasVisualMode: canvasVisualMode ?? (type === 'canvas' ? 'excaliself' : undefined),
+      studioStarter,
+      nonce: Date.now(),
+    });
+  };
+
+  const triggerInsertVisualStudio = (starter: UnifiedStudioStarter) => {
+    setActiveVisualStarter(starter);
+    triggerInsertBlock('canvas', undefined, 'excaliself', starter);
   };
 
   const handleClearInlineFormatting = () => {
@@ -3652,28 +3768,54 @@ export const NoteEditor = React.memo(function NoteEditor({
                 </div>
               </TooltipHint>
 
+              {/* All-in-One Visual Studio Split Dropdown */}
+              {(() => {
+                const activeMeta =
+                  UNIFIED_STUDIO_STARTERS.find((s) => s.id === activeVisualStarter) ??
+                  UNIFIED_STUDIO_STARTERS[0];
+                const ActiveIcon = activeMeta.icon;
+                return (
+                  <TooltipHint
+                    label={`Jeevan Draw · ${activeMeta.label}`}
+                    description="Insert Jeevan Draw (/draw or /mindmap): Whiteboard, Paint & Krita brushes, Miro Cards, Stickies, Mind Map, Charts, Flowcharts & Network Lab"
+                  >
+                    <div className="inline-flex items-center">
+                      <button
+                        type="button"
+                        disabled={isReadOnly}
+                        onMouseDown={(e) => e.preventDefault()}
+                        aria-label={`Insert Jeevan Draw (${activeMeta.label})`}
+                        onClick={() => triggerInsertVisualStudio(activeMeta.id)}
+                        className="w-6 h-7 rounded-l-md hover:bg-slate-200/70 dark:hover:bg-slate-800 flex items-center justify-center transition-colors disabled:opacity-35"
+                      >
+                        <ActiveIcon
+                          className="w-3.5 h-3.5"
+                          style={{ color: activeMeta.color }}
+                        />
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isReadOnly}
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={(e) =>
+                          toggleToolbarMenu('drawStudio', e.currentTarget, 320)
+                        }
+                        aria-label="Jeevan Draw starter options"
+                        aria-expanded={activeToolbarMenu?.kind === 'drawStudio'}
+                        className={`w-3.5 h-7 rounded-r-md flex items-center justify-center transition-colors disabled:opacity-35 ${
+                          activeToolbarMenu?.kind === 'drawStudio'
+                            ? 'bg-slate-200/95 dark:bg-slate-700 text-[#f27f29]'
+                            : 'text-slate-400 hover:bg-slate-200/70 dark:hover:bg-slate-800 hover:text-slate-600 dark:hover:text-slate-200'
+                        }`}
+                      >
+                        <ChevronDown className="w-2.5 h-2.5" />
+                      </button>
+                    </div>
+                  </TooltipHint>
+                );
+              })()}
+
               {[
-                {
-                  icon: Pencil,
-                  label: 'Paint & Krita Art Studio',
-                  desc: 'MS Paint & Krita brushes, symmetry, 4 layers, shapes & Study Tape',
-                  type: 'sketch' as BlockType,
-                  color: '#9333ea',
-                },
-                {
-                  icon: GitFork,
-                  label: 'Mind Map (Xmind Studio)',
-                  desc: '8 layouts, relationships, boundaries, summaries & pitch deck',
-                  type: 'mindmap' as BlockType,
-                  color: '#059669',
-                },
-                {
-                  icon: Shield,
-                  label: 'Network & Firewall Lab',
-                  desc: 'Packet Tracer topology, NGFW rules, VLANs & CIDR trace',
-                  type: 'network' as BlockType,
-                  color: '#dc2626',
-                },
                 {
                   icon: Mic,
                   label: 'Voice Memo',
@@ -3796,9 +3938,16 @@ export const NoteEditor = React.memo(function NoteEditor({
                       const Icon = item.icon;
                       return (
                         <button
-                          key={item.type}
+                          key={`${item.type}_${item.canvasVisualMode || ''}_${item.studioStarter || ''}`}
                           type="button"
-                          onClick={() => triggerInsertBlock(item.type)}
+                          onClick={() =>
+                            triggerInsertBlock(
+                              item.type,
+                              undefined,
+                              item.canvasVisualMode,
+                              item.studioStarter
+                            )
+                          }
                           className="w-full px-2 py-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2 text-left transition-colors"
                         >
                           <span
@@ -4564,6 +4713,61 @@ export const NoteEditor = React.memo(function NoteEditor({
                           />
                         </span>
                       ))}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* Floating Compact Unified Jeevan Draw Dropdown */}
+          {activeToolbarMenu?.kind === 'drawStudio' && !isReadOnly && (
+            <div
+              onMouseDown={(e) => e.preventDefault()}
+              style={{ left: `${activeToolbarMenu.left}px` }}
+              className="absolute top-full mt-1.5 w-[320px] max-w-[calc(100vw-16px)] rounded-xl border border-slate-200/90 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-xl z-40 p-2 space-y-1.5"
+            >
+              <div className="px-1 flex items-center justify-between gap-2">
+                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                  Jeevan Draw · All-in-One Canvas
+                </span>
+                <span className="text-[9.5px] font-mono text-slate-400">
+                  /draw · /mindmap
+                </span>
+              </div>
+              <p className="px-1 text-[10px] text-slate-500 dark:text-slate-400 leading-snug">
+                Every tool lives in Jeevan Draw — pick a quick starter:
+              </p>
+              <div className="grid grid-cols-2 gap-1">
+                {UNIFIED_STUDIO_STARTERS.map((opt) => {
+                  const Icon = opt.icon;
+                  const active = activeVisualStarter === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => triggerInsertVisualStudio(opt.id)}
+                      className={`px-2 py-1.5 rounded-lg flex items-center gap-2 text-left transition-colors ${
+                        active
+                          ? 'bg-orange-50/90 dark:bg-orange-950/35 ring-1 ring-[#f27f29]/50'
+                          : 'hover:bg-slate-100/90 dark:hover:bg-slate-800/80'
+                      }`}
+                    >
+                      <span
+                        className="w-6 h-6 rounded-md bg-slate-100 dark:bg-slate-800 flex items-center justify-center shrink-0"
+                        style={{ color: opt.color }}
+                      >
+                        <Icon className="w-3.5 h-3.5" />
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <div className="text-[11px] font-bold text-slate-800 dark:text-slate-100 truncate">
+                          {opt.label}
+                        </div>
+                        <div className="text-[9.5px] text-slate-400 truncate">
+                          {opt.hint}
+                        </div>
+                      </div>
                     </button>
                   );
                 })}
@@ -5785,15 +5989,9 @@ export const NoteEditor = React.memo(function NoteEditor({
                 }
                 onChangeMarkdown={handleBlocksChangeMarkdown}
                 insertBlockRequest={insertRequest}
-                onActiveFontSizeChange={(detectedSize) => {
-                  if (performance.now() < suppressFontSizeEchoUntilRef.current) {
-                    return;
-                  }
-                  activeToolbarFontSizeRef.current = detectedSize;
-                  setActiveToolbarFontSize(detectedSize);
-                }}
-                onActiveColorsChange={setActiveSelectionColors}
-                onActiveMarksChange={setActiveSelectionMarks}
+                onActiveFontSizeChange={handleActiveFontSizeChange}
+                onActiveColorsChange={handleActiveColorsChange}
+                onActiveMarksChange={handleActiveMarksChange}
               />
             </Suspense>
           ) : (
