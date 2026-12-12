@@ -12,6 +12,7 @@ import {
   formatBackupPreviewCounts,
   type WorkspaceBackupPreview,
 } from '../lib/backupExportImport';
+import { normalizeBackupPassword } from '../lib/cryptoBackup';
 
 export interface PendingEncryptedBackupFile {
   filename: string;
@@ -103,7 +104,7 @@ export function WorkspaceBackupPreviewCard({
             </button>
             <button
               type="submit"
-              disabled={unlocking || !passwordDraft.trim()}
+              disabled={unlocking || !normalizeBackupPassword(passwordDraft)}
               className="h-8 px-3.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-50"
             >
               {unlocking ? (

@@ -70,7 +70,7 @@ import {
   STORAGE_WARNING_THRESHOLD_PERCENT,
   measureLocalStorageUsage,
 } from '../lib/storage';
-import { hashAppLockPin } from '../lib/cryptoBackup';
+import { hashAppLockPin, normalizeBackupPassword } from '../lib/cryptoBackup';
 
 export type SettingsSectionId =
   | 'profile'
@@ -767,7 +767,11 @@ export function SettingsView({
     setPendingEncryptedBackup(null);
     try {
       const text = await file.text();
-      await inspectBackupPayload(text, file.name, importPass || undefined);
+      await inspectBackupPayload(
+        text,
+        file.name,
+        normalizeBackupPassword(importPass) ? importPass : undefined
+      );
     } catch (err) {
       setImportStatus({
         kind: 'error',

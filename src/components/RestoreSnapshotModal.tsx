@@ -16,6 +16,7 @@ import {
   type WorkspaceBackupPreview,
 } from '../lib/providerCatalog';
 import { computeWorkspaceCounts } from '../lib/backupExportImport';
+import { normalizeBackupPassword } from '../lib/cryptoBackup';
 import { buildSafeFileAccept } from '../lib/notesImporter';
 import {
   WorkspaceBackupPreviewCard,
@@ -76,7 +77,9 @@ export function RestoreSnapshotModal({
     try {
       const workspace = await extractWorkspaceFromSnapshot(
         snapshot,
-        snapshot.encrypted ? decryptPassword : undefined
+        snapshot.encrypted && normalizeBackupPassword(decryptPassword)
+          ? decryptPassword
+          : undefined
       );
       setPendingPreview({
         workspace,
@@ -143,7 +146,11 @@ export function RestoreSnapshotModal({
     setBusyId('file_import');
     try {
       const text = await file.text();
-      await inspectFilePayload(text, file.name, decryptPassword || undefined);
+      await inspectFilePayload(
+        text,
+        file.name,
+        normalizeBackupPassword(decryptPassword) ? decryptPassword : undefined
+      );
     } catch (err) {
       setError(
         err instanceof Error ? err.message : 'Unable to read backup file.'

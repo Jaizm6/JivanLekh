@@ -18,6 +18,17 @@ export const LEGACY_PBKDF2_ITERATIONS = 100_000;
 export const PIN_PBKDF2_ITERATIONS = PBKDF2_ITERATIONS_NEW;
 export const MAX_SUPPORTED_SYNC_SCHEMA_VERSION = 2;
 export const JIVANLEKH_E2EE_SYNC_FORMAT = 'jivanlekh-e2ee-sync-v1';
+export const SYNC_DECRYPT_MISMATCH_MESSAGE =
+  "Sync encryption passphrase doesn't match the remote file. Enter the current passphrase.";
+
+export class SyncDecryptError extends Error {
+  readonly code = 'SYNC_DECRYPT_FAILED' as const;
+
+  constructor(message = SYNC_DECRYPT_MISMATCH_MESSAGE) {
+    super(message);
+    this.name = 'SyncDecryptError';
+  }
+}
 
 export interface EncryptedSyncBundle {
   format: typeof JIVANLEKH_E2EE_SYNC_FORMAT;
@@ -194,12 +205,20 @@ const syncAesKeyCache = new Map<
   { key: CryptoKey; iterations: number }
 >();
 
+/**
+ * Monotonically increasing request counter guarding async PBKDF2 key derivations
+ * so an older in-flight derivation can never overwrite a newer cached key or
+ * repopulate a cleared cache.
+ */
+let syncKeyDerivationCounter = 0;
+
 export function generateSyncSalt(): string {
   const bytes = crypto.getRandomValues(new Uint8Array(16));
   return toBase64Fast(bytes);
 }
 
 export function clearSyncKeyCache(): void {
+  syncKeyDerivationCounter += 1;
   syncAesKeyCache.clear();
 }
 
@@ -208,7 +227,7 @@ export function hasCachedSyncKey(saltB64?: string | null): boolean {
   return syncAesKeyCache.has(saltB64.trim());
 }
 
-function getCachedSyncKey(
+export function getCachedSyncKey(
   saltB64: string,
   expectedIterations?: number
 ): CryptoKey | null {
@@ -223,16 +242,21 @@ function getCachedSyncKey(
   return entry.key;
 }
 
-function cacheSyncKey(
+export function cacheSyncKey(
   saltB64: string,
   key: CryptoKey,
-  iterations: number
-): void {
+  iterations: number,
+  requestId?: number
+): boolean {
+  if (requestId !== undefined && requestId !== syncKeyDerivationCounter) {
+    return false;
+  }
   if (syncAesKeyCache.size >= 16 && !syncAesKeyCache.has(saltB64)) {
     const oldest = syncAesKeyCache.keys().next().value;
     if (oldest) syncAesKeyCache.delete(oldest);
   }
   syncAesKeyCache.set(saltB64, { key, iterations });
+  return true;
 }
 
 export async function sha256Hex(input: string): Promise<string> {
@@ -271,6 +295,7 @@ async function deriveAesGcmKey(
 /**
  * Derives and caches the non-extractable AES-256-GCM sync CryptoKey once for a
  * given base64 salt (using 600,000 iterations by default).
+ * Uses a monotonic request counter so an older derivation never overwrites a newer key.
  */
 export async function unlockSyncAesKey(
   passphrase: string,
@@ -285,9 +310,10 @@ export async function unlockSyncAesKey(
   if (!cleanSalt) {
     throw new Error('Sync salt is required.');
   }
+  const requestId = ++syncKeyDerivationCounter;
   const saltBytes = fromBase64Fast(cleanSalt);
   const key = await deriveAesGcmKey(cleanPass, saltBytes, iterations);
-  cacheSyncKey(cleanSalt, key, iterations);
+  cacheSyncKey(cleanSalt, key, iterations, requestId);
   return key;
 }
 
@@ -334,9 +360,10 @@ export async function encryptPayloadAesGcm(
         'Sync passphrase is required for AES-256-GCM encryption.'
       );
     }
+    const requestId = reuseCachedKey ? ++syncKeyDerivationCounter : undefined;
     key = await deriveAesGcmKey(cleanPass, saltBytes, SYNC_PBKDF2_ITERATIONS);
     if (reuseCachedKey) {
-      cacheSyncKey(saltB64, key, SYNC_PBKDF2_ITERATIONS);
+      cacheSyncKey(saltB64, key, SYNC_PBKDF2_ITERATIONS, requestId);
     }
   }
 
@@ -364,6 +391,15 @@ export async function encryptPayloadAesGcm(
 }
 
 /**
+ * Normalizes a backup/export password consistently across all encrypt/decrypt call sites
+ * (trims leading/trailing whitespace and applies Unicode NFC normalization).
+ */
+export function normalizeBackupPassword(password?: string | null): string {
+  if (typeof password !== 'string') return '';
+  return password.trim().normalize('NFC');
+}
+
+/**
  * Encrypts a backup or locked-note payload with a fresh 16-byte salt and
  * 600,000 PBKDF2-SHA256 iterations (XChaCha20-Poly1305).
  */
@@ -371,7 +407,11 @@ export async function encryptBackupPayload(
   plaintextJson: string,
   password: string
 ): Promise<EncryptedEnvelope> {
-  return encryptPayloadXChaCha(plaintextJson, password, 'jivanlekh:vault:v2');
+  const normalized = normalizeBackupPassword(password);
+  if (!normalized) {
+    throw new Error('Enter your backup password to continue');
+  }
+  return encryptPayloadXChaCha(plaintextJson, normalized, 'jivanlekh:vault:v2');
 }
 
 async function decryptAesGcmWithKey(
@@ -397,16 +437,12 @@ async function decryptAesGcmWithKey(
   return new TextDecoder().decode(decryptedBuffer);
 }
 
-/**
- * Decrypts a backup or locked-note envelope (XChaCha20-Poly1305 or AES-256-GCM).
- * Always honors `envelope.iterations`, falling back to legacy 100,000 for old files.
- */
-export async function decryptBackupPayload(
+async function decryptBackupPayloadWithCandidate(
   envelope: EncryptedEnvelope,
-  password: string
+  candidatePassword: string
 ): Promise<string> {
   if (envelope.alg === 'XCHACHA20-POLY1305') {
-    return decryptPayloadXChaCha(envelope, password);
+    return decryptPayloadXChaCha(envelope, candidatePassword);
   }
   const salt = fromBase64Fast(envelope.salt);
   const iterations =
@@ -415,8 +451,35 @@ export async function decryptBackupPayload(
     envelope.iterations > 0
       ? Math.floor(envelope.iterations)
       : LEGACY_PBKDF2_ITERATIONS;
-  const key = await deriveAesGcmKey(password, salt, iterations);
+  const key = await deriveAesGcmKey(candidatePassword, salt, iterations);
   return decryptAesGcmWithKey(envelope, key);
+}
+
+/**
+ * Decrypts a backup or locked-note envelope (XChaCha20-Poly1305 or AES-256-GCM).
+ * Always honors `envelope.iterations`, falling back to legacy 100,000 for old files.
+ * Tries the normalized password first; if that fails and the raw password differs,
+ * retries with the raw untrimmed password so backups made before this change still open.
+ */
+export async function decryptBackupPayload(
+  envelope: EncryptedEnvelope,
+  password: string
+): Promise<string> {
+  const normalized = normalizeBackupPassword(password);
+  if (normalized) {
+    try {
+      return await decryptBackupPayloadWithCandidate(envelope, normalized);
+    } catch (normalizedErr) {
+      if (password && password !== normalized) {
+        return await decryptBackupPayloadWithCandidate(envelope, password);
+      }
+      throw normalizedErr;
+    }
+  }
+  if (password) {
+    return await decryptBackupPayloadWithCandidate(envelope, password);
+  }
+  throw new Error('Enter your backup password to continue');
 }
 
 // ============================================================================
@@ -649,16 +712,14 @@ export async function deserializeWorkspaceFromSync(
 
     if (envelope.alg === 'XCHACHA20-POLY1305') {
       if (!cleanPass) {
-        throw new Error(
-          'Synced drive data is encrypted. Enter your Sync Passphrase in Sync Rules.'
-        );
+        clearSyncKeyCache();
+        throw new SyncDecryptError();
       }
       try {
         decryptedJson = await decryptPayloadXChaCha(envelope, cleanPass);
       } catch {
-        throw new Error(
-          'Unable to decrypt remote sync data — check your Sync Passphrase in Sync Rules.'
-        );
+        clearSyncKeyCache();
+        throw new SyncDecryptError();
       }
     } else {
       const cachedKey = getCachedSyncKey(remoteSalt, envelopeIterations);
@@ -666,33 +727,31 @@ export async function deserializeWorkspaceFromSync(
         try {
           decryptedJson = await decryptAesGcmWithKey(envelope, cachedKey);
         } catch {
-          // Cached key failed (e.g. passphrase changed); retry with current passphrase if present
+          clearSyncKeyCache();
           if (!cleanPass) {
-            throw new Error(
-              'Unable to decrypt remote sync data — re-enter your Sync Passphrase in Sync Rules.'
-            );
+            throw new SyncDecryptError();
           }
           try {
+            const requestId = ++syncKeyDerivationCounter;
             const freshKey = await deriveAesGcmKey(
               cleanPass,
               fromBase64Fast(remoteSalt),
               envelopeIterations
             );
             decryptedJson = await decryptAesGcmWithKey(envelope, freshKey);
-            cacheSyncKey(remoteSalt, freshKey, envelopeIterations);
+            cacheSyncKey(remoteSalt, freshKey, envelopeIterations, requestId);
           } catch {
-            throw new Error(
-              'Unable to decrypt remote sync data — check your Sync Passphrase in Sync Rules.'
-            );
+            clearSyncKeyCache();
+            throw new SyncDecryptError();
           }
         }
       } else {
         if (!cleanPass) {
-          throw new Error(
-            'Synced drive data is AES-256 encrypted. Enter your Sync Passphrase in Sync Rules.'
-          );
+          clearSyncKeyCache();
+          throw new SyncDecryptError();
         }
         try {
+          const requestId = ++syncKeyDerivationCounter;
           const derivedKey = await deriveAesGcmKey(
             cleanPass,
             fromBase64Fast(remoteSalt),
@@ -700,11 +759,10 @@ export async function deserializeWorkspaceFromSync(
           );
           decryptedJson = await decryptAesGcmWithKey(envelope, derivedKey);
           // Cache non-extractable CryptoKey keyed by salt ONLY after decryption succeeds
-          cacheSyncKey(remoteSalt, derivedKey, envelopeIterations);
+          cacheSyncKey(remoteSalt, derivedKey, envelopeIterations, requestId);
         } catch {
-          throw new Error(
-            'Unable to decrypt remote sync data — check your Sync Passphrase in Sync Rules.'
-          );
+          clearSyncKeyCache();
+          throw new SyncDecryptError();
         }
       }
     }

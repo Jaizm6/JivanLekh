@@ -15,6 +15,7 @@ import {
   deserializeWorkspaceFromSync,
   encryptBackupPayload,
   formatBackupFilename,
+  normalizeBackupPassword,
   serializeWorkspaceForSync,
   sha256Hex,
   stripDeviceOnlySettings,
@@ -696,6 +697,7 @@ export async function createBackupSnapshotForDestination(
   options: {
     encryptionEnabled?: boolean;
     encryptionPassword?: string;
+    encryptionRequired: boolean;
     providerState?: ProviderConnectionState;
   }
 ): Promise<BackupSnapshotResult> {
@@ -706,6 +708,13 @@ export async function createBackupSnapshotForDestination(
   }
   if (destinationId !== 'local_device' && !options.providerState?.connected) {
     throw new Error(`${getProviderName(destinationId)} is not connected.`);
+  }
+
+  const shouldEncrypt = Boolean(options.encryptionEnabled);
+  const cleanPassword = normalizeBackupPassword(options.encryptionPassword);
+
+  if (options.encryptionRequired && (!shouldEncrypt || !cleanPassword)) {
+    throw new Error('Enter your backup password to continue');
   }
 
   const now = new Date();
@@ -721,10 +730,10 @@ export async function createBackupSnapshotForDestination(
   let snapshotContent: SnapshotContentPayload;
   let uploadText: string;
 
-  if (options.encryptionEnabled && options.encryptionPassword) {
+  if (shouldEncrypt && cleanPassword) {
     const envelope = await encryptBackupPayload(
       plaintextJson,
-      options.encryptionPassword
+      cleanPassword
     );
     uploadText = serializeEncryptedBackupFile(
       envelope,

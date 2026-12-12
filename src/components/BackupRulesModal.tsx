@@ -16,6 +16,7 @@ import {
 } from '../lib/providerCatalog';
 import { saveLocalDirectoryHandle } from '../lib/localFolderStore';
 import { computeNextBackupAt } from '../lib/storage';
+import { normalizeBackupPassword } from '../lib/cryptoBackup';
 import { ProviderLogo } from './ProviderLogos';
 
 interface Props {
@@ -47,6 +48,7 @@ export function BackupRulesModal({
   const [draft, setDraft] = useState<BackupRulesConfig>(rules);
   const [password, setPassword] = useState(runtimePassword);
   const [folderError, setFolderError] = useState<string | null>(null);
+  const [passwordError, setPasswordError] = useState<string | null>(null);
 
   if (!open) return null;
 
@@ -95,20 +97,31 @@ export function BackupRulesModal({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    const normalizedPassword = draft.encryptionEnabled
+      ? normalizeBackupPassword(password)
+      : '';
+    if (draft.encryptionEnabled && !normalizedPassword) {
+      setPasswordError('Enter your backup password to continue');
+      return;
+    }
+    setPasswordError(null);
     const validDestinations = draft.enabledDestinations.filter((dest) => {
       if (isProviderComingSoon(dest)) return false;
       if (isSecondaryBackupOnlyProvider(dest) && !hasPrimary) return false;
       return true;
     });
+    const scheduleChanged =
+      draft.schedule !== rules.schedule ||
+      draft.dailyTime !== rules.dailyTime ||
+      !rules.nextScheduledBackupAt;
     const nextRules: BackupRulesConfig = {
       ...draft,
       enabledDestinations: validDestinations,
-      nextScheduledBackupAt: computeNextBackupAt(
-        draft.schedule,
-        draft.dailyTime
-      ),
+      nextScheduledBackupAt: scheduleChanged
+        ? computeNextBackupAt(draft.schedule, draft.dailyTime)
+        : rules.nextScheduledBackupAt,
     };
-    onSave(nextRules, password);
+    onSave(nextRules, normalizedPassword);
     onClose();
   };
 
@@ -405,10 +418,18 @@ export function BackupRulesModal({
                   type="password"
                   required
                   value={password}
-                  onChange={(e) => setPassword(e.target.value)}
+                  onChange={(e) => {
+                    setPasswordError(null);
+                    setPassword(e.target.value);
+                  }}
                   placeholder="Enter strong encryption passphrase"
                   className="w-full h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs text-slate-900 dark:text-slate-100"
                 />
+                {passwordError && (
+                  <p className="text-[11px] font-medium text-rose-600 dark:text-rose-400">
+                    {passwordError}
+                  </p>
+                )}
               </div>
               <div className="space-y-1">
                 <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400">

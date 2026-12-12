@@ -74,10 +74,13 @@ import {
   mergeJivanlekhData,
 } from './lib/syncMerge';
 import {
+  SYNC_DECRYPT_MISMATCH_MESSAGE,
+  SyncDecryptError,
   clearSyncKeyCache,
   generateSyncSalt,
   hasCachedSyncKey,
   hashAppLockPin,
+  normalizeBackupPassword,
   preserveLocalDeviceSettings,
   unlockSyncAesKey,
   verifyAppLockPin,
@@ -196,6 +199,35 @@ async function checkChargingAllowed(onlyCharging: boolean): Promise<boolean> {
     // Allow when Battery API is unavailable
   }
   return true;
+}
+
+const SCHEDULED_BACKUP_BACKOFF_MINUTES = [15, 30, 60] as const;
+
+function computeScheduledBackupRetryAt(
+  consecutiveFailures: number,
+  fromMs = Date.now()
+): { nextRetryAt: string; delayMinutes: number } {
+  const index = Math.min(
+    Math.max(0, consecutiveFailures - 1),
+    SCHEDULED_BACKUP_BACKOFF_MINUTES.length - 1
+  );
+  const delayMinutes = SCHEDULED_BACKUP_BACKOFF_MINUTES[index];
+  return {
+    nextRetryAt: new Date(fromMs + delayMinutes * 60_000).toISOString(),
+    delayMinutes,
+  };
+}
+
+interface ScheduledBackupFailureItem {
+  destinationId: BackupDestinationId;
+  name: string;
+  reason: string;
+}
+
+interface ScheduledBackupFailureBannerState {
+  kind: 'partial' | 'failed';
+  retryDelayMinutes: number | null;
+  failures: ScheduledBackupFailureItem[];
 }
 
 type SuccessfulLoadResult = Extract<WorkspaceLoadResult, { ok: true }>;
@@ -441,6 +473,22 @@ function AppWorkspace({
     Record<ConcreteProviderId, ProviderConnectionState>
   >(() => loadProviderStates());
   const [backupRuntimePassword, setBackupRuntimePassword] = useState('');
+  const backupRuntimePasswordRef = useRef(backupRuntimePassword);
+  backupRuntimePasswordRef.current = backupRuntimePassword;
+  const [scheduledBackupWaitingForPassword, setScheduledBackupWaitingForPassword] =
+    useState(false);
+  const scheduledBackupLockRef = useRef(false);
+  const scheduledBackupFailuresRef = useRef(0);
+  const [scheduledBackupGoogleAuthDests, setScheduledBackupGoogleAuthDests] =
+    useState<Array<'gdrive' | 'jivanlekh_cloud'>>([]);
+  const [reconnectingGoogleForBackup, setReconnectingGoogleForBackup] =
+    useState(false);
+  const [scheduledBackupFailureBanner, setScheduledBackupFailureBanner] =
+    useState<ScheduledBackupFailureBannerState | null>(null);
+  const [scheduledBackupConditionStatus, setScheduledBackupConditionStatus] =
+    useState<'Waiting for Wi-Fi' | 'Waiting for charger' | 'Waiting for network' | null>(
+      null
+    );
   // Passphrase is kept strictly in React memory for the active session — never stored in sessionStorage/localStorage
   const [syncRuntimePassword, setSyncRuntimePassword] = useState<string>('');
   const syncRuntimePasswordRef = useRef(syncRuntimePassword);
@@ -943,11 +991,23 @@ function AppWorkspace({
         const runSyncAttempt = async (providerArg: ProviderConnectionState) => {
           const currentLocal = workspaceRef.current;
           const localHash = await computeWorkspaceHash(currentLocal);
-          const pullResult = await pullWorkspaceFromProvider(
-            providerArg,
-            currentLocal,
-            activeSyncPassphrase
-          );
+
+          // STEP 1 & 2: PULL & DECRYPT
+          let pullResult;
+          try {
+            pullResult = await pullWorkspaceFromProvider(
+              providerArg,
+              currentLocal,
+              activeSyncPassphrase
+            );
+          } catch (pullErr) {
+            // PULL-FAILURE ABORT PATH: never merge and never push; keep local data untouched
+            if (pullErr instanceof SyncDecryptError) {
+              clearSyncKeyCache();
+            }
+            throw pullErr;
+          }
+
           const remote = pullResult?.workspace ?? null;
 
           if (
@@ -961,6 +1021,7 @@ function AppWorkspace({
             }));
           }
 
+          // STEP 3: MERGE
           let merged = currentLocal;
           let remoteHash: string | null = null;
           let remoteChanged = true;
@@ -995,6 +1056,7 @@ function AppWorkspace({
             }));
           }
 
+          // STEP 4: PUSH
           const pushRes = await pushWorkspaceToProvider(providerArg, merged, {
             syncPassphrase: pushSyncPassphrase,
             syncSalt: activeSyncSalt,
@@ -1016,6 +1078,11 @@ function AppWorkspace({
         try {
           await runSyncAttempt(activeProviderSnapshot);
         } catch (firstErr) {
+          // Never treat a pull decrypt failure as a Google auth error; abort sync cycle immediately
+          if (firstErr instanceof SyncDecryptError) {
+            clearSyncKeyCache();
+            throw firstErr;
+          }
           const msg =
             firstErr instanceof Error ? firstErr.message.toLowerCase() : '';
           const isGoogleAuthError =
@@ -1066,8 +1133,15 @@ function AppWorkspace({
         setRuntimeStatus('synced');
         setStatusNote(null);
       } catch (err) {
+        if (err instanceof SyncDecryptError) {
+          clearSyncKeyCache();
+        }
         const msg =
-          err instanceof Error ? err.message : 'Sync interrupted cleanly';
+          err instanceof SyncDecryptError
+            ? SYNC_DECRYPT_MISMATCH_MESSAGE
+            : err instanceof Error
+              ? err.message
+              : 'Sync interrupted cleanly';
         setProviders((prev) => ({
           ...prev,
           [providerId]: {
@@ -1124,6 +1198,14 @@ function AppWorkspace({
       };
 
       try {
+        const rules = backupRulesRef.current;
+        const normalizedPass = normalizeBackupPassword(
+          backupRuntimePasswordRef.current
+        );
+        if (rules.encryptionEnabled && !normalizedPass) {
+          throw new Error('Enter your backup password to continue');
+        }
+
         const [
           { createBackupSnapshotForDestination },
           { ensureGoogleAccessToken, connectGoogleAccount },
@@ -1132,7 +1214,6 @@ function AppWorkspace({
           import('./lib/googleAuth'),
         ]);
 
-        const rules = backupRulesRef.current;
         let providerState =
           destinationId !== 'local_device'
             ? providersRef.current[destinationId]
@@ -1156,9 +1237,9 @@ function AppWorkspace({
 
         const runBackup = (ps?: ProviderConnectionState) =>
           createBackupSnapshotForDestination(destinationId, workspaceRef.current, {
-            encryptionEnabled:
-              rules.encryptionEnabled && backupRuntimePassword.length > 0,
-            encryptionPassword: backupRuntimePassword,
+            encryptionEnabled: rules.encryptionEnabled,
+            encryptionPassword: normalizedPass,
+            encryptionRequired: rules.encryptionEnabled,
             providerState: ps,
           });
 
@@ -1282,112 +1363,361 @@ function AppWorkspace({
   const handleRunScheduledBackups = useCallback(async () => {
     const rules = backupRulesRef.current;
     if (rules.schedule === 'manual' || rules.enabledDestinations.length === 0) {
+      scheduledBackupFailuresRef.current = 0;
+      setScheduledBackupWaitingForPassword(false);
+      setScheduledBackupConditionStatus(null);
+      setScheduledBackupGoogleAuthDests([]);
+      setScheduledBackupFailureBanner(null);
       return;
     }
 
-    const netOk = await checkNetworkAllowed(rules.network);
-    const powerOk = await checkChargingAllowed(rules.onlyWhileCharging);
-    if (!netOk || !powerOk) return;
+    const normalizedPass = normalizeBackupPassword(
+      backupRuntimePasswordRef.current
+    );
+    if (rules.encryptionEnabled && !normalizedPass) {
+      setScheduledBackupWaitingForPassword(true);
+      setStatusNote(
+        'Scheduled backup is waiting. Enter your backup password.'
+      );
+      return;
+    }
 
-    const [
-      { computeWorkspaceHash, createBackupSnapshotForDestination },
-      { getGoogleAccessToken },
-    ] = await Promise.all([
-      import('./lib/providers'),
-      import('./lib/googleAuth'),
-    ]);
+    if (scheduledBackupLockRef.current) return;
+    scheduledBackupLockRef.current = true;
+    setScheduledBackupWaitingForPassword(false);
 
-    const currentHash = await computeWorkspaceHash(workspaceRef.current);
-    if (rules.onlyIfChanged && rules.lastContentHash === currentHash) {
+    const isGoogleTokenError = (msg: string): boolean => {
+      const low = msg.toLowerCase();
+      return (
+        low.includes('expired') ||
+        low.includes('re-authorize') ||
+        low.includes('reconnect') ||
+        low.includes('401') ||
+        low.includes('unauthorized') ||
+        low.includes('invalid_grant') ||
+        low.includes('access token')
+      );
+    };
+
+    try {
+      const netOk = await checkNetworkAllowed(rules.network);
+      if (!netOk) {
+        const msg =
+          rules.network === 'wifi_only'
+            ? 'Waiting for Wi-Fi'
+            : 'Waiting for network';
+        setScheduledBackupConditionStatus(msg);
+        setStatusNote(msg);
+        return;
+      }
+
+      const powerOk = await checkChargingAllowed(rules.onlyWhileCharging);
+      if (!powerOk) {
+        setScheduledBackupConditionStatus('Waiting for charger');
+        setStatusNote('Waiting for charger');
+        return;
+      }
+
+      setScheduledBackupConditionStatus(null);
+
+      const [
+        { computeWorkspaceHash, createBackupSnapshotForDestination },
+        { getGoogleAccessToken },
+      ] = await Promise.all([
+        import('./lib/providers'),
+        import('./lib/googleAuth'),
+      ]);
+
+      const currentHash = await computeWorkspaceHash(workspaceRef.current);
+      if (rules.onlyIfChanged && rules.lastContentHash === currentHash) {
+        scheduledBackupFailuresRef.current = 0;
+        setScheduledBackupFailureBanner(null);
+        setScheduledBackupGoogleAuthDests([]);
+        setBackupRules((prev) => ({
+          ...prev,
+          nextScheduledBackupAt: computeNextBackupAt(
+            prev.schedule,
+            prev.dailyTime
+          ),
+        }));
+        return;
+      }
+
+      const hasPrimary = hasConnectedPrimaryProvider(providersRef.current);
+      let anySucceeded = false;
+      let firstWarning: string | null = null;
+      const failures: ScheduledBackupFailureItem[] = [];
+      const googleAuthNeededDests: Array<'gdrive' | 'jivanlekh_cloud'> = [];
+
+      for (const dest of rules.enabledDestinations) {
+        const destName = getProviderName(dest);
+        if (isProviderComingSoon(dest)) {
+          failures.push({
+            destinationId: dest,
+            name: destName,
+            reason: 'Uploads are coming soon',
+          });
+          continue;
+        }
+        if (isSecondaryBackupOnlyProvider(dest) && !hasPrimary) {
+          failures.push({
+            destinationId: dest,
+            name: destName,
+            reason: 'Connect a primary backup provider first',
+          });
+          continue;
+        }
+        if (dest !== 'local_device' && !providersRef.current[dest]?.connected) {
+          failures.push({
+            destinationId: dest,
+            name: destName,
+            reason: 'Not connected',
+          });
+          continue;
+        }
+
+        let providerState =
+          dest !== 'local_device' ? providersRef.current[dest] : undefined;
+
+        if (dest === 'gdrive' || dest === 'jivanlekh_cloud') {
+          const token = getGoogleAccessToken();
+          if (!token) {
+            googleAuthNeededDests.push(dest);
+            failures.push({
+              destinationId: dest,
+              name: destName,
+              reason: 'Google sign-in required',
+            });
+            setProviders((prev) => ({
+              ...prev,
+              [dest]: {
+                ...prev[dest],
+                lastError: 'Scheduled backup needs Google sign-in',
+              },
+            }));
+            continue;
+          }
+          if (providerState) {
+            providerState = {
+              ...providerState,
+              credentials: {
+                ...(providerState.credentials ?? {}),
+                accessToken: token,
+              },
+            };
+          }
+        }
+
+        try {
+          const res = await createBackupSnapshotForDestination(
+            dest,
+            workspaceRef.current,
+            {
+              encryptionEnabled: rules.encryptionEnabled,
+              encryptionPassword: normalizedPass,
+              encryptionRequired: rules.encryptionEnabled,
+              providerState,
+            }
+          );
+          anySucceeded = true;
+          if (dest !== 'local_device') {
+            setProviders((prev) => ({
+              ...prev,
+              [dest]: {
+                ...prev[dest],
+                lastBackupAt: res.record.createdAt,
+                lastBackupFilename: res.record.filename,
+                lastError: null,
+              },
+            }));
+          }
+          if (res.snapshotStorageWarning && !firstWarning) {
+            firstWarning = res.snapshotStorageWarning;
+          }
+        } catch (err) {
+          const msg =
+            err instanceof Error
+              ? err.message
+              : `Scheduled backup to ${destName} failed.`;
+          if (
+            (dest === 'gdrive' || dest === 'jivanlekh_cloud') &&
+            isGoogleTokenError(msg)
+          ) {
+            if (!googleAuthNeededDests.includes(dest)) {
+              googleAuthNeededDests.push(dest);
+            }
+          }
+          failures.push({
+            destinationId: dest,
+            name: destName,
+            reason: msg,
+          });
+          if (dest !== 'local_device') {
+            setProviders((prev) => ({
+              ...prev,
+              [dest]: {
+                ...prev[dest],
+                lastError: msg,
+              },
+            }));
+          }
+        }
+      }
+
+      setScheduledBackupGoogleAuthDests(googleAuthNeededDests);
+
+      if (firstWarning) {
+        setBackupStorageWarning(firstWarning);
+      }
+
+      if (anySucceeded) {
+        scheduledBackupFailuresRef.current = 0;
+        const nowIso = new Date().toISOString();
+        const allSucceeded = failures.length === 0;
+        setBackupRules((prev) => ({
+          ...prev,
+          lastBackupAt: nowIso,
+          ...(allSucceeded ? { lastContentHash: currentHash } : {}),
+          nextScheduledBackupAt: computeNextBackupAt(
+            prev.schedule,
+            prev.dailyTime
+          ),
+        }));
+
+        if (allSucceeded) {
+          setScheduledBackupFailureBanner(null);
+          setScheduledBackupGoogleAuthDests([]);
+          setScheduledBackupConditionStatus(null);
+          setStatusNote(
+            firstWarning || 'Scheduled backup completed successfully.'
+          );
+        } else {
+          setScheduledBackupFailureBanner({
+            kind: 'partial',
+            retryDelayMinutes: null,
+            failures,
+          });
+          setStatusNote(
+            firstWarning ||
+              `Scheduled backup partially failed: ${failures
+                .map((f) => `${f.name}: ${f.reason}`)
+                .join('; ')}`
+          );
+        }
+      } else {
+        scheduledBackupFailuresRef.current += 1;
+        const { nextRetryAt, delayMinutes } = computeScheduledBackupRetryAt(
+          scheduledBackupFailuresRef.current
+        );
+        setBackupRules((prev) => ({
+          ...prev,
+          nextScheduledBackupAt: nextRetryAt,
+        }));
+
+        const nonGoogleAuthFailures = failures.filter(
+          (f) =>
+            !(
+              (f.destinationId === 'gdrive' ||
+                f.destinationId === 'jivanlekh_cloud') &&
+              googleAuthNeededDests.includes(f.destinationId)
+            )
+        );
+        if (nonGoogleAuthFailures.length > 0) {
+          setScheduledBackupFailureBanner({
+            kind: 'failed',
+            retryDelayMinutes: delayMinutes,
+            failures: nonGoogleAuthFailures,
+          });
+        } else {
+          setScheduledBackupFailureBanner(null);
+        }
+
+        if (googleAuthNeededDests.length > 0 && nonGoogleAuthFailures.length === 0) {
+          setStatusNote('Scheduled backup needs Google sign-in');
+        } else {
+          setStatusNote(
+            `Scheduled backup failed (retrying in ${delayMinutes} min): ${failures
+              .map((f) => `${f.name}: ${f.reason}`)
+              .join('; ')}`
+          );
+        }
+      }
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : 'Scheduled backup failed.';
+      scheduledBackupFailuresRef.current += 1;
+      const { nextRetryAt, delayMinutes } = computeScheduledBackupRetryAt(
+        scheduledBackupFailuresRef.current
+      );
       setBackupRules((prev) => ({
         ...prev,
-        nextScheduledBackupAt: computeNextBackupAt(
-          prev.schedule,
-          prev.dailyTime
-        ),
+        nextScheduledBackupAt: nextRetryAt,
       }));
-      return;
-    }
-
-    const hasPrimary = hasConnectedPrimaryProvider(providersRef.current);
-    let anySucceeded = false;
-    let firstWarning: string | null = null;
-    let firstError: string | null = null;
-
-    for (const dest of rules.enabledDestinations) {
-      if (isProviderComingSoon(dest)) continue;
-      if (isSecondaryBackupOnlyProvider(dest) && !hasPrimary) continue;
-      if (dest !== 'local_device' && !providersRef.current[dest]?.connected) {
-        continue;
-      }
-      if (
-        (dest === 'gdrive' || dest === 'jivanlekh_cloud') &&
-        !getGoogleAccessToken()
-      ) {
-        // Silent scheduled backup skips Google destinations if in-memory OAuth token is absent after reload
-        continue;
-      }
-      try {
-        const res = await createBackupSnapshotForDestination(
-          dest,
-          workspaceRef.current,
+      setScheduledBackupFailureBanner({
+        kind: 'failed',
+        retryDelayMinutes: delayMinutes,
+        failures: [
           {
-            encryptionEnabled:
-              rules.encryptionEnabled && backupRuntimePassword.length > 0,
-            encryptionPassword: backupRuntimePassword,
-            providerState:
-              dest !== 'local_device' ? providersRef.current[dest] : undefined,
-          }
-        );
-        anySucceeded = true;
-        if (dest !== 'local_device') {
-          setProviders((prev) => ({
-            ...prev,
-            [dest]: {
-              ...prev[dest],
-              lastBackupAt: res.record.createdAt,
-              lastBackupFilename: res.record.filename,
-              lastError: null,
-            },
-          }));
-        }
-        if (res.snapshotStorageWarning && !firstWarning) {
-          firstWarning = res.snapshotStorageWarning;
-        }
-      } catch (err) {
-        const msg =
-          err instanceof Error
-            ? err.message
-            : `Scheduled backup to ${getProviderName(dest)} failed.`;
-        if (!firstError) firstError = msg;
-        if (dest !== 'local_device') {
-          setProviders((prev) => ({
-            ...prev,
-            [dest]: {
-              ...prev[dest],
-              lastError: msg,
-            },
-          }));
-        }
+            destinationId: rules.enabledDestinations[0] ?? 'local_device',
+            name: 'Scheduled backup',
+            reason: msg,
+          },
+        ],
+      });
+      setStatusNote(
+        `Scheduled backup failed (retrying in ${delayMinutes} min): ${msg}`
+      );
+    } finally {
+      scheduledBackupLockRef.current = false;
+    }
+  }, []);
+
+  const handleReconnectGoogleForScheduledBackup = useCallback(async () => {
+    const dests = scheduledBackupGoogleAuthDests;
+    if (dests.length === 0 || reconnectingGoogleForBackup) return;
+    setReconnectingGoogleForBackup(true);
+    try {
+      const { connectGoogleAccount } = await import('./lib/googleAuth');
+      const loginHint = providersRef.current[dests[0]]?.accountLabel;
+      const session = await connectGoogleAccount(loginHint);
+      const nextProviders = { ...providersRef.current };
+      for (const destId of dests) {
+        const existing = nextProviders[destId];
+        if (!existing) continue;
+        const label =
+          session.email ||
+          session.displayName ||
+          existing.accountLabel ||
+          (destId === 'jivanlekh_cloud' ? 'Cloud Account' : 'Google Drive');
+        nextProviders[destId] = {
+          ...existing,
+          connected: true,
+          accountLabel: label,
+          lastError: null,
+          credentials: {
+            ...(existing.credentials ?? {}),
+            accountLabel: label,
+            accessToken: session.accessToken,
+          },
+        };
       }
+      providersRef.current = nextProviders;
+      setProviders(nextProviders);
+      setScheduledBackupGoogleAuthDests([]);
+      setStatusNote('Google signed in. Running scheduled backup…');
+      await handleRunScheduledBackups();
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : 'Google sign-in failed.';
+      setStatusNote(msg);
+    } finally {
+      setReconnectingGoogleForBackup(false);
     }
-
-    if (firstWarning) {
-      setBackupStorageWarning(firstWarning);
-      setStatusNote(firstWarning);
-    } else if (firstError) {
-      setStatusNote(firstError);
-    }
-
-    const nowIso = new Date().toISOString();
-    setBackupRules((prev) => ({
-      ...prev,
-      ...(anySucceeded
-        ? { lastBackupAt: nowIso, lastContentHash: currentHash }
-        : {}),
-      nextScheduledBackupAt: computeNextBackupAt(prev.schedule, prev.dailyTime),
-    }));
-  }, [backupRuntimePassword]);
+  }, [
+    scheduledBackupGoogleAuthDests,
+    reconnectingGoogleForBackup,
+    handleRunScheduledBackups,
+  ]);
 
   // Provider Connection Handlers
   const handleConnectProvider = async (id: ConcreteProviderId) => {
@@ -3206,6 +3536,107 @@ function AppWorkspace({
         </div>
       )}
 
+      {scheduledBackupWaitingForPassword && (
+        <div
+          role="alert"
+          className="w-full shrink-0 z-[104] bg-amber-600 text-white px-3 sm:px-4 py-2 border-b border-amber-700 shadow-sm flex flex-wrap items-center justify-between gap-2"
+        >
+          <div className="flex items-center gap-2 min-w-0 flex-1">
+            <Lock className="w-4 h-4 shrink-0 text-white" />
+            <span className="text-xs sm:text-[13px] font-semibold">
+              Scheduled backup is waiting. Enter your backup password.
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setBackupRulesOpen(true)}
+            className="h-7 px-3 rounded-lg bg-white text-amber-800 hover:bg-amber-50 text-xs font-bold shrink-0 shadow-xs transition-colors"
+          >
+            Enter password
+          </button>
+        </div>
+      )}
+
+      {scheduledBackupGoogleAuthDests.length > 0 && (
+        <div
+          role="alert"
+          className="w-full shrink-0 z-[103] bg-amber-600 text-white px-3 sm:px-4 py-2 border-b border-amber-700 shadow-sm flex flex-wrap items-center justify-between gap-2"
+        >
+          <div className="flex items-center gap-2 min-w-0 flex-1">
+            <AlertTriangle className="w-4 h-4 shrink-0 text-white" />
+            <span className="text-xs sm:text-[13px] font-semibold">
+              Scheduled backup needs Google sign-in
+            </span>
+          </div>
+          <button
+            type="button"
+            disabled={reconnectingGoogleForBackup}
+            onClick={() => void handleReconnectGoogleForScheduledBackup()}
+            className="h-7 px-3 rounded-lg bg-white text-amber-800 hover:bg-amber-50 disabled:opacity-60 text-xs font-bold shrink-0 shadow-xs transition-colors"
+          >
+            {reconnectingGoogleForBackup
+              ? 'Signing in…'
+              : 'Sign in & back up'}
+          </button>
+        </div>
+      )}
+
+      {scheduledBackupFailureBanner &&
+        scheduledBackupFailureBanner.failures.length > 0 && (
+          <div
+            role="alert"
+            className={`w-full shrink-0 z-[102] px-3 sm:px-4 py-2 border-b shadow-sm flex flex-wrap items-center justify-between gap-2 ${
+              scheduledBackupFailureBanner.kind === 'partial'
+                ? 'bg-amber-500 text-slate-950 border-amber-600'
+                : 'bg-rose-600 text-white border-rose-700'
+            }`}
+          >
+            <div className="flex items-start gap-2 min-w-0 flex-1">
+              <AlertTriangle
+                className={`w-4 h-4 shrink-0 mt-0.5 ${
+                  scheduledBackupFailureBanner.kind === 'partial'
+                    ? 'text-slate-950'
+                    : 'text-white'
+                }`}
+              />
+              <div className="text-xs sm:text-[13px] min-w-0">
+                <span className="font-bold">
+                  {scheduledBackupFailureBanner.kind === 'partial'
+                    ? 'Scheduled backup warning — some destinations failed: '
+                    : `Scheduled backup failed (retrying in ${scheduledBackupFailureBanner.retryDelayMinutes} min): `}
+                </span>
+                <span className="font-medium break-words">
+                  {scheduledBackupFailureBanner.failures
+                    .map((f) => `${f.name}: ${f.reason}`)
+                    .join(' · ')}
+                </span>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setScheduledBackupFailureBanner(null)}
+              aria-label="Dismiss scheduled backup alert"
+              className={`h-7 px-2.5 rounded-lg text-xs font-bold shrink-0 ${
+                scheduledBackupFailureBanner.kind === 'partial'
+                  ? 'bg-amber-600/25 hover:bg-amber-600/40 text-slate-950'
+                  : 'bg-white/20 hover:bg-white/30 text-white'
+              }`}
+            >
+              Dismiss
+            </button>
+          </div>
+        )}
+
+      {scheduledBackupConditionStatus && (
+        <div
+          role="status"
+          className="w-full shrink-0 z-[101] bg-slate-100 dark:bg-slate-800/95 text-slate-600 dark:text-slate-300 px-3 sm:px-4 py-1 border-b border-slate-200 dark:border-slate-700/80 flex items-center gap-1.5 text-[11px] font-medium"
+        >
+          <RefreshCw className="w-3 h-3 shrink-0 text-slate-500 dark:text-slate-400" />
+          <span>Scheduled backup: {scheduledBackupConditionStatus}</span>
+        </div>
+      )}
+
       {/* Unified Compact Top Navbar (mobile & desktop; hidden in Focus Mode) */}
       {!focusMode && (
         <header className="sticky top-0 z-40 w-full max-w-full border-b border-slate-200/75 dark:border-zinc-800/85 jl-border bg-[#eef3fb]/92 dark:bg-[#0b0e14]/92 jl-surface-secondary backdrop-blur-md transition-colors shrink-0">
@@ -3997,32 +4428,372 @@ function AppWorkspace({
             runtimePassphrase={syncRuntimePassword}
             providers={providers}
             onClose={() => setSyncRulesOpen(false)}
-            onSave={(next, nextPassphrase) => {
-              const nextSalt = next.syncEncryptionEnabled
-                ? next.syncSalt || syncRulesRef.current.syncSalt || generateSyncSalt()
-                : next.syncSalt ?? syncRulesRef.current.syncSalt ?? null;
+            onSave={async ({
+              nextRules,
+              passphrase,
+              oldPassphrase,
+              isPassphraseChange,
+              forceReplaceUnreadableRemote,
+            }) => {
+              const prevRules = syncRulesRef.current;
+              const prevEnabled = Boolean(prevRules.syncEncryptionEnabled);
+              const nextEnabled = Boolean(nextRules.syncEncryptionEnabled);
+              const newPass = passphrase.trim();
+              const prevPass = (
+                oldPassphrase !== undefined
+                  ? oldPassphrase
+                  : syncRuntimePasswordRef.current
+              ).trim();
 
-              setSyncRules({
-                ...next,
-                syncSalt: nextSalt,
-              });
+              const rawProviderId =
+                nextRules.activeProvider !== 'none'
+                  ? nextRules.activeProvider
+                  : prevRules.activeProvider;
+              const activeProviderId: ConcreteProviderId | null =
+                rawProviderId !== 'none' &&
+                !isSecondaryBackupOnlyProvider(rawProviderId) &&
+                !isProviderComingSoon(rawProviderId) &&
+                Boolean(providersRef.current[rawProviderId]?.connected)
+                  ? rawProviderId
+                  : null;
 
-              if (!next.syncEncryptionEnabled) {
-                clearSyncKeyCache();
-                setSyncRuntimePassword('');
-              } else if (typeof nextPassphrase === 'string') {
-                const trimmed = nextPassphrase.trim();
-                if (trimmed) {
-                  if (trimmed !== syncRuntimePasswordRef.current) {
-                    clearSyncKeyCache();
+              const resolveActiveProviderSnapshot = async (): Promise<
+                ProviderConnectionState | null
+              > => {
+                if (!activeProviderId) return null;
+                const base = providersRef.current[activeProviderId];
+                if (!base?.connected) return null;
+                if (
+                  activeProviderId === 'gdrive' ||
+                  activeProviderId === 'jivanlekh_cloud'
+                ) {
+                  const { ensureGoogleAccessToken } = await import(
+                    './lib/googleAuth'
+                  );
+                  const token = await ensureGoogleAccessToken(
+                    true,
+                    base.accountLabel
+                  );
+                  if (!token) {
+                    throw new Error(
+                      'Google sign-in is required to verify and update the remote sync file.'
+                    );
                   }
-                  setSyncRuntimePassword(trimmed);
-                  if (nextSalt) {
-                    void unlockSyncAesKey(trimmed, nextSalt).catch(() => {
-                      // Key will be derived on next sync attempt if pre-derivation fails
-                    });
+                  return {
+                    ...base,
+                    credentials: {
+                      ...(base.credentials ?? {}),
+                      accessToken: token,
+                    },
+                  };
+                }
+                return base;
+              };
+
+              // Case 1: Encryption stays OFF
+              if (!prevEnabled && !nextEnabled) {
+                clearSyncKeyCache();
+                syncRuntimePasswordRef.current = '';
+                setSyncRuntimePassword('');
+                const updated: SyncRulesConfig = {
+                  ...nextRules,
+                  syncEncryptionEnabled: false,
+                };
+                syncRulesRef.current = updated;
+                setSyncRules(updated);
+                return { status: 'saved' };
+              }
+
+              // Case 2: Turning encryption OFF (already confirmed "Your notes will be uploaded unencrypted")
+              if (prevEnabled && !nextEnabled) {
+                if (syncLockRef.current) {
+                  return {
+                    status: 'error',
+                    message:
+                      'A sync is currently in progress. Please wait a moment and try again.',
+                  };
+                }
+                syncLockRef.current = true;
+                try {
+                  let workspaceToPush = workspaceRef.current;
+                  let providerSnapshot: ProviderConnectionState | null = null;
+                  if (activeProviderId) {
+                    const {
+                      computeWorkspaceHash,
+                      pullWorkspaceFromProvider,
+                      pushWorkspaceToProvider,
+                    } = await import('./lib/providers');
+                    providerSnapshot = await resolveActiveProviderSnapshot();
+                    if (providerSnapshot) {
+                      try {
+                        const pullResult = await pullWorkspaceFromProvider(
+                          providerSnapshot,
+                          workspaceRef.current,
+                          prevPass || undefined
+                        );
+                        if (pullResult?.workspace) {
+                          const merged = mergeJivanlekhData(
+                            workspaceRef.current,
+                            pullResult.workspace
+                          );
+                          workspaceToPush = merged;
+                          const localHash = await computeWorkspaceHash(
+                            workspaceRef.current
+                          );
+                          const mergedHash = await computeWorkspaceHash(merged);
+                          if (mergedHash !== localHash) {
+                            setWorkspace(recheckUnreadableNotesInMemory(merged));
+                          }
+                        }
+                      } catch (pullErr) {
+                        if (pullErr instanceof SyncDecryptError) {
+                          clearSyncKeyCache();
+                          if (!forceReplaceUnreadableRemote) {
+                            return { status: 'needs_replace_confirm' };
+                          }
+                        } else {
+                          throw pullErr;
+                        }
+                      }
+
+                      await pushWorkspaceToProvider(
+                        providerSnapshot,
+                        workspaceToPush,
+                        { encryptionEnabled: false }
+                      );
+                      const finalHash = await computeWorkspaceHash(
+                        workspaceToPush
+                      );
+                      lastSyncedHashByProviderRef.current[activeProviderId] =
+                        finalHash;
+                      const syncedAt = new Date().toISOString();
+                      setProviders((prev) => ({
+                        ...prev,
+                        [activeProviderId]: {
+                          ...prev[activeProviderId],
+                          lastSyncedAt: syncedAt,
+                          lastError: null,
+                        },
+                      }));
+                      setLastGlobalSyncAt(syncedAt);
+                      setRuntimeStatus('synced');
+                      setStatusNote(null);
+                    }
+                  }
+
+                  clearSyncKeyCache();
+                  syncRuntimePasswordRef.current = '';
+                  setSyncRuntimePassword('');
+                  const updated: SyncRulesConfig = {
+                    ...nextRules,
+                    syncEncryptionEnabled: false,
+                    syncSalt: null,
+                  };
+                  syncRulesRef.current = updated;
+                  setSyncRules(updated);
+                  return { status: 'saved' };
+                } catch (err) {
+                  return {
+                    status: 'error',
+                    message:
+                      err instanceof Error
+                        ? err.message
+                        : 'Failed to turn off sync encryption.',
+                  };
+                } finally {
+                  syncLockRef.current = false;
+                }
+              }
+
+              // Case 3: Re-entering the same passphrase after restart or updating non-passphrase rules
+              if (prevEnabled && nextEnabled && !isPassphraseChange) {
+                const existingSalt =
+                  nextRules.syncSalt || prevRules.syncSalt || null;
+                if (newPass) {
+                  if (existingSalt) {
+                    await unlockSyncAesKey(newPass, existingSalt);
+                  }
+                  syncRuntimePasswordRef.current = newPass;
+                  setSyncRuntimePassword(newPass);
+                }
+                const updated: SyncRulesConfig = {
+                  ...nextRules,
+                  syncEncryptionEnabled: true,
+                  syncSalt: existingSalt,
+                };
+                syncRulesRef.current = updated;
+                setSyncRules(updated);
+                return { status: 'saved' };
+              }
+
+              // Case 4: Turning encryption ON or changing to a NEW passphrase
+              if (!newPass) {
+                return {
+                  status: 'error',
+                  message: 'Enter a Sync Passphrase.',
+                };
+              }
+
+              if (syncLockRef.current) {
+                return {
+                  status: 'error',
+                  message:
+                    'A sync is currently in progress. Please wait a moment and try again.',
+                };
+              }
+
+              syncLockRef.current = true;
+              try {
+                let workspaceToPush = workspaceRef.current;
+                let providerSnapshot: ProviderConnectionState | null = null;
+                let adoptedExistingSalt: string | null = null;
+
+                if (activeProviderId) {
+                  const {
+                    computeWorkspaceHash,
+                    pullWorkspaceFromProvider,
+                    pushWorkspaceToProvider,
+                  } = await import('./lib/providers');
+                  providerSnapshot = await resolveActiveProviderSnapshot();
+
+                  if (providerSnapshot) {
+                    // Check before overwriting: pull remote and verify it can be read
+                    // with the old passphrase (or with no encryption) before pushing
+                    let pullResult = null;
+                    try {
+                      pullResult = await pullWorkspaceFromProvider(
+                        providerSnapshot,
+                        workspaceRef.current,
+                        prevEnabled ? prevPass || undefined : undefined
+                      );
+                    } catch (pullErr) {
+                      if (pullErr instanceof SyncDecryptError) {
+                        if (!prevEnabled) {
+                          // Enabling encryption on a second device: try reading remote with newPass
+                          try {
+                            pullResult = await pullWorkspaceFromProvider(
+                              providerSnapshot,
+                              workspaceRef.current,
+                              newPass
+                            );
+                            if (pullResult?.adoptedSyncSalt) {
+                              adoptedExistingSalt = pullResult.adoptedSyncSalt;
+                            }
+                          } catch (secondErr) {
+                            if (secondErr instanceof SyncDecryptError) {
+                              clearSyncKeyCache();
+                              if (!forceReplaceUnreadableRemote) {
+                                return { status: 'needs_replace_confirm' };
+                              }
+                            } else {
+                              throw secondErr;
+                            }
+                          }
+                        } else {
+                          clearSyncKeyCache();
+                          if (!forceReplaceUnreadableRemote) {
+                            return { status: 'needs_replace_confirm' };
+                          }
+                        }
+                      } else {
+                        throw pullErr;
+                      }
+                    }
+
+                    if (pullResult?.workspace) {
+                      const merged = mergeJivanlekhData(
+                        workspaceRef.current,
+                        pullResult.workspace
+                      );
+                      workspaceToPush = merged;
+                      const localHash = await computeWorkspaceHash(
+                        workspaceRef.current
+                      );
+                      const mergedHash = await computeWorkspaceHash(merged);
+                      if (mergedHash !== localHash) {
+                        setWorkspace(recheckUnreadableNotesInMemory(merged));
+                      }
+                    }
+
+                    // New passphrase => always generate a fresh syncSalt (unless adopting matching salt on first enable)
+                    const nextSalt =
+                      !isPassphraseChange && adoptedExistingSalt
+                        ? adoptedExistingSalt
+                        : generateSyncSalt();
+
+                    clearSyncKeyCache();
+                    await unlockSyncAesKey(newPass, nextSalt);
+
+                    try {
+                      await pushWorkspaceToProvider(
+                        providerSnapshot,
+                        workspaceToPush,
+                        {
+                          syncPassphrase: newPass,
+                          syncSalt: nextSalt,
+                          encryptionEnabled: true,
+                        }
+                      );
+                    } catch (pushErr) {
+                      clearSyncKeyCache();
+                      throw pushErr;
+                    }
+
+                    const finalHash = await computeWorkspaceHash(
+                      workspaceToPush
+                    );
+                    lastSyncedHashByProviderRef.current[activeProviderId] =
+                      finalHash;
+                    const syncedAt = new Date().toISOString();
+                    setProviders((prev) => ({
+                      ...prev,
+                      [activeProviderId]: {
+                        ...prev[activeProviderId],
+                        lastSyncedAt: syncedAt,
+                        lastError: null,
+                      },
+                    }));
+                    setLastGlobalSyncAt(syncedAt);
+                    setRuntimeStatus('synced');
+                    setStatusNote(null);
+
+                    syncRuntimePasswordRef.current = newPass;
+                    setSyncRuntimePassword(newPass);
+                    const updated: SyncRulesConfig = {
+                      ...nextRules,
+                      syncEncryptionEnabled: true,
+                      syncSalt: nextSalt,
+                    };
+                    syncRulesRef.current = updated;
+                    setSyncRules(updated);
+                    return { status: 'saved' };
                   }
                 }
+
+                // No connected remote provider: generate a new salt and await derivation locally
+                const nextSalt = generateSyncSalt();
+                clearSyncKeyCache();
+                await unlockSyncAesKey(newPass, nextSalt);
+                syncRuntimePasswordRef.current = newPass;
+                setSyncRuntimePassword(newPass);
+                const updated: SyncRulesConfig = {
+                  ...nextRules,
+                  syncEncryptionEnabled: true,
+                  syncSalt: nextSalt,
+                };
+                syncRulesRef.current = updated;
+                setSyncRules(updated);
+                return { status: 'saved' };
+              } catch (err) {
+                return {
+                  status: 'error',
+                  message:
+                    err instanceof Error
+                      ? err.message
+                      : 'Failed to update sync encryption.',
+                };
+              } finally {
+                syncLockRef.current = false;
               }
             }}
           />
@@ -4036,8 +4807,20 @@ function AppWorkspace({
             providers={providers}
             onClose={() => setBackupRulesOpen(false)}
             onSave={(next, nextPassword) => {
+              const normalizedPass = next.encryptionEnabled
+                ? normalizeBackupPassword(nextPassword)
+                : '';
+              const wasWaiting = scheduledBackupWaitingForPassword;
+              backupRulesRef.current = next;
+              backupRuntimePasswordRef.current = normalizedPass;
               setBackupRules(next);
-              setBackupRuntimePassword(nextPassword);
+              setBackupRuntimePassword(normalizedPass);
+              if (!next.encryptionEnabled || normalizedPass.length > 0) {
+                setScheduledBackupWaitingForPassword(false);
+                if (wasWaiting) {
+                  void handleRunScheduledBackups();
+                }
+              }
             }}
           />
         )}

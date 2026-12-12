@@ -8,6 +8,7 @@ import {
 import {
   decryptBackupPayload,
   encryptBackupPayload,
+  normalizeBackupPassword,
   stripDeviceOnlySettings,
   type EncryptedEnvelope as EncryptedBackupEnvelope,
 } from './cryptoBackup';
@@ -200,7 +201,7 @@ export async function extractWorkspaceFromBackupSnapshot(
     if (!snapshot.encryptedEnvelope) {
       throw new Error('Encrypted snapshot is missing its cryptographic envelope.');
     }
-    if (!passphrase || !passphrase.trim()) {
+    if (!passphrase || (!normalizeBackupPassword(passphrase) && !passphrase)) {
       throw new BackupImportError(
         'PASSWORD_REQUIRED',
         'This snapshot is encrypted. Enter its password to unlock.'
@@ -288,8 +289,8 @@ export async function exportWorkspaceAsEncryptedFile(
   workspace: JivanlekhWorkspaceData,
   passphrase: string
 ): Promise<string> {
-  const trimmed = passphrase.trim();
-  if (!trimmed) {
+  const normalized = normalizeBackupPassword(passphrase);
+  if (!normalized) {
     throw new Error('Enter a passphrase to encrypt the XChaCha20-Poly1305 backup export.');
   }
   const now = new Date();
@@ -300,7 +301,7 @@ export async function exportWorkspaceAsEncryptedFile(
     'manual_export',
     now
   );
-  const envelope = await encryptBackupPayload(plaintextJson, trimmed);
+  const envelope = await encryptBackupPayload(plaintextJson, normalized);
   const fileText = serializeEncryptedBackupFile(
     envelope,
     filename,
@@ -744,7 +745,7 @@ export async function inspectWorkspaceBackupFile(
   assertSupportedBackupVersion(parsed);
 
   if (isEncryptedBackupObject(parsed)) {
-    if (!passphrase || !passphrase.trim()) {
+    if (!passphrase || (!normalizeBackupPassword(passphrase) && !passphrase)) {
       throw new BackupImportError(
         'PASSWORD_REQUIRED',
         'This backup file is encrypted. Enter its password to unlock and preview it.'
