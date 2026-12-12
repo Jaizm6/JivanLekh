@@ -73,7 +73,15 @@ export function getOrCreateSessionMasterKey(): Uint8Array {
     return parsed;
   }
   const fresh = crypto.getRandomValues(new Uint8Array(32));
-  localStorage.setItem(DEVICE_MWK_STORAGE_KEY, toBase64Fast(fresh));
+  try {
+    localStorage.setItem(DEVICE_MWK_STORAGE_KEY, toBase64Fast(fresh));
+  } catch (err) {
+    throw new Error(
+      err instanceof Error
+        ? `Failed to save device master key to browser storage: ${err.message}`
+        : 'Failed to save device master key to browser storage.'
+    );
+  }
   cachedMasterKey = fresh;
   return fresh;
 }
@@ -193,6 +201,21 @@ export async function decryptPayloadXChaCha(
   return decoder.decode(decryptedBytes);
 }
 
+export function stripUnreadableNoteFields(note: NoteItem): NoteItem {
+  const { unreadable, unreadableError, ...clean } = note;
+  if (unreadable) {
+    return {
+      ...clean,
+      title: '',
+      content: '',
+      tags: [],
+      attributes: [],
+      revisions: [],
+    };
+  }
+  return clean;
+}
+
 /**
  * Synchronously seals a NoteItem with XChaCha20-Poly1305 before storage.
  * Uses an O(1) dirty-fingerprint cache so unchanged notes are never re-encrypted.
@@ -201,41 +224,40 @@ export function sealNoteForStorage(
   note: NoteItem,
   masterKey: Uint8Array = getOrCreateSessionMasterKey()
 ): NoteItem {
-  // Preserve unreadable notes completely unaltered so ciphertext is never lost
+  // Preserve unreadable notes completely unaltered (and stripped of UI flags)
   if (note.unreadable) {
-    const { unreadable: _u, unreadableError: _ue, ...preserved } = note;
-    void _u;
-    void _ue;
-    return preserved as NoteItem;
+    return stripUnreadableNoteFields(note);
   }
+
+  const sanitizedNote = stripUnreadableNoteFields(note);
 
   // Already sealed note passed through directly
   if (
-    note.encryptedPayload &&
-    note.encryptedPayload.alg === 'XCHACHA20-POLY1305' &&
-    !note.title &&
-    !note.content
+    sanitizedNote.encryptedPayload &&
+    sanitizedNote.encryptedPayload.alg === 'XCHACHA20-POLY1305' &&
+    !sanitizedNote.title &&
+    !sanitizedNote.content
   ) {
-    return note;
+    return sanitizedNote;
   }
 
-  const fingerprint = computePlainNoteFingerprint(note);
-  const cached = sealedNoteCache.get(note.id);
+  const fingerprint = computePlainNoteFingerprint(sanitizedNote);
+  const cached = sealedNoteCache.get(sanitizedNote.id);
   if (cached && cached.fingerprint === fingerprint) {
     return cached.sealed;
   }
 
   const salt = crypto.getRandomValues(new Uint8Array(SALT_BYTES));
   const nonce = crypto.getRandomValues(new Uint8Array(NONCE_BYTES));
-  const subkey = deriveNoteSubkey(masterKey, salt, note.id);
-  const aad = buildNoteAad(note);
+  const subkey = deriveNoteSubkey(masterKey, salt, sanitizedNote.id);
+  const aad = buildNoteAad(sanitizedNote);
 
   const sensitive: SensitiveNotePayload = {
-    title: note.title,
-    content: note.content,
-    tags: note.tags,
-    attributes: note.attributes,
-    revisions: note.revisions,
+    title: sanitizedNote.title,
+    content: sanitizedNote.content,
+    tags: sanitizedNote.tags,
+    attributes: sanitizedNote.attributes,
+    revisions: sanitizedNote.revisions,
   };
 
   const cipher = xchacha20poly1305(subkey, nonce, aad);
@@ -244,10 +266,14 @@ export function sealNoteForStorage(
   );
   const ciphertextB64 = toBase64Fast(ciphertextBytes);
 
-  const digestBytes = hmac(sha256, masterKey, encoder.encode(note.content));
+  const digestBytes = hmac(
+    sha256,
+    masterKey,
+    encoder.encode(sanitizedNote.content)
+  );
 
   const sealed: NoteItem = {
-    ...note,
+    ...sanitizedNote,
     title: '',
     content: '',
     tags: [],
@@ -264,11 +290,11 @@ export function sealNoteForStorage(
     },
   };
 
-  sealedNoteCache.set(note.id, { fingerprint, sealed });
-  unsealedNoteCache.set(note.id, {
+  sealedNoteCache.set(sanitizedNote.id, { fingerprint, sealed });
+  unsealedNoteCache.set(sanitizedNote.id, {
     ciphertext: ciphertextB64,
     unsealed: {
-      ...note,
+      ...sanitizedNote,
       contentDigest: sealed.contentDigest,
       encryptedPayload: null,
     },

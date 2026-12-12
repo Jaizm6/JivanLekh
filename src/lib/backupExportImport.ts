@@ -10,7 +10,10 @@ import {
   encryptBackupPayload,
   type EncryptedEnvelope as EncryptedBackupEnvelope,
 } from './cryptoBackup';
-import { unsealNoteFromStorage } from './cryptoXChaCha';
+import {
+  stripUnreadableNoteFields,
+  unsealNoteFromStorage,
+} from './cryptoXChaCha';
 
 // ============================================================================
 // 1. CANONICAL SCHEMAS & TYPES
@@ -64,17 +67,12 @@ export function normalizeAndUnsealWorkspace(
   const notes: NoteItem[] = rawNotes.map((note) => {
     if (note && typeof note === 'object' && note.encryptedPayload) {
       try {
-        return unsealNoteFromStorage(note);
-      } catch (err) {
-        return {
-          ...note,
-          unreadable: true,
-          unreadableError:
-            err instanceof Error ? err.message : 'Unable to decrypt note',
-        };
+        return stripUnreadableNoteFields(unsealNoteFromStorage(note));
+      } catch {
+        return stripUnreadableNoteFields({ ...note, unreadable: true });
       }
     }
-    return note;
+    return stripUnreadableNoteFields(note);
   });
 
   return {
@@ -96,26 +94,25 @@ export function normalizeAndUnsealWorkspace(
 /**
  * Prepares a clean copy of the in-memory workspace for export or backup
  * (ensuring all notes are unsealed before the whole backup payload is serialized
- * or encrypted with XChaCha20-Poly1305). Unreadable notes preserve their encryptedPayload.
+ * or encrypted with XChaCha20-Poly1305). Unreadable notes preserve only their
+ * original encrypted payload with runtime flags stripped.
  */
 export function prepareWorkspaceForBackupOrExport(
   workspace: JivanlekhWorkspaceData
 ): JivanlekhWorkspaceData {
   const cleanNotes = workspace.notes.map((n) => {
     if (n.unreadable) {
-      const { unreadable: _u, unreadableError: _ue, ...preserved } = n;
-      void _u;
-      void _ue;
-      return preserved as NoteItem;
+      return stripUnreadableNoteFields(n);
     }
     try {
       const unsealed = n.encryptedPayload ? unsealNoteFromStorage(n) : n;
-      if (!unsealed.encryptedPayload) return unsealed;
-      const copy = { ...unsealed };
+      const clean = stripUnreadableNoteFields(unsealed);
+      if (!clean.encryptedPayload) return clean;
+      const copy = { ...clean };
       delete copy.encryptedPayload;
       return copy;
     } catch {
-      return n;
+      return stripUnreadableNoteFields({ ...n, unreadable: true });
     }
   });
 
@@ -220,13 +217,19 @@ export async function extractWorkspaceFromBackupSnapshot(
  * Triggers a browser download for a `BackupSnapshotRecord`.
  */
 export function downloadBackupSnapshotFile(snapshot: BackupSnapshotRecord): void {
+  if (snapshot.encrypted && !snapshot.encryptedEnvelope) {
+    throw new Error('Encrypted snapshot content is missing from local storage.');
+  }
+  if (!snapshot.encrypted && !snapshot.payloadJson) {
+    throw new Error('Snapshot content is missing from local storage.');
+  }
   const content = snapshot.encrypted
     ? serializeEncryptedBackupFile(
         snapshot.encryptedEnvelope!,
         snapshot.filename,
         snapshot.createdAt
       )
-    : snapshot.payloadJson || '{}';
+    : snapshot.payloadJson!;
 
   triggerBlobDownload(
     new Blob([content], { type: 'application/json;charset=utf-8' }),

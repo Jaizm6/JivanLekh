@@ -9,6 +9,7 @@ import {
   downloadSnapshotAsFile,
   extractWorkspaceFromSnapshot,
   getProviderName,
+  isSecondaryBackupOnlyProvider,
   listBackupSnapshotsForDestination,
   parseImportedBackupFile,
 } from '../lib/providerCatalog';
@@ -106,6 +107,19 @@ export function RestoreSnapshotModal({
     }
   };
 
+  const handleDownloadSnapshot = async (snapshot: BackupSnapshotRecord) => {
+    setError(null);
+    try {
+      await downloadSnapshotAsFile(snapshot);
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : 'Unable to download snapshot content.'
+      );
+    }
+  };
+
   return (
     <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-950/50 backdrop-blur-xs p-0 sm:p-4">
       <div className="w-full sm:max-w-lg rounded-t-2xl sm:rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xl max-h-[90vh] flex flex-col">
@@ -127,7 +141,9 @@ export function RestoreSnapshotModal({
         </div>
 
         <div className="p-4 sm:p-5 space-y-4 overflow-y-auto flex-1">
-          {destinationId !== 'local_device' && onPullFromCloudProvider && (
+          {destinationId !== 'local_device' &&
+            !isSecondaryBackupOnlyProvider(destinationId) &&
+            onPullFromCloudProvider && (
             <div className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 flex items-center justify-between gap-3">
               <div>
                 <p className="text-xs font-semibold text-slate-900 dark:text-slate-100">
@@ -231,7 +247,7 @@ export function RestoreSnapshotModal({
                     <div className="flex items-center gap-2 shrink-0">
                       <button
                         type="button"
-                        onClick={() => downloadSnapshotAsFile(snap)}
+                        onClick={() => void handleDownloadSnapshot(snap)}
                         className="h-7.5 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-1"
                       >
                         <Download className="w-3 h-3" />

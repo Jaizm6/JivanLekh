@@ -44,7 +44,7 @@ export function SyncRulesModal({
   if (!open) return null;
 
   const connectedList = PROVIDER_CATALOG.filter(
-    (p) => providers[p.id]?.connected
+    (p) => !p.secondaryBackupOnly && !p.comingSoon && providers[p.id]?.connected
   );
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -165,7 +165,7 @@ export function SyncRulesModal({
 
               {connectedList.length === 0 && (
                 <p className="text-xs text-amber-700 dark:text-amber-400 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-900/60 rounded-lg px-3 py-2">
-                  Connect at least one provider below to enable live auto-sync.
+                  Connect a primary provider below to enable live auto-sync. MEGA and S3/MinIO are secondary backup only.
                 </p>
               )}
             </div>

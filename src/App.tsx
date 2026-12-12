@@ -36,7 +36,13 @@ import type {
   TagItem,
   WorkspaceSpaceItem,
 } from './types/jivanlekh';
-import { getProviderName } from './lib/providerCatalog';
+import {
+  getProviderName,
+  hasConnectedPrimaryProvider,
+  isProviderComingSoon,
+  isSecondaryBackupOnlyProvider,
+  migrateLegacySnapshotsToStore,
+} from './lib/providerCatalog';
 import {
   DEFAULT_WORKSPACE_ID,
   WORKSPACE_STORAGE_KEY,
@@ -46,6 +52,7 @@ import {
   loadProviderStates,
   loadSyncRules,
   loadWorkspaceData,
+  recheckUnreadableNotesInMemory,
   saveBackupRules,
   saveProviderStates,
   saveSyncRules,
@@ -251,6 +258,11 @@ function WorkspaceRecoveryScreen({
             <div className="text-emerald-300/90 break-all">
               A raw recovery copy was preserved in{' '}
               <code className="font-mono">{failure.recoveryKey}</code>.
+            </div>
+          ) : failure.recoverySkippedDueToSpace ? (
+            <div className="text-amber-300 font-medium">
+              Browser storage is nearly full, so no extra recovery copy was created to avoid filling the remaining space. Use{' '}
+              <strong>Export raw data</strong> below to save your data safely.
             </div>
           ) : (
             <div className="text-amber-300/90">
@@ -464,10 +476,18 @@ function AppWorkspace({
   const [runtimeStatus, setRuntimeStatus] = useState<SyncRuntimeStatus>('idle');
   const [lastGlobalSyncAt, setLastGlobalSyncAt] = useState<string | null>(null);
   const [statusNote, setStatusNote] = useState<string | null>(null);
+  const [backupStorageWarning, setBackupStorageWarning] = useState<string | null>(null);
   const [syncingProviderId, setSyncingProviderId] =
     useState<ConcreteProviderId | null>(null);
   const [backingUpDestId, setBackingUpDestId] =
     useState<BackupDestinationId | null>(null);
+
+  useEffect(() => {
+    void migrateLegacySnapshotsToStore();
+    void import('./lib/providers').then((m) =>
+      m.compactLegacyRemoteVaultMirrors()
+    );
+  }, []);
 
   // Modals
   const [syncRulesOpen, setSyncRulesOpen] = useState(false);
@@ -777,6 +797,16 @@ function AppWorkspace({
   const performProviderSync = useCallback(
     async (providerId: ConcreteProviderId, isManual: boolean) => {
       if (syncLockRef.current) return;
+      if (
+        isSecondaryBackupOnlyProvider(providerId) ||
+        isProviderComingSoon(providerId)
+      ) {
+        setRuntimeStatus('error');
+        setStatusNote(
+          `${getProviderName(providerId)} is secondary backup only and cannot sync.`
+        );
+        return;
+      }
       const targetProvider = providersRef.current[providerId];
       if (!targetProvider?.connected) return;
 
@@ -873,7 +903,7 @@ function AppWorkspace({
             merged = mergeJivanlekhData(currentLocal, remote);
             const mergedHash = await computeWorkspaceHash(merged);
             if (mergedHash !== localHash) {
-              setWorkspace(merged);
+              setWorkspace(recheckUnreadableNotesInMemory(merged));
             }
             remoteChanged = mergedHash !== remoteHash;
           }
@@ -1021,9 +1051,9 @@ function AppWorkspace({
             providerState: ps,
           });
 
-        let snap;
+        let result;
         try {
-          snap = await runBackup(providerState);
+          result = await runBackup(providerState);
         } catch (firstErr) {
           const msg =
             firstErr instanceof Error ? firstErr.message.toLowerCase() : '';
@@ -1059,9 +1089,10 @@ function AppWorkspace({
               },
             }));
           }
-          snap = await runBackup(refreshedState);
+          result = await runBackup(refreshedState);
         }
 
+        const { record: snap, snapshotStorageWarning } = result;
         const nowIso = snap.createdAt;
         setBackupRules((prev) => ({
           ...prev,
@@ -1079,9 +1110,15 @@ function AppWorkspace({
             },
           }));
         }
-        setStatusNote(
-          `Saved snapshot ${snap.filename} to ${getProviderName(destinationId)}`
-        );
+        if (snapshotStorageWarning) {
+          setBackupStorageWarning(snapshotStorageWarning);
+          setStatusNote(snapshotStorageWarning);
+        } else {
+          setBackupStorageWarning(null);
+          setStatusNote(
+            `Saved snapshot ${snap.filename} to ${getProviderName(destinationId)}`
+          );
+        }
       } catch (err) {
         setStatusNote(
           err instanceof Error ? err.message : 'Snapshot backup failed'
@@ -1124,7 +1161,14 @@ function AppWorkspace({
       return;
     }
 
+    const hasPrimary = hasConnectedPrimaryProvider(providersRef.current);
+    let anySucceeded = false;
+    let firstWarning: string | null = null;
+    let firstError: string | null = null;
+
     for (const dest of rules.enabledDestinations) {
+      if (isProviderComingSoon(dest)) continue;
+      if (isSecondaryBackupOnlyProvider(dest) && !hasPrimary) continue;
       if (dest !== 'local_device' && !providersRef.current[dest]?.connected) {
         continue;
       }
@@ -1135,26 +1179,73 @@ function AppWorkspace({
         // Silent scheduled backup skips Google destinations if in-memory OAuth token is absent after reload
         continue;
       }
-      await createBackupSnapshotForDestination(dest, workspaceRef.current, {
-        encryptionEnabled:
-          rules.encryptionEnabled && backupRuntimePassword.length > 0,
-        encryptionPassword: backupRuntimePassword,
-        providerState:
-          dest !== 'local_device' ? providersRef.current[dest] : undefined,
-      });
+      try {
+        const res = await createBackupSnapshotForDestination(
+          dest,
+          workspaceRef.current,
+          {
+            encryptionEnabled:
+              rules.encryptionEnabled && backupRuntimePassword.length > 0,
+            encryptionPassword: backupRuntimePassword,
+            providerState:
+              dest !== 'local_device' ? providersRef.current[dest] : undefined,
+          }
+        );
+        anySucceeded = true;
+        if (dest !== 'local_device') {
+          setProviders((prev) => ({
+            ...prev,
+            [dest]: {
+              ...prev[dest],
+              lastBackupAt: res.record.createdAt,
+              lastError: null,
+            },
+          }));
+        }
+        if (res.snapshotStorageWarning && !firstWarning) {
+          firstWarning = res.snapshotStorageWarning;
+        }
+      } catch (err) {
+        const msg =
+          err instanceof Error
+            ? err.message
+            : `Scheduled backup to ${getProviderName(dest)} failed.`;
+        if (!firstError) firstError = msg;
+        if (dest !== 'local_device') {
+          setProviders((prev) => ({
+            ...prev,
+            [dest]: {
+              ...prev[dest],
+              lastError: msg,
+            },
+          }));
+        }
+      }
+    }
+
+    if (firstWarning) {
+      setBackupStorageWarning(firstWarning);
+      setStatusNote(firstWarning);
+    } else if (firstError) {
+      setStatusNote(firstError);
     }
 
     const nowIso = new Date().toISOString();
     setBackupRules((prev) => ({
       ...prev,
-      lastBackupAt: nowIso,
-      lastContentHash: currentHash,
+      ...(anySucceeded
+        ? { lastBackupAt: nowIso, lastContentHash: currentHash }
+        : {}),
       nextScheduledBackupAt: computeNextBackupAt(prev.schedule, prev.dailyTime),
     }));
   }, [backupRuntimePassword]);
 
   // Provider Connection Handlers
   const handleConnectProvider = async (id: ConcreteProviderId) => {
+    if (isProviderComingSoon(id)) {
+      setStatusNote(`${getProviderName(id)} uploads are coming soon.`);
+      return;
+    }
     if (id === 'jivanlekh_cloud' || id === 'gdrive') {
       try {
         const { connectGoogleAccount } = await import('./lib/googleAuth');
@@ -1206,6 +1297,7 @@ function AppWorkspace({
     accountLabel: string,
     credentials: ProviderCredentials
   ) => {
+    if (isProviderComingSoon(providerId)) return;
     setProviders((prev) => ({
       ...prev,
       [providerId]: {
@@ -1216,11 +1308,13 @@ function AppWorkspace({
         credentials,
       },
     }));
-    setSyncRules((prev) =>
-      prev.activeProvider === 'none'
-        ? { ...prev, activeProvider: providerId }
-        : prev
-    );
+    if (!isSecondaryBackupOnlyProvider(providerId)) {
+      setSyncRules((prev) =>
+        prev.activeProvider === 'none'
+          ? { ...prev, activeProvider: providerId }
+          : prev
+      );
+    }
   };
 
   const handleDisconnectProvider = async (id: ConcreteProviderId) => {
@@ -1257,7 +1351,9 @@ function AppWorkspace({
     restored: JivanlekhWorkspaceData,
     sourceLabel: string
   ) => {
-    setWorkspace((prev) => mergeJivanlekhData(prev, restored));
+    setWorkspace((prev) =>
+      recheckUnreadableNotesInMemory(mergeJivanlekhData(prev, restored))
+    );
     setStatusNote(`Restored silently from ${sourceLabel}`);
   };
 
@@ -2839,6 +2935,38 @@ function AppWorkspace({
         </div>
       )}
 
+      {backupStorageWarning && (
+        <div
+          role="alert"
+          className="w-full shrink-0 z-[105] bg-amber-500 text-slate-950 px-3 sm:px-4 py-2 border-b border-amber-600 shadow-sm flex flex-wrap items-center justify-between gap-2"
+        >
+          <div className="flex items-center gap-2 min-w-0 flex-1">
+            <AlertTriangle className="w-4 h-4 shrink-0 text-slate-950" />
+            <span className="text-xs sm:text-[13px] font-semibold break-words">
+              {backupStorageWarning}
+            </span>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => exportWorkspaceAsJsonFile(workspaceRef.current)}
+              className="h-7 px-2.5 rounded-lg bg-white text-slate-900 hover:bg-amber-50 text-xs font-bold inline-flex items-center gap-1"
+            >
+              <Download className="w-3.5 h-3.5" />
+              Export now
+            </button>
+            <button
+              type="button"
+              onClick={() => setBackupStorageWarning(null)}
+              aria-label="Dismiss backup warning"
+              className="h-7 px-2 rounded-lg bg-amber-600/25 hover:bg-amber-600/40 text-xs font-bold"
+            >
+              Dismiss
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Unified Compact Top Navbar (mobile & desktop; hidden in Focus Mode) */}
       {!focusMode && (
         <header className="sticky top-0 z-40 w-full max-w-full border-b border-slate-200/75 dark:border-zinc-800/85 jl-border bg-[#eef3fb]/92 dark:bg-[#0b0e14]/92 jl-surface-secondary backdrop-blur-md transition-colors shrink-0">
@@ -3143,6 +3271,8 @@ function AppWorkspace({
               runtimeStatus={runtimeStatus}
               lastGlobalSyncAt={lastGlobalSyncAt}
               statusNote={statusNote}
+              backupWarning={backupStorageWarning}
+              onDismissBackupWarning={() => setBackupStorageWarning(null)}
               syncingProviderId={syncingProviderId}
               backingUpDestId={backingUpDestId}
               cloudMeta={subscription.meta}

@@ -24,18 +24,19 @@ function openHandleDb(): Promise<IDBDatabase> {
 export async function saveLocalDirectoryHandle(
   key: 'sync_local_folder' | 'backup_local_device',
   handle: FileSystemDirectoryHandle
-): Promise<void> {
+): Promise<boolean> {
   try {
     const db = await openHandleDb();
     await new Promise<void>((resolve, reject) => {
       const tx = db.transaction(STORE_NAME, 'readwrite');
       tx.objectStore(STORE_NAME).put(handle, key);
       tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error);
+      tx.onerror = () => reject(tx.error || new Error('Failed to save directory handle'));
     });
     db.close();
+    return true;
   } catch {
-    // Ignore storage failures cleanly
+    return false;
   }
 }
 
@@ -86,14 +87,15 @@ export async function writeFileToDirectoryHandle(
   handle: FileSystemDirectoryHandle,
   filename: string,
   content: string
-): Promise<boolean> {
+): Promise<void> {
   const ok = await ensureDirectoryPermission(handle, 'readwrite');
-  if (!ok) return false;
+  if (!ok) {
+    throw new Error(`Write permission denied for folder "${handle.name}". Re-select the folder and grant access.`);
+  }
   const fileHandle = await handle.getFileHandle(filename, { create: true });
   const writable = await fileHandle.createWritable();
   await writable.write(content);
   await writable.close();
-  return true;
 }
 
 export async function readFileFromDirectoryHandle(
@@ -101,12 +103,24 @@ export async function readFileFromDirectoryHandle(
   filename: string
 ): Promise<string | null> {
   const ok = await ensureDirectoryPermission(handle, 'read');
-  if (!ok) return null;
+  if (!ok) {
+    throw new Error(`Read permission denied for folder "${handle.name}". Re-select the folder and grant access.`);
+  }
   try {
     const fileHandle = await handle.getFileHandle(filename);
     const file = await fileHandle.getFile();
     return await file.text();
-  } catch {
-    return null;
+  } catch (err) {
+    if (
+      err &&
+      typeof err === 'object' &&
+      'name' in err &&
+      (err as { name?: string }).name === 'NotFoundError'
+    ) {
+      return null;
+    }
+    throw err instanceof Error
+      ? err
+      : new Error(`Failed to read ${filename} from folder "${handle.name}".`);
   }
 }

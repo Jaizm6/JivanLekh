@@ -283,6 +283,11 @@ export interface ProviderConnectionState {
   credentials?: ProviderCredentials;
 }
 
+export interface RemoteVaultMeta {
+  hash: string;
+  timestamp: string;
+}
+
 export interface BackupSnapshotRecord {
   id: string;
   destinationId: BackupDestinationId;
@@ -292,8 +297,14 @@ export interface BackupSnapshotRecord {
   encrypted: boolean;
   itemCount: number;
   sizeBytes: number;
+  /** Legacy inline fields only kept optional for reading pre-migration records; never persisted to localStorage. */
   payloadJson?: string;
   encryptedEnvelope?: EncryptedVaultEnvelope;
+}
+
+export interface BackupSnapshotResult {
+  record: BackupSnapshotRecord;
+  snapshotStorageWarning?: string;
 }
 
 export interface LocalProReceipt {

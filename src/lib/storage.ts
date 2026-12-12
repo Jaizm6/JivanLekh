@@ -11,8 +11,13 @@ import type {
 import {
   getOrCreateSessionMasterKey,
   sealNoteForStorage,
+  stripUnreadableNoteFields,
   unsealNoteFromStorage,
 } from './cryptoXChaCha';
+import {
+  isProviderComingSoon,
+  isSecondaryBackupOnlyProvider,
+} from './providerCatalog';
 
 export const WORKSPACE_STORAGE_KEY = 'jivanlekh_workspace_v1';
 export const WORKSPACE_RECOVERY_KEY_PREFIX = 'jivanlekh_workspace_recovery_';
@@ -47,6 +52,7 @@ export type WorkspaceLoadResult =
       error: string;
       rawData: string | null;
       recoveryKey: string | null;
+      recoverySkippedDueToSpace?: boolean;
     };
 
 export interface LocalStorageUsageInfo {
@@ -600,17 +606,91 @@ function runWorkspaceMigrations(
   };
 }
 
-function trySaveRecoveryCopy(raw: string): string | null {
+const MAX_WORKSPACE_RECOVERY_COPIES = 2;
+const RECOVERY_SAFETY_HEADROOM_BYTES = 128 * 1024;
+
+function listRecoveryKeysNewestFirst(): string[] {
+  const keys: { key: string; ts: number }[] = [];
   try {
-    const key = `${WORKSPACE_RECOVERY_KEY_PREFIX}${Date.now()}`;
-    const res = writeLocalStorageVerified(key, raw);
-    return res.ok ? key : null;
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (k && k.startsWith(WORKSPACE_RECOVERY_KEY_PREFIX)) {
+        const ts = Number(k.slice(WORKSPACE_RECOVERY_KEY_PREFIX.length));
+        keys.push({ key: k, ts: Number.isFinite(ts) ? ts : 0 });
+      }
+    }
   } catch {
-    return null;
+    return [];
+  }
+  keys.sort((a, b) =>
+    b.ts !== a.ts ? b.ts - a.ts : b.key.localeCompare(a.key)
+  );
+  return keys.map((item) => item.key);
+}
+
+function pruneRecoveryCopies(maxKeep: number): void {
+  const sorted = listRecoveryKeysNewestFirst();
+  for (let i = maxKeep; i < sorted.length; i++) {
+    try {
+      localStorage.removeItem(sorted[i]);
+    } catch {
+      // Ignore cleanup errors
+    }
+  }
+}
+
+function trySaveRecoveryCopy(raw: string): {
+  recoveryKey: string | null;
+  skippedDueToSpace: boolean;
+} {
+  try {
+    // Reuse identical newest copy without burning additional quota
+    const existingKeys = listRecoveryKeysNewestFirst();
+    if (existingKeys.length > 0) {
+      const newestKey = existingKeys[0];
+      if (localStorage.getItem(newestKey) === raw) {
+        pruneRecoveryCopies(MAX_WORKSPACE_RECOVERY_COPIES);
+        return { recoveryKey: newestKey, skippedDueToSpace: false };
+      }
+    }
+
+    // Delete oldest recovery copies first so adding 1 leaves at most 2 total
+    pruneRecoveryCopies(MAX_WORKSPACE_RECOVERY_COPIES - 1);
+
+    const key = `${WORKSPACE_RECOVERY_KEY_PREFIX}${Date.now()}`;
+    const encoder = new TextEncoder();
+    const copyBytes = encoder.encode(key).length + encoder.encode(raw).length;
+    const usage = measureLocalStorageUsage();
+    const remainingAfterWrite = usage.limitBytes - (usage.usedBytes + copyBytes);
+
+    // Never create a recovery copy if doing so would fill the remaining space
+    if (remainingAfterWrite < RECOVERY_SAFETY_HEADROOM_BYTES) {
+      return { recoveryKey: null, skippedDueToSpace: true };
+    }
+
+    const res = writeLocalStorageVerified(key, raw);
+    if (!res.ok) {
+      try {
+        localStorage.removeItem(key);
+      } catch {
+        // Ignore cleanup failure
+      }
+      return {
+        recoveryKey: null,
+        skippedDueToSpace: Boolean(res.quotaExceeded),
+      };
+    }
+
+    pruneRecoveryCopies(MAX_WORKSPACE_RECOVERY_COPIES);
+    return { recoveryKey: key, skippedDueToSpace: false };
+  } catch {
+    return { recoveryKey: null, skippedDueToSpace: false };
   }
 }
 
 export function loadWorkspaceData(): WorkspaceLoadResult {
+  pruneRecoveryCopies(MAX_WORKSPACE_RECOVERY_COPIES);
+
   let raw: string | null = null;
   try {
     raw = localStorage.getItem(WORKSPACE_STORAGE_KEY);
@@ -654,14 +734,7 @@ export function loadWorkspaceData(): WorkspaceLoadResult {
         if (!n || typeof n !== 'object') {
           throw new Error('Corrupted note record');
         }
-        const unsealed = unsealNoteFromStorage(n, masterKey);
-        if (unsealed.unreadable) {
-          const { unreadable: _u, unreadableError: _ue, ...clean } = unsealed;
-          void _u;
-          void _ue;
-          return clean as NoteItem;
-        }
-        return unsealed;
+        return stripUnreadableNoteFields(unsealNoteFromStorage(n, masterKey));
       } catch (noteErr) {
         const msg =
           noteErr instanceof Error ? noteErr.message : 'Unable to decrypt note';
@@ -693,7 +766,7 @@ export function loadWorkspaceData(): WorkspaceLoadResult {
       unreadableNoteIds,
     };
   } catch (err) {
-    const recoveryKey = trySaveRecoveryCopy(raw);
+    const recovery = trySaveRecoveryCopy(raw);
     return {
       ok: false,
       error:
@@ -701,7 +774,43 @@ export function loadWorkspaceData(): WorkspaceLoadResult {
           ? err.message
           : 'Workspace data could not be parsed or migrated.',
       rawData: raw,
-      recoveryKey,
+      recoveryKey: recovery.recoveryKey,
+      recoverySkippedDueToSpace: recovery.skippedDueToSpace,
+    };
+  }
+}
+
+export function recheckUnreadableNotesInMemory(
+  data: JivanlekhWorkspaceData
+): JivanlekhWorkspaceData {
+  try {
+    const masterKey = getOrCreateSessionMasterKey();
+    const notes = data.notes.map((n) => {
+      if (!n.encryptedPayload) {
+        return stripUnreadableNoteFields(n);
+      }
+      try {
+        return stripUnreadableNoteFields(unsealNoteFromStorage(n, masterKey));
+      } catch (err) {
+        return {
+          ...n,
+          unreadable: true,
+          unreadableError:
+            err instanceof Error ? err.message : 'Unable to decrypt note',
+        };
+      }
+    });
+    return { ...data, notes };
+  } catch (err) {
+    const msg =
+      err instanceof Error ? err.message : 'Unable to access master key';
+    return {
+      ...data,
+      notes: data.notes.map((n) =>
+        n.encryptedPayload
+          ? { ...n, unreadable: true, unreadableError: msg }
+          : stripUnreadableNoteFields(n)
+      ),
     };
   }
 }
@@ -723,7 +832,9 @@ export function saveWorkspaceData(
     const sealedPayload: JivanlekhWorkspaceData = {
       ...data,
       schemaVersion: CURRENT_WORKSPACE_SCHEMA_VERSION,
-      notes: data.notes.map((n) => sealNoteForStorage(n, masterKey)),
+      notes: data.notes.map((n) =>
+        stripUnreadableNoteFields(sealNoteForStorage(n, masterKey))
+      ),
     };
     const serialized = JSON.stringify(sealedPayload);
     return writeLocalStorageVerified(WORKSPACE_STORAGE_KEY, serialized);
@@ -753,7 +864,14 @@ export function loadSyncRules(): SyncRulesConfig {
   try {
     const raw = localStorage.getItem(SYNC_RULES_STORAGE_KEY);
     if (!raw) return DEFAULT_SYNC_RULES;
-    return { ...DEFAULT_SYNC_RULES, ...JSON.parse(raw) } as SyncRulesConfig;
+    const merged = { ...DEFAULT_SYNC_RULES, ...JSON.parse(raw) } as SyncRulesConfig;
+    if (
+      isSecondaryBackupOnlyProvider(merged.activeProvider) ||
+      isProviderComingSoon(merged.activeProvider)
+    ) {
+      merged.activeProvider = 'none';
+    }
+    return merged;
   } catch {
     return DEFAULT_SYNC_RULES;
   }
@@ -820,7 +938,11 @@ export function loadBackupRules(): BackupRulesConfig {
   try {
     const raw = localStorage.getItem(BACKUP_RULES_STORAGE_KEY);
     if (!raw) return DEFAULT_BACKUP_RULES;
-    return { ...DEFAULT_BACKUP_RULES, ...JSON.parse(raw) } as BackupRulesConfig;
+    const merged = { ...DEFAULT_BACKUP_RULES, ...JSON.parse(raw) } as BackupRulesConfig;
+    merged.enabledDestinations = (merged.enabledDestinations ?? []).filter(
+      (d) => !isProviderComingSoon(d)
+    );
+    return merged;
   } catch {
     return DEFAULT_BACKUP_RULES;
   }
@@ -882,6 +1004,12 @@ export function loadProviderStates(): Record<
     for (const id of ALL_PROVIDER_IDS) {
       if (parsed[id]) {
         defaults[id] = { ...defaults[id], ...parsed[id] };
+      }
+      if (isProviderComingSoon(id)) {
+        defaults[id] = {
+          ...defaults[id],
+          connected: false,
+        };
       }
     }
     return defaults;

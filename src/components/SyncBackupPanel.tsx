@@ -22,6 +22,7 @@ import type {
 } from '../types/jivanlekh';
 import {
   getProviderName,
+  hasConnectedPrimaryProvider,
   listBackupSnapshotsForDestination,
   PROVIDER_CATALOG,
 } from '../lib/providerCatalog';
@@ -35,6 +36,8 @@ interface Props {
   runtimeStatus: SyncRuntimeStatus;
   lastGlobalSyncAt: string | null;
   statusNote: string | null;
+  backupWarning?: string | null;
+  onDismissBackupWarning?: () => void;
   syncingProviderId: ConcreteProviderId | null;
   backingUpDestId: BackupDestinationId | null;
   cloudMeta: JivanlekhCloudMeta;
@@ -71,6 +74,8 @@ export function SyncBackupPanel({
   runtimeStatus,
   lastGlobalSyncAt,
   statusNote,
+  backupWarning,
+  onDismissBackupWarning,
   syncingProviderId,
   backingUpDestId,
   cloudMeta,
@@ -103,6 +108,7 @@ export function SyncBackupPanel({
     Boolean(providers[syncRules.activeProvider]?.connected);
 
   const localSnapshots = listBackupSnapshotsForDestination('local_device');
+  const hasConnectedPrimary = hasConnectedPrimaryProvider(providers);
 
   return (
     <div className="flex-1 overflow-y-auto bg-slate-50 dark:bg-slate-950 p-3.5 sm:p-6">
@@ -110,6 +116,27 @@ export function SyncBackupPanel({
         <p className="text-xs text-slate-500 dark:text-slate-400">
           Silent item-level LWW auto-sync with one active drive, plus multi-destination rotating backups.
         </p>
+
+        {backupWarning && (
+          <div
+            role="alert"
+            className="p-3 rounded-xl border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 text-amber-900 dark:text-amber-200 flex items-start justify-between gap-2.5 text-xs"
+          >
+            <div className="flex items-start gap-2 min-w-0">
+              <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+              <span className="break-words">{backupWarning}</span>
+            </div>
+            {onDismissBackupWarning && (
+              <button
+                type="button"
+                onClick={onDismissBackupWarning}
+                className="text-xs font-semibold underline shrink-0"
+              >
+                Dismiss
+              </button>
+            )}
+          </div>
+        )}
 
         {/* TOP AUTO-SYNC & RULES CARD (360px Mobile-First Safe Layout) */}
         <div className="p-3.5 sm:p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xs">
@@ -266,6 +293,7 @@ export function SyncBackupPanel({
                 isActiveAutoSync={syncRules.activeProvider === meta.id}
                 isSyncingProvider={syncingProviderId === meta.id}
                 isBackingUpProvider={backingUpDestId === meta.id}
+                hasConnectedPrimary={hasConnectedPrimary}
                 cloudSignedIn={cloudMeta.cloudOptInConnected}
                 trialActivated={cloudMeta.trialExplicitlyActivated}
                 planLabel={planLabel}
@@ -307,6 +335,7 @@ export function SyncBackupPanel({
                     isActiveAutoSync={syncRules.activeProvider === meta.id}
                     isSyncingProvider={syncingProviderId === meta.id}
                     isBackingUpProvider={backingUpDestId === meta.id}
+                    hasConnectedPrimary={hasConnectedPrimary}
                     onConnect={onConnectProvider}
                     onSyncProvider={onSyncSingleProvider}
                     onBackupProvider={(id) => onBackupDestination(id)}

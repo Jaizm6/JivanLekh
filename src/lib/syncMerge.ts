@@ -3,6 +3,7 @@ import type {
   NoteItem,
   SyncConflictRecord,
 } from '../types/jivanlekh';
+import { stripUnreadableNoteFields } from './cryptoXChaCha';
 
 const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
 const CONCURRENT_CONFLICT_WINDOW_MS = 60 * 1000;
@@ -21,6 +22,13 @@ function parseIsoMs(iso?: string | null): number {
 
 function effectiveTimestamp(item: TimestampedEntity): number {
   return Math.max(parseIsoMs(item.updatedAt), parseIsoMs(item.deletedAt));
+}
+
+function isUnreadableOrSealedNote(note: NoteItem): boolean {
+  return Boolean(
+    note.unreadable ||
+      (note.encryptedPayload && !note.title && !note.content)
+  );
 }
 
 function mergeEntityArray<T extends TimestampedEntity>(
@@ -52,7 +60,8 @@ function mergeEntityArray<T extends TimestampedEntity>(
 /**
  * Silent item-level Last-Write-Wins (LWW) merge.
  * Zero conflict popups. Preserves concurrent divergent edits as non-blocking
- * `[Conflict Copy]` notes so zero writing is ever lost.
+ * `[Conflict Copy]` notes and always preserves the original encrypted payload
+ * of an unreadable local note before applying any newer remote overwrite.
  */
 export function mergeJivanlekhData(
   local: JivanlekhWorkspaceData,
@@ -64,6 +73,7 @@ export function mergeJivanlekhData(
   const remoteNotesMap = new Map<string, NoteItem>(
     remote.notes.map((n) => [n.id, n])
   );
+  const localUnreadableMap = new Map<string, NoteItem>();
 
   const mergedNotesMap = new Map<string, NoteItem>();
   const newConflicts: SyncConflictRecord[] = [];
@@ -72,10 +82,60 @@ export function mergeJivanlekhData(
   );
 
   for (const localNote of local.notes) {
-    mergedNotesMap.set(localNote.id, localNote);
+    if (isUnreadableOrSealedNote(localNote)) {
+      const preserved = stripUnreadableNoteFields({
+        ...localNote,
+        unreadable: true,
+      });
+      localUnreadableMap.set(localNote.id, preserved);
+      mergedNotesMap.set(localNote.id, preserved);
+    } else {
+      mergedNotesMap.set(localNote.id, stripUnreadableNoteFields(localNote));
+    }
   }
 
-  for (const remoteNote of remote.notes) {
+  const preserveUnreadableRecoveryCopy = (
+    originalLocal: NoteItem,
+    remoteWinner: NoteItem,
+    localTs: number
+  ) => {
+    const origCipher = originalLocal.encryptedPayload?.ciphertext;
+    const alreadyPreserved = Array.from(mergedNotesMap.values()).some(
+      (existing) =>
+        existing.id.startsWith(`recovery_unreadable_${originalLocal.id}_`) &&
+        (!origCipher || existing.encryptedPayload?.ciphertext === origCipher)
+    );
+    if (alreadyPreserved) return;
+
+    const recoveryId = `recovery_unreadable_${originalLocal.id}_${localTs || Date.now()}`;
+    const nowIso = new Date().toISOString();
+    const recoveryNote: NoteItem = {
+      ...stripUnreadableNoteFields({ ...originalLocal, unreadable: true }),
+      id: recoveryId,
+      pinned: false,
+      deletedAt: null,
+    };
+    mergedNotesMap.set(recoveryId, recoveryNote);
+
+    if (!existingConflictCopyIds.has(recoveryId)) {
+      newConflicts.push({
+        id: `confrec_${recoveryId}`,
+        noteId: remoteWinner.id,
+        title: remoteWinner.title || 'Recovered Encrypted Note',
+        conflictCopyId: recoveryId,
+        detectedAt: nowIso,
+        reason:
+          'Preserved original encrypted payload of unreadable local note before applying remote update.',
+      });
+    }
+  };
+
+  for (const rawRemoteNote of remote.notes) {
+    const remoteUnreadable = isUnreadableOrSealedNote(rawRemoteNote);
+    const remoteNote = stripUnreadableNoteFields(
+      remoteUnreadable ? { ...rawRemoteNote, unreadable: true } : rawRemoteNote
+    );
+
     const localNote = localNotesMap.get(remoteNote.id);
     if (!localNote) {
       mergedNotesMap.set(remoteNote.id, remoteNote);
@@ -85,9 +145,38 @@ export function mergeJivanlekhData(
     const localTs = effectiveTimestamp(localNote);
     const remoteTs = effectiveTimestamp(remoteNote);
 
-    const bothActive = !localNote.deletedAt && !remoteNote.deletedAt;
+    // Never overwrite an unreadable local note without preserving its original encrypted payload
+    const originalUnreadableLocal = localUnreadableMap.get(localNote.id);
+    if (originalUnreadableLocal) {
+      if (remoteTs > localTs) {
+        const samePayload =
+          Boolean(originalUnreadableLocal.encryptedPayload?.ciphertext) &&
+          originalUnreadableLocal.encryptedPayload?.ciphertext ===
+            remoteNote.encryptedPayload?.ciphertext;
+        if (!samePayload) {
+          preserveUnreadableRecoveryCopy(
+            originalUnreadableLocal,
+            remoteNote,
+            localTs
+          );
+        }
+        mergedNotesMap.set(remoteNote.id, remoteNote);
+      }
+      continue;
+    }
+
+    // If the remote note itself is an undecrypted sealed payload, apply LWW without renaming into [Conflict Copy]
+    if (remoteUnreadable) {
+      if (remoteTs > localTs) {
+        mergedNotesMap.set(remoteNote.id, remoteNote);
+      }
+      continue;
+    }
+
+    const cleanLocal = stripUnreadableNoteFields(localNote);
+    const bothActive = !cleanLocal.deletedAt && !remoteNote.deletedAt;
     const localFingerprint =
-      localNote.contentDigest || localNote.content.trim();
+      cleanLocal.contentDigest || cleanLocal.content.trim();
     const remoteFingerprint =
       remoteNote.contentDigest || remoteNote.content.trim();
     const bothHaveBody =
@@ -102,17 +191,17 @@ export function mergeJivanlekhData(
       bothHaveBody &&
       bodyDiverged &&
       withinConcurrentWindow &&
-      !localNote.title.startsWith('[Conflict Copy]') &&
+      !cleanLocal.title.startsWith('[Conflict Copy]') &&
       !remoteNote.title.startsWith('[Conflict Copy]')
     ) {
-      const loser = remoteTs > localTs ? localNote : remoteNote;
-      const winner = remoteTs > localTs ? remoteNote : localNote;
+      const loser = remoteTs > localTs ? cleanLocal : remoteNote;
+      const winner = remoteTs > localTs ? remoteNote : cleanLocal;
       const copyId = `conflict_${winner.id}_${Math.min(localTs, remoteTs)}`;
 
       if (!mergedNotesMap.has(copyId) && !existingConflictCopyIds.has(copyId)) {
         const nowIso = new Date().toISOString();
         const conflictNote: NoteItem = {
-          ...loser,
+          ...stripUnreadableNoteFields(loser),
           id: copyId,
           title: `[Conflict Copy] ${loser.title || 'Untitled Note'}`,
           pinned: false,
@@ -130,7 +219,7 @@ export function mergeJivanlekhData(
           reason: 'Concurrent edit on separate devices preserved silently.',
         });
       }
-      mergedNotesMap.set(winner.id, winner);
+      mergedNotesMap.set(winner.id, stripUnreadableNoteFields(winner));
       continue;
     }
 
@@ -139,10 +228,15 @@ export function mergeJivanlekhData(
     }
   }
 
-  // Ensure any remote-only notes not in local are already added
+  // Ensure any remote-only notes not in local are added cleanly
   for (const [id, note] of remoteNotesMap.entries()) {
     if (!mergedNotesMap.has(id)) {
-      mergedNotesMap.set(id, note);
+      mergedNotesMap.set(
+        id,
+        stripUnreadableNoteFields(
+          isUnreadableOrSealedNote(note) ? { ...note, unreadable: true } : note
+        )
+      );
     }
   }
 
@@ -156,8 +250,13 @@ export function mergeJivanlekhData(
   const mergedSettings =
     remoteSettingsTs > localSettingsTs ? remote.settings : local.settings;
 
+  const cleanNotes = Array.from(mergedNotesMap.values()).map((n) =>
+    stripUnreadableNoteFields(n)
+  );
+
   return {
-    notes: Array.from(mergedNotesMap.values()),
+    schemaVersion: local.schemaVersion ?? remote.schemaVersion,
+    notes: cleanNotes,
     notebooks: mergeEntityArray(local.notebooks, remote.notebooks),
     workspaces: mergeEntityArray(local.workspaces ?? [], remote.workspaces ?? []),
     tags: mergeEntityArray(local.tags, remote.tags),

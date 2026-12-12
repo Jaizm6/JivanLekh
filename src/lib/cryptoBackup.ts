@@ -6,6 +6,7 @@ import {
   decryptPayloadXChaCha,
   encryptPayloadXChaCha,
   fromBase64Fast,
+  stripUnreadableNoteFields,
   toBase64Fast,
 } from './cryptoXChaCha';
 
@@ -142,7 +143,11 @@ export async function serializeWorkspaceForSync(
   syncPassphrase?: string
 ): Promise<string> {
   const cleanPass = (syncPassphrase || '').trim();
-  const plaintextJson = JSON.stringify(data);
+  const sanitizedData: JivanlekhWorkspaceData = {
+    ...data,
+    notes: data.notes.map((n) => stripUnreadableNoteFields(n)),
+  };
+  const plaintextJson = JSON.stringify(sanitizedData);
   if (!cleanPass) {
     return plaintextJson;
   }

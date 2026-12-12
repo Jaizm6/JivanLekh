@@ -38,7 +38,11 @@ import {
   BUILT_IN_LIGHT_THEMES,
   type ThemePalette,
 } from '../lib/themePresets';
-import { getProviderName, parseImportedBackupFile } from '../lib/providerCatalog';
+import {
+  getProviderName,
+  hasConnectedPrimaryProvider,
+  parseImportedBackupFile,
+} from '../lib/providerCatalog';
 import {
   exportNotesAsMarkdownBundleFile,
   exportWorkspaceAsEncryptedFile,
@@ -1712,7 +1716,7 @@ export function SettingsView({
                   />
                   <CardRow
                     title="Unified Sync & Backup Hub"
-                    description="Connect Jivanlekh Cloud, Google Drive, Dropbox, WebDAV, Syncthing, MEGA, or S3."
+                    description="Connect Google Drive, Dropbox, WebDAV, or Syncthing (MEGA & S3 coming soon)."
                     control={
                       <button
                         type="button"
@@ -1747,17 +1751,17 @@ export function SettingsView({
                   <CardRow
                     title="S3 / MinIO / Cloudflare R2"
                     description={
-                      providers.s3.connected
-                        ? `Connected · ${providers.s3.accountLabel || 'Custom Bucket'}`
-                        : 'Connect any S3-compatible object storage bucket for silent LWW sync.'
+                      !hasConnectedPrimaryProvider(providers)
+                        ? 'Secondary backup only · Coming soon — connect a primary backup first.'
+                        : 'Secondary backup only · Coming soon.'
                     }
                     control={
                       <button
                         type="button"
-                        onClick={onOpenSyncBackupHub}
-                        className="h-8 px-3.5 rounded-full border border-slate-200 dark:border-slate-700 text-xs font-semibold"
+                        disabled
+                        className="h-8 px-3.5 rounded-full border border-slate-200 dark:border-slate-700 text-slate-400 dark:text-slate-500 text-xs font-semibold cursor-not-allowed opacity-70"
                       >
-                        Configure
+                        Coming soon
                       </button>
                     }
                   />

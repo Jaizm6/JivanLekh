@@ -19,6 +19,7 @@ interface Props {
   isActiveAutoSync: boolean;
   isSyncingProvider: boolean;
   isBackingUpProvider: boolean;
+  hasConnectedPrimary?: boolean;
   // Jivanlekh Cloud special signed-out props
   cloudSignedIn?: boolean;
   trialActivated?: boolean;
@@ -52,6 +53,7 @@ export function SyncProviderRow({
   isActiveAutoSync,
   isSyncingProvider,
   isBackingUpProvider,
+  hasConnectedPrimary = false,
   trialActivated,
   planLabel,
   onConnect,
@@ -90,6 +92,47 @@ export function SyncProviderRow({
   }, [menuOpen]);
 
   const isCloud = meta.id === 'jivanlekh_cloud';
+  const isSecondaryOnly = Boolean(meta.secondaryBackupOnly);
+  const isComingSoon = Boolean(meta.comingSoon);
+  const isDisabledSecondary = isSecondaryOnly || isComingSoon;
+
+  // DISABLED SECONDARY / COMING SOON ROW (MEGA, S3/MinIO)
+  if (isDisabledSecondary) {
+    const hintText = !hasConnectedPrimary
+      ? 'Connect a primary backup first · Secondary backup only · Coming soon'
+      : 'Secondary backup only · Coming soon';
+    return (
+      <div className="p-3.5 sm:px-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white/75 dark:bg-slate-900/75 opacity-75 flex items-center justify-between gap-3">
+        <div className="flex items-center gap-3 min-w-0">
+          <ProviderLogo id={meta.id} />
+          <div className="min-w-0">
+            <div className="flex items-center gap-1.5 flex-wrap">
+              <span className="text-sm font-semibold text-slate-900 dark:text-slate-100 leading-snug">
+                {meta.name}
+              </span>
+              <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400 shrink-0">
+                · Coming soon
+              </span>
+            </div>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 break-words">
+              {meta.subtitle}
+            </p>
+            <p className="text-[11px] font-medium text-amber-700 dark:text-amber-400 mt-0.5 break-words">
+              {hintText}
+            </p>
+          </div>
+        </div>
+
+        <button
+          type="button"
+          disabled
+          className="h-8 px-3.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 text-slate-400 dark:text-slate-500 text-xs font-semibold whitespace-nowrap shrink-0 cursor-not-allowed"
+        >
+          Coming soon
+        </button>
+      </div>
+    );
+  }
 
   // DISCONNECTED ROW
   if (!state.connected) {

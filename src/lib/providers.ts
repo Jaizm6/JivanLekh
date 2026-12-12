@@ -1,9 +1,11 @@
 import type {
   BackupDestinationId,
   BackupSnapshotRecord,
+  BackupSnapshotResult,
   ConcreteProviderId,
   JivanlekhWorkspaceData,
   ProviderConnectionState,
+  RemoteVaultMeta,
 } from '../types/jivanlekh';
 import {
   clearGoogleAccessToken,
@@ -22,6 +24,8 @@ import {
 } from './backupExportImport';
 import {
   getProviderName,
+  isProviderComingSoon,
+  isSecondaryBackupOnlyProvider,
   listBackupSnapshotsForDestination,
   MAX_ROTATING_SNAPSHOTS,
   saveRotatingSnapshotsForDestination,
@@ -31,13 +35,21 @@ import {
   readFileFromDirectoryHandle,
   writeFileToDirectoryHandle,
 } from './localFolderStore';
+import {
+  getSnapshotStore,
+  type SnapshotContentPayload,
+} from './snapshotStore';
 
 export {
   downloadSnapshotAsFile,
   extractWorkspaceFromSnapshot,
   getProviderName,
+  hasConnectedPrimaryProvider,
+  isProviderComingSoon,
+  isSecondaryBackupOnlyProvider,
   listBackupSnapshotsForDestination,
   MAX_ROTATING_SNAPSHOTS,
+  migrateLegacySnapshotsToStore,
   parseImportedBackupFile,
   PROVIDER_CATALOG,
   type ProviderMeta,
@@ -322,21 +334,94 @@ export async function verifyDropboxToken(
   return { email: json.email, name: json.name?.display_name };
 }
 
-function readLocalRemoteMirrorRaw(
+export function readRemoteVaultMeta(
   providerId: ConcreteProviderId
-): string | null {
+): RemoteVaultMeta | null {
   try {
-    return localStorage.getItem(`${REMOTE_VAULT_PREFIX}${providerId}`);
+    const raw = localStorage.getItem(`${REMOTE_VAULT_PREFIX}${providerId}`);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<RemoteVaultMeta>;
+    if (
+      typeof parsed?.hash === 'string' &&
+      typeof parsed?.timestamp === 'string' &&
+      Object.keys(parsed).length === 2
+    ) {
+      return { hash: parsed.hash, timestamp: parsed.timestamp };
+    }
+    return null;
   } catch {
     return null;
   }
 }
 
-function writeLocalRemoteMirrorRaw(
+async function writeRemoteVaultMeta(
   providerId: ConcreteProviderId,
-  rawText: string
-): void {
-  localStorage.setItem(`${REMOTE_VAULT_PREFIX}${providerId}`, rawText);
+  rawPayloadText: string
+): Promise<{ ok: boolean; error?: string }> {
+  try {
+    const hash = await sha256Hex(rawPayloadText);
+    const meta: RemoteVaultMeta = {
+      hash,
+      timestamp: new Date().toISOString(),
+    };
+    localStorage.setItem(
+      `${REMOTE_VAULT_PREFIX}${providerId}`,
+      JSON.stringify(meta)
+    );
+    return { ok: true };
+  } catch (err) {
+    return {
+      ok: false,
+      error:
+        err instanceof Error
+          ? err.message
+          : 'Failed to store remote sync metadata.',
+    };
+  }
+}
+
+/**
+ * Cleans up legacy bloated full-workspace copies under jivanlekh_remote_vault_v1_*
+ * (replacing real provider mirrors with { hash, timestamp } and removing fake MEGA/S3 mirrors).
+ */
+export async function compactLegacyRemoteVaultMirrors(): Promise<void> {
+  const realProviders: ConcreteProviderId[] = [
+    'jivanlekh_cloud',
+    'gdrive',
+    'dropbox',
+    'webdav',
+    'local_folder',
+  ];
+  const secondaryProviders: ConcreteProviderId[] = ['mega', 's3'];
+
+  for (const id of secondaryProviders) {
+    try {
+      localStorage.removeItem(`${REMOTE_VAULT_PREFIX}${id}`);
+    } catch {
+      // Ignore cleanup errors
+    }
+  }
+
+  for (const id of realProviders) {
+    const key = `${REMOTE_VAULT_PREFIX}${id}`;
+    try {
+      const raw = localStorage.getItem(key);
+      if (!raw) continue;
+      if (readRemoteVaultMeta(id)) continue;
+      const hash = await sha256Hex(raw);
+      const compact: RemoteVaultMeta = {
+        hash,
+        timestamp: new Date().toISOString(),
+      };
+      localStorage.setItem(key, JSON.stringify(compact));
+    } catch {
+      try {
+        localStorage.removeItem(key);
+      } catch {
+        // Ignore cleanup errors
+      }
+    }
+  }
 }
 
 async function tryDropboxUploadPath(
@@ -455,7 +540,17 @@ export async function pullWorkspaceFromProvider(
   _localFallback: JivanlekhWorkspaceData,
   syncPassphrase?: string
 ): Promise<JivanlekhWorkspaceData | null> {
-  if (!provider.connected) return null;
+  if (!provider.connected) {
+    throw new Error(`${getProviderName(provider.id)} is not connected.`);
+  }
+  if (
+    isSecondaryBackupOnlyProvider(provider.id) ||
+    isProviderComingSoon(provider.id)
+  ) {
+    throw new Error(
+      `${getProviderName(provider.id)} is secondary backup only and does not support sync.`
+    );
+  }
 
   let rawText: string | null = null;
 
@@ -475,23 +570,23 @@ export async function pullWorkspaceFromProvider(
     );
   } else if (provider.id === 'local_folder') {
     const dirHandle = await loadLocalDirectoryHandle('sync_local_folder');
-    if (dirHandle) {
-      rawText = await readFileFromDirectoryHandle(
-        dirHandle,
-        'jivanlekh-sync.json'
+    if (!dirHandle) {
+      throw new Error(
+        'No sync folder chosen. Reconnect Local / Syncthing folder and browse to select a folder.'
       );
     }
-    if (!rawText) {
-      rawText = readLocalRemoteMirrorRaw('local_folder');
-    }
+    rawText = await readFileFromDirectoryHandle(
+      dirHandle,
+      'jivanlekh-sync.json'
+    );
   } else {
-    rawText = readLocalRemoteMirrorRaw(provider.id);
+    throw new Error(`${getProviderName(provider.id)} pull is not supported.`);
   }
 
   if (!rawText) return null;
   const decoded = await deserializeWorkspaceFromSync(rawText, syncPassphrase);
   if (decoded) {
-    writeLocalRemoteMirrorRaw(provider.id, rawText);
+    await writeRemoteVaultMeta(provider.id, rawText);
   }
   return decoded;
 }
@@ -503,6 +598,14 @@ export async function pushWorkspaceToProvider(
 ): Promise<void> {
   if (!provider.connected) {
     throw new Error(`${getProviderName(provider.id)} is not connected.`);
+  }
+  if (
+    isSecondaryBackupOnlyProvider(provider.id) ||
+    isProviderComingSoon(provider.id)
+  ) {
+    throw new Error(
+      `${getProviderName(provider.id)} is secondary backup only and does not support sync.`
+    );
   }
 
   const serializedPayload = await serializeWorkspaceForSync(
@@ -517,7 +620,7 @@ export async function pushWorkspaceToProvider(
       'jivanlekh-cloud-sync.json',
       serializedPayload
     );
-    writeLocalRemoteMirrorRaw('jivanlekh_cloud', serializedPayload);
+    await writeRemoteVaultMeta('jivanlekh_cloud', serializedPayload);
     return;
   }
 
@@ -528,7 +631,7 @@ export async function pushWorkspaceToProvider(
       'jivanlekh-sync.json',
       serializedPayload
     );
-    writeLocalRemoteMirrorRaw('gdrive', serializedPayload);
+    await writeRemoteVaultMeta('gdrive', serializedPayload);
     return;
   }
 
@@ -538,7 +641,7 @@ export async function pushWorkspaceToProvider(
       '/jivanlekh-sync.json',
       serializedPayload
     );
-    writeLocalRemoteMirrorRaw('dropbox', serializedPayload);
+    await writeRemoteVaultMeta('dropbox', serializedPayload);
     return;
   }
 
@@ -550,24 +653,27 @@ export async function pushWorkspaceToProvider(
       'jivanlekh-sync.json',
       serializedPayload
     );
-    writeLocalRemoteMirrorRaw('webdav', serializedPayload);
+    await writeRemoteVaultMeta('webdav', serializedPayload);
     return;
   }
 
   if (provider.id === 'local_folder') {
     const dirHandle = await loadLocalDirectoryHandle('sync_local_folder');
-    if (dirHandle) {
-      await writeFileToDirectoryHandle(
-        dirHandle,
-        'jivanlekh-sync.json',
-        serializedPayload
+    if (!dirHandle) {
+      throw new Error(
+        'No sync folder chosen. Reconnect Local / Syncthing folder and browse to select a folder.'
       );
     }
-    writeLocalRemoteMirrorRaw('local_folder', serializedPayload);
+    await writeFileToDirectoryHandle(
+      dirHandle,
+      'jivanlekh-sync.json',
+      serializedPayload
+    );
+    await writeRemoteVaultMeta('local_folder', serializedPayload);
     return;
   }
 
-  writeLocalRemoteMirrorRaw(provider.id, serializedPayload);
+  throw new Error(`${getProviderName(provider.id)} push is not supported.`);
 }
 
 export async function computeWorkspaceHash(
@@ -594,7 +700,16 @@ export async function createBackupSnapshotForDestination(
     encryptionPassword?: string;
     providerState?: ProviderConnectionState;
   }
-): Promise<BackupSnapshotRecord> {
+): Promise<BackupSnapshotResult> {
+  if (isProviderComingSoon(destinationId)) {
+    throw new Error(
+      `${getProviderName(destinationId)} uploads are coming soon and not yet available.`
+    );
+  }
+  if (destinationId !== 'local_device' && !options.providerState?.connected) {
+    throw new Error(`${getProviderName(destinationId)} is not connected.`);
+  }
+
   const now = new Date();
   const filename = formatBackupFilename(now);
   const { plaintextJson, itemCount } = serializeWorkspaceBackupManifest(
@@ -605,6 +720,7 @@ export async function createBackupSnapshotForDestination(
   const contentHash = await computeWorkspaceHash(data);
 
   let record: BackupSnapshotRecord;
+  let snapshotContent: SnapshotContentPayload;
   let uploadText: string;
 
   if (options.encryptionEnabled && options.encryptionPassword) {
@@ -617,6 +733,7 @@ export async function createBackupSnapshotForDestination(
       filename,
       now.toISOString()
     );
+    snapshotContent = { encryptedEnvelope: envelope };
     record = {
       id: `snap_${destinationId}_${now.getTime()}`,
       destinationId,
@@ -626,10 +743,10 @@ export async function createBackupSnapshotForDestination(
       encrypted: true,
       itemCount,
       sizeBytes: new Blob([uploadText]).size,
-      encryptedEnvelope: envelope,
     };
   } else {
     uploadText = plaintextJson;
+    snapshotContent = { payloadJson: plaintextJson };
     record = {
       id: `snap_${destinationId}_${now.getTime()}`,
       destinationId,
@@ -639,11 +756,10 @@ export async function createBackupSnapshotForDestination(
       encrypted: false,
       itemCount,
       sizeBytes: new Blob([plaintextJson]).size,
-      payloadJson: plaintextJson,
     };
   }
 
-  // Push remotely FIRST before recording success so failures surface honestly
+  // Push to real destination FIRST; any failure throws so nothing pretends to succeed
   if (destinationId === 'jivanlekh_cloud') {
     const token = resolveGoogleToken(options.providerState);
     await uploadGoogleDriveBackupSnapshot(
@@ -678,18 +794,54 @@ export async function createBackupSnapshotForDestination(
     );
   } else if (destinationId === 'local_folder') {
     const dirHandle = await loadLocalDirectoryHandle('sync_local_folder');
-    if (dirHandle) {
-      await writeFileToDirectoryHandle(dirHandle, record.filename, uploadText);
+    if (!dirHandle) {
+      throw new Error(
+        'No Local / Syncthing folder chosen. Reconnect Local / Syncthing folder and browse to select a folder.'
+      );
     }
+    await writeFileToDirectoryHandle(dirHandle, record.filename, uploadText);
   } else if (destinationId === 'local_device') {
     const dirHandle = await loadLocalDirectoryHandle('backup_local_device');
-    if (dirHandle) {
-      await writeFileToDirectoryHandle(dirHandle, record.filename, uploadText);
+    if (!dirHandle) {
+      throw new Error(
+        'No local backup folder chosen. Open Backup Rules and pick a folder first.'
+      );
     }
+    await writeFileToDirectoryHandle(dirHandle, record.filename, uploadText);
+  } else {
+    throw new Error(
+      `Unsupported backup destination: ${getProviderName(destinationId)}.`
+    );
   }
 
-  const existing = listBackupSnapshotsForDestination(destinationId);
-  saveRotatingSnapshotsForDestination(destinationId, [record, ...existing]);
+  // Remote/folder write succeeded. Now save snapshot payload in SnapshotStore (IndexedDB)
+  // and metadata-only record in localStorage. Failures here surface a warning instead of
+  // marking the remote upload as failed.
+  let snapshotStorageWarning: string | undefined;
+  const store = getSnapshotStore();
 
-  return record;
+  try {
+    await store.put(record.id, snapshotContent);
+    const existing = listBackupSnapshotsForDestination(destinationId);
+    const metaResult = saveRotatingSnapshotsForDestination(destinationId, [
+      record,
+      ...existing,
+    ]);
+    if (!metaResult.ok) {
+      await store.delete(record.id).catch(() => {});
+      snapshotStorageWarning = `Uploaded to ${getProviderName(
+        destinationId
+      )}, but local snapshot metadata could not be saved: ${
+        metaResult.error || 'browser storage write failed'
+      }`;
+    }
+  } catch (err) {
+    snapshotStorageWarning = `Uploaded to ${getProviderName(
+      destinationId
+    )}, but local snapshot history could not be saved: ${
+      err instanceof Error ? err.message : 'IndexedDB write failed'
+    }`;
+  }
+
+  return { record, snapshotStorageWarning };
 }

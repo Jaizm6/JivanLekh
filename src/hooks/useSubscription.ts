@@ -43,7 +43,11 @@ function readCloudMeta(): JivanlekhCloudMeta {
 }
 
 function writeCloudMeta(meta: JivanlekhCloudMeta): void {
-  localStorage.setItem(CLOUD_META_KEY, JSON.stringify(meta));
+  try {
+    localStorage.setItem(CLOUD_META_KEY, JSON.stringify(meta));
+  } catch {
+    // Ignore storage quota errors cleanly for non-critical cloud metadata
+  }
 }
 
 export function generateLicenseKey(plan: 'monthly' | 'yearly'): string {

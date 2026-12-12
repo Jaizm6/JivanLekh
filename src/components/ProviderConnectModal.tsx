@@ -4,8 +4,11 @@ import type {
   ConcreteProviderId,
   ProviderCredentials,
 } from '../types/jivanlekh';
-import { getProviderName } from '../lib/providerCatalog';
-import { saveLocalDirectoryHandle } from '../lib/localFolderStore';
+import { getProviderName, isProviderComingSoon } from '../lib/providerCatalog';
+import {
+  loadLocalDirectoryHandle,
+  saveLocalDirectoryHandle,
+} from '../lib/localFolderStore';
 import { ProviderLogo } from './ProviderLogos';
 
 interface Props {
@@ -41,19 +44,28 @@ export function ProviderConnectModal({
 
   const providerName = getProviderName(providerId);
 
+  const isComingSoon = isProviderComingSoon(providerId);
+
   const handlePickFolder = async () => {
+    setErrorMsg(null);
     try {
       const picker = (
         window as unknown as {
           showDirectoryPicker?: () => Promise<FileSystemDirectoryHandle>;
         }
       ).showDirectoryPicker;
-      if (picker) {
-        const dir = await picker();
-        if (dir?.name) {
-          await saveLocalDirectoryHandle('sync_local_folder', dir);
-          setFolderName(dir.name);
+      if (!picker) {
+        setErrorMsg('Directory picker is not supported in this browser.');
+        return;
+      }
+      const dir = await picker();
+      if (dir?.name) {
+        const saved = await saveLocalDirectoryHandle('sync_local_folder', dir);
+        if (!saved) {
+          setErrorMsg('Failed to store folder permission in IndexedDB.');
+          return;
         }
+        setFolderName(dir.name);
       }
     } catch {
       // User dismissed picker
@@ -63,6 +75,10 @@ export function ProviderConnectModal({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg(null);
+    if (isComingSoon) {
+      setErrorMsg(`${providerName} uploads are coming soon and not yet available.`);
+      return;
+    }
     let label = accountLabel.trim();
     const creds: ProviderCredentials = {};
 
@@ -79,8 +95,15 @@ export function ProviderConnectModal({
         creds.accessToken = accessToken.trim();
         label = label || info.email || info.name || 'Dropbox App Folder';
       } else if (providerId === 'local_folder') {
-        creds.folderName = folderName.trim();
-        label = label || folderName.trim() || 'Syncthing Folder';
+        const handle = await loadLocalDirectoryHandle('sync_local_folder');
+        if (!handle) {
+          setErrorMsg(
+            'Click Browse and choose a real folder on this device before connecting.'
+          );
+          return;
+        }
+        creds.folderName = handle.name || folderName.trim();
+        label = label || handle.name || folderName.trim() || 'Syncthing Folder';
       } else if (providerId === 'mega') {
         creds.username = username.trim();
         creds.password = password;
@@ -343,11 +366,15 @@ export function ProviderConnectModal({
             </button>
             <button
               type="submit"
-              disabled={verifying}
+              disabled={verifying || isComingSoon}
               className="h-8.5 px-4 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold transition-colors inline-flex items-center gap-1.5 disabled:opacity-60"
             >
               {verifying && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-              {verifying ? 'Verifying…' : `Connect ${providerName}`}
+              {isComingSoon
+                ? 'Coming soon'
+                : verifying
+                  ? 'Verifying…'
+                  : `Connect ${providerName}`}
             </button>
           </div>
         </form>

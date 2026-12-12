@@ -3,12 +3,14 @@ import type {
   BackupSnapshotRecord,
   ConcreteProviderId,
   JivanlekhWorkspaceData,
+  ProviderConnectionState,
 } from '../types/jivanlekh';
 import {
   downloadBackupSnapshotFile,
   extractWorkspaceFromBackupSnapshot,
   parseImportedWorkspaceBackup,
 } from './backupExportImport';
+import { getSnapshotStore } from './snapshotStore';
 
 export interface ProviderMeta {
   id: ConcreteProviderId;
@@ -16,13 +18,15 @@ export interface ProviderMeta {
   subtitle: string;
   badge?: string;
   advanced?: boolean;
+  secondaryBackupOnly?: boolean;
+  comingSoon?: boolean;
 }
 
 export const PROVIDER_CATALOG: ProviderMeta[] = [
   {
     id: 'jivanlekh_cloud',
     name: 'Jivanlekh Cloud',
-    subtitle: 'Google OAuth encrypted appDataFolder sync & Pro account',
+    subtitle: 'Google OAuth appDataFolder sync & Pro account',
     badge: 'Cloud',
   },
   {
@@ -49,24 +53,64 @@ export const PROVIDER_CATALOG: ProviderMeta[] = [
   {
     id: 'mega',
     name: 'MEGA',
-    subtitle: 'Zero-knowledge MEGA cloud drive',
+    subtitle: 'Secondary backup to MEGA cloud drive',
+    badge: 'Coming soon',
+    secondaryBackupOnly: true,
+    comingSoon: true,
   },
   {
     id: 's3',
     name: 'S3 / MinIO',
-    subtitle: 'Custom S3-compatible object bucket',
-    badge: 'Advanced',
+    subtitle: 'Secondary backup to S3-compatible object bucket',
+    badge: 'Coming soon',
     advanced: true,
+    secondaryBackupOnly: true,
+    comingSoon: true,
   },
 ];
 
 export const MAX_ROTATING_SNAPSHOTS = 5;
 const SNAPSHOTS_KEY_PREFIX = 'jivanlekh_snapshots_v1_';
 
+export function isSecondaryBackupOnlyProvider(
+  id: BackupDestinationId | 'none'
+): boolean {
+  if (id === 'none' || id === 'local_device') return false;
+  return Boolean(PROVIDER_CATALOG.find((p) => p.id === id)?.secondaryBackupOnly);
+}
+
+export function isProviderComingSoon(
+  id: BackupDestinationId | 'none'
+): boolean {
+  if (id === 'none' || id === 'local_device') return false;
+  return Boolean(PROVIDER_CATALOG.find((p) => p.id === id)?.comingSoon);
+}
+
+export function hasConnectedPrimaryProvider(
+  providers: Record<ConcreteProviderId, ProviderConnectionState>
+): boolean {
+  return PROVIDER_CATALOG.some(
+    (p) => !p.secondaryBackupOnly && !p.comingSoon && Boolean(providers[p.id]?.connected)
+  );
+}
+
 export function getProviderName(id: BackupDestinationId | 'none'): string {
   if (id === 'none') return 'None';
   if (id === 'local_device') return 'Local Device';
   return PROVIDER_CATALOG.find((p) => p.id === id)?.name ?? id;
+}
+
+export function toSnapshotMetadataOnly(
+  record: BackupSnapshotRecord
+): BackupSnapshotRecord {
+  const {
+    payloadJson: _omitPayload,
+    encryptedEnvelope: _omitEnvelope,
+    ...metaOnly
+  } = record;
+  void _omitPayload;
+  void _omitEnvelope;
+  return metaOnly;
 }
 
 export function listBackupSnapshotsForDestination(
@@ -76,36 +120,97 @@ export function listBackupSnapshotsForDestination(
     const raw = localStorage.getItem(`${SNAPSHOTS_KEY_PREFIX}${destinationId}`);
     if (!raw) return [];
     const list = JSON.parse(raw) as BackupSnapshotRecord[];
-    return Array.isArray(list) ? list : [];
+    return Array.isArray(list) ? list.map(toSnapshotMetadataOnly) : [];
   } catch {
     return [];
   }
 }
 
+export interface SaveRotatingSnapshotsResult {
+  ok: boolean;
+  rotated: BackupSnapshotRecord[];
+  evictedIds: string[];
+  error?: string;
+}
+
 export function saveRotatingSnapshotsForDestination(
   destinationId: BackupDestinationId,
   records: BackupSnapshotRecord[]
-): BackupSnapshotRecord[] {
-  const sorted = [...records].sort(
+): SaveRotatingSnapshotsResult {
+  const metadataRecords = records.map(toSnapshotMetadataOnly);
+  const sorted = [...metadataRecords].sort(
     (a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt)
   );
   const rotated = sorted.slice(0, MAX_ROTATING_SNAPSHOTS);
-  localStorage.setItem(
-    `${SNAPSHOTS_KEY_PREFIX}${destinationId}`,
-    JSON.stringify(rotated)
-  );
-  return rotated;
+  const evictedIds = sorted.slice(MAX_ROTATING_SNAPSHOTS).map((r) => r.id);
+
+  try {
+    const key = `${SNAPSHOTS_KEY_PREFIX}${destinationId}`;
+    const serialized = JSON.stringify(rotated);
+    localStorage.setItem(key, serialized);
+    if (localStorage.getItem(key) !== serialized) {
+      return {
+        ok: false,
+        rotated,
+        evictedIds,
+        error: 'Snapshot metadata verification failed after writing.',
+      };
+    }
+  } catch (err) {
+    return {
+      ok: false,
+      rotated,
+      evictedIds,
+      error:
+        err instanceof Error
+          ? err.message
+          : 'Failed to save snapshot metadata to browser storage.',
+    };
+  }
+
+  // Best-effort cleanup of evicted snapshot payloads from SnapshotStore
+  const store = getSnapshotStore();
+  for (const evictedId of evictedIds) {
+    void store.delete(evictedId).catch(() => {
+      // Ignore cleanup errors for evicted entries
+    });
+  }
+
+  return { ok: true, rotated, evictedIds };
+}
+
+async function hydrateSnapshotWithContent(
+  snapshot: BackupSnapshotRecord
+): Promise<BackupSnapshotRecord> {
+  if (snapshot.payloadJson || snapshot.encryptedEnvelope) {
+    return snapshot;
+  }
+  const stored = await getSnapshotStore().get(snapshot.id);
+  if (!stored) {
+    throw new Error(
+      `Snapshot content for "${snapshot.filename}" was not found in local IndexedDB storage. Restore from your remote backup or import a JSON file.`
+    );
+  }
+  return {
+    ...snapshot,
+    payloadJson: stored.payloadJson,
+    encryptedEnvelope: stored.encryptedEnvelope,
+  };
 }
 
 export async function extractWorkspaceFromSnapshot(
   snapshot: BackupSnapshotRecord,
   password?: string
 ): Promise<JivanlekhWorkspaceData> {
-  return extractWorkspaceFromBackupSnapshot(snapshot, password);
+  const hydrated = await hydrateSnapshotWithContent(snapshot);
+  return extractWorkspaceFromBackupSnapshot(hydrated, password);
 }
 
-export function downloadSnapshotAsFile(snapshot: BackupSnapshotRecord): void {
-  downloadBackupSnapshotFile(snapshot);
+export async function downloadSnapshotAsFile(
+  snapshot: BackupSnapshotRecord
+): Promise<void> {
+  const hydrated = await hydrateSnapshotWithContent(snapshot);
+  downloadBackupSnapshotFile(hydrated);
 }
 
 export async function parseImportedBackupFile(
@@ -115,3 +220,64 @@ export async function parseImportedBackupFile(
   return parseImportedWorkspaceBackup(fileText, password);
 }
 
+/**
+ * Migrates any pre-existing snapshot records that stored full payloadJson or
+ * encryptedEnvelope inside localStorage into the active SnapshotStore (IndexedDB),
+ * rewriting localStorage with metadata only.
+ */
+export async function migrateLegacySnapshotsToStore(): Promise<void> {
+  const destinations: BackupDestinationId[] = [
+    'local_device',
+    ...PROVIDER_CATALOG.map((p) => p.id),
+  ];
+  const store = getSnapshotStore();
+
+  for (const dest of destinations) {
+    const key = `${SNAPSHOTS_KEY_PREFIX}${dest}`;
+    let raw: string | null = null;
+    try {
+      raw = localStorage.getItem(key);
+    } catch {
+      continue;
+    }
+    if (!raw) continue;
+
+    let list: BackupSnapshotRecord[];
+    try {
+      const parsed = JSON.parse(raw);
+      if (!Array.isArray(parsed)) continue;
+      list = parsed as BackupSnapshotRecord[];
+    } catch {
+      continue;
+    }
+
+    const hasInlinePayload = list.some(
+      (r) => Boolean(r?.payloadJson) || Boolean(r?.encryptedEnvelope)
+    );
+    if (!hasInlinePayload) continue;
+
+    let allMoved = true;
+    for (const rec of list) {
+      if (!rec?.id) continue;
+      if (rec.payloadJson || rec.encryptedEnvelope) {
+        try {
+          await store.put(rec.id, {
+            payloadJson: rec.payloadJson,
+            encryptedEnvelope: rec.encryptedEnvelope,
+          });
+        } catch {
+          allMoved = false;
+        }
+      }
+    }
+
+    if (allMoved) {
+      try {
+        const metaOnly = list.map(toSnapshotMetadataOnly);
+        localStorage.setItem(key, JSON.stringify(metaOnly));
+      } catch {
+        // Ignore storage errors during background cleanup
+      }
+    }
+  }
+}

@@ -8,7 +8,12 @@ import type {
   NetworkPreference,
   ProviderConnectionState,
 } from '../types/jivanlekh';
-import { PROVIDER_CATALOG } from '../lib/providerCatalog';
+import {
+  hasConnectedPrimaryProvider,
+  isProviderComingSoon,
+  isSecondaryBackupOnlyProvider,
+  PROVIDER_CATALOG,
+} from '../lib/providerCatalog';
 import { saveLocalDirectoryHandle } from '../lib/localFolderStore';
 import { computeNextBackupAt } from '../lib/storage';
 import { ProviderLogo } from './ProviderLogos';
@@ -41,10 +46,15 @@ export function BackupRulesModal({
 }: Props) {
   const [draft, setDraft] = useState<BackupRulesConfig>(rules);
   const [password, setPassword] = useState(runtimePassword);
+  const [folderError, setFolderError] = useState<string | null>(null);
 
   if (!open) return null;
 
+  const hasPrimary = hasConnectedPrimaryProvider(providers);
+
   const toggleDestination = (dest: BackupDestinationId) => {
+    if (isProviderComingSoon(dest)) return;
+    if (isSecondaryBackupOnlyProvider(dest) && !hasPrimary) return;
     setDraft((prev) => {
       const exists = prev.enabledDestinations.includes(dest);
       const nextList = exists
@@ -55,21 +65,28 @@ export function BackupRulesModal({
   };
 
   const handlePickLocalFolder = async () => {
+    setFolderError(null);
     try {
       const picker = (
         window as unknown as {
           showDirectoryPicker?: () => Promise<FileSystemDirectoryHandle>;
         }
       ).showDirectoryPicker;
-      if (picker) {
-        const handle = await picker();
-        if (handle?.name) {
-          await saveLocalDirectoryHandle('backup_local_device', handle);
-          setDraft((prev) => ({
-            ...prev,
-            localFolderPath: `${handle.name}/Jivanlekh/Backups`,
-          }));
+      if (!picker) {
+        setFolderError('Folder picker is not supported in this browser.');
+        return;
+      }
+      const handle = await picker();
+      if (handle?.name) {
+        const ok = await saveLocalDirectoryHandle('backup_local_device', handle);
+        if (!ok) {
+          setFolderError('Failed to store folder permission in IndexedDB.');
+          return;
         }
+        setDraft((prev) => ({
+          ...prev,
+          localFolderPath: `${handle.name}/Jivanlekh/Backups`,
+        }));
       }
     } catch {
       // User dismissed directory picker
@@ -78,8 +95,14 @@ export function BackupRulesModal({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    const validDestinations = draft.enabledDestinations.filter((dest) => {
+      if (isProviderComingSoon(dest)) return false;
+      if (isSecondaryBackupOnlyProvider(dest) && !hasPrimary) return false;
+      return true;
+    });
     const nextRules: BackupRulesConfig = {
       ...draft,
+      enabledDestinations: validDestinations,
       nextScheduledBackupAt: computeNextBackupAt(
         draft.schedule,
         draft.dailyTime
@@ -153,17 +176,30 @@ export function BackupRulesModal({
 
               {/* Cloud / Drive destinations */}
               {PROVIDER_CATALOG.map((p) => {
-                const connected = providers[p.id]?.connected;
-                const checked = draft.enabledDestinations.includes(p.id);
+                const connected = Boolean(providers[p.id]?.connected);
+                const isSecondaryOnly = Boolean(p.secondaryBackupOnly);
+                const isComingSoon = Boolean(p.comingSoon);
+                const canEnable =
+                  connected && !isComingSoon && (!isSecondaryOnly || hasPrimary);
+                const checked =
+                  canEnable && draft.enabledDestinations.includes(p.id);
+                const statusHint = isSecondaryOnly
+                  ? !hasPrimary
+                    ? 'Connect a primary backup first · Coming soon'
+                    : 'Secondary backup only · Coming soon'
+                  : connected
+                    ? providers[p.id]?.accountLabel || 'Connected'
+                    : 'Connect provider first to include in schedule';
+
                 return (
                   <label
                     key={p.id}
                     className={`flex items-center justify-between p-2.5 rounded-xl border transition-colors ${
-                      connected
+                      canEnable
                         ? 'cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-800/60'
                         : 'opacity-55 cursor-not-allowed'
                     } ${
-                      checked && connected
+                      checked
                         ? 'border-emerald-500 bg-emerald-50/50 dark:bg-emerald-950/30'
                         : 'border-slate-200 dark:border-slate-800'
                     }`}
@@ -171,20 +207,25 @@ export function BackupRulesModal({
                     <div className="flex items-center gap-2.5 min-w-0">
                       <input
                         type="checkbox"
-                        disabled={!connected}
+                        disabled={!canEnable}
                         checked={checked}
                         onChange={() => toggleDestination(p.id)}
                         className="h-4 w-4 accent-emerald-600 shrink-0"
                       />
                       <ProviderLogo id={p.id} className="w-7 h-7" />
                       <div className="min-w-0">
-                        <p className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
-                          {p.name}
-                        </p>
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <p className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
+                            {p.name}
+                          </p>
+                          {isComingSoon && (
+                            <span className="text-[10px] font-semibold text-slate-500 dark:text-slate-400">
+                              · Coming soon
+                            </span>
+                          )}
+                        </div>
                         <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                          {connected
-                            ? providers[p.id]?.accountLabel || 'Connected'
-                            : 'Connect provider first to include in schedule'}
+                          {statusHint}
                         </p>
                       </div>
                     </div>
@@ -218,6 +259,11 @@ export function BackupRulesModal({
                 Pick Folder
               </button>
             </div>
+            {folderError && (
+              <p className="text-[11px] font-medium text-rose-600 dark:text-rose-400">
+                {folderError}
+              </p>
+            )}
           </div>
 
           {/* Schedule & Daily Time */}
