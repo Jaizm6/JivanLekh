@@ -1,9 +1,11 @@
 import React, { Suspense, lazy, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowLeft,
   Bell,
   BookOpen,
   Calendar,
+  Download,
   FileText,
   Lock,
   Menu,
@@ -37,6 +39,7 @@ import type {
 import { getProviderName } from './lib/providerCatalog';
 import {
   DEFAULT_WORKSPACE_ID,
+  WORKSPACE_STORAGE_KEY,
   computeNextBackupAt,
   createDefaultGeneralNotebook,
   loadBackupRules,
@@ -47,7 +50,14 @@ import {
   saveProviderStates,
   saveSyncRules,
   saveWorkspaceData,
+  startFreshWorkspace,
+  type StorageWriteResult,
+  type WorkspaceLoadResult,
 } from './lib/storage';
+import {
+  exportWorkspaceAsJsonFile,
+  triggerBlobDownload,
+} from './lib/backupExportImport';
 import { mergeJivanlekhData } from './lib/syncMerge';
 import { useSubscription } from './hooks/useSubscription';
 import { useDrawerSwipe } from './hooks/useDrawerSwipe';
@@ -165,16 +175,234 @@ async function checkChargingAllowed(onlyCharging: boolean): Promise<boolean> {
   return true;
 }
 
+type SuccessfulLoadResult = Extract<WorkspaceLoadResult, { ok: true }>;
+type FailedLoadResult = Extract<WorkspaceLoadResult, { ok: false }>;
+
+function WorkspaceRecoveryScreen({
+  failure,
+  onRetry,
+  onStartFresh,
+}: {
+  failure: FailedLoadResult;
+  onRetry: () => void;
+  onStartFresh: () => void;
+}) {
+  const [confirmStep, setConfirmStep] = useState<0 | 1 | 2>(0);
+  const [acknowledgedBackup, setAcknowledgedBackup] = useState(false);
+
+  const handleExportRawData = () => {
+    let raw = failure.rawData;
+    if (raw === null) {
+      try {
+        raw = localStorage.getItem(WORKSPACE_STORAGE_KEY);
+      } catch {
+        raw = null;
+      }
+    }
+    const payload =
+      raw ??
+      JSON.stringify(
+        {
+          error: failure.error,
+          recoveryKey: failure.recoveryKey,
+          exportedAt: new Date().toISOString(),
+        },
+        null,
+        2
+      );
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+    triggerBlobDownload(
+      new Blob([payload], { type: 'application/json;charset=utf-8' }),
+      `Jivanlekh-raw-recovery-${stamp}.txt`
+    );
+  };
+
+  return (
+    <div className="min-h-dvh w-full bg-slate-950 text-slate-100 flex items-center justify-center p-4">
+      <div
+        role="alertdialog"
+        aria-modal="true"
+        aria-labelledby="recovery-screen-title"
+        className="w-full max-w-lg rounded-2xl border border-rose-500/40 bg-slate-900 p-6 shadow-2xl space-y-5"
+      >
+        <div className="flex items-start gap-3.5">
+          <div className="w-11 h-11 rounded-xl bg-rose-500/15 border border-rose-500/40 text-rose-400 flex items-center justify-center shrink-0">
+            <AlertTriangle className="w-5 h-5" />
+          </div>
+          <div className="space-y-1.5 min-w-0">
+            <h1
+              id="recovery-screen-title"
+              className="text-lg font-bold text-white leading-snug"
+            >
+              Your data could not be loaded. It has NOT been deleted.
+            </h1>
+            <p className="text-xs text-slate-300 leading-relaxed">
+              JivanLekh stopped startup to protect your saved workspace from
+              being overwritten with blank or demo notes.
+            </p>
+          </div>
+        </div>
+
+        <div className="rounded-xl border border-slate-800 bg-slate-950/80 p-3.5 space-y-1.5 text-xs">
+          <div className="font-semibold text-rose-300 break-words">
+            Reason: {failure.error}
+          </div>
+          {failure.recoveryKey ? (
+            <div className="text-emerald-300/90 break-all">
+              A raw recovery copy was preserved in{' '}
+              <code className="font-mono">{failure.recoveryKey}</code>.
+            </div>
+          ) : (
+            <div className="text-amber-300/90">
+              Original data remains untouched in{' '}
+              <code className="font-mono">{WORKSPACE_STORAGE_KEY}</code>.
+            </div>
+          )}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2.5">
+          <button
+            type="button"
+            onClick={onRetry}
+            className="h-10 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1.5 transition-colors"
+          >
+            <RefreshCw className="w-3.5 h-3.5" />
+            Retry
+          </button>
+
+          <button
+            type="button"
+            onClick={handleExportRawData}
+            className="h-10 px-4 rounded-xl border border-slate-700 bg-slate-800 hover:bg-slate-700 text-slate-100 text-xs font-bold inline-flex items-center gap-1.5 transition-colors"
+          >
+            <Download className="w-3.5 h-3.5" />
+            Export raw data
+          </button>
+
+          {confirmStep === 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                setAcknowledgedBackup(false);
+                setConfirmStep(1);
+              }}
+              className="h-10 px-4 rounded-xl border border-rose-500/40 bg-rose-950/40 hover:bg-rose-900/50 text-rose-200 text-xs font-semibold ml-auto transition-colors"
+            >
+              Start fresh
+            </button>
+          )}
+        </div>
+
+        {confirmStep === 1 && (
+          <div className="rounded-xl border border-rose-500/40 bg-rose-950/35 p-4 space-y-3">
+            <p className="text-xs font-semibold text-rose-200 leading-relaxed">
+              Confirmation 1 of 2: Starting fresh will replace your local
+              workspace with a new empty workspace. Export raw data first if you
+              want to keep a copy.
+            </p>
+            <label className="flex items-center gap-2 text-xs text-slate-200 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={acknowledgedBackup}
+                onChange={(e) => setAcknowledgedBackup(e.target.checked)}
+                className="rounded border-slate-600"
+              />
+              <span>
+                I exported my raw data (or accept replacing my current workspace).
+              </span>
+            </label>
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setConfirmStep(0)}
+                className="h-8 px-3 rounded-lg border border-slate-700 text-xs font-semibold text-slate-300 hover:bg-slate-800"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={!acknowledgedBackup}
+                onClick={() => setConfirmStep(2)}
+                className="h-8 px-3.5 rounded-lg bg-rose-600 hover:bg-rose-700 disabled:opacity-40 disabled:cursor-not-allowed text-white text-xs font-bold"
+              >
+                Continue to final confirmation
+              </button>
+            </div>
+          </div>
+        )}
+
+        {confirmStep === 2 && (
+          <div className="rounded-xl border border-rose-500 bg-rose-950/60 p-4 space-y-3">
+            <p className="text-xs font-bold text-white leading-relaxed">
+              Final Confirmation (2 of 2): Are you completely sure you want to
+              overwrite your stored workspace data and start fresh?
+            </p>
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setConfirmStep(0)}
+                className="h-8 px-3 rounded-lg border border-slate-700 text-xs font-semibold text-slate-200 hover:bg-slate-800"
+              >
+                Keep my existing data
+              </button>
+              <button
+                type="button"
+                onClick={onStartFresh}
+                className="h-8 px-3.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold"
+              >
+                Confirm: Replace & Start Fresh
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
 export default function App() {
-  const initialWorkspaceRef = useRef<JivanlekhWorkspaceData | null>(null);
-  if (initialWorkspaceRef.current === null) {
-    initialWorkspaceRef.current = loadWorkspaceData();
+  const [loadResult, setLoadResult] = useState<WorkspaceLoadResult>(() =>
+    loadWorkspaceData()
+  );
+
+  if (!loadResult.ok) {
+    return (
+      <WorkspaceRecoveryScreen
+        failure={loadResult}
+        onRetry={() => setLoadResult(loadWorkspaceData())}
+        onStartFresh={() => {
+          const fresh = startFreshWorkspace();
+          setLoadResult({
+            ok: true,
+            data: fresh.data,
+            unreadableNoteIds: [],
+            initialSaveResult: fresh.saveResult,
+          });
+        }}
+      />
+    );
   }
-  const initialWorkspace = initialWorkspaceRef.current;
+
+  return <AppWorkspace initialLoadResult={loadResult} />;
+}
+
+function AppWorkspace({
+  initialLoadResult,
+}: {
+  initialLoadResult: SuccessfulLoadResult;
+}) {
+  const initialWorkspace = initialLoadResult.data;
 
   const [workspace, setWorkspace] = useState<JivanlekhWorkspaceData>(
     () => initialWorkspace
   );
+  const [storageSaveError, setStorageSaveError] =
+    useState<StorageWriteResult | null>(() =>
+      initialLoadResult.initialSaveResult &&
+      !initialLoadResult.initialSaveResult.ok
+        ? initialLoadResult.initialSaveResult
+        : null
+    );
   const [syncRules, setSyncRules] = useState<SyncRulesConfig>(() =>
     loadSyncRules()
   );
@@ -457,14 +685,22 @@ export default function App() {
       return;
     }
     const timer = window.setTimeout(() => {
-      saveWorkspaceData(workspaceRef.current);
+      const res = saveWorkspaceData(workspaceRef.current);
+      if (!res.ok) {
+        setStorageSaveError(res);
+      } else {
+        setStorageSaveError(null);
+      }
     }, 240);
     return () => window.clearTimeout(timer);
   }, [workspace]);
 
   useEffect(() => {
     const flushWorkspace = () => {
-      saveWorkspaceData(workspaceRef.current);
+      const res = saveWorkspaceData(workspaceRef.current);
+      if (!res.ok) {
+        setStorageSaveError(res);
+      }
     };
     const onVisibilityChange = () => {
       if (document.visibilityState === 'hidden') {
@@ -483,15 +719,24 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    saveSyncRules(syncRules);
+    const res = saveSyncRules(syncRules);
+    if (!res.ok) {
+      setStorageSaveError(res);
+    }
   }, [syncRules]);
 
   useEffect(() => {
-    saveBackupRules(backupRules);
+    const res = saveBackupRules(backupRules);
+    if (!res.ok) {
+      setStorageSaveError(res);
+    }
   }, [backupRules]);
 
   useEffect(() => {
-    saveProviderStates(providers);
+    const res = saveProviderStates(providers);
+    if (!res.ok) {
+      setStorageSaveError(res);
+    }
   }, [providers]);
 
   // Apply built-in JivanLekh-Next theme palette (Warm Sepia, Soft Sage, Midnight Blue, etc.)
@@ -1206,7 +1451,7 @@ export default function App() {
       base = base.filter(
         (n) =>
           n.title.toLowerCase().includes(q) ||
-          (!n.locked && n.content.toLowerCase().includes(q)) ||
+          (!n.locked && !n.unreadable && n.content.toLowerCase().includes(q)) ||
           n.tags.some((t) => t.toLowerCase().includes(q))
       );
     }
@@ -1473,7 +1718,9 @@ export default function App() {
         ...prev,
         tags: nextTags,
         notes: prev.notes.map((n) =>
-          n.id === id ? { ...n, ...patch, updatedAt: nowIso } : n
+          n.id === id && !n.unreadable
+            ? { ...n, ...patch, updatedAt: nowIso }
+            : n
         ),
       };
     });
@@ -1536,7 +1783,7 @@ export default function App() {
       draftNoteRef.current && draftNoteRef.current.id === noteId
         ? draftNoteRef.current
         : activeNotes.find((n) => n.id === noteId);
-    if (!source) return;
+    if (!source || source.unreadable) return;
     const nowIso = new Date().toISOString();
     const copyNote: NoteItem = {
       ...source,
@@ -1561,7 +1808,9 @@ export default function App() {
   const handleBatchDuplicateNotes = (ids: string[]) => {
     if (ids.length === 0) return;
     const idSet = new Set(ids);
-    const sources = activeNotes.filter((n) => idSet.has(n.id));
+    const sources = activeNotes.filter(
+      (n) => idSet.has(n.id) && !n.unreadable
+    );
     if (sources.length === 0) return;
     const nowIso = new Date().toISOString();
     const copies: NoteItem[] = sources.map((source, idx) => ({
@@ -1645,7 +1894,9 @@ export default function App() {
     setWorkspace((prev) => ({
       ...prev,
       notes: prev.notes.map((n) =>
-        idSet.has(n.id) ? { ...n, ...patch, updatedAt: nowIso } : n
+        idSet.has(n.id) && !n.unreadable
+          ? { ...n, ...patch, updatedAt: nowIso }
+          : n
       ),
     }));
   };
@@ -1696,7 +1947,9 @@ export default function App() {
   const handleBatchMergeNotes = (ids: string[]) => {
     if (ids.length < 2) return;
     const idSet = new Set(ids);
-    const selectedNotes = activeNotes.filter((n) => idSet.has(n.id) && !n.locked);
+    const selectedNotes = activeNotes.filter(
+      (n) => idSet.has(n.id) && !n.locked && !n.unreadable
+    );
     if (selectedNotes.length < 2) return;
     const nowIso = new Date().toISOString();
     const primary = selectedNotes[0];
@@ -1726,7 +1979,7 @@ export default function App() {
       notes: [
         mergedNote,
         ...prev.notes.map((n) =>
-          idSet.has(n.id) && !n.locked
+          idSet.has(n.id) && !n.locked && !n.unreadable
             ? { ...n, deletedAt: nowIso, updatedAt: nowIso }
             : n
         ),
@@ -2558,6 +2811,33 @@ export default function App() {
         onRunScheduledBackups={handleRunScheduledBackups}
         onWorkspacePurged={(next) => setWorkspace(next)}
       />
+
+      {storageSaveError && (
+        <div
+          role="alert"
+          className="w-full shrink-0 z-[110] bg-rose-600 text-white px-3 sm:px-4 py-2 border-b border-rose-700 shadow-md flex flex-wrap items-center justify-between gap-2"
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            <AlertTriangle className="w-4 h-4 shrink-0 text-white" />
+            <span className="text-xs sm:text-[13px] font-bold">
+              Changes are NOT being saved – storage full
+            </span>
+            {storageSaveError.error && !storageSaveError.quotaExceeded && (
+              <span className="text-[11px] text-rose-100 truncate">
+                ({storageSaveError.error})
+              </span>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={() => exportWorkspaceAsJsonFile(workspaceRef.current)}
+            className="h-7 px-3 rounded-lg bg-white text-rose-700 hover:bg-rose-50 text-xs font-bold inline-flex items-center gap-1.5 shrink-0 shadow-xs transition-colors"
+          >
+            <Download className="w-3.5 h-3.5" />
+            Export now
+          </button>
+        </div>
+      )}
 
       {/* Unified Compact Top Navbar (mobile & desktop; hidden in Focus Mode) */}
       {!focusMode && (

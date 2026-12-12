@@ -63,24 +63,19 @@ function computePlainNoteFingerprint(note: NoteItem): string {
  */
 export function getOrCreateSessionMasterKey(): Uint8Array {
   if (cachedMasterKey) return cachedMasterKey;
-  try {
-    const existingB64 = localStorage.getItem(DEVICE_MWK_STORAGE_KEY);
-    if (existingB64) {
-      const parsed = fromBase64Fast(existingB64);
-      if (parsed.byteLength === 32) {
-        cachedMasterKey = parsed;
-        return parsed;
-      }
+  const existingB64 = localStorage.getItem(DEVICE_MWK_STORAGE_KEY);
+  if (existingB64 !== null) {
+    const parsed = fromBase64Fast(existingB64);
+    if (parsed.byteLength !== 32) {
+      throw new Error('Device master key is invalid or truncated.');
     }
-    const fresh = crypto.getRandomValues(new Uint8Array(32));
-    localStorage.setItem(DEVICE_MWK_STORAGE_KEY, toBase64Fast(fresh));
-    cachedMasterKey = fresh;
-    return fresh;
-  } catch {
-    const fallback = crypto.getRandomValues(new Uint8Array(32));
-    cachedMasterKey = fallback;
-    return fallback;
+    cachedMasterKey = parsed;
+    return parsed;
   }
+  const fresh = crypto.getRandomValues(new Uint8Array(32));
+  localStorage.setItem(DEVICE_MWK_STORAGE_KEY, toBase64Fast(fresh));
+  cachedMasterKey = fresh;
+  return fresh;
 }
 
 export function setSessionMasterKey(key: Uint8Array | null): void {
@@ -206,6 +201,14 @@ export function sealNoteForStorage(
   note: NoteItem,
   masterKey: Uint8Array = getOrCreateSessionMasterKey()
 ): NoteItem {
+  // Preserve unreadable notes completely unaltered so ciphertext is never lost
+  if (note.unreadable) {
+    const { unreadable: _u, unreadableError: _ue, ...preserved } = note;
+    void _u;
+    void _ue;
+    return preserved as NoteItem;
+  }
+
   // Already sealed note passed through directly
   if (
     note.encryptedPayload &&

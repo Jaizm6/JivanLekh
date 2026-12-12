@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowLeft,
   Bell,
   BookOpen,
@@ -48,6 +49,10 @@ import { JivanlekhLogo, useAppLogo } from './JivanlekhLogo';
 import { APP_LOGO_OPTIONS, DEFAULT_APP_LOGO_ID } from '../lib/appLogos';
 import { NotesImporterPanel } from './NotesImporterPanel';
 import type { ParsedImportedNote } from '../lib/notesImporter';
+import {
+  STORAGE_WARNING_THRESHOLD_PERCENT,
+  measureLocalStorageUsage,
+} from '../lib/storage';
 
 export type SettingsSectionId =
   | 'profile'
@@ -381,6 +386,11 @@ export function SettingsView({
           ? 'Jakarta'
           : 'Sans';
 
+  const localStorageUsage = useMemo(
+    () => measureLocalStorageUsage(),
+    [workspace, syncRules, backupRules, providers, activeSection]
+  );
+
   const settingsRows: SettingsRowDef[] = useMemo(
     () => [
       // Group 1: Personalize
@@ -431,15 +441,16 @@ export function SettingsView({
         id: 'backup_sync',
         group: 'data',
         title: 'Backup & sync',
-        rightValue:
-          syncRules.activeProvider !== 'none'
+        rightValue: localStorageUsage.isWarning
+          ? `${localStorageUsage.percentUsed}% storage used`
+          : syncRules.activeProvider !== 'none'
             ? getProviderName(syncRules.activeProvider)
             : connectedProviderCount > 0
               ? `${connectedProviderCount} connected`
               : 'Local only',
         keywords:
-          'cloud google drive dropbox webdav nextcloud owncloud minio s3 self-host syncthing servers sync auto-sync lww backup snapshot export import markdown json restore',
-        circleBg: 'bg-sky-500',
+          'cloud google drive dropbox webdav nextcloud owncloud minio s3 self-host syncthing servers sync auto-sync lww backup snapshot export import markdown json restore storage quota',
+        circleBg: localStorageUsage.isWarning ? 'bg-amber-500' : 'bg-sky-500',
         icon: Cloud,
       },
       {
@@ -498,6 +509,8 @@ export function SettingsView({
       syncRules.activeProvider,
       connectedProviderCount,
       lockedNotesCount,
+      localStorageUsage.isWarning,
+      localStorageUsage.percentUsed,
     ]
   );
 
@@ -1607,6 +1620,72 @@ export function SettingsView({
                           </span>
                         </div>
                       ))}
+                    </div>
+
+                    <div className="pt-3 border-t border-slate-100 dark:border-slate-800 space-y-2">
+                      <div className="flex items-baseline justify-between gap-2">
+                        <div>
+                          <p className="text-[12.5px] font-semibold text-slate-800 dark:text-slate-100">
+                            Browser Storage Quota (~5 MB Limit)
+                          </p>
+                          <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                            Actual saved browser storage across workspace &amp; local keys
+                          </p>
+                        </div>
+                        <span
+                          className={`text-xs font-bold tabular-nums shrink-0 ${
+                            localStorageUsage.percentUsed >= 90
+                              ? 'text-rose-600 dark:text-rose-400'
+                              : localStorageUsage.isWarning
+                                ? 'text-amber-600 dark:text-amber-400'
+                                : 'text-emerald-700 dark:text-emerald-300'
+                          }`}
+                        >
+                          {vaultStorageBreakdown.formatBytes(localStorageUsage.usedBytes)} /{' '}
+                          {vaultStorageBreakdown.formatBytes(localStorageUsage.limitBytes)} (
+                          {localStorageUsage.percentUsed}%)
+                        </span>
+                      </div>
+
+                      <div className="h-2.5 w-full rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden p-0.5">
+                        <div
+                          className={`h-full rounded-full transition-all duration-300 ${
+                            localStorageUsage.percentUsed >= 90
+                              ? 'bg-rose-500'
+                              : localStorageUsage.isWarning
+                                ? 'bg-amber-500'
+                                : 'bg-emerald-500'
+                          }`}
+                          style={{ width: `${Math.max(2, localStorageUsage.percentUsed)}%` }}
+                        />
+                      </div>
+
+                      {localStorageUsage.isWarning && (
+                        <div
+                          role="alert"
+                          className={`rounded-xl border p-3 flex flex-wrap items-center justify-between gap-2 text-xs ${
+                            localStorageUsage.percentUsed >= 90
+                              ? 'border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 text-rose-800 dark:text-rose-200'
+                              : 'border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 text-amber-900 dark:text-amber-200'
+                          }`}
+                        >
+                          <div className="flex items-start gap-2 min-w-0 flex-1">
+                            <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                            <span>
+                              Storage is {localStorageUsage.percentUsed}% full (warning at{' '}
+                              {STORAGE_WARNING_THRESHOLD_PERCENT}%). Export a backup or free up
+                              space to prevent save failures.
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => exportWorkspaceAsJsonFile(workspace)}
+                            className="h-7 px-3 rounded-lg bg-white dark:bg-slate-900 border border-current/25 text-xs font-bold shrink-0 hover:opacity-90"
+                          >
+                            Export now
+                          </button>
+                        </div>
+                      )}
                     </div>
                   </div>
                 </SettingsCard>

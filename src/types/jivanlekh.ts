@@ -96,6 +96,8 @@ export interface NoteItem {
   createdAt: string;
   updatedAt: string;
   deletedAt?: string | null;
+  unreadable?: boolean;
+  unreadableError?: string | null;
 }
 
 export interface ReminderItem {
@@ -217,6 +219,7 @@ export interface SyncConflictRecord {
 }
 
 export interface JivanlekhWorkspaceData {
+  schemaVersion?: number;
   notes: NoteItem[];
   notebooks: NotebookItem[];
   workspaces?: WorkspaceSpaceItem[];

@@ -63,7 +63,16 @@ export function normalizeAndUnsealWorkspace(
   const rawNotes = Array.isArray(rawWorkspace.notes) ? rawWorkspace.notes : [];
   const notes: NoteItem[] = rawNotes.map((note) => {
     if (note && typeof note === 'object' && note.encryptedPayload) {
-      return unsealNoteFromStorage(note);
+      try {
+        return unsealNoteFromStorage(note);
+      } catch (err) {
+        return {
+          ...note,
+          unreadable: true,
+          unreadableError:
+            err instanceof Error ? err.message : 'Unable to decrypt note',
+        };
+      }
     }
     return note;
   });
@@ -87,17 +96,27 @@ export function normalizeAndUnsealWorkspace(
 /**
  * Prepares a clean copy of the in-memory workspace for export or backup
  * (ensuring all notes are unsealed before the whole backup payload is serialized
- * or encrypted with XChaCha20-Poly1305).
+ * or encrypted with XChaCha20-Poly1305). Unreadable notes preserve their encryptedPayload.
  */
 export function prepareWorkspaceForBackupOrExport(
   workspace: JivanlekhWorkspaceData
 ): JivanlekhWorkspaceData {
   const cleanNotes = workspace.notes.map((n) => {
-    const unsealed = n.encryptedPayload ? unsealNoteFromStorage(n) : n;
-    if (!unsealed.encryptedPayload) return unsealed;
-    const copy = { ...unsealed };
-    delete copy.encryptedPayload;
-    return copy;
+    if (n.unreadable) {
+      const { unreadable: _u, unreadableError: _ue, ...preserved } = n;
+      void _u;
+      void _ue;
+      return preserved as NoteItem;
+    }
+    try {
+      const unsealed = n.encryptedPayload ? unsealNoteFromStorage(n) : n;
+      if (!unsealed.encryptedPayload) return unsealed;
+      const copy = { ...unsealed };
+      delete copy.encryptedPayload;
+      return copy;
+    } catch {
+      return n;
+    }
   });
 
   return {
@@ -288,10 +307,14 @@ export function exportNotesAsMarkdownBundleFile(notes: NoteItem[]): string {
   const dateStamp = new Date().toISOString().slice(0, 10);
   const filename = `Jivanlekh-notes-${dateStamp}.md`;
   const bundle = notes
-    .filter((n) => !n.locked && !n.deletedAt)
+    .filter((n) => !n.locked && !n.deletedAt && !n.unreadable)
     .map((n) => {
-      const unsealed = n.encryptedPayload ? unsealNoteFromStorage(n) : n;
-      return `# ${unsealed.title || 'Untitled Note'}\n\n${unsealed.content}`;
+      try {
+        const unsealed = n.encryptedPayload ? unsealNoteFromStorage(n) : n;
+        return `# ${unsealed.title || 'Untitled Note'}\n\n${unsealed.content}`;
+      } catch {
+        return `# ${n.title || 'Unreadable Note'}\n\n[Encrypted note could not be decrypted]`;
+      }
     })
     .join('\n\n---\n\n');
 
@@ -361,7 +384,7 @@ export async function exportWorkspaceAsMarkdownZipFile(
 
   const usedPaths = new Set<string>();
   const activeNotes = cleanWorkspace.notes.filter(
-    (n) => !n.deletedAt && !n.locked
+    (n) => !n.deletedAt && !n.locked && !n.unreadable
   );
 
   for (const note of activeNotes) {

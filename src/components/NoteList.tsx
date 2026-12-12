@@ -99,15 +99,20 @@ function buildNotePreviewSnippet(content: string): string {
 function getNoteCardDerived(note: NoteItem): NoteCardDerived {
   const cached = NOTE_CARD_DERIVED_CACHE.get(note);
   if (cached) return cached;
-  const computed: NoteCardDerived = note.locked
+  const computed: NoteCardDerived = note.unreadable
     ? {
         progress: {},
-        preview: 'AES-256-GCM Encrypted Vault Note',
+        preview: 'Encrypted note could not be decrypted (kept untouched)',
       }
-    : {
-        progress: extractNoteProgress(note.content),
-        preview: buildNotePreviewSnippet(note.content || ''),
-      };
+    : note.locked
+      ? {
+          progress: {},
+          preview: 'AES-256-GCM Encrypted Vault Note',
+        }
+      : {
+          progress: extractNoteProgress(note.content),
+          preview: buildNotePreviewSnippet(note.content || ''),
+        };
   NOTE_CARD_DERIVED_CACHE.set(note, computed);
   return computed;
 }
@@ -3179,13 +3184,21 @@ export const NoteList = React.memo(function NoteList({
                             <h3 className="font-display text-[12.5px] font-bold tracking-[-0.012em] text-slate-900 dark:text-zinc-50 truncate leading-[18px]">
                               {hideNoteTitle
                                 ? '••••••••'
-                                : note.title || 'Untitled Note'}
+                                : note.unreadable
+                                  ? note.title || 'Unreadable Encrypted Note'
+                                  : note.title || 'Untitled Note'}
                             </h3>
                             {note.favorite && (
                               <Star className="w-3 h-3 text-amber-500 fill-amber-500 shrink-0" />
                             )}
-                            {note.locked && (
-                              <Lock className="w-3 h-3 text-slate-500 dark:text-zinc-400 shrink-0" />
+                            {(note.locked || note.unreadable) && (
+                              <Lock
+                                className={`w-3 h-3 shrink-0 ${
+                                  note.unreadable
+                                    ? 'text-amber-500'
+                                    : 'text-slate-500 dark:text-zinc-400'
+                                }`}
+                              />
                             )}
                           </div>
 
@@ -3344,13 +3357,21 @@ export const NoteList = React.memo(function NoteList({
                           <h3 className="font-display text-[12.5px] font-bold tracking-[-0.012em] text-slate-900 dark:text-zinc-50 truncate leading-[18px]">
                             {hideNoteTitle
                               ? '••••••••'
-                              : note.title || 'Untitled Note'}
+                              : note.unreadable
+                                ? note.title || 'Unreadable Encrypted Note'
+                                : note.title || 'Untitled Note'}
                           </h3>
                           {note.favorite && (
                             <Star className="w-3 h-3 text-amber-500 fill-amber-500 shrink-0" />
                           )}
-                          {note.locked && (
-                            <Lock className="w-3 h-3 text-slate-500 dark:text-zinc-400 shrink-0" />
+                          {(note.locked || note.unreadable) && (
+                            <Lock
+                              className={`w-3 h-3 shrink-0 ${
+                                note.unreadable
+                                  ? 'text-amber-500'
+                                  : 'text-slate-500 dark:text-zinc-400'
+                              }`}
+                            />
                           )}
                         </div>
 

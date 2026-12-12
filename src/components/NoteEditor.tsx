@@ -953,7 +953,7 @@ export const NoteEditor = React.memo(function NoteEditor({
   const commitBodyChange = useCallback(
     (nextContent: string, pushHistory = true) => {
       const curNote = noteRef.current;
-      if (!curNote) return;
+      if (!curNote || curNote.unreadable) return;
       const curBody = activeBodyRef.current;
       if (pushHistory && nextContent !== curBody) {
         setHistoryMap((prev) => {
@@ -1015,11 +1015,15 @@ export const NoteEditor = React.memo(function NoteEditor({
     commitBodyChange(nextVal, false);
   }, [note, historyMap, activeBody, commitBodyChange]);
 
-  const isLockedHidden = Boolean(note && note.locked && !(note.id in unlockedNoteIds));
+  const isUnreadableNote = Boolean(note && note.unreadable);
+  const isLockedHidden = Boolean(
+    note && note.locked && !(note.id in unlockedNoteIds)
+  );
   const isReadOnly = note
-    ? readOnlyByDefault
-      ? !editUnlockedIds[note.id]
-      : Boolean(manualReadOnlyIds[note.id])
+    ? isUnreadableNote ||
+      (readOnlyByDefault
+        ? !editUnlockedIds[note.id]
+        : Boolean(manualReadOnlyIds[note.id]))
     : true;
 
   const openLinkPopover = useCallback(
@@ -5386,7 +5390,28 @@ export const NoteEditor = React.memo(function NoteEditor({
       })()}
 
       {/* Main Content Area */}
-      {isLockedHidden ? (
+      {isUnreadableNote ? (
+        <div className="flex-1 flex flex-col items-center justify-center p-8 text-center space-y-3">
+          <div className="w-12 h-12 rounded-2xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-amber-600 dark:text-amber-400 flex items-center justify-center">
+            <Lock className="w-5 h-5" />
+          </div>
+          <div className="space-y-1.5 max-w-md">
+            <h3 className="text-base font-bold text-slate-900 dark:text-slate-100">
+              {note.title || 'Unreadable Encrypted Note'}
+            </h3>
+            <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+              This note could not be decrypted on this device. Its original
+              encrypted data has been preserved untouched and will never be
+              overwritten as blank.
+            </p>
+            {note.unreadableError && (
+              <p className="text-[11px] font-mono text-amber-700 dark:text-amber-300 break-words">
+                {note.unreadableError}
+              </p>
+            )}
+          </div>
+        </div>
+      ) : isLockedHidden ? (
         <div className="flex-1 flex flex-col items-center justify-center p-8 text-center space-y-3">
           <div className="w-12 h-12 rounded-2xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-emerald-600 dark:text-emerald-400 flex items-center justify-center">
             <Lock className="w-5 h-5" />

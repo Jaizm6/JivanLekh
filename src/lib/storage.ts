@@ -14,13 +14,139 @@ import {
   unsealNoteFromStorage,
 } from './cryptoXChaCha';
 
-const WORKSPACE_STORAGE_KEY = 'jivanlekh_workspace_v1';
+export const WORKSPACE_STORAGE_KEY = 'jivanlekh_workspace_v1';
+export const WORKSPACE_RECOVERY_KEY_PREFIX = 'jivanlekh_workspace_recovery_';
 const SYNC_RULES_STORAGE_KEY = 'jivanlekh_sync_rules_v1';
 const BACKUP_RULES_STORAGE_KEY = 'jivanlekh_backup_rules_v1';
 const PROVIDERS_STORAGE_KEY = 'jivanlekh_providers_v1';
+const LEGACY_READONLY_MIGRATION_KEY = 'jivanlekh_readonly_default_v1';
+
+export const CURRENT_WORKSPACE_SCHEMA_VERSION = 2;
+export const ESTIMATED_LOCAL_STORAGE_LIMIT_BYTES = 5 * 1024 * 1024;
+export const STORAGE_WARNING_THRESHOLD_PERCENT = 70;
 
 export const DEFAULT_WORKSPACE_ID = 'ws_personal';
 export const DEFAULT_GENERAL_NOTEBOOK_ID = 'nb_general';
+
+export interface StorageWriteResult {
+  ok: boolean;
+  error?: string;
+  quotaExceeded?: boolean;
+  bytesWritten: number;
+}
+
+export type WorkspaceLoadResult =
+  | {
+      ok: true;
+      data: JivanlekhWorkspaceData;
+      unreadableNoteIds: string[];
+      initialSaveResult?: StorageWriteResult;
+    }
+  | {
+      ok: false;
+      error: string;
+      rawData: string | null;
+      recoveryKey: string | null;
+    };
+
+export interface LocalStorageUsageInfo {
+  usedBytes: number;
+  limitBytes: number;
+  percentUsed: number;
+  isWarning: boolean;
+  workspaceBytes: number;
+  snapshotBytes: number;
+  otherBytes: number;
+  keyCount: number;
+}
+
+function isQuotaExceededError(err: unknown): boolean {
+  if (err instanceof DOMException) {
+    return (
+      err.name === 'QuotaExceededError' ||
+      err.name === 'NS_ERROR_DOM_QUOTA_REACHED' ||
+      err.code === 22 ||
+      err.code === 1014
+    );
+  }
+  if (err instanceof Error) {
+    return /quota/i.test(err.message);
+  }
+  return false;
+}
+
+function writeLocalStorageVerified(key: string, value: string): StorageWriteResult {
+  try {
+    localStorage.setItem(key, value);
+    const readBack = localStorage.getItem(key);
+    if (readBack !== value) {
+      return {
+        ok: false,
+        quotaExceeded: false,
+        error: 'Storage verification failed: written data could not be read back cleanly.',
+        bytesWritten: 0,
+      };
+    }
+    return {
+      ok: true,
+      bytesWritten: value.length,
+    };
+  } catch (err) {
+    const quotaExceeded = isQuotaExceededError(err);
+    return {
+      ok: false,
+      quotaExceeded,
+      error: quotaExceeded
+        ? 'Browser local storage quota exceeded.'
+        : err instanceof Error
+          ? err.message
+          : 'Failed to write to local storage.',
+      bytesWritten: 0,
+    };
+  }
+}
+
+export function measureLocalStorageUsage(): LocalStorageUsageInfo {
+  const limitBytes = ESTIMATED_LOCAL_STORAGE_LIMIT_BYTES;
+  let workspaceBytes = 0;
+  let snapshotBytes = 0;
+  let otherBytes = 0;
+  let keyCount = 0;
+
+  try {
+    const encoder = new TextEncoder();
+    keyCount = localStorage.length;
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (!k) continue;
+      const v = localStorage.getItem(k) ?? '';
+      const bytes = encoder.encode(k).length + encoder.encode(v).length;
+      if (k === WORKSPACE_STORAGE_KEY || k.startsWith(WORKSPACE_RECOVERY_KEY_PREFIX)) {
+        workspaceBytes += bytes;
+      } else if (k.includes('backup') || k.includes('snapshot')) {
+        snapshotBytes += bytes;
+      } else {
+        otherBytes += bytes;
+      }
+    }
+  } catch {
+    // Fallback if localStorage enumeration is blocked
+  }
+
+  const usedBytes = workspaceBytes + snapshotBytes + otherBytes;
+  const percentUsed = Math.min(100, Math.round((usedBytes / limitBytes) * 100));
+
+  return {
+    usedBytes,
+    limitBytes,
+    percentUsed,
+    isWarning: percentUsed >= STORAGE_WARNING_THRESHOLD_PERCENT,
+    workspaceBytes,
+    snapshotBytes,
+    otherBytes,
+    keyCount,
+  };
+}
 
 export function createDefaultGeneralNotebook(
   workspaceId: string,
@@ -86,6 +212,10 @@ export function ensureWorkspaceDefaultNotebooks(
     null;
 
   const notes = rawNotes.map((n) => {
+    // Preserve unreadable notes untouched
+    if (n.unreadable) {
+      return n;
+    }
     const wsId = n.workspaceId || DEFAULT_WORKSPACE_ID;
     const defaultId = defaultNotebookByWorkspace.get(wsId) ?? fallbackDefaultId;
     if (
@@ -106,6 +236,7 @@ export function createInitialWorkspaceData(): JivanlekhWorkspaceData {
   const trashDate = new Date(Date.now() - 86400_000 * 4).toISOString();
 
   return {
+    schemaVersion: CURRENT_WORKSPACE_SCHEMA_VERSION,
     workspaces: [
       {
         id: DEFAULT_WORKSPACE_ID,
@@ -272,106 +403,340 @@ export function createInitialWorkspaceData(): JivanlekhWorkspaceData {
   };
 }
 
-export function loadWorkspaceData(): JivanlekhWorkspaceData {
-  try {
-    const raw = localStorage.getItem(WORKSPACE_STORAGE_KEY);
-    if (!raw) {
-      const initial = createInitialWorkspaceData();
-      saveWorkspaceData(initial);
-      return initial;
-    }
-    const parsed = JSON.parse(raw) as Partial<JivanlekhWorkspaceData>;
-    const rawWorkspaces = Array.isArray(parsed.workspaces)
-      ? parsed.workspaces
-      : [];
-    const activeSpaces = rawWorkspaces.filter((w) => !w.deletedAt);
-    const nowIso = new Date().toISOString();
-    const workspaces =
-      activeSpaces.length > 0
-        ? rawWorkspaces
-        : [
-            ...rawWorkspaces,
-            {
-              id: DEFAULT_WORKSPACE_ID,
-              name: 'Personal',
-              createdAt: nowIso,
-              updatedAt: nowIso,
-              deletedAt: null,
-            },
-          ];
-    const validIds = new Set(
-      workspaces.filter((w) => !w.deletedAt).map((w) => w.id)
-    );
-    const mergedSettings = {
-      id: 'workspace_settings',
-      theme: 'light' as const,
-      themePresetId: 'warm-sepia',
-      activeWorkspaceId: DEFAULT_WORKSPACE_ID,
-      readOnlyByDefault: true,
-      autoRelockSeconds: 5,
-      dateDisplayFormat: 'DD-MM-YYYY' as const,
-      editorFontFamily: 'sans' as const,
-      editorFontSize: 15,
-      editorLineHeight: 1.6,
-      editorTextAlign: 'left' as const,
-      spellCheck: true,
-      autoPurgeDays: 30,
-      updatedAt: nowIso,
-      ...(parsed.settings ?? {}),
-    };
-    if (
-      !mergedSettings.activeWorkspaceId ||
-      !validIds.has(mergedSettings.activeWorkspaceId)
-    ) {
-      mergedSettings.activeWorkspaceId =
-        workspaces.find((w) => !w.deletedAt)?.id ?? DEFAULT_WORKSPACE_ID;
-    }
-    const migrationKey = 'jivanlekh_readonly_default_v1';
-    if (!localStorage.getItem(migrationKey)) {
-      mergedSettings.readOnlyByDefault = true;
-      localStorage.setItem(migrationKey, '1');
-    }
-    const masterKey = getOrCreateSessionMasterKey();
-    const unsealedNotes = (Array.isArray(parsed.notes) ? parsed.notes : []).map(
-      (n) => {
-        try {
-          return unsealNoteFromStorage(n, masterKey);
-        } catch {
-          return n;
+interface WorkspaceMigration {
+  fromVersion: number;
+  toVersion: number;
+  description: string;
+  migrate: (data: Record<string, unknown>) => Record<string, unknown>;
+}
+
+export const WORKSPACE_MIGRATIONS: WorkspaceMigration[] = [
+  {
+    fromVersion: 0,
+    toVersion: 1,
+    description:
+      'Add versioned settings defaults and retire legacy read-only migration flag.',
+    migrate: (data) => {
+      const nowIso = new Date().toISOString();
+      const rawSettings =
+        data.settings &&
+        typeof data.settings === 'object' &&
+        !Array.isArray(data.settings)
+          ? (data.settings as Record<string, unknown>)
+          : {};
+
+      let hadLegacyFlag = false;
+      try {
+        hadLegacyFlag = Boolean(localStorage.getItem(LEGACY_READONLY_MIGRATION_KEY));
+        if (hadLegacyFlag) {
+          localStorage.removeItem(LEGACY_READONLY_MIGRATION_KEY);
         }
+      } catch {
+        // Ignore storage errors removing deprecated flag
       }
+
+      const nextSettings: Record<string, unknown> = {
+        id: 'workspace_settings',
+        theme: 'light',
+        themePresetId: 'warm-sepia',
+        activeWorkspaceId: DEFAULT_WORKSPACE_ID,
+        readOnlyByDefault: true,
+        autoRelockSeconds: 5,
+        dateDisplayFormat: 'DD-MM-YYYY',
+        editorFontFamily: 'sans',
+        editorFontSize: 15,
+        editorLineHeight: 1.6,
+        editorTextAlign: 'left',
+        spellCheck: true,
+        autoPurgeDays: 30,
+        updatedAt: nowIso,
+        ...rawSettings,
+      };
+
+      if (!hadLegacyFlag && rawSettings.readOnlyByDefault === undefined) {
+        nextSettings.readOnlyByDefault = true;
+      }
+
+      return {
+        ...data,
+        schemaVersion: 1,
+        settings: nextSettings,
+      };
+    },
+  },
+  {
+    fromVersion: 1,
+    toVersion: 2,
+    description:
+      'Normalize workspaces, notebooks, tags, reminders, and active workspace settings.',
+    migrate: (data) => {
+      const nowIso = new Date().toISOString();
+      const rawWorkspaces = Array.isArray(data.workspaces)
+        ? (data.workspaces as WorkspaceSpaceItem[])
+        : [];
+      const activeSpaces = rawWorkspaces.filter((w) => !w.deletedAt);
+      const workspaces: WorkspaceSpaceItem[] =
+        activeSpaces.length > 0
+          ? rawWorkspaces
+          : [
+              ...rawWorkspaces,
+              {
+                id: DEFAULT_WORKSPACE_ID,
+                name: 'Personal',
+                createdAt: nowIso,
+                updatedAt: nowIso,
+                deletedAt: null,
+              },
+            ];
+
+      const validIds = new Set(
+        workspaces.filter((w) => !w.deletedAt).map((w) => w.id)
+      );
+
+      const rawSettings = (data.settings ?? {}) as Partial<
+        JivanlekhWorkspaceData['settings']
+      >;
+      const mergedSettings: JivanlekhWorkspaceData['settings'] = {
+        id: 'workspace_settings',
+        theme: 'light',
+        themePresetId: 'warm-sepia',
+        activeWorkspaceId: DEFAULT_WORKSPACE_ID,
+        readOnlyByDefault: true,
+        autoRelockSeconds: 5,
+        dateDisplayFormat: 'DD-MM-YYYY',
+        editorFontFamily: 'sans',
+        editorFontSize: 15,
+        editorLineHeight: 1.6,
+        editorTextAlign: 'left',
+        spellCheck: true,
+        autoPurgeDays: 30,
+        updatedAt: nowIso,
+        ...rawSettings,
+      };
+
+      if (
+        !mergedSettings.activeWorkspaceId ||
+        !validIds.has(mergedSettings.activeWorkspaceId)
+      ) {
+        mergedSettings.activeWorkspaceId =
+          workspaces.find((w) => !w.deletedAt)?.id ?? DEFAULT_WORKSPACE_ID;
+      }
+
+      return {
+        schemaVersion: 2,
+        notes: Array.isArray(data.notes) ? data.notes : [],
+        notebooks: Array.isArray(data.notebooks) ? data.notebooks : [],
+        workspaces,
+        tags: Array.isArray(data.tags) ? data.tags : [],
+        shortcuts: Array.isArray(data.shortcuts) ? data.shortcuts : [],
+        attachments: Array.isArray(data.attachments) ? data.attachments : [],
+        reminders: Array.isArray(data.reminders) ? data.reminders : [],
+        settings: mergedSettings,
+        conflicts: Array.isArray(data.conflicts) ? data.conflicts : [],
+      };
+    },
+  },
+];
+
+function validateRawWorkspaceShape(parsed: unknown): Record<string, unknown> {
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error('Stored workspace payload is not a JSON object.');
+  }
+  const obj = parsed as Record<string, unknown>;
+  if (!Array.isArray(obj.notes) || !Array.isArray(obj.notebooks)) {
+    throw new Error(
+      'Stored workspace data is missing required notes or notebooks lists.'
     );
-    const ensured = ensureWorkspaceDefaultNotebooks(
-      workspaces,
-      Array.isArray(parsed.notebooks) ? parsed.notebooks : [],
-      unsealedNotes
-    );
-    return {
-      notes: ensured.notes,
-      notebooks: ensured.notebooks,
-      workspaces,
-      tags: Array.isArray(parsed.tags) ? parsed.tags : [],
-      shortcuts: Array.isArray(parsed.shortcuts) ? parsed.shortcuts : [],
-      attachments: Array.isArray(parsed.attachments) ? parsed.attachments : [],
-      reminders: Array.isArray(parsed.reminders) ? parsed.reminders : [],
-      settings: mergedSettings,
-      conflicts: Array.isArray(parsed.conflicts) ? parsed.conflicts : [],
-    };
+  }
+  if (
+    obj.settings !== undefined &&
+    (typeof obj.settings !== 'object' ||
+      obj.settings === null ||
+      Array.isArray(obj.settings))
+  ) {
+    throw new Error('Stored workspace settings field is malformed.');
+  }
+  return obj;
+}
+
+function runWorkspaceMigrations(
+  parsedObj: Record<string, unknown>
+): JivanlekhWorkspaceData {
+  let current: Record<string, unknown> = { ...parsedObj };
+  const rawVersion = current.schemaVersion;
+  let version = rawVersion === undefined ? 0 : (rawVersion as number);
+
+  if (typeof version !== 'number' || !Number.isInteger(version) || version < 0) {
+    throw new Error(`Unsupported workspace schemaVersion: ${String(rawVersion)}`);
+  }
+
+  let guard = 0;
+  while (version < CURRENT_WORKSPACE_SCHEMA_VERSION) {
+    guard += 1;
+    if (guard > WORKSPACE_MIGRATIONS.length + 2) {
+      throw new Error('Workspace migration loop exceeded maximum iterations.');
+    }
+    const step = WORKSPACE_MIGRATIONS.find((m) => m.fromVersion === version);
+    if (!step) {
+      throw new Error(
+        `Missing workspace migration path from schema v${version}.`
+      );
+    }
+    current = step.migrate(current);
+    version = step.toVersion;
+  }
+
+  // Also normalize future-compatible workspaces on current version
+  const normalized =
+    version === CURRENT_WORKSPACE_SCHEMA_VERSION
+      ? (WORKSPACE_MIGRATIONS[WORKSPACE_MIGRATIONS.length - 1].migrate(
+          current
+        ) as unknown as JivanlekhWorkspaceData)
+      : (current as unknown as JivanlekhWorkspaceData);
+
+  return {
+    ...normalized,
+    schemaVersion: CURRENT_WORKSPACE_SCHEMA_VERSION,
+  };
+}
+
+function trySaveRecoveryCopy(raw: string): string | null {
+  try {
+    const key = `${WORKSPACE_RECOVERY_KEY_PREFIX}${Date.now()}`;
+    const res = writeLocalStorageVerified(key, raw);
+    return res.ok ? key : null;
   } catch {
-    return createInitialWorkspaceData();
+    return null;
   }
 }
 
-export function saveWorkspaceData(data: JivanlekhWorkspaceData): void {
+export function loadWorkspaceData(): WorkspaceLoadResult {
+  let raw: string | null = null;
+  try {
+    raw = localStorage.getItem(WORKSPACE_STORAGE_KEY);
+  } catch (err) {
+    return {
+      ok: false,
+      error:
+        err instanceof Error
+          ? err.message
+          : 'Unable to access browser local storage.',
+      rawData: null,
+      recoveryKey: null,
+    };
+  }
+
+  // First launch on a clean browser profile (key does not exist yet)
+  if (raw === null) {
+    const initial = createInitialWorkspaceData();
+    const initialSaveResult = saveWorkspaceData(initial);
+    return {
+      ok: true,
+      data: initial,
+      unreadableNoteIds: [],
+      initialSaveResult,
+    };
+  }
+
+  try {
+    if (!raw.trim()) {
+      throw new Error('Stored workspace data is empty or truncated.');
+    }
+
+    const parsedJson = JSON.parse(raw) as unknown;
+    const validatedObj = validateRawWorkspaceShape(parsedJson);
+    const migrated = runWorkspaceMigrations(validatedObj);
+    const masterKey = getOrCreateSessionMasterKey();
+
+    const unreadableNoteIds: string[] = [];
+    const unsealedNotes: NoteItem[] = migrated.notes.map((n) => {
+      try {
+        if (!n || typeof n !== 'object') {
+          throw new Error('Corrupted note record');
+        }
+        const unsealed = unsealNoteFromStorage(n, masterKey);
+        if (unsealed.unreadable) {
+          const { unreadable: _u, unreadableError: _ue, ...clean } = unsealed;
+          void _u;
+          void _ue;
+          return clean as NoteItem;
+        }
+        return unsealed;
+      } catch (noteErr) {
+        const msg =
+          noteErr instanceof Error ? noteErr.message : 'Unable to decrypt note';
+        if (n && typeof n === 'object' && 'id' in n && typeof n.id === 'string') {
+          unreadableNoteIds.push(n.id);
+        }
+        return {
+          ...(n as NoteItem),
+          unreadable: true,
+          unreadableError: msg,
+        };
+      }
+    });
+
+    const ensured = ensureWorkspaceDefaultNotebooks(
+      migrated.workspaces ?? [],
+      migrated.notebooks,
+      unsealedNotes
+    );
+
+    return {
+      ok: true,
+      data: {
+        ...migrated,
+        schemaVersion: CURRENT_WORKSPACE_SCHEMA_VERSION,
+        notes: ensured.notes,
+        notebooks: ensured.notebooks,
+      },
+      unreadableNoteIds,
+    };
+  } catch (err) {
+    const recoveryKey = trySaveRecoveryCopy(raw);
+    return {
+      ok: false,
+      error:
+        err instanceof Error
+          ? err.message
+          : 'Workspace data could not be parsed or migrated.',
+      rawData: raw,
+      recoveryKey,
+    };
+  }
+}
+
+export function startFreshWorkspace(): {
+  data: JivanlekhWorkspaceData;
+  saveResult: StorageWriteResult;
+} {
+  const initial = createInitialWorkspaceData();
+  const saveResult = saveWorkspaceData(initial);
+  return { data: initial, saveResult };
+}
+
+export function saveWorkspaceData(
+  data: JivanlekhWorkspaceData
+): StorageWriteResult {
   try {
     const masterKey = getOrCreateSessionMasterKey();
     const sealedPayload: JivanlekhWorkspaceData = {
       ...data,
+      schemaVersion: CURRENT_WORKSPACE_SCHEMA_VERSION,
       notes: data.notes.map((n) => sealNoteForStorage(n, masterKey)),
     };
-    localStorage.setItem(WORKSPACE_STORAGE_KEY, JSON.stringify(sealedPayload));
-  } catch {
-    // Ignore quota errors cleanly
+    const serialized = JSON.stringify(sealedPayload);
+    return writeLocalStorageVerified(WORKSPACE_STORAGE_KEY, serialized);
+  } catch (err) {
+    return {
+      ok: false,
+      quotaExceeded: isQuotaExceededError(err),
+      error:
+        err instanceof Error
+          ? err.message
+          : 'Failed to encrypt or serialize workspace data.',
+      bytesWritten: 0,
+    };
   }
 }
 
@@ -394,8 +759,19 @@ export function loadSyncRules(): SyncRulesConfig {
   }
 }
 
-export function saveSyncRules(rules: SyncRulesConfig): void {
-  localStorage.setItem(SYNC_RULES_STORAGE_KEY, JSON.stringify(rules));
+export function saveSyncRules(rules: SyncRulesConfig): StorageWriteResult {
+  try {
+    const serialized = JSON.stringify(rules);
+    return writeLocalStorageVerified(SYNC_RULES_STORAGE_KEY, serialized);
+  } catch (err) {
+    return {
+      ok: false,
+      quotaExceeded: isQuotaExceededError(err),
+      error:
+        err instanceof Error ? err.message : 'Failed to save sync rules.',
+      bytesWritten: 0,
+    };
+  }
 }
 
 export function computeNextBackupAt(
@@ -450,8 +826,19 @@ export function loadBackupRules(): BackupRulesConfig {
   }
 }
 
-export function saveBackupRules(rules: BackupRulesConfig): void {
-  localStorage.setItem(BACKUP_RULES_STORAGE_KEY, JSON.stringify(rules));
+export function saveBackupRules(rules: BackupRulesConfig): StorageWriteResult {
+  try {
+    const serialized = JSON.stringify(rules);
+    return writeLocalStorageVerified(BACKUP_RULES_STORAGE_KEY, serialized);
+  } catch (err) {
+    return {
+      ok: false,
+      quotaExceeded: isQuotaExceededError(err),
+      error:
+        err instanceof Error ? err.message : 'Failed to save backup rules.',
+      bytesWritten: 0,
+    };
+  }
 }
 
 const ALL_PROVIDER_IDS: ConcreteProviderId[] = [
@@ -505,15 +892,28 @@ export function loadProviderStates(): Record<
 
 export function saveProviderStates(
   states: Record<ConcreteProviderId, ProviderConnectionState>
-): void {
-  const sanitized = { ...states };
-  if (sanitized.gdrive?.credentials?.accessToken) {
-    const { accessToken: _omit, ...restCreds } = sanitized.gdrive.credentials;
-    void _omit;
-    sanitized.gdrive = {
-      ...sanitized.gdrive,
-      credentials: restCreds,
+): StorageWriteResult {
+  try {
+    const sanitized = { ...states };
+    if (sanitized.gdrive?.credentials?.accessToken) {
+      const { accessToken: _omit, ...restCreds } = sanitized.gdrive.credentials;
+      void _omit;
+      sanitized.gdrive = {
+        ...sanitized.gdrive,
+        credentials: restCreds,
+      };
+    }
+    const serialized = JSON.stringify(sanitized);
+    return writeLocalStorageVerified(PROVIDERS_STORAGE_KEY, serialized);
+  } catch (err) {
+    return {
+      ok: false,
+      quotaExceeded: isQuotaExceededError(err),
+      error:
+        err instanceof Error
+          ? err.message
+          : 'Failed to save provider connection states.',
+      bytesWritten: 0,
     };
   }
-  localStorage.setItem(PROVIDERS_STORAGE_KEY, JSON.stringify(sanitized));
 }
