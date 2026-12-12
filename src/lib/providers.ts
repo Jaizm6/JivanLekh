@@ -68,7 +68,7 @@ function resolveGoogleToken(provider?: ProviderConnectionState): string | null {
 async function parseDriveError(res: Response): Promise<string> {
   if (res.status === 401) {
     clearGoogleAccessToken();
-    return 'Google authorization expired — click Sync or Backup to re-authorize.';
+    return 'Google login expired, tap to reconnect';
   }
   try {
     const json = (await res.json()) as { error?: { message?: string } };
@@ -176,9 +176,7 @@ async function tryGoogleAppDataPush(
   serializedBody: string
 ): Promise<void> {
   if (!accessToken) {
-    throw new Error(
-      'Google authorization expired — click Sync to sign in with Google.'
-    );
+    throw new Error('Google login expired, tap to reconnect');
   }
   const q = encodeURIComponent(`name='${filename}'`);
   const listRes = await fetch(
@@ -208,9 +206,7 @@ async function tryGoogleAppDataPull(
   filename: string
 ): Promise<string | null> {
   if (!accessToken) {
-    throw new Error(
-      'Google authorization expired — click Sync to sign in with Google.'
-    );
+    throw new Error('Google login expired, tap to reconnect');
   }
   const q = encodeURIComponent(`name='${filename}'`);
   const listRes = await fetch(
@@ -243,9 +239,7 @@ async function uploadGoogleDriveBackupSnapshot(
   appPropertyKey: 'jivanlekhBackup' | 'jivanlekhCloudBackup'
 ): Promise<void> {
   if (!accessToken) {
-    throw new Error(
-      'Google authorization expired — click Backup to re-authorize Google.'
-    );
+    throw new Error('Google login expired, tap to reconnect');
   }
 
   // 1. Always save into appDataFolder (private encrypted/app storage)

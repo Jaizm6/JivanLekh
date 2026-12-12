@@ -47,6 +47,24 @@ function formatRelativeTime(iso?: string | null): string {
   return `Synced ${Math.floor(hrs / 24)}d ago`;
 }
 
+function formatBackupTime(iso: string): string {
+  const dt = new Date(iso);
+  if (Number.isNaN(dt.getTime())) return iso;
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const hhmm = `${pad(dt.getHours())}:${pad(dt.getMinutes())}`;
+  const now = new Date();
+  const sameDay =
+    dt.getFullYear() === now.getFullYear() &&
+    dt.getMonth() === now.getMonth() &&
+    dt.getDate() === now.getDate();
+  if (sameDay) return hhmm;
+  const datePart = dt.toLocaleDateString(undefined, {
+    month: 'short',
+    day: 'numeric',
+  });
+  return `${datePart}, ${hhmm}`;
+}
+
 export function SyncProviderRow({
   meta,
   state,
@@ -253,10 +271,33 @@ export function SyncProviderRow({
                 {state.accountLabel ? `${state.accountLabel} · ` : ''}
                 {formatRelativeTime(state.lastSyncedAt)}
               </p>
-              {state.lastError && (
-                <p className="text-[11px] text-rose-600 dark:text-rose-400 mt-0.5 break-words font-medium">
-                  {state.lastError}
+              {state.lastBackupAt && (
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 break-words tabular-nums">
+                  Last backup: {formatBackupTime(state.lastBackupAt)}
+                  {state.lastBackupFilename ? (
+                    <span className="font-mono text-slate-600 dark:text-slate-300">
+                      {' '}
+                      · {state.lastBackupFilename}
+                    </span>
+                  ) : null}
                 </p>
+              )}
+              {state.lastError && (
+                <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                  <p className="text-[11px] text-rose-600 dark:text-rose-400 break-words font-medium">
+                    {state.lastError}
+                  </p>
+                  {(meta.id === 'gdrive' || meta.id === 'jivanlekh_cloud') &&
+                    /expired|reconnect|401|re-authorize/i.test(state.lastError) && (
+                      <button
+                        type="button"
+                        onClick={() => onConnect(meta.id)}
+                        className="text-[11px] font-semibold text-rose-700 dark:text-rose-300 underline hover:no-underline"
+                      >
+                        Tap to reconnect
+                      </button>
+                    )}
+                </div>
               )}
             </div>
           </div>

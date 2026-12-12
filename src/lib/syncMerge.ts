@@ -268,6 +268,214 @@ export function mergeJivanlekhData(
   };
 }
 
+function mergeEntityArrayForBackupRestore<T extends TimestampedEntity>(
+  local: T[],
+  backup: T[],
+  nowIso: string
+): T[] {
+  const map = new Map<string, T>();
+
+  for (const item of local) {
+    map.set(item.id, item);
+  }
+
+  for (const backupItem of backup) {
+    const localItem = map.get(backupItem.id);
+    if (!localItem) {
+      map.set(backupItem.id, backupItem);
+      continue;
+    }
+
+    const localDeleted = Boolean(localItem.deletedAt);
+    const backupDeleted = Boolean(backupItem.deletedAt);
+
+    // Restoring from a backup should resurrect items that were soft-deleted locally
+    if (localDeleted && !backupDeleted) {
+      map.set(backupItem.id, {
+        ...backupItem,
+        deletedAt: null,
+        updatedAt: nowIso,
+      });
+      continue;
+    }
+
+    // Never let a deleted item in an older backup delete an active local item
+    if (!localDeleted && backupDeleted) {
+      continue;
+    }
+
+    const localTs = effectiveTimestamp(localItem);
+    const backupTs = effectiveTimestamp(backupItem);
+    if (backupTs > localTs) {
+      map.set(backupItem.id, backupItem);
+    }
+  }
+
+  return Array.from(map.values());
+}
+
+/**
+ * Backup-aware merge used when the user imports or restores a backup file and
+ * selects "Merge with current notes".
+ *
+ * Unlike two-way live sync (`mergeJivanlekhData`), newer local deletion
+ * tombstones do NOT block active items from the backup — any note, notebook,
+ * workspace, tag, or reminder that was deleted locally is resurrected with a
+ * fresh `updatedAt` timestamp so it also stays restored on future syncs.
+ * Active local notes are never deleted by tombstones in an older backup.
+ */
+export function mergeBackupIntoWorkspace(
+  local: JivanlekhWorkspaceData,
+  backup: JivanlekhWorkspaceData
+): JivanlekhWorkspaceData {
+  const nowIso = new Date().toISOString();
+  const localNotesMap = new Map<string, NoteItem>(
+    local.notes.map((n) => [n.id, n])
+  );
+  const localUnreadableMap = new Map<string, NoteItem>();
+  const mergedNotesMap = new Map<string, NoteItem>();
+  const newConflicts: SyncConflictRecord[] = [];
+  const existingConflictCopyIds = new Set(
+    [...local.conflicts, ...backup.conflicts].map((c) => c.conflictCopyId)
+  );
+
+  for (const localNote of local.notes) {
+    if (isUnreadableOrSealedNote(localNote)) {
+      const preserved = stripUnreadableNoteFields({
+        ...localNote,
+        unreadable: true,
+      });
+      localUnreadableMap.set(localNote.id, preserved);
+      mergedNotesMap.set(localNote.id, preserved);
+    } else {
+      mergedNotesMap.set(localNote.id, stripUnreadableNoteFields(localNote));
+    }
+  }
+
+  for (const rawBackupNote of backup.notes) {
+    const backupUnreadable = isUnreadableOrSealedNote(rawBackupNote);
+    const backupNote = stripUnreadableNoteFields(
+      backupUnreadable ? { ...rawBackupNote, unreadable: true } : rawBackupNote
+    );
+
+    const localNote = localNotesMap.get(backupNote.id);
+    if (!localNote) {
+      mergedNotesMap.set(backupNote.id, backupNote);
+      continue;
+    }
+
+    const localDeleted = Boolean(localNote.deletedAt);
+    const backupDeleted = Boolean(backupNote.deletedAt);
+
+    // Protect unreadable local notes before any overwrite
+    const originalUnreadableLocal = localUnreadableMap.get(localNote.id);
+    if (originalUnreadableLocal) {
+      const shouldReplace =
+        (localDeleted && !backupDeleted) ||
+        (!backupDeleted &&
+          effectiveTimestamp(backupNote) > effectiveTimestamp(localNote));
+      if (shouldReplace) {
+        const samePayload =
+          Boolean(originalUnreadableLocal.encryptedPayload?.ciphertext) &&
+          originalUnreadableLocal.encryptedPayload?.ciphertext ===
+            backupNote.encryptedPayload?.ciphertext;
+        if (!samePayload) {
+          const recoveryId = `recovery_unreadable_${originalUnreadableLocal.id}_${Date.now()}`;
+          mergedNotesMap.set(recoveryId, {
+            ...stripUnreadableNoteFields({
+              ...originalUnreadableLocal,
+              unreadable: true,
+            }),
+            id: recoveryId,
+            pinned: false,
+            deletedAt: null,
+          });
+          if (!existingConflictCopyIds.has(recoveryId)) {
+            newConflicts.push({
+              id: `confrec_${recoveryId}`,
+              noteId: backupNote.id,
+              title: backupNote.title || 'Recovered Encrypted Note',
+              conflictCopyId: recoveryId,
+              detectedAt: nowIso,
+              reason:
+                'Preserved original encrypted payload of unreadable local note before backup merge.',
+            });
+          }
+        }
+        mergedNotesMap.set(backupNote.id, {
+          ...backupNote,
+          deletedAt: null,
+          updatedAt: localDeleted ? nowIso : backupNote.updatedAt,
+        });
+      }
+      continue;
+    }
+
+    // 1. Soft-deleted locally + active in backup => RESTORE the deleted note
+    if (localDeleted && !backupDeleted) {
+      mergedNotesMap.set(backupNote.id, {
+        ...backupNote,
+        deletedAt: null,
+        updatedAt: nowIso,
+      });
+      continue;
+    }
+
+    // 2. Active locally + deleted in backup => NEVER delete active local note
+    if (!localDeleted && backupDeleted) {
+      continue;
+    }
+
+    // 3. Both active (or both deleted) => keep newer version
+    if (effectiveTimestamp(backupNote) > effectiveTimestamp(localNote)) {
+      mergedNotesMap.set(backupNote.id, backupNote);
+    }
+  }
+
+  const mergedConflictsMap = new Map<string, SyncConflictRecord>();
+  for (const c of [...local.conflicts, ...backup.conflicts, ...newConflicts]) {
+    mergedConflictsMap.set(c.id, c);
+  }
+
+  const cleanNotes = Array.from(mergedNotesMap.values()).map((n) =>
+    stripUnreadableNoteFields(n)
+  );
+
+  return {
+    schemaVersion: local.schemaVersion ?? backup.schemaVersion,
+    notes: cleanNotes,
+    notebooks: mergeEntityArrayForBackupRestore(
+      local.notebooks,
+      backup.notebooks,
+      nowIso
+    ),
+    workspaces: mergeEntityArrayForBackupRestore(
+      local.workspaces ?? [],
+      backup.workspaces ?? [],
+      nowIso
+    ),
+    tags: mergeEntityArrayForBackupRestore(local.tags, backup.tags, nowIso),
+    shortcuts: mergeEntityArrayForBackupRestore(
+      local.shortcuts,
+      backup.shortcuts,
+      nowIso
+    ),
+    attachments: mergeEntityArrayForBackupRestore(
+      local.attachments,
+      backup.attachments,
+      nowIso
+    ),
+    reminders: mergeEntityArrayForBackupRestore(
+      local.reminders ?? [],
+      backup.reminders ?? [],
+      nowIso
+    ),
+    // Keep current device settings intact when merging notes from a backup
+    settings: local.settings,
+    conflicts: Array.from(mergedConflictsMap.values()),
+  };
+}
+
 export function getRemainingTrashDays(deletedAt?: string | null): number {
   if (!deletedAt) return 30;
   const elapsed = Date.now() - parseIsoMs(deletedAt);

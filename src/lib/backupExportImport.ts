@@ -199,11 +199,19 @@ export async function extractWorkspaceFromBackupSnapshot(
       throw new Error('Encrypted snapshot is missing its cryptographic envelope.');
     }
     if (!passphrase || !passphrase.trim()) {
-      throw new Error(
-        'Enter your backup passphrase to decrypt this XChaCha20-Poly1305 / AES-256-GCM snapshot.'
+      throw new BackupImportError(
+        'PASSWORD_REQUIRED',
+        'This snapshot is encrypted. Enter its password to unlock.'
       );
     }
-    rawJson = await decryptBackupPayload(snapshot.encryptedEnvelope, passphrase);
+    try {
+      rawJson = await decryptBackupPayload(snapshot.encryptedEnvelope, passphrase);
+    } catch {
+      throw new BackupImportError(
+        'WRONG_PASSWORD',
+        'Wrong password for this encrypted backup file.'
+      );
+    }
   }
 
   if (!rawJson) {
@@ -428,29 +436,356 @@ export async function exportWorkspaceAsMarkdownZipFile(
 }
 
 // ============================================================================
-// 5. IMPORT PIPELINE (Parsing, Decryption, Validation)
+// 5. IMPORT PIPELINE (Parsing, Decryption, Validation, Preview)
 // ============================================================================
 
-function parseRawWorkspaceJson(rawText: string): JivanlekhWorkspaceData {
-  let obj: Record<string, unknown>;
+export const MAX_SUPPORTED_BACKUP_FORMAT_VERSION = 2;
+export const MAX_SUPPORTED_WORKSPACE_SCHEMA_VERSION = 2;
+
+export type BackupImportErrorCode =
+  | 'EMPTY_FILE'
+  | 'INVALID_JSON'
+  | 'WRONG_FORMAT'
+  | 'NEWER_VERSION'
+  | 'PASSWORD_REQUIRED'
+  | 'WRONG_PASSWORD';
+
+export class BackupImportError extends Error {
+  readonly code: BackupImportErrorCode;
+
+  constructor(code: BackupImportErrorCode, message: string) {
+    super(message);
+    this.name = 'BackupImportError';
+    this.code = code;
+  }
+}
+
+export interface WorkspaceBackupCounts {
+  notes: number;
+  notebooks: number;
+  tags: number;
+  workspaces: number;
+  attachments: number;
+}
+
+export interface WorkspaceBackupPreview {
+  workspace: JivanlekhWorkspaceData;
+  counts: WorkspaceBackupCounts;
+  format: string;
+  version: number;
+  createdAt?: string;
+  filename: string;
+  encrypted: boolean;
+}
+
+export function computeWorkspaceCounts(
+  workspace: JivanlekhWorkspaceData
+): WorkspaceBackupCounts {
+  return {
+    notes: Array.isArray(workspace.notes) ? workspace.notes.length : 0,
+    notebooks: Array.isArray(workspace.notebooks)
+      ? workspace.notebooks.length
+      : 0,
+    tags: Array.isArray(workspace.tags) ? workspace.tags.length : 0,
+    workspaces: Array.isArray(workspace.workspaces)
+      ? workspace.workspaces.length
+      : 0,
+    attachments: Array.isArray(workspace.attachments)
+      ? workspace.attachments.length
+      : 0,
+  };
+}
+
+export function formatBackupPreviewCounts(counts: WorkspaceBackupCounts): string {
+  const parts = [
+    `${counts.notes} ${counts.notes === 1 ? 'note' : 'notes'}`,
+    `${counts.notebooks} ${counts.notebooks === 1 ? 'notebook' : 'notebooks'}`,
+    `${counts.tags} ${counts.tags === 1 ? 'tag' : 'tags'}`,
+    `${counts.workspaces} ${counts.workspaces === 1 ? 'workspace' : 'workspaces'}`,
+  ];
+  return parts.join(', ');
+}
+
+function isEncryptedBackupObject(parsed: Record<string, unknown>): boolean {
+  const fmt = typeof parsed.format === 'string' ? parsed.format : '';
+  return (
+    fmt === JIVANLEKH_ENCRYPTED_BACKUP_FORMAT_V2 ||
+    fmt === JIVANLEKH_ENCRYPTED_BACKUP_FORMAT_V1 ||
+    /^jivanlekh-encrypted-backup-v\d+$/i.test(fmt) ||
+    Boolean(parsed.envelope && typeof parsed.envelope === 'object') ||
+    Boolean(parsed.ciphertext && parsed.salt && (parsed.nonce || parsed.iv))
+  );
+}
+
+function assertSupportedBackupVersion(parsed: Record<string, unknown>): void {
+  const fmt = typeof parsed.format === 'string' ? parsed.format : '';
+  const fmtMatch = /^jivanlekh-(?:encrypted-)?backup-v(\d+)$/i.exec(fmt);
+  const fmtVersion = fmtMatch ? Number(fmtMatch[1]) : null;
+  const numericVersion =
+    typeof parsed.version === 'number' && Number.isFinite(parsed.version)
+      ? parsed.version
+      : null;
+
+  const isJivanlekhDoc =
+    Boolean(fmtMatch) ||
+    (parsed.workspace && typeof parsed.workspace === 'object');
+
+  const detectedVersion = Math.max(
+    fmtVersion ?? 0,
+    isJivanlekhDoc && numericVersion !== null ? numericVersion : 0
+  );
+
+  if (detectedVersion > MAX_SUPPORTED_BACKUP_FORMAT_VERSION) {
+    throw new BackupImportError(
+      'NEWER_VERSION',
+      `Newer app version needed: this backup uses format v${detectedVersion}, which is newer than this app supports (v${MAX_SUPPORTED_BACKUP_FORMAT_VERSION}). Update JivanLekh and try again.`
+    );
+  }
+}
+
+/**
+ * Quick non-throwing detector used by the multi-format Importer so that any
+ * JivanLekh backup JSON file (plaintext v1/v2, raw workspace, or encrypted)
+ * is routed into the backup preview + Merge/Replace flow instead of being
+ * misparsed by external note-app JSON branches.
+ */
+export function detectJivanlekhBackupPayload(rawText: string): {
+  isJivanlekhBackup: boolean;
+  encrypted: boolean;
+  format?: string;
+} {
+  const trimmed = rawText.trim();
+  if (!trimmed.startsWith('{')) {
+    return { isJivanlekhBackup: false, encrypted: false };
+  }
   try {
-    obj = JSON.parse(rawText) as Record<string, unknown>;
+    const parsed = JSON.parse(trimmed) as unknown;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return { isJivanlekhBackup: false, encrypted: false };
+    }
+    const obj = parsed as Record<string, unknown>;
+    const fmt = typeof obj.format === 'string' ? obj.format : '';
+    if (/^jivanlekh-(?:encrypted-)?backup-v\d+$/i.test(fmt)) {
+      return {
+        isJivanlekhBackup: true,
+        encrypted: isEncryptedBackupObject(obj),
+        format: fmt,
+      };
+    }
+    if (isEncryptedBackupObject(obj)) {
+      return {
+        isJivanlekhBackup: true,
+        encrypted: true,
+        format: fmt || JIVANLEKH_ENCRYPTED_BACKUP_FORMAT_V2,
+      };
+    }
+    if (
+      obj.workspace &&
+      typeof obj.workspace === 'object' &&
+      !Array.isArray(obj.workspace)
+    ) {
+      const ws = obj.workspace as Record<string, unknown>;
+      if (Array.isArray(ws.notes) && Array.isArray(ws.notebooks)) {
+        return {
+          isJivanlekhBackup: true,
+          encrypted: false,
+          format: fmt || JIVANLEKH_BACKUP_FORMAT_V2,
+        };
+      }
+    }
+    if (
+      Array.isArray(obj.notes) &&
+      Array.isArray(obj.notebooks) &&
+      obj.settings &&
+      typeof obj.settings === 'object'
+    ) {
+      return {
+        isJivanlekhBackup: true,
+        encrypted: false,
+        format: 'jivanlekh-workspace-raw',
+      };
+    }
+    return { isJivanlekhBackup: false, encrypted: false };
   } catch {
-    throw new Error('Backup file is not valid JSON.');
+    return { isJivanlekhBackup: false, encrypted: false };
+  }
+}
+
+function parseRawWorkspaceObject(
+  obj: Record<string, unknown>,
+  filename: string,
+  encrypted: boolean
+): WorkspaceBackupPreview {
+  assertSupportedBackupVersion(obj);
+
+  const fmt = typeof obj.format === 'string' ? obj.format : '';
+  if (
+    fmt === JIVANLEKH_BACKUP_FORMAT_V2 &&
+    typeof obj.algorithm === 'string' &&
+    obj.algorithm.toUpperCase() !== 'NONE' &&
+    !obj.envelope
+  ) {
+    throw new BackupImportError(
+      'WRONG_FORMAT',
+      `Wrong format: unsupported backup algorithm "${obj.algorithm}".`
+    );
   }
 
-  const candidate = (obj.workspace ?? obj) as JivanlekhWorkspaceData;
+  const candidateRaw =
+    obj.workspace && typeof obj.workspace === 'object' && !Array.isArray(obj.workspace)
+      ? (obj.workspace as Record<string, unknown>)
+      : obj;
+
+  const schemaVersion = candidateRaw.schemaVersion;
+  if (
+    typeof schemaVersion === 'number' &&
+    Number.isFinite(schemaVersion) &&
+    schemaVersion > MAX_SUPPORTED_WORKSPACE_SCHEMA_VERSION
+  ) {
+    throw new BackupImportError(
+      'NEWER_VERSION',
+      `Newer app version needed: this backup uses workspace schema v${schemaVersion}, which is newer than this app supports (v${MAX_SUPPORTED_WORKSPACE_SCHEMA_VERSION}). Update JivanLekh and try again.`
+    );
+  }
+
+  const candidate = candidateRaw as unknown as JivanlekhWorkspaceData;
   if (
     !candidate ||
     !Array.isArray(candidate.notes) ||
     !Array.isArray(candidate.notebooks)
   ) {
-    throw new Error(
-      'Invalid Jivanlekh backup structure: missing notes or notebooks array.'
+    throw new BackupImportError(
+      'WRONG_FORMAT',
+      'Wrong format: this file is not a valid JivanLekh backup (missing notes or notebooks).'
     );
   }
 
-  return normalizeAndUnsealWorkspace(candidate);
+  const normalized = normalizeAndUnsealWorkspace(candidate);
+  const counts = computeWorkspaceCounts(normalized);
+
+  return {
+    workspace: normalized,
+    counts,
+    format: fmt || JIVANLEKH_BACKUP_FORMAT_V2,
+    version:
+      typeof obj.version === 'number' && Number.isFinite(obj.version)
+        ? obj.version
+        : 2,
+    createdAt: typeof obj.createdAt === 'string' ? obj.createdAt : undefined,
+    filename,
+    encrypted,
+  };
+}
+
+function parseRawWorkspaceJson(rawText: string): JivanlekhWorkspaceData {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(rawText);
+  } catch {
+    throw new BackupImportError(
+      'INVALID_JSON',
+      'Wrong format: this backup file is not valid JSON.'
+    );
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new BackupImportError(
+      'WRONG_FORMAT',
+      'Wrong format: this file is not a valid JivanLekh backup.'
+    );
+  }
+  return parseRawWorkspaceObject(
+    parsed as Record<string, unknown>,
+    'snapshot.json',
+    false
+  ).workspace;
+}
+
+/**
+ * Inspects and validates an imported JivanLekh backup file and returns its
+ * normalized workspace plus item counts for the pre-import preview screen.
+ * Throws typed `BackupImportError` with clear human-readable reasons on failure.
+ */
+export async function inspectWorkspaceBackupFile(
+  fileText: string,
+  filename: string = 'backup.json',
+  passphrase?: string
+): Promise<WorkspaceBackupPreview> {
+  if (!fileText || !fileText.trim()) {
+    throw new BackupImportError(
+      'EMPTY_FILE',
+      'The selected file is empty and contains no backup data.'
+    );
+  }
+
+  let parsedUnknown: unknown;
+  try {
+    parsedUnknown = JSON.parse(fileText);
+  } catch {
+    throw new BackupImportError(
+      'INVALID_JSON',
+      'Wrong format: this file is not valid JSON.'
+    );
+  }
+
+  if (
+    !parsedUnknown ||
+    typeof parsedUnknown !== 'object' ||
+    Array.isArray(parsedUnknown)
+  ) {
+    throw new BackupImportError(
+      'WRONG_FORMAT',
+      'Wrong format: expected a JivanLekh JSON backup object.'
+    );
+  }
+
+  const parsed = parsedUnknown as Record<string, unknown>;
+  assertSupportedBackupVersion(parsed);
+
+  if (isEncryptedBackupObject(parsed)) {
+    if (!passphrase || !passphrase.trim()) {
+      throw new BackupImportError(
+        'PASSWORD_REQUIRED',
+        'This backup file is encrypted. Enter its password to unlock and preview it.'
+      );
+    }
+    const envelope = (parsed.envelope ?? parsed) as EncryptedBackupEnvelope;
+    let decryptedText: string;
+    try {
+      decryptedText = await decryptBackupPayload(envelope, passphrase);
+    } catch {
+      throw new BackupImportError(
+        'WRONG_PASSWORD',
+        'Wrong password for this encrypted backup file.'
+      );
+    }
+
+    let innerUnknown: unknown;
+    try {
+      innerUnknown = JSON.parse(decryptedText);
+    } catch {
+      throw new BackupImportError(
+        'WRONG_FORMAT',
+        'Wrong format: decrypted backup content is not valid JSON.'
+      );
+    }
+    if (
+      !innerUnknown ||
+      typeof innerUnknown !== 'object' ||
+      Array.isArray(innerUnknown)
+    ) {
+      throw new BackupImportError(
+        'WRONG_FORMAT',
+        'Wrong format: decrypted backup does not contain a JivanLekh workspace.'
+      );
+    }
+    return parseRawWorkspaceObject(
+      innerUnknown as Record<string, unknown>,
+      filename,
+      true
+    );
+  }
+
+  return parseRawWorkspaceObject(parsed, filename, false);
 }
 
 /**
@@ -458,36 +793,18 @@ function parseRawWorkspaceJson(rawText: string): JivanlekhWorkspaceData {
  * Automatically detects:
  * - `jivanlekh-encrypted-backup-v2` / `v1` (XChaCha20-Poly1305 or AES-256-GCM)
  * - Raw `EncryptedBackupEnvelope` JSON
- * - `jivanlekh-backup-v2` / `v1` manifest JSON
+ * - `jivanlekh-backup-v2` / `v1` manifest JSON (algorithm: "NONE")
  * - Raw `JivanlekhWorkspaceData` JSON (including notes sealed with `encryptedPayload`)
  */
 export async function parseImportedWorkspaceBackup(
   fileText: string,
   passphrase?: string
 ): Promise<JivanlekhWorkspaceData> {
-  let parsed: Record<string, unknown>;
-  try {
-    parsed = JSON.parse(fileText) as Record<string, unknown>;
-  } catch {
-    throw new Error('The selected file is not a valid JSON backup.');
-  }
-
-  const isEncryptedFormat =
-    parsed.format === JIVANLEKH_ENCRYPTED_BACKUP_FORMAT_V2 ||
-    parsed.format === JIVANLEKH_ENCRYPTED_BACKUP_FORMAT_V1 ||
-    (parsed.envelope && typeof parsed.envelope === 'object') ||
-    (parsed.ciphertext && parsed.salt && (parsed.nonce || parsed.iv));
-
-  if (isEncryptedFormat) {
-    if (!passphrase || !passphrase.trim()) {
-      throw new Error(
-        'This backup is encrypted (XChaCha20-Poly1305 / AES-256-GCM). Enter your backup passphrase first.'
-      );
-    }
-    const envelope = (parsed.envelope ?? parsed) as EncryptedBackupEnvelope;
-    const decryptedText = await decryptBackupPayload(envelope, passphrase);
-    return parseRawWorkspaceJson(decryptedText);
-  }
-
-  return parseRawWorkspaceJson(fileText);
+  const preview = await inspectWorkspaceBackupFile(
+    fileText,
+    'backup.json',
+    passphrase
+  );
+  return preview.workspace;
 }
+

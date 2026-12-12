@@ -2,6 +2,7 @@ import type { NoteColorId, NoteItem } from '../types/jivanlekh';
 import { unsealNoteFromStorage } from './cryptoXChaCha';
 
 export type ImportProviderId =
+  | 'jivanlekh_backup'
   | 'enex_archive'
   | 'markdown'
   | 'text'
@@ -28,7 +29,64 @@ export interface ImportProviderMeta {
   supportsZip: boolean;
 }
 
+/**
+ * Detects Android browsers and Capacitor Android WebView where overly strict
+ * extension-only `accept` attributes cause ACTION_GET_CONTENT to gray out
+ * `.json` / `.md` files and where `webkitdirectory` is not supported.
+ */
+export function isAndroidEnvironment(): boolean {
+  if (typeof window === 'undefined') return false;
+  const cap = (
+    window as unknown as { Capacitor?: { getPlatform?: () => string } }
+  ).Capacitor;
+  if (cap?.getPlatform?.() === 'android') return true;
+  if (typeof navigator !== 'undefined' && /Android/i.test(navigator.userAgent)) {
+    return true;
+  }
+  return false;
+}
+
+const BASE_SAFE_ACCEPT_TOKENS = [
+  '.json',
+  'application/json',
+  'text/plain',
+  '.zip',
+  'application/zip',
+  '.md',
+  'text/markdown',
+];
+
+/**
+ * Builds an `accept` filter that includes `.json`, `application/json`,
+ * `text/plain`, `.zip`, `.md`, the provider's specific tokens, and a wildcard
+ * fallback on Android WebView so valid backup files are never grayed out.
+ */
+export function buildSafeFileAccept(baseAccept?: string): string {
+  const tokens = new Set<string>(BASE_SAFE_ACCEPT_TOKENS);
+  if (baseAccept) {
+    for (const part of baseAccept.split(',')) {
+      const trimmed = part.trim();
+      if (trimmed) tokens.add(trimmed);
+    }
+  }
+  if (isAndroidEnvironment()) {
+    tokens.add('*/*');
+  }
+  return Array.from(tokens).join(',');
+}
+
 export const IMPORT_PROVIDERS: ImportProviderMeta[] = [
+  {
+    id: 'jivanlekh_backup',
+    name: 'JivanLekh Backup (.json)',
+    accept: '.json,application/json,text/plain,.jlbackup,.zip',
+    extensionsLabel: '.json (jivanlekh-backup-v2, encrypted)',
+    supportsZip: false,
+    instructions: [
+      'Select any JivanLekh backup or export file (.json or .jlbackup.json).',
+      'You will see a preview of its notes, notebooks, tags, and workspaces and choose whether to merge or replace — a safety snapshot of your current data is saved first.',
+    ],
+  },
   {
     id: 'enex_archive',
     name: 'ENEX Archive (.enex)',
@@ -467,7 +525,13 @@ async function flattenUploadedFiles(files: FileList | File[]): Promise<{
     }
 
     const extMatch = /\.([^.]+)$/.exec(lower);
-    const ext = extMatch ? extMatch[1] : '';
+    let ext = extMatch ? extMatch[1] : '';
+    if (!ext && file.type) {
+      if (file.type.includes('json')) ext = 'json';
+      else if (file.type.includes('markdown')) ext = 'md';
+      else if (file.type.includes('html')) ext = 'html';
+      else if (file.type.includes('plain')) ext = 'txt';
+    }
     virtualFiles.push({
       path: relPath,
       name: file.name,
@@ -1198,12 +1262,20 @@ export async function parseImportFilesForProvider(
         continue;
       }
 
-      if (f.ext === 'json') {
+      if (f.ext === 'json' || (!f.ext && trimmed.startsWith('{'))) {
         try {
           const data = JSON.parse(trimmed);
 
-          // Workspace backup / structured export
-          if (providerId === 'encrypted_backup' || (data && data.data && Array.isArray(data.data.notes))) {
+          // JivanLekh workspace backup manifest (v1/v2) — check BEFORE external JSON formats
+          const isJivanlekhManifest =
+            (typeof data?.format === 'string' &&
+              /^jivanlekh-backup-v\d+$/i.test(data.format)) ||
+            (data?.workspace &&
+              typeof data.workspace === 'object' &&
+              Array.isArray(data.workspace.notes) &&
+              Array.isArray(data.workspace.notebooks));
+
+          if (!isJivanlekhManifest && (providerId === 'encrypted_backup' || (data && data.data && Array.isArray(data.data.notes)))) {
             const root = data.data ?? data;
             const nnNotes: Record<string, unknown>[] = Array.isArray(root.notes) ? root.notes : [];
             const nnNotebooks = new Map<string, string>();
@@ -1253,7 +1325,12 @@ export async function parseImportFilesForProvider(
           }
 
           // JSON notes.json ({ activeNotes: [], trashedNotes: [] })
-          if (providerId === 'json_notes' || Array.isArray(data?.activeNotes)) {
+          if (
+            !isJivanlekhManifest &&
+            (Array.isArray(data?.activeNotes) ||
+              Array.isArray(data?.trashedNotes) ||
+              (providerId === 'json_notes' && Array.isArray(data)))
+          ) {
             const processSnList = (arr: unknown[], trashed: boolean) => {
               for (const item of arr) {
                 if (!item || typeof item !== 'object') continue;

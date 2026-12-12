@@ -22,6 +22,7 @@ import type {
   ActiveNavSection,
   AttachmentMeta,
   BackupDestinationId,
+  BackupFeedbackState,
   BackupRulesConfig,
   ConcreteProviderId,
   JivanlekhWorkspaceData,
@@ -37,6 +38,7 @@ import type {
   WorkspaceSpaceItem,
 } from './types/jivanlekh';
 import {
+  createPreImportSafetySnapshot,
   getProviderName,
   hasConnectedPrimaryProvider,
   isProviderComingSoon,
@@ -44,10 +46,12 @@ import {
   migrateLegacySnapshotsToStore,
 } from './lib/providerCatalog';
 import {
+  CURRENT_WORKSPACE_SCHEMA_VERSION,
   DEFAULT_WORKSPACE_ID,
   WORKSPACE_STORAGE_KEY,
   computeNextBackupAt,
   createDefaultGeneralNotebook,
+  ensureWorkspaceDefaultNotebooks,
   loadBackupRules,
   loadProviderStates,
   loadSyncRules,
@@ -65,7 +69,10 @@ import {
   exportWorkspaceAsJsonFile,
   triggerBlobDownload,
 } from './lib/backupExportImport';
-import { mergeJivanlekhData } from './lib/syncMerge';
+import {
+  mergeBackupIntoWorkspace,
+  mergeJivanlekhData,
+} from './lib/syncMerge';
 import { useSubscription } from './hooks/useSubscription';
 import { useDrawerSwipe } from './hooks/useDrawerSwipe';
 import { UnifiedSyncBackupCoordinator } from './components/UnifiedSyncBackupCoordinator';
@@ -476,6 +483,8 @@ function AppWorkspace({
   const [runtimeStatus, setRuntimeStatus] = useState<SyncRuntimeStatus>('idle');
   const [lastGlobalSyncAt, setLastGlobalSyncAt] = useState<string | null>(null);
   const [statusNote, setStatusNote] = useState<string | null>(null);
+  const [backupFeedback, setBackupFeedback] =
+    useState<BackupFeedbackState | null>(null);
   const [backupStorageWarning, setBackupStorageWarning] = useState<string | null>(null);
   const [syncingProviderId, setSyncingProviderId] =
     useState<ConcreteProviderId | null>(null);
@@ -1010,6 +1019,30 @@ function AppWorkspace({
   const handleBackupDestination = useCallback(
     async (destinationId: BackupDestinationId) => {
       setBackingUpDestId(destinationId);
+      setBackupFeedback(null);
+
+      const formatHHmm = (iso: string): string => {
+        const dt = new Date(iso);
+        if (Number.isNaN(dt.getTime())) return iso;
+        const pad = (n: number) => String(n).padStart(2, '0');
+        return `${pad(dt.getHours())}:${pad(dt.getMinutes())}`;
+      };
+
+      const isGoogleDest =
+        destinationId === 'gdrive' || destinationId === 'jivanlekh_cloud';
+      const isGoogleExpiredError = (msg: string): boolean => {
+        const low = msg.toLowerCase();
+        return (
+          low.includes('expired') ||
+          low.includes('re-authorize') ||
+          low.includes('reconnect') ||
+          low.includes('401') ||
+          low.includes('unauthorized') ||
+          low.includes('invalid_grant') ||
+          low.includes('access token')
+        );
+      };
+
       try {
         const [
           { createBackupSnapshotForDestination },
@@ -1020,8 +1053,6 @@ function AppWorkspace({
         ]);
 
         const rules = backupRulesRef.current;
-        const isGoogleDest =
-          destinationId === 'gdrive' || destinationId === 'jivanlekh_cloud';
         let providerState =
           destinationId !== 'local_device'
             ? providersRef.current[destinationId]
@@ -1055,17 +1086,16 @@ function AppWorkspace({
         try {
           result = await runBackup(providerState);
         } catch (firstErr) {
-          const msg =
-            firstErr instanceof Error ? firstErr.message.toLowerCase() : '';
-          const isGoogleAuthError =
-            isGoogleDest &&
-            (msg.includes('expired') ||
-              msg.includes('re-authorize') ||
-              msg.includes('401'));
-          if (!isGoogleAuthError) throw firstErr;
-          const refreshed = await connectGoogleAccount(
-            providerState?.accountLabel
-          );
+          const firstMsg = firstErr instanceof Error ? firstErr.message : '';
+          if (!isGoogleDest || !isGoogleExpiredError(firstMsg)) {
+            throw firstErr;
+          }
+          let refreshed;
+          try {
+            refreshed = await connectGoogleAccount(providerState?.accountLabel);
+          } catch {
+            throw new Error('Google login expired, tap to reconnect');
+          }
           const refreshedState: ProviderConnectionState | undefined = providerState
             ? {
                 ...providerState,
@@ -1094,6 +1124,10 @@ function AppWorkspace({
 
         const { record: snap, snapshotStorageWarning } = result;
         const nowIso = snap.createdAt;
+        const destName = getProviderName(destinationId);
+        const timeStr = formatHHmm(nowIso);
+        const successMessage = `Backed up at ${timeStr} to ${destName} (${snap.filename})`;
+
         setBackupRules((prev) => ({
           ...prev,
           lastBackupAt: nowIso,
@@ -1106,23 +1140,57 @@ function AppWorkspace({
             [destinationId]: {
               ...prev[destinationId],
               lastBackupAt: nowIso,
+              lastBackupFilename: snap.filename,
               lastError: null,
             },
           }));
         }
+
         if (snapshotStorageWarning) {
           setBackupStorageWarning(snapshotStorageWarning);
-          setStatusNote(snapshotStorageWarning);
+          setStatusNote(`${successMessage} — ${snapshotStorageWarning}`);
+          setBackupFeedback({
+            kind: 'warning',
+            message: `${successMessage}. ${snapshotStorageWarning}`,
+            destinationId,
+            timestamp: nowIso,
+          });
         } else {
           setBackupStorageWarning(null);
-          setStatusNote(
-            `Saved snapshot ${snap.filename} to ${getProviderName(destinationId)}`
-          );
+          setStatusNote(successMessage);
+          setBackupFeedback({
+            kind: 'success',
+            message: successMessage,
+            destinationId,
+            timestamp: nowIso,
+          });
         }
       } catch (err) {
-        setStatusNote(
-          err instanceof Error ? err.message : 'Snapshot backup failed'
-        );
+        const rawMsg =
+          err instanceof Error ? err.message : 'Snapshot backup failed.';
+        const needsGoogleReconnect =
+          isGoogleDest && isGoogleExpiredError(rawMsg);
+        const finalMsg = needsGoogleReconnect
+          ? 'Google login expired, tap to reconnect'
+          : rawMsg;
+
+        if (destinationId !== 'local_device') {
+          setProviders((prev) => ({
+            ...prev,
+            [destinationId]: {
+              ...prev[destinationId],
+              lastError: finalMsg,
+            },
+          }));
+        }
+        setStatusNote(finalMsg);
+        setBackupFeedback({
+          kind: 'error',
+          message: finalMsg,
+          destinationId,
+          needsGoogleReconnect,
+          timestamp: new Date().toISOString(),
+        });
       } finally {
         setBackingUpDestId(null);
       }
@@ -1198,6 +1266,7 @@ function AppWorkspace({
             [dest]: {
               ...prev[dest],
               lastBackupAt: res.record.createdAt,
+              lastBackupFilename: res.record.filename,
               lastError: null,
             },
           }));
@@ -1272,6 +1341,10 @@ function AppWorkspace({
             },
           },
         }));
+        setBackupFeedback((prev) =>
+          prev && prev.destinationId === id ? null : prev
+        );
+        setStatusNote(`Connected to ${getProviderName(id)} (${label}).`);
         setSyncRules((prev) =>
           prev.activeProvider === 'none'
             ? { ...prev, activeProvider: id }
@@ -1337,6 +1410,7 @@ function AppWorkspace({
         connected: false,
         lastSyncedAt: prev[id]?.lastSyncedAt ?? null,
         lastBackupAt: prev[id]?.lastBackupAt ?? null,
+        lastBackupFilename: prev[id]?.lastBackupFilename ?? null,
         lastError: null,
       },
     }));
@@ -1346,15 +1420,103 @@ function AppWorkspace({
     );
   };
 
-  // Restore via Silent LWW Merge
-  const handleRestoreWorkspace = (
+  // Restore / Import Workspace (always saves an automatic safety snapshot first)
+  const handleRestoreWorkspace = async (
     restored: JivanlekhWorkspaceData,
-    sourceLabel: string
-  ) => {
-    setWorkspace((prev) =>
-      recheckUnreadableNotesInMemory(mergeJivanlekhData(prev, restored))
-    );
-    setStatusNote(`Restored silently from ${sourceLabel}`);
+    sourceLabel: string,
+    mode: 'merge' | 'replace' = 'merge'
+  ): Promise<{ safetySnapshotFilename?: string; safetyWarning?: string }> => {
+    const safety = await createPreImportSafetySnapshot(workspaceRef.current);
+    if (safety.warning) {
+      setBackupStorageWarning(safety.warning);
+    }
+
+    if (mode === 'replace') {
+      setWorkspace((prev) => {
+        const nowIso = new Date().toISOString();
+        const incomingSpaces =
+          Array.isArray(restored.workspaces) && restored.workspaces.length > 0
+            ? restored.workspaces
+            : prev.workspaces && prev.workspaces.length > 0
+              ? prev.workspaces
+              : [
+                  {
+                    id: DEFAULT_WORKSPACE_ID,
+                    name: 'Personal',
+                    iconId: 'home',
+                    color: 'emerald',
+                    createdAt: nowIso,
+                    updatedAt: nowIso,
+                    deletedAt: null,
+                  },
+                ];
+
+        const { notebooks, notes } = ensureWorkspaceDefaultNotebooks(
+          incomingSpaces,
+          Array.isArray(restored.notebooks) ? restored.notebooks : [],
+          Array.isArray(restored.notes) ? restored.notes : []
+        );
+
+        const replaced: JivanlekhWorkspaceData = {
+          schemaVersion: CURRENT_WORKSPACE_SCHEMA_VERSION,
+          workspaces: incomingSpaces,
+          notebooks,
+          notes,
+          tags: Array.isArray(restored.tags) ? restored.tags : [],
+          shortcuts: Array.isArray(restored.shortcuts) ? restored.shortcuts : [],
+          attachments: Array.isArray(restored.attachments)
+            ? restored.attachments
+            : [],
+          reminders: Array.isArray(restored.reminders) ? restored.reminders : [],
+          settings: restored.settings
+            ? {
+                ...prev.settings,
+                ...restored.settings,
+                // Keep device-local App Lock settings intact unless explicitly replaced
+                appLockEnabled: prev.settings.appLockEnabled,
+                appLockPin: prev.settings.appLockPin,
+              }
+            : prev.settings,
+          conflicts: Array.isArray(restored.conflicts) ? restored.conflicts : [],
+        };
+        return recheckUnreadableNotesInMemory(replaced);
+      });
+      setSelectedNoteId(null);
+      setStatusNote(
+        `Replaced workspace from ${sourceLabel}${
+          safety.ok ? ` (safety snapshot: ${safety.filename})` : ''
+        }`
+      );
+    } else {
+      setWorkspace((prev) => {
+        const merged = mergeBackupIntoWorkspace(prev, restored);
+        const spaces =
+          Array.isArray(merged.workspaces) && merged.workspaces.length > 0
+            ? merged.workspaces
+            : prev.workspaces ?? [];
+        const { notebooks, notes } = ensureWorkspaceDefaultNotebooks(
+          spaces,
+          merged.notebooks,
+          merged.notes
+        );
+        return recheckUnreadableNotesInMemory({
+          ...merged,
+          workspaces: spaces,
+          notebooks,
+          notes,
+        });
+      });
+      setStatusNote(
+        `Merged backup from ${sourceLabel}${
+          safety.ok ? ` (safety snapshot: ${safety.filename})` : ''
+        }`
+      );
+    }
+
+    return {
+      safetySnapshotFilename: safety.ok ? safety.filename : undefined,
+      safetyWarning: safety.warning,
+    };
   };
 
   // Derived active workspaces & workspace-scoped collections
@@ -3271,6 +3433,8 @@ function AppWorkspace({
               runtimeStatus={runtimeStatus}
               lastGlobalSyncAt={lastGlobalSyncAt}
               statusNote={statusNote}
+              backupFeedback={backupFeedback}
+              onDismissBackupFeedback={() => setBackupFeedback(null)}
               backupWarning={backupStorageWarning}
               onDismissBackupWarning={() => setBackupStorageWarning(null)}
               syncingProviderId={syncingProviderId}

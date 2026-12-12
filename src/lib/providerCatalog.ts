@@ -6,11 +6,26 @@ import type {
   ProviderConnectionState,
 } from '../types/jivanlekh';
 import {
+  BackupImportError,
+  detectJivanlekhBackupPayload,
   downloadBackupSnapshotFile,
   extractWorkspaceFromBackupSnapshot,
+  formatBackupPreviewCounts,
+  inspectWorkspaceBackupFile,
   parseImportedWorkspaceBackup,
+  serializeWorkspaceBackupManifest,
+  type WorkspaceBackupPreview,
 } from './backupExportImport';
+import { sha256Hex } from './cryptoBackup';
 import { getSnapshotStore } from './snapshotStore';
+
+export {
+  BackupImportError,
+  detectJivanlekhBackupPayload,
+  formatBackupPreviewCounts,
+  inspectWorkspaceBackupFile,
+  type WorkspaceBackupPreview,
+};
 
 export interface ProviderMeta {
   id: ConcreteProviderId;
@@ -218,6 +233,74 @@ export async function parseImportedBackupFile(
   password?: string
 ): Promise<JivanlekhWorkspaceData> {
   return parseImportedWorkspaceBackup(fileText, password);
+}
+
+function formatSafetySnapshotFilename(date: Date = new Date()): string {
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const y = date.getFullYear();
+  const m = pad(date.getMonth() + 1);
+  const d = pad(date.getDate());
+  const hh = pad(date.getHours());
+  const mm = pad(date.getMinutes());
+  return `Jivanlekh-safety-before-import-${y}-${m}-${d}-${hh}${mm}.json`;
+}
+
+/**
+ * Automatically creates a safety snapshot of the current workspace before an
+ * import/replace operation. Stores the payload in IndexedDB SnapshotStore and
+ * metadata in local_device rotating snapshots so it can be restored anytime
+ * from Sync & Backup -> Local Device Backups -> Restore.
+ */
+export async function createPreImportSafetySnapshot(
+  currentWorkspace: JivanlekhWorkspaceData
+): Promise<{ ok: boolean; filename: string; warning?: string }> {
+  const now = new Date();
+  const filename = formatSafetySnapshotFilename(now);
+  try {
+    const { plaintextJson, itemCount } = serializeWorkspaceBackupManifest(
+      currentWorkspace,
+      'local_device',
+      now
+    );
+    const contentHash = await sha256Hex(plaintextJson);
+    const sizeBytes = new TextEncoder().encode(plaintextJson).length;
+    const record: BackupSnapshotRecord = {
+      id: `safety_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+      destinationId: 'local_device',
+      filename,
+      createdAt: now.toISOString(),
+      contentHash,
+      encrypted: false,
+      itemCount,
+      sizeBytes,
+    };
+
+    await getSnapshotStore().put(record.id, { payloadJson: plaintextJson });
+    const existing = listBackupSnapshotsForDestination('local_device');
+    const saved = saveRotatingSnapshotsForDestination('local_device', [
+      record,
+      ...existing,
+    ]);
+    if (!saved.ok) {
+      return {
+        ok: false,
+        filename,
+        warning:
+          saved.error ||
+          'Safety snapshot could not be recorded in local browser storage.',
+      };
+    }
+    return { ok: true, filename };
+  } catch (err) {
+    return {
+      ok: false,
+      filename,
+      warning:
+        err instanceof Error
+          ? `Could not create automatic safety snapshot: ${err.message}`
+          : 'Could not create automatic safety snapshot.',
+    };
+  }
 }
 
 /**

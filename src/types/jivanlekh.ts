@@ -279,8 +279,17 @@ export interface ProviderConnectionState {
   accountLabel?: string;
   lastSyncedAt?: string | null;
   lastBackupAt?: string | null;
+  lastBackupFilename?: string | null;
   lastError?: string | null;
   credentials?: ProviderCredentials;
+}
+
+export interface BackupFeedbackState {
+  kind: 'success' | 'warning' | 'error';
+  message: string;
+  destinationId: BackupDestinationId;
+  needsGoogleReconnect?: boolean;
+  timestamp: string;
 }
 
 export interface RemoteVaultMeta {

@@ -984,6 +984,7 @@ export function createDefaultProviders(): Record<
       connected: false,
       lastSyncedAt: null,
       lastBackupAt: null,
+      lastBackupFilename: null,
       lastError: null,
     };
   }

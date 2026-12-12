@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useId, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -41,18 +41,31 @@ import {
 import {
   getProviderName,
   hasConnectedPrimaryProvider,
-  parseImportedBackupFile,
 } from '../lib/providerCatalog';
 import {
+  BackupImportError,
   exportNotesAsMarkdownBundleFile,
   exportWorkspaceAsEncryptedFile,
   exportWorkspaceAsJsonFile,
   exportWorkspaceAsMarkdownZipFile,
+  formatBackupPreviewCounts,
+  inspectWorkspaceBackupFile,
+  type WorkspaceBackupPreview,
 } from '../lib/backupExportImport';
 import { JivanlekhLogo, useAppLogo } from './JivanlekhLogo';
 import { APP_LOGO_OPTIONS, DEFAULT_APP_LOGO_ID } from '../lib/appLogos';
-import { NotesImporterPanel } from './NotesImporterPanel';
-import type { ParsedImportedNote } from '../lib/notesImporter';
+import {
+  NotesImporterPanel,
+  type WorkspaceImportOutcome,
+} from './NotesImporterPanel';
+import {
+  WorkspaceBackupPreviewCard,
+  type PendingEncryptedBackupFile,
+} from './WorkspaceBackupPreviewCard';
+import {
+  buildSafeFileAccept,
+  type ParsedImportedNote,
+} from '../lib/notesImporter';
 import {
   STORAGE_WARNING_THRESHOLD_PERCENT,
   measureLocalStorageUsage,
@@ -99,7 +112,11 @@ interface Props {
   onDisconnectCloud: () => void;
   onActivateTrial: () => void;
   onBackupLocalNow: () => void;
-  onImportWorkspace: (data: JivanlekhWorkspaceData, label: string) => void;
+  onImportWorkspace: (
+    data: JivanlekhWorkspaceData,
+    label: string,
+    mode?: 'merge' | 'replace'
+  ) => Promise<WorkspaceImportOutcome>;
   onImportMarkdownFiles: (files: { title: string; content: string }[]) => void;
   onImportParsedNotes: (
     notes: ParsedImportedNote[],
@@ -362,12 +379,27 @@ export function SettingsView({
   const [pinStatus, setPinStatus] = useState<string | null>(null);
   const [dictWord, setDictWord] = useState('');
   const [importPass, setImportPass] = useState('');
-  const [importStatus, setImportStatus] = useState<string | null>(null);
+  const [importStatus, setImportStatus] = useState<{
+    kind: 'success' | 'error';
+    message: string;
+  } | null>(null);
+  const [pendingBackupPreview, setPendingBackupPreview] =
+    useState<WorkspaceBackupPreview | null>(null);
+  const [pendingEncryptedBackup, setPendingEncryptedBackup] =
+    useState<PendingEncryptedBackupFile | null>(null);
   const [copiedVersion, setCopiedVersion] = useState(false);
   const [notifStatus, setNotifStatus] = useState<string | null>(null);
 
-  const jsonInputRef = useRef<HTMLInputElement>(null);
-  const mdInputRef = useRef<HTMLInputElement>(null);
+  const jsonInputId = useId();
+  const mdInputId = useId();
+  const safeJsonAccept = useMemo(
+    () => buildSafeFileAccept('.json,application/json,text/plain'),
+    []
+  );
+  const safeMdAccept = useMemo(
+    () => buildSafeFileAccept('.md,.markdown,.txt,text/plain,text/markdown'),
+    []
+  );
 
   useEffect(() => {
     setDraftPalette(activePalette);
@@ -643,11 +675,16 @@ export function SettingsView({
     setImportStatus(null);
     try {
       const filename = await exportWorkspaceAsEncryptedFile(workspace, importPass);
-      setImportStatus(`Exported XChaCha20-Poly1305 encrypted backup: ${filename}`);
+      setImportStatus({
+        kind: 'success',
+        message: `Exported XChaCha20-Poly1305 encrypted backup: ${filename}`,
+      });
     } catch (err) {
-      setImportStatus(
-        err instanceof Error ? err.message : 'Failed to export encrypted backup.'
-      );
+      setImportStatus({
+        kind: 'error',
+        message:
+          err instanceof Error ? err.message : 'Failed to export encrypted backup.',
+      });
     }
   };
 
@@ -659,41 +696,157 @@ export function SettingsView({
     setImportStatus(null);
     try {
       const filename = await exportWorkspaceAsMarkdownZipFile(workspace);
-      setImportStatus(`Exported structured Markdown archive: ${filename}`);
+      setImportStatus({
+        kind: 'success',
+        message: `Exported structured Markdown archive: ${filename}`,
+      });
     } catch (err) {
-      setImportStatus(
-        err instanceof Error ? err.message : 'Failed to export Markdown ZIP archive.'
-      );
+      setImportStatus({
+        kind: 'error',
+        message:
+          err instanceof Error
+            ? err.message
+            : 'Failed to export Markdown ZIP archive.',
+      });
     }
   };
 
-  const handleImportJsonFile = async (file: File) => {
+  const inspectBackupPayload = async (
+    text: string,
+    filename: string,
+    passphrase?: string
+  ) => {
+    try {
+      const preview = await inspectWorkspaceBackupFile(
+        text,
+        filename,
+        passphrase
+      );
+      setPendingBackupPreview(preview);
+      setPendingEncryptedBackup(null);
+      setImportStatus(null);
+    } catch (err) {
+      if (err instanceof BackupImportError) {
+        if (err.code === 'PASSWORD_REQUIRED') {
+          setPendingEncryptedBackup({ filename, rawText: text, error: null });
+          setPendingBackupPreview(null);
+          setImportStatus(null);
+          return;
+        }
+        if (err.code === 'WRONG_PASSWORD') {
+          setPendingEncryptedBackup({
+            filename,
+            rawText: text,
+            error: err.message,
+          });
+          setPendingBackupPreview(null);
+          setImportStatus(null);
+          return;
+        }
+        setImportStatus({ kind: 'error', message: err.message });
+        return;
+      }
+      setImportStatus({
+        kind: 'error',
+        message:
+          err instanceof Error ? err.message : 'Failed to import JSON backup.',
+      });
+    }
+  };
+
+  const handleImportJsonChange = async (
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const inputEl = e.currentTarget;
+    const file = inputEl.files?.[0];
+    if (!file) return;
     setImportStatus(null);
+    setPendingBackupPreview(null);
+    setPendingEncryptedBackup(null);
     try {
       const text = await file.text();
-      const parsed = await parseImportedBackupFile(text, importPass);
-      onImportWorkspace(parsed, file.name);
-      setImportStatus(
-        `Imported ${parsed.notes.length} notes and ${parsed.notebooks.length} notebooks from ${file.name}.`
-      );
+      await inspectBackupPayload(text, file.name, importPass || undefined);
     } catch (err) {
-      setImportStatus(
-        err instanceof Error ? err.message : 'Failed to import JSON backup.'
-      );
+      setImportStatus({
+        kind: 'error',
+        message:
+          err instanceof Error ? err.message : 'Failed to read JSON backup file.',
+      });
+    } finally {
+      inputEl.value = '';
     }
   };
 
-  const handleImportMdFiles = async (files: FileList) => {
+  const handleConfirmBackupPreviewImport = async (mode: 'merge' | 'replace') => {
+    if (!pendingBackupPreview) return;
     setImportStatus(null);
-    const imported: { title: string; content: string }[] = [];
-    for (const file of Array.from(files)) {
-      const content = await file.text();
-      const title = file.name.replace(/\.(md|markdown|txt)$/i, '');
-      imported.push({ title, content });
+    try {
+      const outcome = await onImportWorkspace(
+        pendingBackupPreview.workspace,
+        pendingBackupPreview.filename,
+        mode
+      );
+      const summary = formatBackupPreviewCounts(pendingBackupPreview.counts);
+      const verb =
+        mode === 'replace'
+          ? 'Replaced workspace with'
+          : 'Merged backup into current notes:';
+      const safetyNote = outcome?.safetyWarning
+        ? ` Warning: ${outcome.safetyWarning}`
+        : outcome?.safetySnapshotFilename
+          ? ` Safety snapshot saved (${outcome.safetySnapshotFilename}).`
+          : '';
+      setImportStatus({
+        kind: 'success',
+        message: `${verb} ${summary} from ${pendingBackupPreview.filename}.${safetyNote}`,
+      });
+      setPendingBackupPreview(null);
+      setPendingEncryptedBackup(null);
+    } catch (err) {
+      setImportStatus({
+        kind: 'error',
+        message:
+          err instanceof Error ? err.message : 'Failed to apply imported backup.',
+      });
     }
-    if (imported.length > 0) {
+  };
+
+  const handleImportMdChange = async (
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const inputEl = e.currentTarget;
+    const pickedFiles = inputEl.files ? Array.from(inputEl.files) : [];
+    if (pickedFiles.length === 0) return;
+    setImportStatus(null);
+    try {
+      const imported: { title: string; content: string }[] = [];
+      for (const file of pickedFiles) {
+        const content = await file.text();
+        const title = file.name.replace(/\.(md|markdown|txt)$/i, '');
+        imported.push({ title, content });
+      }
+      if (imported.length === 0) {
+        setImportStatus({
+          kind: 'error',
+          message: 'No readable Markdown or text files were selected.',
+        });
+        return;
+      }
       onImportMarkdownFiles(imported);
-      setImportStatus(`Imported ${imported.length} Markdown/text file(s) as notes.`);
+      setImportStatus({
+        kind: 'success',
+        message: `Imported ${imported.length} Markdown/text file(s) as notes.`,
+      });
+    } catch (err) {
+      setImportStatus({
+        kind: 'error',
+        message:
+          err instanceof Error
+            ? err.message
+            : 'Failed to read the selected Markdown/text files.',
+      });
+    } finally {
+      inputEl.value = '';
     }
   };
 
@@ -1859,50 +2012,59 @@ export function SettingsView({
                         <Lock className="w-3.5 h-3.5" />
                         Export Encrypted
                       </button>
-                      <button
-                        type="button"
-                        onClick={() => jsonInputRef.current?.click()}
-                        className="h-9 px-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
+                      <label
+                        htmlFor={jsonInputId}
+                        className="h-9 px-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer select-none"
                       >
                         <Upload className="w-3.5 h-3.5" />
                         Import JSON Backup
-                      </button>
+                      </label>
                       <input
-                        ref={jsonInputRef}
+                        id={jsonInputId}
                         type="file"
-                        accept=".json"
+                        accept={safeJsonAccept}
                         className="sr-only"
-                        onChange={(e) => {
-                          const f = e.target.files?.[0];
-                          if (f) void handleImportJsonFile(f);
-                          e.target.value = '';
-                        }}
+                        onChange={(e) => void handleImportJsonChange(e)}
                       />
                     </div>
+
+                    {(pendingBackupPreview || pendingEncryptedBackup) && (
+                      <WorkspaceBackupPreviewCard
+                        preview={pendingBackupPreview}
+                        pendingEncrypted={pendingEncryptedBackup}
+                        onUnlockEncrypted={async (pw) => {
+                          if (!pendingEncryptedBackup) return;
+                          await inspectBackupPayload(
+                            pendingEncryptedBackup.rawText,
+                            pendingEncryptedBackup.filename,
+                            pw
+                          );
+                        }}
+                        onConfirm={handleConfirmBackupPreviewImport}
+                        onCancel={() => {
+                          setPendingBackupPreview(null);
+                          setPendingEncryptedBackup(null);
+                        }}
+                      />
+                    )}
 
                     <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
                       <p className="text-xs text-slate-500">
                         Import multiple `.md` or `.txt` files directly as Jivanlekh notes.
                       </p>
-                      <button
-                        type="button"
-                        onClick={() => mdInputRef.current?.click()}
-                        className="h-8 px-3.5 rounded-full border border-slate-200 dark:border-slate-700 text-xs font-semibold whitespace-nowrap"
+                      <label
+                        htmlFor={mdInputId}
+                        className="h-8 px-3.5 rounded-full border border-slate-200 dark:border-slate-700 text-xs font-semibold whitespace-nowrap inline-flex items-center justify-center cursor-pointer select-none"
                       >
                         Import .md Files
-                      </button>
+                      </label>
                       <input
-                        ref={mdInputRef}
+                        id={mdInputId}
                         type="file"
-                        accept=".md,.markdown,.txt"
+                        accept={safeMdAccept}
                         multiple
                         className="sr-only"
-                        onChange={(e) => {
-                          if (e.target.files?.length) {
-                            void handleImportMdFiles(e.target.files);
-                          }
-                          e.target.value = '';
-                        }}
+                        onChange={(e) => void handleImportMdChange(e)}
                       />
                     </div>
 
@@ -1925,9 +2087,21 @@ export function SettingsView({
                     </div>
 
                     {importStatus && (
-                      <p className="text-xs font-medium text-emerald-600 dark:text-emerald-400">
-                        {importStatus}
-                      </p>
+                      <div
+                        role={importStatus.kind === 'error' ? 'alert' : 'status'}
+                        className={`p-3 rounded-xl border text-xs font-medium flex items-start gap-2 ${
+                          importStatus.kind === 'error'
+                            ? 'bg-rose-50 dark:bg-rose-950/35 border-rose-200 dark:border-rose-800/70 text-rose-700 dark:text-rose-300'
+                            : 'bg-emerald-50 dark:bg-emerald-950/35 border-emerald-200 dark:border-emerald-800/70 text-emerald-700 dark:text-emerald-300'
+                        }`}
+                      >
+                        {importStatus.kind === 'error' ? (
+                          <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                        ) : (
+                          <Check className="w-4 h-4 shrink-0 mt-0.5" />
+                        )}
+                        <span className="break-words">{importStatus.message}</span>
+                      </div>
                     )}
                   </div>
                 </SettingsCard>
@@ -1938,6 +2112,7 @@ export function SettingsView({
             {activeSection === 'importer' && (
               <NotesImporterPanel
                 notebooks={workspace.notebooks}
+                onImportWorkspace={onImportWorkspace}
                 onImportParsedNotes={onImportParsedNotes}
               />
             )}

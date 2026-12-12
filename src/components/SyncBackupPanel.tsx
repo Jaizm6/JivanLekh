@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import {
   AlertTriangle,
   ArrowLeft,
+  CheckCircle2,
   ChevronDown,
   ChevronRight,
   FolderArchive,
@@ -12,6 +13,7 @@ import {
 } from 'lucide-react';
 import type {
   BackupDestinationId,
+  BackupFeedbackState,
   BackupRulesConfig,
   ConcreteProviderId,
   JivanlekhCloudMeta,
@@ -36,6 +38,8 @@ interface Props {
   runtimeStatus: SyncRuntimeStatus;
   lastGlobalSyncAt: string | null;
   statusNote: string | null;
+  backupFeedback?: BackupFeedbackState | null;
+  onDismissBackupFeedback?: () => void;
   backupWarning?: string | null;
   onDismissBackupWarning?: () => void;
   syncingProviderId: ConcreteProviderId | null;
@@ -74,6 +78,8 @@ export function SyncBackupPanel({
   runtimeStatus,
   lastGlobalSyncAt,
   statusNote,
+  backupFeedback,
+  onDismissBackupFeedback,
   backupWarning,
   onDismissBackupWarning,
   syncingProviderId,
@@ -116,6 +122,61 @@ export function SyncBackupPanel({
         <p className="text-xs text-slate-500 dark:text-slate-400">
           Silent item-level LWW auto-sync with one active drive, plus multi-destination rotating backups.
         </p>
+
+        {backupFeedback && (
+          <div
+            role={backupFeedback.kind === 'error' ? 'alert' : 'status'}
+            className={`p-3.5 rounded-xl border flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 text-xs ${
+              backupFeedback.kind === 'success'
+                ? 'border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-900 dark:text-emerald-200'
+                : backupFeedback.kind === 'warning'
+                  ? 'border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 text-amber-900 dark:text-amber-200'
+                  : 'border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 text-rose-900 dark:text-rose-200'
+            }`}
+          >
+            <div className="flex items-start gap-2 min-w-0">
+              {backupFeedback.kind === 'success' ? (
+                <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
+              ) : (
+                <AlertTriangle
+                  className={`w-4 h-4 shrink-0 mt-0.5 ${
+                    backupFeedback.kind === 'warning'
+                      ? 'text-amber-600 dark:text-amber-400'
+                      : 'text-rose-600 dark:text-rose-400'
+                  }`}
+                />
+              )}
+              <span className="font-medium break-words">
+                {backupFeedback.message}
+              </span>
+            </div>
+            <div className="flex items-center gap-2 shrink-0 pl-6 sm:pl-0">
+              {backupFeedback.needsGoogleReconnect &&
+                backupFeedback.destinationId !== 'local_device' && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onConnectProvider(
+                        backupFeedback.destinationId as ConcreteProviderId
+                      )
+                    }
+                    className="h-7 px-2.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold whitespace-nowrap"
+                  >
+                    Tap to reconnect
+                  </button>
+                )}
+              {onDismissBackupFeedback && (
+                <button
+                  type="button"
+                  onClick={onDismissBackupFeedback}
+                  className="text-xs font-semibold underline shrink-0"
+                >
+                  Dismiss
+                </button>
+              )}
+            </div>
+          </div>
+        )}
 
         {backupWarning && (
           <div
@@ -246,6 +307,20 @@ export function SyncBackupPanel({
               <p className="text-xs text-slate-500 dark:text-slate-400 font-mono truncate mt-0.5">
                 {backupRules.localFolderPath}
               </p>
+              {localSnapshots[0] && (
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 break-words tabular-nums">
+                  Last backup:{' '}
+                  {new Date(localSnapshots[0].createdAt).toLocaleTimeString([], {
+                    hour: '2-digit',
+                    minute: '2-digit',
+                    hour12: false,
+                  })}{' '}
+                  ·{' '}
+                  <span className="font-mono text-slate-600 dark:text-slate-300">
+                    {localSnapshots[0].filename}
+                  </span>
+                </p>
+              )}
             </div>
           </div>
 

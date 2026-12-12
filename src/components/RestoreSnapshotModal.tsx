@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { Download, Lock, RotateCcw, Upload, X } from 'lucide-react';
 import type {
   BackupDestinationId,
@@ -6,13 +6,21 @@ import type {
   JivanlekhWorkspaceData,
 } from '../types/jivanlekh';
 import {
+  BackupImportError,
   downloadSnapshotAsFile,
   extractWorkspaceFromSnapshot,
   getProviderName,
+  inspectWorkspaceBackupFile,
   isSecondaryBackupOnlyProvider,
   listBackupSnapshotsForDestination,
-  parseImportedBackupFile,
+  type WorkspaceBackupPreview,
 } from '../lib/providerCatalog';
+import { computeWorkspaceCounts } from '../lib/backupExportImport';
+import { buildSafeFileAccept } from '../lib/notesImporter';
+import {
+  WorkspaceBackupPreviewCard,
+  type PendingEncryptedBackupFile,
+} from './WorkspaceBackupPreviewCard';
 
 interface Props {
   destinationId: BackupDestinationId | null;
@@ -20,8 +28,9 @@ interface Props {
   onClose: () => void;
   onRestoreWorkspace: (
     restored: JivanlekhWorkspaceData,
-    sourceLabel: string
-  ) => void;
+    sourceLabel: string,
+    mode?: 'merge' | 'replace'
+  ) => Promise<{ safetySnapshotFilename?: string; safetyWarning?: string }> | void;
   onPullFromCloudProvider?: (destinationId: BackupDestinationId) => Promise<void>;
 }
 
@@ -42,6 +51,16 @@ export function RestoreSnapshotModal({
   const [decryptPassword, setDecryptPassword] = useState(defaultDecryptPassword);
   const [error, setError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [pendingPreview, setPendingPreview] =
+    useState<WorkspaceBackupPreview | null>(null);
+  const [pendingPreviewSource, setPendingPreviewSource] = useState<string>('');
+  const [pendingEncrypted, setPendingEncrypted] =
+    useState<PendingEncryptedBackupFile | null>(null);
+
+  const safeAccept = useMemo(
+    () => buildSafeFileAccept('.json,application/json,text/plain'),
+    []
+  );
 
   if (!destinationId) return null;
 
@@ -51,14 +70,24 @@ export function RestoreSnapshotModal({
 
   const handleRestoreSnapshot = async (snapshot: BackupSnapshotRecord) => {
     setError(null);
+    setPendingPreview(null);
+    setPendingEncrypted(null);
     setBusyId(snapshot.id);
     try {
       const workspace = await extractWorkspaceFromSnapshot(
         snapshot,
         snapshot.encrypted ? decryptPassword : undefined
       );
-      onRestoreWorkspace(workspace, `${destName} (${snapshot.filename})`);
-      onClose();
+      setPendingPreview({
+        workspace,
+        counts: computeWorkspaceCounts(workspace),
+        format: 'jivanlekh-backup-v2',
+        version: 2,
+        createdAt: snapshot.createdAt,
+        filename: snapshot.filename,
+        encrypted: snapshot.encrypted,
+      });
+      setPendingPreviewSource(`${destName} (${snapshot.filename})`);
     } catch (err) {
       setError(
         err instanceof Error ? err.message : 'Unable to restore snapshot.'
@@ -68,23 +97,77 @@ export function RestoreSnapshotModal({
     }
   };
 
-  const handleImportJsonFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
+  const inspectFilePayload = async (
+    text: string,
+    filename: string,
+    password?: string
+  ) => {
+    try {
+      const preview = await inspectWorkspaceBackupFile(text, filename, password);
+      setPendingPreview(preview);
+      setPendingPreviewSource(`Imported file (${filename})`);
+      setPendingEncrypted(null);
+      setError(null);
+    } catch (err) {
+      if (err instanceof BackupImportError) {
+        if (err.code === 'PASSWORD_REQUIRED') {
+          setPendingEncrypted({ filename, rawText: text, error: null });
+          setPendingPreview(null);
+          setError(null);
+          return;
+        }
+        if (err.code === 'WRONG_PASSWORD') {
+          setPendingEncrypted({ filename, rawText: text, error: err.message });
+          setPendingPreview(null);
+          setError(null);
+          return;
+        }
+        setError(err.message);
+        return;
+      }
+      setError(
+        err instanceof Error ? err.message : 'Unable to import backup file.'
+      );
+    }
+  };
+
+  const handleImportJsonFile = async (
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const inputEl = e.currentTarget;
+    const file = inputEl.files?.[0];
     if (!file) return;
     setError(null);
+    setPendingPreview(null);
+    setPendingEncrypted(null);
     setBusyId('file_import');
     try {
       const text = await file.text();
-      const workspace = await parseImportedBackupFile(
-        text,
-        decryptPassword || undefined
+      await inspectFilePayload(text, file.name, decryptPassword || undefined);
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : 'Unable to read backup file.'
       );
-      onRestoreWorkspace(workspace, `Imported file (${file.name})`);
+    } finally {
+      inputEl.value = '';
+      setBusyId(null);
+    }
+  };
+
+  const handleConfirmRestoreMode = async (mode: 'merge' | 'replace') => {
+    if (!pendingPreview) return;
+    setError(null);
+    setBusyId('confirm_restore');
+    try {
+      await onRestoreWorkspace(
+        pendingPreview.workspace,
+        pendingPreviewSource || pendingPreview.filename,
+        mode
+      );
       onClose();
     } catch (err) {
       setError(
-        err instanceof Error ? err.message : 'Unable to import backup file.'
+        err instanceof Error ? err.message : 'Unable to apply restored backup.'
       );
     } finally {
       setBusyId(null);
@@ -144,25 +227,25 @@ export function RestoreSnapshotModal({
           {destinationId !== 'local_device' &&
             !isSecondaryBackupOnlyProvider(destinationId) &&
             onPullFromCloudProvider && (
-            <div className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 flex items-center justify-between gap-3">
-              <div>
-                <p className="text-xs font-semibold text-slate-900 dark:text-slate-100">
-                  Live Cloud Sync State
-                </p>
-                <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                  Pull and silently LWW-merge the latest notes from {destName}.
-                </p>
+              <div className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 flex items-center justify-between gap-3">
+                <div>
+                  <p className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                    Live Cloud Sync State
+                  </p>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    Pull and silently LWW-merge the latest notes from {destName}.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={busyId === 'cloud_live'}
+                  onClick={() => void handleCloudRestore()}
+                  className="h-8 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold whitespace-nowrap shrink-0 disabled:opacity-60"
+                >
+                  {busyId === 'cloud_live' ? 'Pulling…' : 'Restore Cloud'}
+                </button>
               </div>
-              <button
-                type="button"
-                disabled={busyId === 'cloud_live'}
-                onClick={() => void handleCloudRestore()}
-                className="h-8 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold whitespace-nowrap shrink-0 disabled:opacity-60"
-              >
-                {busyId === 'cloud_live' ? 'Pulling…' : 'Restore Cloud'}
-              </button>
-            </div>
-          )}
+            )}
 
           {/* Import .json backup file from device */}
           <div className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/30 flex items-center justify-between gap-3">
@@ -171,15 +254,15 @@ export function RestoreSnapshotModal({
                 Import Local Backup (.json)
               </p>
               <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                Supports plaintext and AES-256-GCM encrypted Jivanlekh snapshots.
+                Supports plaintext (jivanlekh-backup-v2) and encrypted snapshots.
               </p>
             </div>
             <label className="h-8 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-xs font-semibold text-slate-800 dark:text-slate-100 inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0">
               <Upload className="w-3.5 h-3.5" />
-              {busyId === 'file_import' ? 'Importing…' : 'Import JSON'}
+              {busyId === 'file_import' ? 'Reading…' : 'Import JSON'}
               <input
                 type="file"
-                accept=".json,application/json"
+                accept={safeAccept}
                 className="sr-only"
                 onChange={(e) => void handleImportJsonFile(e)}
               />
@@ -189,7 +272,7 @@ export function RestoreSnapshotModal({
           <div className="space-y-1">
             <label className="flex items-center gap-1.5 text-xs font-semibold text-slate-700 dark:text-slate-300">
               <Lock className="w-3.5 h-3.5 text-emerald-600" />
-              AES-256-GCM Decryption Password (if encrypted)
+              Decryption Password (if encrypted)
             </label>
             <input
               type="password"
@@ -201,9 +284,33 @@ export function RestoreSnapshotModal({
           </div>
 
           {error && (
-            <p className="text-xs text-rose-600 dark:text-rose-400 bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-900/50 rounded-lg px-3 py-2">
+            <p
+              role="alert"
+              className="text-xs text-rose-600 dark:text-rose-400 bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-900/50 rounded-lg px-3 py-2"
+            >
               {error}
             </p>
+          )}
+
+          {(pendingPreview || pendingEncrypted) && (
+            <WorkspaceBackupPreviewCard
+              preview={pendingPreview}
+              pendingEncrypted={pendingEncrypted}
+              busy={busyId === 'confirm_restore'}
+              onUnlockEncrypted={async (pw) => {
+                if (!pendingEncrypted) return;
+                await inspectFilePayload(
+                  pendingEncrypted.rawText,
+                  pendingEncrypted.filename,
+                  pw
+                );
+              }}
+              onConfirm={handleConfirmRestoreMode}
+              onCancel={() => {
+                setPendingPreview(null);
+                setPendingEncrypted(null);
+              }}
+            />
           )}
 
           <div className="space-y-2">
@@ -259,7 +366,7 @@ export function RestoreSnapshotModal({
                         onClick={() => void handleRestoreSnapshot(snap)}
                         className="h-7.5 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold disabled:opacity-60"
                       >
-                        {busyId === snap.id ? 'Restoring…' : 'Restore'}
+                        {busyId === snap.id ? 'Loading…' : 'Restore'}
                       </button>
                     </div>
                   </div>

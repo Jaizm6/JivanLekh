@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useId, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -9,17 +9,43 @@ import {
   Tag,
   Upload,
 } from 'lucide-react';
-import type { NotebookItem } from '../types/jivanlekh';
+import type {
+  JivanlekhWorkspaceData,
+  NotebookItem,
+} from '../types/jivanlekh';
 import {
+  buildSafeFileAccept,
   IMPORT_PROVIDERS,
+  isAndroidEnvironment,
   type ImportProviderId,
   type NotesImportParseResult,
   type ParsedImportedNote,
   parseImportFilesForProvider,
 } from '../lib/notesImporter';
+import {
+  BackupImportError,
+  detectJivanlekhBackupPayload,
+  formatBackupPreviewCounts,
+  inspectWorkspaceBackupFile,
+  type WorkspaceBackupPreview,
+} from '../lib/backupExportImport';
+import {
+  WorkspaceBackupPreviewCard,
+  type PendingEncryptedBackupFile,
+} from './WorkspaceBackupPreviewCard';
+
+export interface WorkspaceImportOutcome {
+  safetySnapshotFilename?: string;
+  safetyWarning?: string;
+}
 
 interface Props {
   notebooks: NotebookItem[];
+  onImportWorkspace: (
+    data: JivanlekhWorkspaceData,
+    label: string,
+    mode: 'merge' | 'replace'
+  ) => Promise<WorkspaceImportOutcome>;
   onImportParsedNotes: (
     notes: ParsedImportedNote[],
     options: {
@@ -30,7 +56,11 @@ interface Props {
   ) => void;
 }
 
-export function NotesImporterPanel({ notebooks, onImportParsedNotes }: Props) {
+export function NotesImporterPanel({
+  notebooks,
+  onImportWorkspace,
+  onImportParsedNotes,
+}: Props) {
   const [selectedProviderId, setSelectedProviderId] = useState<
     ImportProviderId | ''
   >('');
@@ -41,12 +71,18 @@ export function NotesImporterPanel({ notebooks, onImportParsedNotes }: Props) {
   const [parsing, setParsing] = useState(false);
   const [parseResult, setParseResult] =
     useState<NotesImportParseResult | null>(null);
+  const [backupPreview, setBackupPreview] =
+    useState<WorkspaceBackupPreview | null>(null);
+  const [pendingEncrypted, setPendingEncrypted] =
+    useState<PendingEncryptedBackupFile | null>(null);
+  const [importError, setImportError] = useState<string | null>(null);
   const [importDoneSummary, setImportDoneSummary] = useState<string | null>(
     null
   );
 
-  const fileInputRef = useRef<HTMLInputElement>(null);
-  const folderInputRef = useRef<HTMLInputElement>(null);
+  const fileInputId = useId();
+  const folderInputId = useId();
+  const isAndroid = useMemo(() => isAndroidEnvironment(), []);
 
   const selectedProvider = useMemo(
     () => IMPORT_PROVIDERS.find((p) => p.id === selectedProviderId) ?? null,
@@ -58,15 +94,192 @@ export function NotesImporterPanel({ notebooks, onImportParsedNotes }: Props) {
     [notebooks]
   );
 
-  const runParseFiles = async (files: FileList | File[]) => {
-    if (!selectedProviderId || !files || files.length === 0) return;
-    setParsing(true);
+  const resetMessages = () => {
+    setParseResult(null);
+    setBackupPreview(null);
+    setPendingEncrypted(null);
+    setImportError(null);
     setImportDoneSummary(null);
+  };
+
+  const inspectSingleBackupFile = async (
+    fileText: string,
+    filename: string,
+    password?: string
+  ): Promise<void> => {
     try {
+      const preview = await inspectWorkspaceBackupFile(
+        fileText,
+        filename,
+        password
+      );
+      setBackupPreview(preview);
+      setPendingEncrypted(null);
+      setImportError(null);
+    } catch (err) {
+      if (err instanceof BackupImportError) {
+        if (err.code === 'PASSWORD_REQUIRED') {
+          setPendingEncrypted({
+            filename,
+            rawText: fileText,
+            error: null,
+          });
+          setBackupPreview(null);
+          setImportError(null);
+          return;
+        }
+        if (err.code === 'WRONG_PASSWORD') {
+          setPendingEncrypted({
+            filename,
+            rawText: fileText,
+            error: err.message,
+          });
+          setBackupPreview(null);
+          setImportError(null);
+          return;
+        }
+        setImportError(err.message);
+        return;
+      }
+      setImportError(
+        err instanceof Error
+          ? err.message
+          : 'Could not read the selected backup file.'
+      );
+    }
+  };
+
+  const runParseFiles = async (files: File[]) => {
+    if (!selectedProviderId) {
+      setImportError('Please select a source format first.');
+      return;
+    }
+    if (!files || files.length === 0) {
+      setImportError('No file was selected. Please try choosing a file again.');
+      return;
+    }
+
+    setParsing(true);
+    setImportError(null);
+    setImportDoneSummary(null);
+    setParseResult(null);
+    setBackupPreview(null);
+    setPendingEncrypted(null);
+
+    try {
+      // 1. Dedicated JivanLekh Backup mode: always inspect with strict validation + preview
+      if (selectedProviderId === 'jivanlekh_backup') {
+        const primaryFile = files[0];
+        let text: string;
+        try {
+          text = await primaryFile.text();
+        } catch (readErr) {
+          setImportError(
+            `Could not read "${primaryFile.name}": ${
+              readErr instanceof Error ? readErr.message : 'file read failed'
+            }`
+          );
+          return;
+        }
+        await inspectSingleBackupFile(text, primaryFile.name);
+        return;
+      }
+
+      // 2. Auto-detect a single JivanLekh backup JSON file even if another JSON/backup provider was picked
+      if (files.length === 1) {
+        const file = files[0];
+        const lowerName = file.name.toLowerCase();
+        const looksLikeJsonFile =
+          lowerName.endsWith('.json') ||
+          lowerName.endsWith('.jlbackup') ||
+          file.type === 'application/json' ||
+          file.type === 'text/plain' ||
+          !lowerName.includes('.');
+
+        if (looksLikeJsonFile && !lowerName.endsWith('.zip')) {
+          try {
+            const text = await file.text();
+            const detected = detectJivanlekhBackupPayload(text);
+            if (detected.isJivanlekhBackup) {
+              await inspectSingleBackupFile(text, file.name);
+              return;
+            }
+          } catch {
+            // Fall through to standard provider parser which will surface read/parse errors
+          }
+        }
+      }
+
+      // 3. Standard external notes app parser
       const res = await parseImportFilesForProvider(selectedProviderId, files);
+      if (res.notes.length === 0) {
+        const reason =
+          res.warnings.length > 0
+            ? res.warnings.join(' ')
+            : `Wrong format: no readable notes were found in the selected file(s) for ${res.provider.name}.`;
+        setImportError(reason);
+        setParseResult(null);
+        return;
+      }
       setParseResult(res);
+    } catch (err) {
+      setImportError(
+        err instanceof Error
+          ? err.message
+          : 'Failed to read or parse the selected file(s).'
+      );
+      setParseResult(null);
     } finally {
       setParsing(false);
+    }
+  };
+
+  const handleFileInputChange = async (
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const inputEl = e.currentTarget;
+    // Snapshot FileList synchronously BEFORE any async read or input reset
+    const pickedFiles = inputEl.files ? Array.from(inputEl.files) : [];
+    if (pickedFiles.length === 0) {
+      return;
+    }
+    try {
+      await runParseFiles(pickedFiles);
+    } finally {
+      // Reset input value ONLY AFTER reading finishes so Android WebView
+      // never loses the underlying content URI handle mid-read.
+      inputEl.value = '';
+    }
+  };
+
+  const handleConfirmBackupImport = async (mode: 'merge' | 'replace') => {
+    if (!backupPreview) return;
+    setImportError(null);
+    try {
+      const outcome = await onImportWorkspace(
+        backupPreview.workspace,
+        backupPreview.filename,
+        mode
+      );
+      const countText = formatBackupPreviewCounts(backupPreview.counts);
+      const modeVerb =
+        mode === 'replace'
+          ? 'Replaced workspace with'
+          : 'Merged backup into current notes:';
+      const safetyNote = outcome?.safetyWarning
+        ? ` Warning: ${outcome.safetyWarning}`
+        : outcome?.safetySnapshotFilename
+          ? ` Safety snapshot saved (${outcome.safetySnapshotFilename}).`
+          : '';
+      setImportDoneSummary(
+        `${modeVerb} ${countText} from ${backupPreview.filename}.${safetyNote}`
+      );
+      setBackupPreview(null);
+      setPendingEncrypted(null);
+    } catch (err) {
+      setImportError(
+        err instanceof Error ? err.message : 'Failed to import backup.'
+      );
     }
   };
 
@@ -87,6 +300,10 @@ export function NotesImporterPanel({ notebooks, onImportParsedNotes }: Props) {
     setParseResult(null);
   };
 
+  const safeAccept = selectedProvider
+    ? buildSafeFileAccept(selectedProvider.accept)
+    : buildSafeFileAccept();
+
   return (
     <div className="space-y-4">
       {/* Main Header Card */}
@@ -98,10 +315,10 @@ export function NotesImporterPanel({ notebooks, onImportParsedNotes }: Props) {
           <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
             <div className="min-w-0">
               <h2 className="text-[15px] font-bold text-slate-900 dark:text-slate-100 leading-snug">
-                Select a notes app to import from
+                Select a backup or notes app to import from
               </h2>
               <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                100% local &amp; private — exports are parsed directly inside your browser.
+                100% local &amp; private — files are read directly on your device.
               </p>
             </div>
 
@@ -110,12 +327,11 @@ export function NotesImporterPanel({ notebooks, onImportParsedNotes }: Props) {
               value={selectedProviderId}
               onChange={(e) => {
                 setSelectedProviderId(e.target.value as ImportProviderId | '');
-                setParseResult(null);
-                setImportDoneSummary(null);
+                resetMessages();
               }}
               className="h-9 sm:w-64 px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-medium text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-emerald-500/40 shrink-0"
             >
-              <option value="">Select notes app</option>
+              <option value="">Select source format</option>
               {IMPORT_PROVIDERS.map((prov) => (
                 <option key={prov.id} value={prov.id}>
                   {prov.name}
@@ -133,15 +349,18 @@ export function NotesImporterPanel({ notebooks, onImportParsedNotes }: Props) {
                 type="button"
                 onClick={() => {
                   setSelectedProviderId(prov.id);
-                  setParseResult(null);
-                  setImportDoneSummary(null);
+                  resetMessages();
                 }}
-                className="px-2.5 py-2 rounded-xl border border-slate-200/80 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 hover:border-emerald-400 dark:hover:border-emerald-700 hover:bg-emerald-50/50 dark:hover:bg-emerald-950/20 text-left transition"
+                className={`px-2.5 py-2 rounded-xl border text-left transition ${
+                  prov.id === 'jivanlekh_backup'
+                    ? 'border-emerald-300 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/30 hover:border-emerald-500'
+                    : 'border-slate-200/80 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 hover:border-emerald-400 dark:hover:border-emerald-700 hover:bg-emerald-50/50 dark:hover:bg-emerald-950/20'
+                }`}
               >
                 <div className="text-xs font-semibold text-slate-800 dark:text-slate-200 truncate">
                   {prov.name}
                 </div>
-                <div className="text-[10.5px] text-slate-400 dark:text-slate-500 truncate mt-0.5">
+                <div className="text-[10.5px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
                   {prov.extensionsLabel}
                 </div>
               </button>
@@ -150,9 +369,25 @@ export function NotesImporterPanel({ notebooks, onImportParsedNotes }: Props) {
         )}
 
         {importDoneSummary && (
-          <div className="p-3.5 rounded-2xl bg-emerald-50 dark:bg-emerald-950/35 border border-emerald-200 dark:border-emerald-800/70 flex items-center gap-2.5 text-xs text-emerald-800 dark:text-emerald-200 font-medium">
-            <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
-            <span>{importDoneSummary}</span>
+          <div
+            role="status"
+            className="p-3.5 rounded-2xl bg-emerald-50 dark:bg-emerald-950/35 border border-emerald-200 dark:border-emerald-800/70 flex items-start gap-2.5 text-xs text-emerald-800 dark:text-emerald-200 font-medium"
+          >
+            <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
+            <span className="break-words">{importDoneSummary}</span>
+          </div>
+        )}
+
+        {importError && (
+          <div
+            role="alert"
+            className="p-3.5 rounded-2xl bg-rose-50 dark:bg-rose-950/35 border border-rose-200 dark:border-rose-800/70 flex items-start gap-2.5 text-xs text-rose-800 dark:text-rose-200 font-medium"
+          >
+            <AlertTriangle className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0 mt-0.5" />
+            <div className="space-y-0.5 min-w-0">
+              <p className="font-semibold">Import failed</p>
+              <p className="break-words font-normal">{importError}</p>
+            </div>
           </div>
         )}
 
@@ -160,10 +395,10 @@ export function NotesImporterPanel({ notebooks, onImportParsedNotes }: Props) {
           <div className="pt-3 border-t border-slate-100 dark:border-slate-800 space-y-4">
             {/* Export Instructions */}
             <div className="p-3.5 rounded-2xl bg-slate-50/90 dark:bg-slate-800/50 border border-slate-200/75 dark:border-slate-800 space-y-2">
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
                 <span className="text-xs font-bold text-slate-800 dark:text-slate-100 inline-flex items-center gap-1.5">
                   <Info className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
-                  How to export from {selectedProvider.name}
+                  How to import · {selectedProvider.name}
                 </span>
                 <span className="text-[10.5px] font-mono px-2 py-0.5 rounded-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-500 dark:text-slate-400">
                   {selectedProvider.extensionsLabel}
@@ -176,65 +411,70 @@ export function NotesImporterPanel({ notebooks, onImportParsedNotes }: Props) {
               </ol>
             </div>
 
-            {/* Import Options */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-              <label className="p-3 rounded-xl border border-slate-200/80 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-800/40 flex items-center justify-between gap-2 cursor-pointer">
-                <div className="min-w-0">
-                  <div className="text-xs font-semibold text-slate-800 dark:text-slate-100">
-                    Auto-create Notebooks
-                  </div>
-                  <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                    Map source folders/notebooks automatically
-                  </div>
-                </div>
-                <input
-                  type="checkbox"
-                  checked={autoCreateNotebooks}
-                  onChange={(e) => setAutoCreateNotebooks(e.target.checked)}
-                  className="w-4 h-4 accent-emerald-600 rounded shrink-0"
-                />
-              </label>
+            {/* External Note Import Options (not needed for full JivanLekh workspace backups) */}
+            {selectedProvider.id !== 'jivanlekh_backup' && (
+              <>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <label className="p-3 rounded-xl border border-slate-200/80 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-800/40 flex items-center justify-between gap-2 cursor-pointer">
+                    <div className="min-w-0">
+                      <div className="text-xs font-semibold text-slate-800 dark:text-slate-100">
+                        Auto-create Notebooks
+                      </div>
+                      <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                        Map source folders/notebooks automatically
+                      </div>
+                    </div>
+                    <input
+                      type="checkbox"
+                      checked={autoCreateNotebooks}
+                      onChange={(e) => setAutoCreateNotebooks(e.target.checked)}
+                      className="w-4 h-4 accent-emerald-600 rounded shrink-0"
+                    />
+                  </label>
 
-              <label className="p-3 rounded-xl border border-slate-200/80 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-800/40 flex items-center justify-between gap-2 cursor-pointer">
-                <div className="min-w-0">
-                  <div className="text-xs font-semibold text-slate-800 dark:text-slate-100">
-                    Preserve Tags &amp; Labels
-                  </div>
-                  <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                    Import frontmatter, Keep labels &amp; #tags
-                  </div>
+                  <label className="p-3 rounded-xl border border-slate-200/80 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-800/40 flex items-center justify-between gap-2 cursor-pointer">
+                    <div className="min-w-0">
+                      <div className="text-xs font-semibold text-slate-800 dark:text-slate-100">
+                        Preserve Tags &amp; Labels
+                      </div>
+                      <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                        Import frontmatter, Keep labels &amp; #tags
+                      </div>
+                    </div>
+                    <input
+                      type="checkbox"
+                      checked={preserveTags}
+                      onChange={(e) => setPreserveTags(e.target.checked)}
+                      className="w-4 h-4 accent-emerald-600 rounded shrink-0"
+                    />
+                  </label>
                 </div>
-                <input
-                  type="checkbox"
-                  checked={preserveTags}
-                  onChange={(e) => setPreserveTags(e.target.checked)}
-                  className="w-4 h-4 accent-emerald-600 rounded shrink-0"
-                />
-              </label>
-            </div>
 
-            {!autoCreateNotebooks && (
-              <div className="flex items-center justify-between gap-3 px-3 py-2.5 rounded-xl border border-slate-200/80 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-800/40">
-                <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                  Target Notebook
-                </span>
-                <select
-                  value={targetNotebookId}
-                  onChange={(e) => setTargetNotebookId(e.target.value)}
-                  className="h-8 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
-                >
-                  <option value="">
-                    Default Notebook (
-                    {activeNotebooks.find((nb) => nb.isDefault)?.name ?? 'General'}
-                    )
-                  </option>
-                  {activeNotebooks.map((nb) => (
-                    <option key={nb.id} value={nb.id}>
-                      {nb.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
+                {!autoCreateNotebooks && (
+                  <div className="flex items-center justify-between gap-3 px-3 py-2.5 rounded-xl border border-slate-200/80 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-800/40">
+                    <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                      Target Notebook
+                    </span>
+                    <select
+                      value={targetNotebookId}
+                      onChange={(e) => setTargetNotebookId(e.target.value)}
+                      className="h-8 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
+                    >
+                      <option value="">
+                        Default Notebook (
+                        {activeNotebooks.find((nb) => nb.isDefault)?.name ??
+                          'General'}
+                        )
+                      </option>
+                      {activeNotebooks.map((nb) => (
+                        <option key={nb.id} value={nb.id}>
+                          {nb.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+              </>
             )}
 
             {/* Drag & Drop File Zone */}
@@ -247,8 +487,11 @@ export function NotesImporterPanel({ notebooks, onImportParsedNotes }: Props) {
               onDrop={(e) => {
                 e.preventDefault();
                 setIsDragging(false);
-                if (e.dataTransfer.files?.length) {
-                  void runParseFiles(e.dataTransfer.files);
+                const dropped = e.dataTransfer.files
+                  ? Array.from(e.dataTransfer.files)
+                  : [];
+                if (dropped.length > 0) {
+                  void runParseFiles(dropped);
                 }
               }}
               className={`rounded-2xl border-2 border-dashed p-5 text-center transition-colors space-y-3 ${
@@ -267,8 +510,8 @@ export function NotesImporterPanel({ notebooks, onImportParsedNotes }: Props) {
               <div className="space-y-0.5">
                 <p className="text-xs font-semibold text-slate-800 dark:text-slate-100">
                   {parsing
-                    ? `Reading ${selectedProvider.name} export…`
-                    : `Drop your ${selectedProvider.name} files or archive here`}
+                    ? `Reading ${selectedProvider.name}…`
+                    : `Choose or drop your ${selectedProvider.name} file(s)`}
                 </p>
                 <p className="text-[11px] text-slate-500 dark:text-slate-400">
                   Accepted formats: {selectedProvider.extensionsLabel}
@@ -276,58 +519,81 @@ export function NotesImporterPanel({ notebooks, onImportParsedNotes }: Props) {
               </div>
 
               <div className="flex flex-wrap items-center justify-center gap-2">
-                <button
-                  type="button"
-                  disabled={parsing}
-                  onClick={() => fileInputRef.current?.click()}
-                  className="h-8 px-3.5 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 shadow-2xs disabled:opacity-50"
+                <label
+                  htmlFor={fileInputId}
+                  className={`h-8 px-3.5 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 shadow-2xs cursor-pointer select-none ${
+                    parsing ? 'opacity-50 pointer-events-none' : ''
+                  }`}
                 >
                   <Upload className="w-3.5 h-3.5" />
                   Select Files
-                </button>
-                <button
-                  type="button"
-                  disabled={parsing}
-                  onClick={() => folderInputRef.current?.click()}
-                  className="h-8 px-3.5 rounded-full border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 text-xs font-semibold inline-flex items-center gap-1.5 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50"
-                >
-                  <FolderOpen className="w-3.5 h-3.5" />
-                  Select Folder
-                </button>
+                </label>
+                {selectedProvider.id !== 'jivanlekh_backup' && !isAndroid && (
+                  <label
+                    htmlFor={folderInputId}
+                    className={`h-8 px-3.5 rounded-full border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 text-xs font-semibold inline-flex items-center gap-1.5 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer select-none ${
+                      parsing ? 'opacity-50 pointer-events-none' : ''
+                    }`}
+                  >
+                    <FolderOpen className="w-3.5 h-3.5" />
+                    Select Folder
+                  </label>
+                )}
               </div>
 
+              {isAndroid && selectedProvider.id !== 'jivanlekh_backup' && (
+                <p className="text-[10.5px] text-slate-500 dark:text-slate-400">
+                  On Android, use Select Files to pick individual notes or a .zip archive.
+                </p>
+              )}
+
               <input
-                ref={fileInputRef}
+                id={fileInputId}
                 type="file"
-                accept={selectedProvider.accept}
-                multiple
+                accept={safeAccept}
+                multiple={selectedProvider.id !== 'jivanlekh_backup'}
+                disabled={parsing}
                 className="sr-only"
-                onChange={(e) => {
-                  if (e.target.files?.length) {
-                    void runParseFiles(e.target.files);
-                  }
-                  e.target.value = '';
-                }}
+                onChange={(e) => void handleFileInputChange(e)}
               />
-              <input
-                ref={folderInputRef}
-                type="file"
-                multiple
-                {...({
-                  webkitdirectory: '',
-                  directory: '',
-                } as React.InputHTMLAttributes<HTMLInputElement>)}
-                className="sr-only"
-                onChange={(e) => {
-                  if (e.target.files?.length) {
-                    void runParseFiles(e.target.files);
-                  }
-                  e.target.value = '';
-                }}
-              />
+              {selectedProvider.id !== 'jivanlekh_backup' && !isAndroid && (
+                <input
+                  id={folderInputId}
+                  type="file"
+                  multiple
+                  disabled={parsing}
+                  {...({
+                    webkitdirectory: '',
+                    directory: '',
+                  } as React.InputHTMLAttributes<HTMLInputElement>)}
+                  className="sr-only"
+                  onChange={(e) => void handleFileInputChange(e)}
+                />
+              )}
             </div>
 
-            {/* Parse Results Preview & Final Import CTA */}
+            {/* JivanLekh Backup Preview (with Merge / Replace & automatic safety snapshot) */}
+            {(backupPreview || pendingEncrypted) && (
+              <WorkspaceBackupPreviewCard
+                preview={backupPreview}
+                pendingEncrypted={pendingEncrypted}
+                onUnlockEncrypted={async (pw) => {
+                  if (!pendingEncrypted) return;
+                  await inspectSingleBackupFile(
+                    pendingEncrypted.rawText,
+                    pendingEncrypted.filename,
+                    pw
+                  );
+                }}
+                onConfirm={handleConfirmBackupImport}
+                onCancel={() => {
+                  setBackupPreview(null);
+                  setPendingEncrypted(null);
+                }}
+              />
+            )}
+
+            {/* External Notes Parse Results Preview & Final Import CTA */}
             {parseResult && (
               <div className="rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-4 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
