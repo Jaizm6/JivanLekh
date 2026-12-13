@@ -33,7 +33,9 @@ import {
   isSecondaryBackupOnlyProvider,
   listBackupSnapshotsForDestination,
   MAX_ROTATING_SNAPSHOTS,
-  saveRotatingSnapshotsForDestination,
+  saveRotatingSnapshotsUnlocked,
+  waitForLegacySnapshotMigration,
+  withSnapshotListLock,
 } from './providerCatalog';
 import {
   loadLocalDirectoryHandle,
@@ -564,7 +566,7 @@ function isSyncArchiveFilename(
   );
 }
 
-async function tryGoogleAppDataArchive(
+async function tryGoogleDriveSyncArchive(
   accessToken: string | null,
   syncBaseName: 'jivanlekh-sync' | 'jivanlekh-cloud-sync'
 ): Promise<RemoteSyncArchiveResult> {
@@ -572,52 +574,42 @@ async function tryGoogleAppDataArchive(
     throw new Error('Google login expired, tap to reconnect');
   }
   const syncFilename = `${syncBaseName}.json`;
-  const q = encodeURIComponent(`name='${syncFilename}'`);
-  const listRes = await fetch(
-    `https://www.googleapis.com/drive/v3/files?spaces=appDataFolder&q=${q}&fields=files(id,name)`,
-    { headers: { Authorization: `Bearer ${accessToken}` } }
-  );
-  if (!listRes.ok) {
-    throw new Error(await parseDriveError(listRes));
-  }
-  const listJson = (await listRes.json()) as {
-    files?: { id: string; name: string }[];
-  };
-  const existingId = listJson.files?.[0]?.id;
-  if (!existingId) {
+  const rawText = await tryGoogleAppDataPull(accessToken, syncFilename);
+  if (rawText === null) {
     return { archived: false, archiveName: null };
   }
 
-  const archiveName = formatSyncArchiveFilename(syncBaseName);
-  const renameRes = await fetch(
-    `https://www.googleapis.com/drive/v3/files/${existingId}?fields=id,name`,
-    {
-      method: 'PATCH',
-      headers: {
-        Authorization: `Bearer ${accessToken}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({ name: archiveName }),
-    }
-  );
-  if (!renameRes.ok) {
-    throw new Error(await parseDriveError(renameRes));
+  const folderId = await ensureVisibleDriveBackupFolder(accessToken);
+  if (!folderId) {
+    throw new Error(
+      'Could not access the "Jivanlekh Backups" folder in Google Drive.'
+    );
   }
 
-  // Keep only the 3 newest archives per provider and delete older ones
+  const archiveFilename = formatSyncArchiveFilename(syncBaseName);
+  await uploadMultipartDriveFile(
+    accessToken,
+    {
+      name: archiveFilename,
+      parents: [folderId],
+    },
+    rawText
+  );
+
+  // Best-effort retention of the 3 newest archives matching the archive naming pattern
   try {
-    const archiveQ = encodeURIComponent(
-      `name contains '${syncBaseName}.replaced-'`
+    const q = encodeURIComponent(
+      `'${folderId}' in parents and name contains '${syncBaseName}.replaced-' and trashed=false`
     );
-    const archivesRes = await fetch(
-      `https://www.googleapis.com/drive/v3/files?spaces=appDataFolder&q=${archiveQ}&orderBy=createdTime%20desc&fields=files(id,name,createdTime)`,
+    const listRes = await fetch(
+      `https://www.googleapis.com/drive/v3/files?spaces=drive&q=${q}&orderBy=createdTime%20desc&fields=files(id,name)`,
       { headers: { Authorization: `Bearer ${accessToken}` } }
     );
-    if (archivesRes.ok) {
-      const archivesJson = (await archivesRes.json()) as {
+    if (listRes.ok) {
+      const listJson = (await listRes.json()) as {
         files?: { id: string; name: string }[];
       };
-      const sorted = (archivesJson.files ?? [])
+      const sorted = (listJson.files ?? [])
         .filter((f) => isSyncArchiveFilename(f.name, syncBaseName))
         .sort((a, b) => b.name.localeCompare(a.name));
       const stale = sorted.slice(MAX_REPLACED_SYNC_ARCHIVES);
@@ -631,70 +623,28 @@ async function tryGoogleAppDataArchive(
       );
     }
   } catch {
-    // Non-fatal cleanup of older archives
+    // Non-fatal archive cleanup
   }
 
-  return { archived: true, archiveName };
+  return {
+    archived: true,
+    archiveName: `Jivanlekh Backups/${archiveFilename}`,
+  };
 }
 
 async function tryDropboxArchiveSyncFile(
   accessToken: string | undefined
 ): Promise<RemoteSyncArchiveResult> {
-  if (!accessToken) {
-    throw new Error('Dropbox access token is missing. Reconnect Dropbox.');
+  const rawText = await tryDropboxPull(accessToken);
+  if (rawText === null) {
+    return { archived: false, archiveName: null };
   }
 
-  const metaRes = await fetch(
-    'https://api.dropboxapi.com/2/files/get_metadata',
-    {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${accessToken}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({ path: '/jivanlekh-sync.json' }),
-    }
-  );
-  if (metaRes.status === 409) {
-    const errText = await metaRes.text().catch(() => '');
-    if (errText.includes('not_found')) {
-      return { archived: false, archiveName: null };
-    }
-    throw new Error(
-      `Dropbox metadata check failed (HTTP 409): ${errText.slice(0, 120)}`
-    );
-  }
-  if (!metaRes.ok) {
-    throw new Error(
-      metaRes.status === 401
-        ? 'Dropbox access token expired — reconnect Dropbox.'
-        : `Dropbox metadata check failed (HTTP ${metaRes.status}).`
-    );
-  }
+  const archiveFilename = formatSyncArchiveFilename('jivanlekh-sync');
+  const archivePath = `/backups/${archiveFilename}`;
+  await tryDropboxUploadPath(accessToken, archivePath, rawText);
 
-  const archiveName = formatSyncArchiveFilename('jivanlekh-sync');
-  const moveRes = await fetch('https://api.dropboxapi.com/2/files/move_v2', {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${accessToken}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({
-      from_path: '/jivanlekh-sync.json',
-      to_path: `/backups/${archiveName}`,
-      autorename: false,
-    }),
-  });
-  if (!moveRes.ok) {
-    const errText = await moveRes.text().catch(() => '');
-    throw new Error(
-      moveRes.status === 401
-        ? 'Dropbox access token expired — reconnect Dropbox.'
-        : `Dropbox archive move failed (HTTP ${moveRes.status}): ${errText.slice(0, 120)}`
-    );
-  }
-
-  // Keep only the 3 newest sync archives in /backups/ and delete older ones
+  // Best-effort retention of the 3 newest archives in /backups/ matching the archive naming pattern
   try {
     const listRes = await fetch(
       'https://api.dropboxapi.com/2/files/list_folder',
@@ -739,10 +689,10 @@ async function tryDropboxArchiveSyncFile(
       );
     }
   } catch {
-    // Non-fatal cleanup of older archives
+    // Non-fatal archive cleanup
   }
 
-  return { archived: true, archiveName: `/backups/${archiveName}` };
+  return { archived: true, archiveName: archivePath };
 }
 
 async function tryWebDavArchiveSyncFile(
@@ -750,88 +700,36 @@ async function tryWebDavArchiveSyncFile(
   username: string | undefined,
   password: string | undefined
 ): Promise<RemoteSyncArchiveResult> {
+  const rawText = await tryWebDavPull(baseUrl, username, password);
+  if (rawText === null) {
+    return { archived: false, archiveName: null };
+  }
   if (!baseUrl) {
     throw new Error('WebDAV URL is missing. Reconnect WebDAV.');
   }
-  const sourceUrl = baseUrl.endsWith('.json')
-    ? baseUrl
-    : `${baseUrl.replace(/\/$/, '')}/jivanlekh-sync.json`;
-  const lastSlash = sourceUrl.lastIndexOf('/');
-  const dirUrl =
-    lastSlash > 0 ? sourceUrl.slice(0, lastSlash) : baseUrl.replace(/\/$/, '');
 
-  const authHeaders: Record<string, string> = {};
-  if (username) {
-    authHeaders.Authorization = `Basic ${btoa(`${username}:${password ?? ''}`)}`;
-  }
+  const dirUrl = baseUrl.endsWith('.json')
+    ? baseUrl.slice(0, Math.max(0, baseUrl.lastIndexOf('/'))) ||
+      baseUrl.replace(/\/$/, '')
+    : baseUrl.replace(/\/$/, '');
 
-  let checkRes = await fetch(sourceUrl, { method: 'HEAD', headers: authHeaders });
-  if (checkRes.status === 405) {
-    checkRes = await fetch(sourceUrl, { method: 'GET', headers: authHeaders });
-  }
-  if (checkRes.status === 404) {
-    return { archived: false, archiveName: null };
-  }
-  if (!checkRes.ok) {
-    throw new Error(`WebDAV file check failed (HTTP ${checkRes.status}).`);
-  }
+  const archiveFilename = formatSyncArchiveFilename('jivanlekh-sync');
+  await tryWebDavPutFile(dirUrl, username, password, archiveFilename, rawText);
 
-  const archiveName = formatSyncArchiveFilename('jivanlekh-sync');
-  const destUrl = `${dirUrl}/${archiveName}`;
-  const moveRes = await fetch(sourceUrl, {
-    method: 'MOVE',
-    headers: {
-      ...authHeaders,
-      Destination: destUrl,
-      Overwrite: 'T',
-    },
-  });
-  if (!moveRes.ok) {
-    throw new Error(`WebDAV archive MOVE failed (HTTP ${moveRes.status}).`);
-  }
-
-  // Keep only the 3 newest archives and delete older ones via PROPFIND + DELETE
+  let folderLabel = 'WebDAV folder';
   try {
-    const propRes = await fetch(`${dirUrl}/`, {
-      method: 'PROPFIND',
-      headers: {
-        ...authHeaders,
-        Depth: '1',
-      },
-    });
-    if (propRes.ok) {
-      const xml = await propRes.text();
-      const matches = Array.from(
-        xml.matchAll(/<(?:[a-zA-Z0-9_-]+:)?href>([^<]+)<\/(?:[a-zA-Z0-9_-]+:)?href>/gi)
-      );
-      const names = new Set<string>();
-      for (const m of matches) {
-        try {
-          const decoded = decodeURIComponent(m[1]);
-          const part = decoded.split('/').filter(Boolean).pop();
-          if (part && isSyncArchiveFilename(part, 'jivanlekh-sync')) {
-            names.add(part);
-          }
-        } catch {
-          // Ignore malformed href
-        }
-      }
-      const sorted = Array.from(names).sort((a, b) => b.localeCompare(a));
-      const stale = sorted.slice(MAX_REPLACED_SYNC_ARCHIVES);
-      await Promise.all(
-        stale.map((oldName) =>
-          fetch(`${dirUrl}/${oldName}`, {
-            method: 'DELETE',
-            headers: authHeaders,
-          })
-        )
-      );
+    const pathname = new URL(dirUrl).pathname.replace(/\/$/, '');
+    if (pathname) {
+      folderLabel = pathname;
     }
   } catch {
-    // Non-fatal cleanup of older archives
+    folderLabel = dirUrl;
   }
 
-  return { archived: true, archiveName };
+  return {
+    archived: true,
+    archiveName: `${folderLabel}/${archiveFilename}`,
+  };
 }
 
 type DirectoryHandleArchiveOps = FileSystemDirectoryHandle & {
@@ -854,10 +752,10 @@ async function tryLocalFolderArchiveSyncFile(): Promise<RemoteSyncArchiveResult>
     return { archived: false, archiveName: null };
   }
 
-  const archiveName = formatSyncArchiveFilename('jivanlekh-sync');
-  await writeFileToDirectoryHandle(dirHandle, archiveName, existingText);
+  const archiveFilename = formatSyncArchiveFilename('jivanlekh-sync');
+  await writeFileToDirectoryHandle(dirHandle, archiveFilename, existingText);
 
-  // Keep only the 3 newest archives in the folder and delete older ones
+  // Best-effort retention of the 3 newest archives matching the archive naming pattern
   try {
     const ops = dirHandle as DirectoryHandleArchiveOps;
     if (ops.values && ops.removeEntry) {
@@ -877,10 +775,13 @@ async function tryLocalFolderArchiveSyncFile(): Promise<RemoteSyncArchiveResult>
       }
     }
   } catch {
-    // Non-fatal cleanup of older archives
+    // Non-fatal archive cleanup
   }
 
-  return { archived: true, archiveName };
+  return {
+    archived: true,
+    archiveName: `${dirHandle.name}/${archiveFilename}`,
+  };
 }
 
 export async function archiveRemoteSyncFileIfExists(
@@ -899,13 +800,13 @@ export async function archiveRemoteSyncFileIfExists(
   }
 
   if (provider.id === 'jivanlekh_cloud') {
-    return await tryGoogleAppDataArchive(
+    return await tryGoogleDriveSyncArchive(
       resolveGoogleToken(provider),
       'jivanlekh-cloud-sync'
     );
   }
   if (provider.id === 'gdrive') {
-    return await tryGoogleAppDataArchive(
+    return await tryGoogleDriveSyncArchive(
       resolveGoogleToken(provider),
       'jivanlekh-sync'
     );
@@ -1243,20 +1144,23 @@ export async function createBackupSnapshotForDestination(
   const store = getSnapshotStore();
 
   try {
-    await store.put(record.id, snapshotContent);
-    const existing = listBackupSnapshotsForDestination(destinationId);
-    const metaResult = saveRotatingSnapshotsForDestination(destinationId, [
-      record,
-      ...existing,
-    ]);
-    if (!metaResult.ok) {
-      await store.delete(record.id).catch(() => {});
-      snapshotStorageWarning = `Uploaded to ${getProviderName(
-        destinationId
-      )}, but local snapshot metadata could not be saved: ${
-        metaResult.error || 'browser storage write failed'
-      }`;
-    }
+    await waitForLegacySnapshotMigration();
+    await withSnapshotListLock(async () => {
+      await store.put(record.id, snapshotContent);
+      const existing = listBackupSnapshotsForDestination(destinationId);
+      const metaResult = await saveRotatingSnapshotsUnlocked(destinationId, [
+        record,
+        ...existing,
+      ]);
+      if (!metaResult.ok) {
+        await store.delete(record.id).catch(() => {});
+        snapshotStorageWarning = `Uploaded to ${getProviderName(
+          destinationId
+        )}, but local snapshot metadata could not be saved: ${
+          metaResult.error || 'browser storage write failed'
+        }`;
+      }
+    });
   } catch (err) {
     snapshotStorageWarning = `Uploaded to ${getProviderName(
       destinationId

@@ -11,6 +11,7 @@ export interface SnapshotContentPayload {
  * can swap in a filesystem-backed implementation via setSnapshotStore().
  */
 export interface SnapshotStore {
+  isAvailable?(): Promise<boolean>;
   put(snapshotId: string, content: SnapshotContentPayload): Promise<void>;
   get(snapshotId: string): Promise<SnapshotContentPayload | null>;
   delete(snapshotId: string): Promise<void>;
@@ -43,6 +44,25 @@ function openSnapshotDb(): Promise<IDBDatabase> {
 }
 
 export class IndexedDbSnapshotStore implements SnapshotStore {
+  async isAvailable(): Promise<boolean> {
+    if (typeof indexedDB === 'undefined') {
+      return false;
+    }
+    let db: IDBDatabase | null = null;
+    try {
+      db = await openSnapshotDb();
+      return true;
+    } catch {
+      return false;
+    } finally {
+      try {
+        db?.close();
+      } catch {
+        // ignore close errors
+      }
+    }
+  }
+
   async put(snapshotId: string, content: SnapshotContentPayload): Promise<void> {
     let db: IDBDatabase | null = null;
     try {
@@ -78,6 +98,10 @@ export class IndexedDbSnapshotStore implements SnapshotStore {
         };
         req.onerror = () =>
           reject(req.error || new Error('Failed to read snapshot content from IndexedDB.'));
+        tx.onerror = () =>
+          reject(tx.error || new Error('Failed to read snapshot content from IndexedDB.'));
+        tx.onabort = () =>
+          reject(tx.error || new Error('Snapshot IndexedDB read aborted.'));
       });
     } finally {
       try {

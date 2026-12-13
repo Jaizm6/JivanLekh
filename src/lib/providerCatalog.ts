@@ -17,7 +17,7 @@ import {
   type WorkspaceBackupPreview,
 } from './backupExportImport';
 import { sha256Hex } from './cryptoBackup';
-import { getSnapshotStore } from './snapshotStore';
+import { getSnapshotStore, type SnapshotContentPayload } from './snapshotStore';
 
 export {
   BackupImportError,
@@ -86,6 +86,34 @@ export const PROVIDER_CATALOG: ProviderMeta[] = [
 
 export const MAX_ROTATING_SNAPSHOTS = 5;
 const SNAPSHOTS_KEY_PREFIX = 'jivanlekh_snapshots_v1_';
+const SNAPSHOTS_MIGRATED_FLAG_KEY = 'jivanlekh_snapshots_migrated_v1';
+
+let snapshotListLockTail: Promise<void> = Promise.resolve();
+let activeMigrationPromise: Promise<void> | null = null;
+
+/**
+ * Serializes all reads/writes to per-destination snapshot lists in localStorage
+ * and paired SnapshotStore (IndexedDB) updates/evictions.
+ */
+export async function withSnapshotListLock<T>(
+  fn: () => Promise<T>
+): Promise<T> {
+  const prev = snapshotListLockTail;
+  let release!: () => void;
+  snapshotListLockTail = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await prev;
+  try {
+    return await fn();
+  } finally {
+    release();
+  }
+}
+
+export function waitForLegacySnapshotMigration(): Promise<void> {
+  return activeMigrationPromise ?? Promise.resolve();
+}
 
 export function isSecondaryBackupOnlyProvider(
   id: BackupDestinationId | 'none'
@@ -148,25 +176,80 @@ export interface SaveRotatingSnapshotsResult {
   error?: string;
 }
 
-export function saveRotatingSnapshotsForDestination(
+function readRawSnapshotRecordsForDestination(
+  destinationId: BackupDestinationId
+): BackupSnapshotRecord[] {
+  try {
+    const raw = localStorage.getItem(`${SNAPSHOTS_KEY_PREFIX}${destinationId}`);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as BackupSnapshotRecord[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function parseSnapshotTimestamp(createdAt: unknown): number {
+  if (typeof createdAt !== 'string') return 0;
+  const parsed = Date.parse(createdAt);
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
+/**
+ * Internal helper that MUST be called while holding `withSnapshotListLock`.
+ * Re-reads the current list inside the lock so a concurrent write is never
+ * overwritten, saves and verifies the metadata list in localStorage, and ONLY
+ * then deletes evicted payloads from IndexedDB.
+ */
+export async function saveRotatingSnapshotsUnlocked(
   destinationId: BackupDestinationId,
   records: BackupSnapshotRecord[]
-): SaveRotatingSnapshotsResult {
-  const metadataRecords = records.map(toSnapshotMetadataOnly);
-  const sorted = [...metadataRecords].sort(
-    (a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt)
+): Promise<SaveRotatingSnapshotsResult> {
+  const currentList = readRawSnapshotRecordsForDestination(destinationId);
+  const incomingMeta = records.map(toSnapshotMetadataOnly);
+
+  const byId = new Map<string, BackupSnapshotRecord>();
+  const noIdRecords: BackupSnapshotRecord[] = [];
+
+  // Re-read existing entries first so concurrent writes aren't lost; preserve any
+  // unmigrated inline payload on existing entries unless replaced by same id.
+  for (const existingRec of currentList) {
+    if (!existingRec || typeof existingRec !== 'object') continue;
+    if (typeof existingRec.id === 'string' && existingRec.id.trim()) {
+      byId.set(existingRec.id, existingRec);
+    } else {
+      noIdRecords.push(existingRec);
+    }
+  }
+
+  for (const incomingRec of incomingMeta) {
+    if (!incomingRec || typeof incomingRec !== 'object') continue;
+    if (typeof incomingRec.id === 'string' && incomingRec.id.trim()) {
+      byId.set(incomingRec.id, incomingRec);
+    } else {
+      noIdRecords.push(incomingRec);
+    }
+  }
+
+  const merged = [...byId.values(), ...noIdRecords];
+  const sorted = [...merged].sort(
+    (a, b) =>
+      parseSnapshotTimestamp(b.createdAt) - parseSnapshotTimestamp(a.createdAt)
   );
   const rotated = sorted.slice(0, MAX_ROTATING_SNAPSHOTS);
-  const evictedIds = sorted.slice(MAX_ROTATING_SNAPSHOTS).map((r) => r.id);
+  const evictedIds = sorted
+    .slice(MAX_ROTATING_SNAPSHOTS)
+    .map((r) => r.id)
+    .filter((id): id is string => typeof id === 'string' && id.trim().length > 0);
 
+  const key = `${SNAPSHOTS_KEY_PREFIX}${destinationId}`;
   try {
-    const key = `${SNAPSHOTS_KEY_PREFIX}${destinationId}`;
     const serialized = JSON.stringify(rotated);
     localStorage.setItem(key, serialized);
     if (localStorage.getItem(key) !== serialized) {
       return {
         ok: false,
-        rotated,
+        rotated: rotated.map(toSnapshotMetadataOnly),
         evictedIds,
         error: 'Snapshot metadata verification failed after writing.',
       };
@@ -174,7 +257,7 @@ export function saveRotatingSnapshotsForDestination(
   } catch (err) {
     return {
       ok: false,
-      rotated,
+      rotated: rotated.map(toSnapshotMetadataOnly),
       evictedIds,
       error:
         err instanceof Error
@@ -183,20 +266,35 @@ export function saveRotatingSnapshotsForDestination(
     };
   }
 
-  // Best-effort cleanup of evicted snapshot payloads from SnapshotStore
+  // Delete evicted IndexedDB payloads ONLY after the new metadata list has been
+  // saved and read back from localStorage.
   const store = getSnapshotStore();
   for (const evictedId of evictedIds) {
-    void store.delete(evictedId).catch(() => {
+    await store.delete(evictedId).catch(() => {
       // Ignore cleanup errors for evicted entries
     });
   }
 
-  return { ok: true, rotated, evictedIds };
+  return {
+    ok: true,
+    rotated: rotated.map(toSnapshotMetadataOnly),
+    evictedIds,
+  };
+}
+
+export async function saveRotatingSnapshotsForDestination(
+  destinationId: BackupDestinationId,
+  records: BackupSnapshotRecord[]
+): Promise<SaveRotatingSnapshotsResult> {
+  return withSnapshotListLock(() =>
+    saveRotatingSnapshotsUnlocked(destinationId, records)
+  );
 }
 
 async function hydrateSnapshotWithContent(
   snapshot: BackupSnapshotRecord
 ): Promise<BackupSnapshotRecord> {
+  await waitForLegacySnapshotMigration();
   if (snapshot.payloadJson || snapshot.encryptedEnvelope) {
     return snapshot;
   }
@@ -275,22 +373,27 @@ export async function createPreImportSafetySnapshot(
       sizeBytes,
     };
 
-    await getSnapshotStore().put(record.id, { payloadJson: plaintextJson });
-    const existing = listBackupSnapshotsForDestination('local_device');
-    const saved = saveRotatingSnapshotsForDestination('local_device', [
-      record,
-      ...existing,
-    ]);
-    if (!saved.ok) {
-      return {
-        ok: false,
-        filename,
-        warning:
-          saved.error ||
-          'Safety snapshot could not be recorded in local browser storage.',
-      };
-    }
-    return { ok: true, filename };
+    await waitForLegacySnapshotMigration();
+    return await withSnapshotListLock(async () => {
+      const store = getSnapshotStore();
+      await store.put(record.id, { payloadJson: plaintextJson });
+      const existing = listBackupSnapshotsForDestination('local_device');
+      const saved = await saveRotatingSnapshotsUnlocked('local_device', [
+        record,
+        ...existing,
+      ]);
+      if (!saved.ok) {
+        await store.delete(record.id).catch(() => {});
+        return {
+          ok: false,
+          filename,
+          warning:
+            saved.error ||
+            'Safety snapshot could not be recorded in local browser storage.',
+        };
+      }
+      return { ok: true, filename };
+    });
   } catch (err) {
     return {
       ok: false,
@@ -303,64 +406,224 @@ export async function createPreImportSafetySnapshot(
   }
 }
 
+function readMigratedDestinationsFlag(): Partial<
+  Record<BackupDestinationId, boolean>
+> {
+  try {
+    const raw = localStorage.getItem(SNAPSHOTS_MIGRATED_FLAG_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      return parsed as Partial<Record<BackupDestinationId, boolean>>;
+    }
+    return {};
+  } catch {
+    return {};
+  }
+}
+
+function markDestinationMigrated(dest: BackupDestinationId): boolean {
+  try {
+    const current = readMigratedDestinationsFlag();
+    const next = { ...current, [dest]: true };
+    const serialized = JSON.stringify(next);
+    localStorage.setItem(SNAPSHOTS_MIGRATED_FLAG_KEY, serialized);
+    return localStorage.getItem(SNAPSHOTS_MIGRATED_FLAG_KEY) === serialized;
+  } catch {
+    return false;
+  }
+}
+
+function measureSnapshotPayloadLength(content: SnapshotContentPayload): number {
+  let total = 0;
+  if (typeof content.payloadJson === 'string') {
+    total += content.payloadJson.length;
+  }
+  if (content.encryptedEnvelope !== undefined) {
+    total += JSON.stringify(content.encryptedEnvelope).length;
+  }
+  return total;
+}
+
+function snapshotPayloadsMatch(
+  original: SnapshotContentPayload,
+  readBack: SnapshotContentPayload | null
+): boolean {
+  if (!readBack) return false;
+  const origHasJson = typeof original.payloadJson === 'string';
+  const readHasJson = typeof readBack.payloadJson === 'string';
+  if (origHasJson !== readHasJson) return false;
+  if (
+    origHasJson &&
+    readBack.payloadJson!.length !== original.payloadJson!.length
+  ) {
+    return false;
+  }
+
+  const origHasEnv = original.encryptedEnvelope !== undefined;
+  const readHasEnv = readBack.encryptedEnvelope !== undefined;
+  if (origHasEnv !== readHasEnv) return false;
+
+  return (
+    measureSnapshotPayloadLength(readBack) ===
+    measureSnapshotPayloadLength(original)
+  );
+}
+
 /**
  * Migrates any pre-existing snapshot records that stored full payloadJson or
  * encryptedEnvelope inside localStorage into the active SnapshotStore (IndexedDB),
- * rewriting localStorage with metadata only.
+ * verifying every record via store.get() before removing inline payloads from
+ * localStorage and setting jivanlekh_snapshots_migrated_v1 per destination.
  */
-export async function migrateLegacySnapshotsToStore(): Promise<void> {
-  const destinations: BackupDestinationId[] = [
-    'local_device',
-    ...PROVIDER_CATALOG.map((p) => p.id),
-  ];
-  const store = getSnapshotStore();
+export function migrateLegacySnapshotsToStore(): Promise<void> {
+  if (activeMigrationPromise) {
+    return activeMigrationPromise;
+  }
 
-  for (const dest of destinations) {
-    const key = `${SNAPSHOTS_KEY_PREFIX}${dest}`;
-    let raw: string | null = null;
-    try {
-      raw = localStorage.getItem(key);
-    } catch {
-      continue;
-    }
-    if (!raw) continue;
-
-    let list: BackupSnapshotRecord[];
-    try {
-      const parsed = JSON.parse(raw);
-      if (!Array.isArray(parsed)) continue;
-      list = parsed as BackupSnapshotRecord[];
-    } catch {
-      continue;
+  const runPromise = withSnapshotListLock(async () => {
+    const store = getSnapshotStore();
+    const available =
+      typeof store.isAvailable === 'function'
+        ? await store.isAvailable()
+        : typeof indexedDB !== 'undefined';
+    if (!available) {
+      return;
     }
 
-    const hasInlinePayload = list.some(
-      (r) => Boolean(r?.payloadJson) || Boolean(r?.encryptedEnvelope)
-    );
-    if (!hasInlinePayload) continue;
+    const destinations: BackupDestinationId[] = [
+      'local_device',
+      ...PROVIDER_CATALOG.map((p) => p.id),
+    ];
 
-    let allMoved = true;
-    for (const rec of list) {
-      if (!rec?.id) continue;
-      if (rec.payloadJson || rec.encryptedEnvelope) {
+    for (const dest of destinations) {
+      const migratedFlags = readMigratedDestinationsFlag();
+      const key = `${SNAPSHOTS_KEY_PREFIX}${dest}`;
+
+      let raw: string | null = null;
+      try {
+        raw = localStorage.getItem(key);
+      } catch {
+        continue;
+      }
+      if (!raw) continue;
+
+      let list: BackupSnapshotRecord[];
+      try {
+        const parsed = JSON.parse(raw);
+        if (!Array.isArray(parsed)) continue;
+        list = parsed as BackupSnapshotRecord[];
+      } catch {
+        continue;
+      }
+
+      const hasInlinePayload = list.some(
+        (r) =>
+          Boolean(r) &&
+          (r.payloadJson !== undefined || r.encryptedEnvelope !== undefined)
+      );
+      if (!hasInlinePayload) {
+        if (migratedFlags[dest]) continue;
+        continue;
+      }
+
+      const usedIds = new Set<string>(
+        list
+          .map((r) => (typeof r?.id === 'string' ? r.id.trim() : ''))
+          .filter(Boolean)
+      );
+
+      const updatedList: BackupSnapshotRecord[] = [];
+      let malformedRecord = false;
+
+      for (let index = 0; index < list.length; index++) {
+        const rec = list[index];
+        if (!rec || typeof rec !== 'object') {
+          malformedRecord = true;
+          break;
+        }
+        let assignedId = typeof rec.id === 'string' ? rec.id.trim() : '';
+        if (!assignedId) {
+          const createdPart =
+            typeof rec.createdAt === 'string' && rec.createdAt.trim()
+              ? rec.createdAt.trim()
+              : String(index);
+          let candidate = `legacy_${dest}_${createdPart}`;
+          if (usedIds.has(candidate)) {
+            candidate = `legacy_${dest}_${createdPart}_${index}`;
+            let suffix = 1;
+            while (usedIds.has(candidate)) {
+              candidate = `legacy_${dest}_${createdPart}_${index}_${suffix++}`;
+            }
+          }
+          usedIds.add(candidate);
+          assignedId = candidate;
+        }
+        updatedList.push(rec.id === assignedId ? rec : { ...rec, id: assignedId });
+      }
+
+      if (malformedRecord) {
+        continue;
+      }
+
+      let allVerified = true;
+      for (const rec of updatedList) {
+        if (
+          rec.payloadJson === undefined &&
+          rec.encryptedEnvelope === undefined
+        ) {
+          continue;
+        }
+        const content: SnapshotContentPayload = {
+          ...(rec.payloadJson !== undefined
+            ? { payloadJson: rec.payloadJson }
+            : {}),
+          ...(rec.encryptedEnvelope !== undefined
+            ? { encryptedEnvelope: rec.encryptedEnvelope }
+            : {}),
+        };
         try {
-          await store.put(rec.id, {
-            payloadJson: rec.payloadJson,
-            encryptedEnvelope: rec.encryptedEnvelope,
-          });
+          await store.put(rec.id, content);
+          const readBack = await store.get(rec.id);
+          if (!snapshotPayloadsMatch(content, readBack)) {
+            allVerified = false;
+            break;
+          }
         } catch {
-          allMoved = false;
+          allVerified = false;
+          break;
         }
       }
-    }
 
-    if (allMoved) {
-      try {
-        const metaOnly = list.map(toSnapshotMetadataOnly);
-        localStorage.setItem(key, JSON.stringify(metaOnly));
-      } catch {
-        // Ignore storage errors during background cleanup
+      if (!allVerified) {
+        // Leave localStorage untouched and do NOT set migration flag so next start retries
+        continue;
       }
+
+      try {
+        const metaOnly = updatedList.map(toSnapshotMetadataOnly);
+        const serialized = JSON.stringify(metaOnly);
+        localStorage.setItem(key, serialized);
+        if (localStorage.getItem(key) !== serialized) {
+          try {
+            localStorage.setItem(key, raw);
+          } catch {
+            // Ignore restore failure
+          }
+          continue;
+        }
+      } catch {
+        continue;
+      }
+
+      markDestinationMigrated(dest);
     }
-  }
+  }).finally(() => {
+    if (activeMigrationPromise === runPromise) {
+      activeMigrationPromise = null;
+    }
+  });
+
+  activeMigrationPromise = runPromise;
+  return runPromise;
 }

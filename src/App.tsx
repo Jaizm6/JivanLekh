@@ -44,6 +44,7 @@ import {
   isProviderComingSoon,
   isSecondaryBackupOnlyProvider,
   migrateLegacySnapshotsToStore,
+  waitForLegacySnapshotMigration,
 } from './lib/providerCatalog';
 import {
   CURRENT_WORKSPACE_SCHEMA_VERSION,
@@ -553,6 +554,26 @@ function AppWorkspace({
     useState<ConcreteProviderId | null>(null);
   const [backingUpDestId, setBackingUpDestId] =
     useState<BackupDestinationId | null>(null);
+  const [preparingBackupStorage, setPreparingBackupStorage] = useState(false);
+  const snapshotMigrationPromiseRef = useRef<Promise<void> | null>(null);
+
+  const awaitStartupSnapshotMigration = useCallback(async () => {
+    const pending = snapshotMigrationPromiseRef.current;
+    if (!pending) {
+      await waitForLegacySnapshotMigration();
+      return;
+    }
+    setPreparingBackupStorage(true);
+    setStatusNote('Preparing backup storage…');
+    try {
+      await pending;
+      await waitForLegacySnapshotMigration();
+    } finally {
+      if (!snapshotMigrationPromiseRef.current) {
+        setPreparingBackupStorage(false);
+      }
+    }
+  }, []);
 
   useEffect(() => {
     try {
@@ -562,10 +583,23 @@ function AppWorkspace({
     } catch {
       // Ignore storage access issues
     }
-    void migrateLegacySnapshotsToStore();
+    let mounted = true;
+    setPreparingBackupStorage(true);
+    const migrationPromise = migrateLegacySnapshotsToStore().finally(() => {
+      if (snapshotMigrationPromiseRef.current === migrationPromise) {
+        snapshotMigrationPromiseRef.current = null;
+      }
+      if (mounted) {
+        setPreparingBackupStorage(false);
+      }
+    });
+    snapshotMigrationPromiseRef.current = migrationPromise;
     void import('./lib/providers').then((m) =>
       m.compactLegacyRemoteVaultMirrors()
     );
+    return () => {
+      mounted = false;
+    };
   }, []);
 
   // Automatically migrate any existing legacy plaintext appLockPin to a salted PBKDF2 hash on startup
@@ -1285,6 +1319,7 @@ function AppWorkspace({
       };
 
       try {
+        await awaitStartupSnapshotMigration();
         const rules = backupRulesRef.current;
         const normalizedPass = normalizeBackupPassword(
           backupRuntimePasswordRef.current
@@ -1443,7 +1478,7 @@ function AppWorkspace({
         setBackingUpDestId(null);
       }
     },
-    [backupRuntimePassword]
+    [backupRuntimePassword, awaitStartupSnapshotMigration]
   );
 
   // Multi-Destination Scheduled Backup Runner
@@ -1487,6 +1522,7 @@ function AppWorkspace({
     };
 
     try {
+      await awaitStartupSnapshotMigration();
       const netOk = await checkNetworkAllowed(rules.network);
       if (!netOk) {
         const msg =
@@ -1757,7 +1793,7 @@ function AppWorkspace({
     } finally {
       scheduledBackupLockRef.current = false;
     }
-  }, []);
+  }, [awaitStartupSnapshotMigration]);
 
   const handleReconnectGoogleForScheduledBackup = useCallback(async () => {
     const dests = scheduledBackupGoogleAuthDests;
@@ -1923,6 +1959,7 @@ function AppWorkspace({
     sourceLabel: string,
     mode: 'merge' | 'replace' = 'merge'
   ): Promise<{ safetySnapshotFilename?: string; safetyWarning?: string }> => {
+    await awaitStartupSnapshotMigration();
     const safety = await createPreImportSafetySnapshot(workspaceRef.current);
     if (safety.warning) {
       setBackupStorageWarning(safety.warning);
@@ -3736,6 +3773,16 @@ function AppWorkspace({
             </button>
           </div>
         )}
+
+      {preparingBackupStorage && (
+        <div
+          role="status"
+          className="w-full shrink-0 z-[105] bg-slate-100 dark:bg-slate-800/95 text-slate-700 dark:text-slate-200 px-3 sm:px-4 py-1 border-b border-slate-200 dark:border-slate-700/80 flex items-center gap-1.5 text-[11px] font-medium"
+        >
+          <RefreshCw className="w-3 h-3 shrink-0 animate-spin text-slate-500 dark:text-slate-400" />
+          <span>Preparing backup storage…</span>
+        </div>
+      )}
 
       {scheduledBackupConditionStatus && (
         <div
