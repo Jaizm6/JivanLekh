@@ -487,16 +487,21 @@ export async function unlockSyncAesKey(
     | {
         iterations?: number;
         syncKeyCheck?: SyncKeyCheckValue | null;
+        preserveCacheOnFailure?: boolean;
       }
 ): Promise<CryptoKey> {
   const cleanPass = passphrase.trim();
   const cleanSalt = saltB64.trim();
+  const preserveCacheOnFailure =
+    typeof optionsOrIterations === 'object' &&
+    Boolean(optionsOrIterations?.preserveCacheOnFailure);
+
   if (!cleanPass) {
-    clearSyncKeyCache();
+    if (!preserveCacheOnFailure) clearSyncKeyCache();
     throw new SyncDecryptError(WRONG_SYNC_PASSPHRASE_MESSAGE);
   }
   if (!cleanSalt) {
-    clearSyncKeyCache();
+    if (!preserveCacheOnFailure) clearSyncKeyCache();
     throw new SyncDecryptError(WRONG_SYNC_PASSPHRASE_MESSAGE);
   }
 
@@ -513,16 +518,18 @@ export async function unlockSyncAesKey(
     : getLastRemoteSyncKeyCheck(cleanSalt);
 
   if (!isValidSyncKeyCheck(checkToVerify)) {
-    clearSyncKeyCache();
+    if (!preserveCacheOnFailure) clearSyncKeyCache();
     throw new SyncDecryptError(WRONG_SYNC_PASSPHRASE_MESSAGE);
   }
 
-  const requestId = ++syncKeyDerivationCounter;
+  const requestId = preserveCacheOnFailure
+    ? undefined
+    : ++syncKeyDerivationCounter;
   const saltBytes = fromBase64Fast(cleanSalt);
   const key = await deriveAesGcmKey(cleanPass, saltBytes, iterations);
   const matches = await verifySyncKeyCheck(key, checkToVerify);
   if (!matches) {
-    clearSyncKeyCache();
+    if (!preserveCacheOnFailure) clearSyncKeyCache();
     throw new SyncDecryptError(WRONG_SYNC_PASSPHRASE_MESSAGE);
   }
   setLastRemoteSyncKeyCheck(cleanSalt, checkToVerify);
@@ -891,7 +898,11 @@ function tryDecodeBase64(b64: string): Uint8Array | null {
  */
 export async function deserializeWorkspaceFromSync(
   rawText: string,
-  syncPassphrase?: string
+  syncPassphrase?: string,
+  options?: {
+    ignoreCachedKey?: boolean;
+    preserveCacheOnError?: boolean;
+  }
 ): Promise<SyncDeserializeResult> {
   if (typeof rawText !== 'string' || !rawText.trim()) {
     throw new SyncRemoteDamagedError(SYNC_REMOTE_DAMAGED_MESSAGE);
@@ -968,22 +979,26 @@ export async function deserializeWorkspaceFromSync(
         : LEGACY_PBKDF2_ITERATIONS;
 
     const cleanPass = (syncPassphrase || '').trim();
+    const ignoreCachedKey = Boolean(options?.ignoreCachedKey);
+    const preserveCacheOnError = Boolean(options?.preserveCacheOnError);
     let decryptedJson: string;
     let activeKey: CryptoKey | null = null;
 
     if (envelope.alg === 'XCHACHA20-POLY1305') {
       if (!cleanPass) {
-        clearSyncKeyCache();
+        if (!preserveCacheOnError) clearSyncKeyCache();
         throw new SyncDecryptError();
       }
       try {
         decryptedJson = await decryptPayloadXChaCha(envelope, cleanPass);
       } catch {
-        clearSyncKeyCache();
+        if (!preserveCacheOnError) clearSyncKeyCache();
         throw new SyncDecryptError();
       }
     } else {
-      const cachedEntry = syncAesKeyCache.get(remoteSalt);
+      const cachedEntry = ignoreCachedKey
+        ? undefined
+        : syncAesKeyCache.get(remoteSalt);
       const cachedKey =
         cachedEntry && cachedEntry.iterations === envelopeIterations
           ? cachedEntry.key
@@ -993,12 +1008,14 @@ export async function deserializeWorkspaceFromSync(
           decryptedJson = await decryptAesGcmWithKey(envelope, cachedKey);
           activeKey = cachedKey;
         } catch {
-          clearSyncKeyCache();
+          if (!preserveCacheOnError) clearSyncKeyCache();
           if (!cleanPass) {
             throw new SyncDecryptError();
           }
           try {
-            const requestId = ++syncKeyDerivationCounter;
+            const requestId = preserveCacheOnError
+              ? undefined
+              : ++syncKeyDerivationCounter;
             const freshKey = await deriveAesGcmKey(
               cleanPass,
               remoteSaltBytes,
@@ -1011,17 +1028,19 @@ export async function deserializeWorkspaceFromSync(
               syncKeyCheck: remoteCheck,
             });
           } catch {
-            clearSyncKeyCache();
+            if (!preserveCacheOnError) clearSyncKeyCache();
             throw new SyncDecryptError();
           }
         }
       } else {
         if (!cleanPass) {
-          clearSyncKeyCache();
+          if (!preserveCacheOnError) clearSyncKeyCache();
           throw new SyncDecryptError();
         }
         try {
-          const requestId = ++syncKeyDerivationCounter;
+          const requestId = preserveCacheOnError
+            ? undefined
+            : ++syncKeyDerivationCounter;
           const derivedKey = await deriveAesGcmKey(
             cleanPass,
             remoteSaltBytes,
@@ -1034,7 +1053,7 @@ export async function deserializeWorkspaceFromSync(
             syncKeyCheck: remoteCheck,
           });
         } catch {
-          clearSyncKeyCache();
+          if (!preserveCacheOnError) clearSyncKeyCache();
           throw new SyncDecryptError();
         }
       }

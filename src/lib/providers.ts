@@ -543,7 +543,11 @@ async function tryWebDavPull(
 export async function pullWorkspaceFromProvider(
   provider: ProviderConnectionState,
   _localFallback: JivanlekhWorkspaceData,
-  syncPassphrase?: string
+  syncPassphrase?: string,
+  options?: {
+    ignoreCachedKey?: boolean;
+    preserveCacheOnError?: boolean;
+  }
 ): Promise<SyncDeserializeResult | null> {
   if (!provider.connected) {
     throw new Error(`${getProviderName(provider.id)} is not connected.`);
@@ -591,7 +595,11 @@ export async function pullWorkspaceFromProvider(
   // Only a genuine "file not found" returns null from the transport layer.
   // An existing file with empty text ("") must reach deserializeWorkspaceFromSync and throw.
   if (rawText === null) return null;
-  const decoded = await deserializeWorkspaceFromSync(rawText, syncPassphrase);
+  const decoded = await deserializeWorkspaceFromSync(
+    rawText,
+    syncPassphrase,
+    options
+  );
   await writeRemoteVaultMeta(provider.id, rawText);
   return decoded;
 }

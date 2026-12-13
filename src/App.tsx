@@ -4871,29 +4871,31 @@ function AppWorkspace({
 
                   if (providerSnapshot) {
                     // Step 4a: Verify remote can be read with the old passphrase (or no encryption for enable_encryption)
+                    // Never clear syncKeyCache before prevPass is verified; ignoreCachedKey ensures prevPass is genuinely checked.
                     let pullResult = null;
-                    if (action === 'change_passphrase') {
-                      // Clear cached key so prevPass is genuinely verified against the remote file
-                      clearSyncKeyCache();
-                    }
+                    const verifyPullOptions =
+                      action === 'change_passphrase'
+                        ? { ignoreCachedKey: true, preserveCacheOnError: true }
+                        : undefined;
                     try {
                       pullResult = await pullWorkspaceFromProvider(
                         providerSnapshot,
                         workspaceRef.current,
-                        action === 'change_passphrase' ? prevPass : undefined
+                        action === 'change_passphrase' ? prevPass : undefined,
+                        verifyPullOptions
                       );
                     } catch (pullErr) {
                       if (pullErr instanceof SyncRemoteDamagedError) {
                         throw pullErr;
                       }
                       if (pullErr instanceof SyncDecryptError) {
-                        clearSyncKeyCache();
                         // === CATCH-UP BEFORE REPLACE: try the new passphrase before ever offering "Replace" ===
                         try {
                           pullResult = await pullWorkspaceFromProvider(
                             providerSnapshot,
                             workspaceRef.current,
-                            newPass
+                            newPass,
+                            verifyPullOptions
                           );
                           if (pullResult?.adoptedSyncSalt) {
                             caughtUpWithRemote = true;
@@ -4908,8 +4910,7 @@ function AppWorkspace({
                             throw secondErr;
                           }
                           if (secondErr instanceof SyncDecryptError) {
-                            clearSyncKeyCache();
-                            // Both passphrases failed — offer Replace only now
+                            // Both passphrases failed — offer Replace only now while preserving existing verified cache
                             if (!forceReplaceUnreadableRemote) {
                               return {
                                 status: 'needs_replace_confirm',
@@ -4931,13 +4932,14 @@ function AppWorkspace({
                     }
 
                     // If changing passphrase and remote had no encrypted bundle (null or plaintext),
-                    // still verify old passphrase against local/last-remote syncKeyCheck before rotating salt.
+                    // verify old passphrase against local/last-remote syncKeyCheck before rotating salt (leaving cache intact on mismatch).
                     if (
                       action === 'change_passphrase' &&
                       !pullResult?.adoptedSyncSalt
                     ) {
                       await unlockSyncAesKey(prevPass, prevRules.syncSalt || '', {
                         syncKeyCheck: prevRules.syncKeyCheck ?? null,
+                        preserveCacheOnFailure: true,
                       });
                     }
 
@@ -5066,11 +5068,11 @@ function AppWorkspace({
                 }
 
                 // No connected remote provider:
-                // When changing passphrase, verify the old passphrase against syncKeyCheck first.
+                // When changing passphrase, verify the old passphrase against syncKeyCheck first (preserving cache on mismatch).
                 if (action === 'change_passphrase') {
-                  clearSyncKeyCache();
                   await unlockSyncAesKey(prevPass, prevRules.syncSalt || '', {
                     syncKeyCheck: prevRules.syncKeyCheck ?? null,
+                    preserveCacheOnFailure: true,
                   });
                 }
 
@@ -5091,7 +5093,6 @@ function AppWorkspace({
                 return { status: 'saved' };
               } catch (err) {
                 if (err instanceof SyncDecryptError) {
-                  clearSyncKeyCache();
                   return {
                     status: 'error',
                     message: WRONG_SYNC_PASSPHRASE_MESSAGE,
