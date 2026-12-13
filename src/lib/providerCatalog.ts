@@ -748,6 +748,117 @@ function isTimeoutError(err: unknown): boolean {
   );
 }
 
+function parseSafetyPayloadWorkspace(payloadJson: string): {
+  parsed: Record<string, unknown>;
+  isManifest: boolean;
+  workspace: JivanlekhWorkspaceData;
+} | null {
+  try {
+    const parsed = JSON.parse(payloadJson);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return null;
+    }
+    const obj = parsed as Record<string, unknown>;
+    const hasWrappedWorkspace =
+      Boolean(obj.workspace) &&
+      typeof obj.workspace === 'object' &&
+      !Array.isArray(obj.workspace);
+    const workspaceCandidate = hasWrappedWorkspace
+      ? (obj.workspace as JivanlekhWorkspaceData)
+      : (obj as unknown as JivanlekhWorkspaceData);
+    if (!Array.isArray(workspaceCandidate.notes)) {
+      return null;
+    }
+    return {
+      parsed: obj,
+      isManifest: hasWrappedWorkspace,
+      workspace: workspaceCandidate,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function hasReadableUnsealedNotes(workspace: JivanlekhWorkspaceData): boolean {
+  return (workspace.notes ?? []).some(
+    (note) =>
+      Boolean(note) &&
+      typeof note === 'object' &&
+      !note.encryptedPayload &&
+      (Boolean(note.title) ||
+        Boolean(note.content) ||
+        (Array.isArray(note.tags) && note.tags.length > 0))
+  );
+}
+
+function countNonDeletedNotes(workspace: JivanlekhWorkspaceData): number {
+  return (workspace.notes ?? []).filter(
+    (note) => Boolean(note) && typeof note === 'object' && !note.deletedAt
+  ).length;
+}
+
+async function resealSafetyContentIfNeeded(
+  recId: string,
+  candidateContent: SnapshotContentPayload,
+  alreadyInIdb: boolean,
+  store: ReturnType<typeof getSnapshotStore>
+): Promise<{ handled: boolean; ok: boolean; timedOut: boolean }> {
+  if (typeof candidateContent.payloadJson !== 'string') {
+    return { handled: false, ok: true, timedOut: false };
+  }
+
+  const parsed = parseSafetyPayloadWorkspace(candidateContent.payloadJson);
+  if (!parsed || !hasReadableUnsealedNotes(parsed.workspace)) {
+    return { handled: false, ok: true, timedOut: false };
+  }
+
+  const origNonDeletedCount = countNonDeletedNotes(parsed.workspace);
+
+  let sealedWorkspace: JivanlekhWorkspaceData;
+  try {
+    sealedWorkspace = sealWorkspaceForSafetySnapshot(parsed.workspace);
+  } catch {
+    return { handled: true, ok: false, timedOut: false };
+  }
+
+  const nextManifest = parsed.isManifest
+    ? { ...parsed.parsed, workspace: sealedWorkspace }
+    : sealedWorkspace;
+  const resealedJson = JSON.stringify(nextManifest, null, 2);
+  const nextContent: SnapshotContentPayload = { payloadJson: resealedJson };
+
+  let wroteNewPayload = false;
+  try {
+    await store.put(recId, nextContent);
+    wroteNewPayload = true;
+    const readBack = await store.get(recId);
+    if (!snapshotPayloadsMatch(nextContent, readBack)) {
+      if (alreadyInIdb) {
+        await store.put(recId, candidateContent).catch(() => {});
+      }
+      return { handled: true, ok: false, timedOut: false };
+    }
+    const parsedBack = parseSafetyPayloadWorkspace(readBack!.payloadJson!);
+    if (
+      !parsedBack ||
+      countNonDeletedNotes(parsedBack.workspace) !== origNonDeletedCount ||
+      hasReadableUnsealedNotes(parsedBack.workspace)
+    ) {
+      if (alreadyInIdb) {
+        await store.put(recId, candidateContent).catch(() => {});
+      }
+      return { handled: true, ok: false, timedOut: false };
+    }
+    return { handled: true, ok: true, timedOut: false };
+  } catch (err) {
+    const timedOut = isTimeoutError(err);
+    if (wroteNewPayload && alreadyInIdb && !timedOut) {
+      await store.put(recId, candidateContent).catch(() => {});
+    }
+    return { handled: true, ok: false, timedOut };
+  }
+}
+
 export interface LegacySnapshotMigrationResult {
   droppedMalformedCount: number;
 }
@@ -756,9 +867,10 @@ export interface LegacySnapshotMigrationResult {
  * Migrates any pre-existing snapshot records that stored full payloadJson or
  * encryptedEnvelope inside localStorage into the active SnapshotStore (IndexedDB),
  * moves any existing `safety_*` records from `jivanlekh_snapshots_v1_local_device`
- * to `jivanlekh_safety_snapshots_v1` (verified before removal from the old list),
- * verifies every record via store.get() before removing inline payloads from
- * localStorage, and sets jivanlekh_snapshots_migrated_v1 per destination.
+ * to `jivanlekh_safety_snapshots_v1` (re-sealing legacy plaintext safety copies
+ * and verifying before removal from the old list), verifies every record via
+ * store.get() before removing inline payloads from localStorage, and sets
+ * jivanlekh_snapshots_migrated_v1 per destination.
  */
 export function migrateLegacySnapshotsToStore(): Promise<LegacySnapshotMigrationResult> {
   if (activeMigrationPromise) {
@@ -781,6 +893,8 @@ export function migrateLegacySnapshotsToStore(): Promise<LegacySnapshotMigration
         'local_device',
         ...PROVIDER_CATALOG.map((p) => p.id),
       ];
+
+      let abortedByTimeout = false;
 
       for (const dest of destinations) {
         const migratedFlags = readMigratedDestinationsFlag();
@@ -880,12 +994,57 @@ export function migrateLegacySnapshotsToStore(): Promise<LegacySnapshotMigration
         let allVerified = true;
         let timedOut = false;
         for (const rec of updatedList) {
-          if (
-            rec.payloadJson === undefined &&
-            rec.encryptedEnvelope === undefined
-          ) {
+          const hasInline =
+            rec.payloadJson !== undefined || rec.encryptedEnvelope !== undefined;
+
+          if (dest === 'local_device' && isSafetySnapshotRecord(rec)) {
+            let candidateContent: SnapshotContentPayload | null = hasInline
+              ? {
+                  ...(rec.payloadJson !== undefined
+                    ? { payloadJson: rec.payloadJson }
+                    : {}),
+                  ...(rec.encryptedEnvelope !== undefined
+                    ? { encryptedEnvelope: rec.encryptedEnvelope }
+                    : {}),
+                }
+              : null;
+            let alreadyInIdb = false;
+
+            if (!candidateContent) {
+              try {
+                candidateContent = await store.get(rec.id);
+                alreadyInIdb = candidateContent !== null;
+              } catch (err) {
+                allVerified = false;
+                if (isTimeoutError(err)) {
+                  timedOut = true;
+                }
+                break;
+              }
+            }
+
+            if (candidateContent) {
+              const resealResult = await resealSafetyContentIfNeeded(
+                rec.id,
+                candidateContent,
+                alreadyInIdb,
+                store
+              );
+              if (resealResult.handled) {
+                if (!resealResult.ok) {
+                  allVerified = false;
+                  timedOut = resealResult.timedOut;
+                  break;
+                }
+                continue;
+              }
+            }
+          }
+
+          if (!hasInline) {
             continue;
           }
+
           const content: SnapshotContentPayload = {
             ...(rec.payloadJson !== undefined
               ? { payloadJson: rec.payloadJson }
@@ -913,6 +1072,7 @@ export function migrateLegacySnapshotsToStore(): Promise<LegacySnapshotMigration
         if (!allVerified) {
           // Leave localStorage lists untouched and do NOT set migration flag so next start retries
           if (timedOut) {
+            abortedByTimeout = true;
             break;
           }
           continue;
@@ -1000,6 +1160,40 @@ export function migrateLegacySnapshotsToStore(): Promise<LegacySnapshotMigration
         droppedMalformedCount += destDroppedCount;
         markDestinationMigrated(dest);
       }
+
+      // Also re-seal any legacy unsealed safety_* records already in jivanlekh_safety_snapshots_v1
+      if (!abortedByTimeout) {
+        const existingSafetyRecords = readRawSafetySnapshotRecords();
+        for (const rec of existingSafetyRecords) {
+          if (!isSafetySnapshotRecord(rec)) continue;
+          let storedContent: SnapshotContentPayload | null = null;
+          let alreadyInIdb = false;
+          if (rec.payloadJson !== undefined) {
+            storedContent = { payloadJson: rec.payloadJson };
+          } else {
+            try {
+              storedContent = await store.get(rec.id);
+              alreadyInIdb = storedContent !== null;
+            } catch (err) {
+              if (isTimeoutError(err)) {
+                break;
+              }
+              continue;
+            }
+          }
+          if (!storedContent) continue;
+          const resealResult = await resealSafetyContentIfNeeded(
+            rec.id,
+            storedContent,
+            alreadyInIdb,
+            store
+          );
+          if (resealResult.timedOut) {
+            break;
+          }
+        }
+      }
+
       return { droppedMalformedCount };
     }
   ).finally(() => {

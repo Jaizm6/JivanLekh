@@ -20,6 +20,16 @@ export interface SnapshotStore {
 const SNAPSHOT_DB_NAME = 'jivanlekh_snapshots_db_v1';
 const SNAPSHOT_STORE_NAME = 'snapshot_contents';
 export const SNAPSHOT_IDB_TIMEOUT_MS = 15_000;
+let currentIdbTimeoutMs = SNAPSHOT_IDB_TIMEOUT_MS;
+
+export function getSnapshotIdbTimeoutMs(): number {
+  return currentIdbTimeoutMs;
+}
+
+export function setSnapshotIdbTimeoutMs(ms: number): void {
+  currentIdbTimeoutMs =
+    Number.isFinite(ms) && ms > 0 ? ms : SNAPSHOT_IDB_TIMEOUT_MS;
+}
 
 export function withIdbTimeout<T>(
   operationLabel: string,
@@ -28,7 +38,7 @@ export function withIdbTimeout<T>(
     reject: (reason?: unknown) => void
   ) => void,
   onTimeout?: () => void,
-  timeoutMs: number = SNAPSHOT_IDB_TIMEOUT_MS
+  timeoutMs: number = currentIdbTimeoutMs
 ): Promise<T> {
   return new Promise<T>((resolve, reject) => {
     let settled = false;
@@ -41,12 +51,12 @@ export function withIdbTimeout<T>(
       } catch {
         // Ignore cleanup failures on timeout
       }
+      const label =
+        effectiveTimeoutMs >= 1000
+          ? `${Math.round(effectiveTimeoutMs / 1000)} seconds`
+          : `${effectiveTimeoutMs} ms`;
       reject(
-        new Error(
-          `IndexedDB ${operationLabel} timed out after ${Math.round(
-            effectiveTimeoutMs / 1000
-          )} seconds.`
-        )
+        new Error(`IndexedDB ${operationLabel} timed out after ${label}.`)
       );
     }, effectiveTimeoutMs);
 
@@ -75,7 +85,7 @@ export function withIdbTimeout<T>(
 }
 
 function openSnapshotDb(
-  timeoutMs: number = SNAPSHOT_IDB_TIMEOUT_MS
+  timeoutMs: number = currentIdbTimeoutMs
 ): Promise<IDBDatabase> {
   if (typeof indexedDB === 'undefined') {
     return Promise.reject(
@@ -122,7 +132,7 @@ export class IndexedDbSnapshotStore implements SnapshotStore {
   }
 
   async put(snapshotId: string, content: SnapshotContentPayload): Promise<void> {
-    const deadline = Date.now() + SNAPSHOT_IDB_TIMEOUT_MS;
+    const deadline = Date.now() + currentIdbTimeoutMs;
     let db: IDBDatabase | null = null;
     try {
       db = await openSnapshotDb(deadline - Date.now());
@@ -157,7 +167,7 @@ export class IndexedDbSnapshotStore implements SnapshotStore {
   }
 
   async get(snapshotId: string): Promise<SnapshotContentPayload | null> {
-    const deadline = Date.now() + SNAPSHOT_IDB_TIMEOUT_MS;
+    const deadline = Date.now() + currentIdbTimeoutMs;
     let db: IDBDatabase | null = null;
     try {
       db = await openSnapshotDb(deadline - Date.now());
@@ -197,7 +207,7 @@ export class IndexedDbSnapshotStore implements SnapshotStore {
   }
 
   async delete(snapshotId: string): Promise<void> {
-    const deadline = Date.now() + SNAPSHOT_IDB_TIMEOUT_MS;
+    const deadline = Date.now() + currentIdbTimeoutMs;
     let db: IDBDatabase | null = null;
     try {
       db = await openSnapshotDb(deadline - Date.now());
