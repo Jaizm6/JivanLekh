@@ -19,7 +19,9 @@ import {
   isSecondaryBackupOnlyProvider,
 } from './providerCatalog';
 import {
+  clearStorageFailure,
   isQuotaExceededError,
+  reportStorageFailure,
   type StorageWriteResult,
   writeLocalStorageVerified,
 } from './storageErrors';
@@ -791,15 +793,29 @@ export function saveWorkspaceData(
       ),
     };
     const serialized = JSON.stringify(sealedPayload);
-    return writeLocalStorageVerified(WORKSPACE_STORAGE_KEY, serialized);
+    const res = writeLocalStorageVerified(WORKSPACE_STORAGE_KEY, serialized);
+    if (!res.ok) {
+      reportStorageFailure(
+        'workspace',
+        res.error || 'Failed to save workspace notes.',
+        { quotaExceeded: res.quotaExceeded }
+      );
+    } else {
+      clearStorageFailure('workspace');
+      clearStorageFailure('Device encryption key');
+    }
+    return res;
   } catch (err) {
+    const quotaExceeded = isQuotaExceededError(err);
+    const error =
+      err instanceof Error
+        ? err.message
+        : 'Failed to encrypt or serialize workspace data.';
+    reportStorageFailure('workspace', error, { quotaExceeded });
     return {
       ok: false,
-      quotaExceeded: isQuotaExceededError(err),
-      error:
-        err instanceof Error
-          ? err.message
-          : 'Failed to encrypt or serialize workspace data.',
+      quotaExceeded,
+      error,
       bytesWritten: 0,
     };
   }

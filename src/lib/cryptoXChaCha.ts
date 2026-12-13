@@ -49,6 +49,7 @@ export function fromBase64Fast(b64: string): Uint8Array {
 
 // In-memory Master Workspace Key & memoization caches for sub-millisecond saves
 let cachedMasterKey: Uint8Array | null = null;
+let cachedMasterKeyB64: string | null = null;
 const sealedNoteCache = new Map<
   string,
   { fingerprint: string; sealed: NoteItem }
@@ -64,23 +65,62 @@ function computePlainNoteFingerprint(note: NoteItem): string {
 
 /**
  * Retrieves or provisions the 256-bit client Master Workspace Key in memory.
+ * Guarantees the key is never used or cached unless confirmed persisted in storage,
+ * and never overwrites a present-but-invalid key.
  */
 export function getOrCreateSessionMasterKey(): Uint8Array {
-  if (cachedMasterKey) return cachedMasterKey;
-  const existingB64 = localStorage.getItem(DEVICE_MWK_STORAGE_KEY);
+  let existingB64: string | null;
+  try {
+    existingB64 = localStorage.getItem(DEVICE_MWK_STORAGE_KEY);
+  } catch (err) {
+    cachedMasterKey = null;
+    cachedMasterKeyB64 = null;
+    throw new Error(
+      err instanceof Error
+        ? `Unable to read device master key from browser storage: ${err.message}`
+        : 'Unable to read device master key from browser storage.'
+    );
+  }
+
   if (existingB64 !== null) {
-    const parsed = fromBase64Fast(existingB64);
-    if (parsed.byteLength !== 32) {
-      throw new Error('Device master key is invalid or truncated.');
+    if (
+      cachedMasterKey &&
+      cachedMasterKeyB64 !== null &&
+      existingB64 === cachedMasterKeyB64
+    ) {
+      return cachedMasterKey;
     }
+
+    let parsed: Uint8Array;
+    try {
+      parsed = fromBase64Fast(existingB64);
+    } catch {
+      cachedMasterKey = null;
+      cachedMasterKeyB64 = null;
+      throw new Error(
+        'Device master key in browser storage is corrupted and cannot be decoded. Restore from backup or start fresh.'
+      );
+    }
+
+    if (parsed.byteLength !== 32) {
+      cachedMasterKey = null;
+      cachedMasterKeyB64 = null;
+      throw new Error(
+        `Device master key in browser storage is invalid or truncated (${parsed.byteLength} bytes; expected 32 bytes). Restore from backup or start fresh.`
+      );
+    }
+
     cachedMasterKey = parsed;
+    cachedMasterKeyB64 = existingB64;
     return parsed;
   }
+
+  cachedMasterKey = null;
+  cachedMasterKeyB64 = null;
+
   const fresh = crypto.getRandomValues(new Uint8Array(32));
-  const res = writeLocalStorageVerified(
-    DEVICE_MWK_STORAGE_KEY,
-    toBase64Fast(fresh)
-  );
+  const freshB64 = toBase64Fast(fresh);
+  const res = writeLocalStorageVerified(DEVICE_MWK_STORAGE_KEY, freshB64);
   if (!res.ok) {
     const msg = res.error
       ? `Failed to save device master key to browser storage: ${res.error}`
@@ -90,12 +130,28 @@ export function getOrCreateSessionMasterKey(): Uint8Array {
     });
     throw new Error(msg);
   }
+
+  let verifiedReadBack: string | null;
+  try {
+    verifiedReadBack = localStorage.getItem(DEVICE_MWK_STORAGE_KEY);
+  } catch {
+    verifiedReadBack = null;
+  }
+  if (verifiedReadBack !== freshB64) {
+    const msg =
+      'Failed to read back newly created device master key from browser storage.';
+    reportStorageFailure('Device encryption key', msg);
+    throw new Error(msg);
+  }
+
   cachedMasterKey = fresh;
+  cachedMasterKeyB64 = freshB64;
   return fresh;
 }
 
 export function setSessionMasterKey(key: Uint8Array | null): void {
   cachedMasterKey = key;
+  cachedMasterKeyB64 = key ? toBase64Fast(key) : null;
   sealedNoteCache.clear();
   unsealedNoteCache.clear();
 }
@@ -228,12 +284,26 @@ export function stripUnreadableNoteFields(note: NoteItem): NoteItem {
  */
 export function sealNoteForStorage(
   note: NoteItem,
-  masterKey: Uint8Array = getOrCreateSessionMasterKey()
+  masterKey?: Uint8Array
 ): NoteItem {
   // Preserve unreadable notes completely unaltered (and stripped of UI flags)
   if (note.unreadable) {
     return stripUnreadableNoteFields(note);
   }
+
+  // Never seal with a key that is not verified persisted in browser storage
+  const persistedKey = getOrCreateSessionMasterKey();
+  if (masterKey !== undefined) {
+    if (
+      masterKey.byteLength !== persistedKey.byteLength ||
+      masterKey.some((byte, idx) => byte !== persistedKey[idx])
+    ) {
+      throw new Error(
+        'Cannot seal note: provided device master key is not persisted in browser storage.'
+      );
+    }
+  }
+  const activeKey = persistedKey;
 
   const sanitizedNote = stripUnreadableNoteFields(note);
 
@@ -255,7 +325,7 @@ export function sealNoteForStorage(
 
   const salt = crypto.getRandomValues(new Uint8Array(SALT_BYTES));
   const nonce = crypto.getRandomValues(new Uint8Array(NONCE_BYTES));
-  const subkey = deriveNoteSubkey(masterKey, salt, sanitizedNote.id);
+  const subkey = deriveNoteSubkey(activeKey, salt, sanitizedNote.id);
   const aad = buildNoteAad(sanitizedNote);
 
   const sensitive: SensitiveNotePayload = {
@@ -274,7 +344,7 @@ export function sealNoteForStorage(
 
   const digestBytes = hmac(
     sha256,
-    masterKey,
+    activeKey,
     encoder.encode(sanitizedNote.content)
   );
 

@@ -5,6 +5,7 @@ import type {
   OwnerGatewayConfig,
 } from '../types/jivanlekh';
 import {
+  clearStorageFailure,
   isQuotaExceededError,
   reportStorageFailure,
   type StorageWriteResult,
@@ -57,6 +58,8 @@ export function writeCloudMeta(meta: JivanlekhCloudMeta): StorageWriteResult {
         res.error || 'Failed to save subscription metadata.',
         { quotaExceeded: res.quotaExceeded }
       );
+    } else {
+      clearStorageFailure('Subscription metadata');
     }
     return res;
   } catch (err) {

@@ -1,4 +1,5 @@
 import {
+  clearStorageFailure,
   reportStorageFailure,
   writeLocalStorageVerified,
 } from './storageErrors';
@@ -180,6 +181,8 @@ export function saveCustomNoteTemplate(input: {
         res.error || 'Failed to save custom template.',
         { quotaExceeded: res.quotaExceeded }
       );
+    } else {
+      clearStorageFailure('Custom templates');
     }
   } catch (err) {
     reportStorageFailure(
@@ -203,6 +206,8 @@ export function deleteCustomNoteTemplate(templateId: string): NoteTemplateItem[]
         res.error || 'Failed to delete custom template.',
         { quotaExceeded: res.quotaExceeded }
       );
+    } else {
+      clearStorageFailure('Custom templates');
     }
   } catch (err) {
     reportStorageFailure(

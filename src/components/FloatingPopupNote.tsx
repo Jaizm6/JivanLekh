@@ -16,6 +16,7 @@ import {
 import type { NoteItem } from '../types/jivanlekh';
 import { stripInlineFormatting } from '../lib/inlineRichText';
 import {
+  clearStorageFailure,
   reportStorageFailure,
   type StorageWriteResult,
   writeLocalStorageVerified,
@@ -238,6 +239,8 @@ export function persistScratchpadText(val: string): StorageWriteResult {
       res.error || 'Failed to save popup scratchpad.',
       { quotaExceeded: res.quotaExceeded }
     );
+  } else {
+    clearStorageFailure('Popup scratchpad');
   }
   return res;
 }

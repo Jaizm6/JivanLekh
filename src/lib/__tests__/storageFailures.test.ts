@@ -10,12 +10,14 @@ import {
   deleteCustomNoteTemplate,
   saveCustomNoteTemplate,
 } from '../noteTemplates';
+import { setSessionMasterKey } from '../cryptoXChaCha';
 import {
   pullWorkspaceFromProvider,
   pushWorkspaceToProvider,
   resetRemoteVaultMetaFailureDedupeForTests,
 } from '../providers';
 import {
+  resetStorageFailureDedupeForTests,
   type StorageFailureEvent,
   subscribeStorageFailures,
 } from '../storageErrors';
@@ -84,6 +86,8 @@ describe('storage write failures report loudly via storageErrors', () => {
   beforeEach(() => {
     localStorage.clear();
     sessionStorage.clear();
+    setSessionMasterKey(null);
+    resetStorageFailureDedupeForTests();
     resetRemoteVaultMetaFailureDedupeForTests();
     events = [];
     unsubscribe = subscribeStorageFailures((evt) => {
@@ -196,8 +200,9 @@ describe('storage write failures report loudly via storageErrors', () => {
     expect(events[0].label).toBe('Remote sync metadata');
     expect(events[0].quotaExceeded).toBe(true);
 
-    // Reset dedupe timer to also verify pullWorkspaceFromProvider path directly
+    // Reset dedupe timers to also verify pullWorkspaceFromProvider path directly
     resetRemoteVaultMetaFailureDedupeForTests();
+    resetStorageFailureDedupeForTests();
     events = [];
 
     const pulled = await pullWorkspaceFromProvider(dropboxProvider, ws);

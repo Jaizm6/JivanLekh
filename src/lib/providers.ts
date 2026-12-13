@@ -47,6 +47,7 @@ import {
   type SnapshotContentPayload,
 } from './snapshotStore';
 import {
+  clearStorageFailure,
   isQuotaExceededError,
   reportStorageFailure,
   type StorageWriteResult,
@@ -385,6 +386,15 @@ function reportRemoteVaultMetaFailure(res: StorageWriteResult): void {
     res.error || 'Failed to store remote sync metadata.',
     { quotaExceeded: res.quotaExceeded }
   );
+}
+
+function handleRemoteVaultMetaResult(res: StorageWriteResult): void {
+  if (res.ok) {
+    lastRemoteMetaFailureByLabel.delete(REMOTE_VAULT_META_FAILURE_LABEL);
+    clearStorageFailure(REMOTE_VAULT_META_FAILURE_LABEL);
+  } else {
+    reportRemoteVaultMetaFailure(res);
+  }
 }
 
 export async function writeRemoteVaultMeta(
@@ -922,9 +932,7 @@ export async function pullWorkspaceFromProvider(
     options
   );
   const metaRes = await writeRemoteVaultMeta(provider.id, rawText);
-  if (!metaRes.ok) {
-    reportRemoteVaultMetaFailure(metaRes);
-  }
+  handleRemoteVaultMetaResult(metaRes);
   return decoded;
 }
 
@@ -972,9 +980,7 @@ export async function pushWorkspaceToProvider(
       serializedPayload
     );
     const metaRes = await writeRemoteVaultMeta('jivanlekh_cloud', serializedPayload);
-    if (!metaRes.ok) {
-      reportRemoteVaultMetaFailure(metaRes);
-    }
+    handleRemoteVaultMetaResult(metaRes);
     return { syncSaltUsed, syncKeyCheckUsed };
   }
 
@@ -986,9 +992,7 @@ export async function pushWorkspaceToProvider(
       serializedPayload
     );
     const metaRes = await writeRemoteVaultMeta('gdrive', serializedPayload);
-    if (!metaRes.ok) {
-      reportRemoteVaultMetaFailure(metaRes);
-    }
+    handleRemoteVaultMetaResult(metaRes);
     return { syncSaltUsed, syncKeyCheckUsed };
   }
 
@@ -999,9 +1003,7 @@ export async function pushWorkspaceToProvider(
       serializedPayload
     );
     const metaRes = await writeRemoteVaultMeta('dropbox', serializedPayload);
-    if (!metaRes.ok) {
-      reportRemoteVaultMetaFailure(metaRes);
-    }
+    handleRemoteVaultMetaResult(metaRes);
     return { syncSaltUsed, syncKeyCheckUsed };
   }
 
@@ -1014,9 +1016,7 @@ export async function pushWorkspaceToProvider(
       serializedPayload
     );
     const metaRes = await writeRemoteVaultMeta('webdav', serializedPayload);
-    if (!metaRes.ok) {
-      reportRemoteVaultMetaFailure(metaRes);
-    }
+    handleRemoteVaultMetaResult(metaRes);
     return { syncSaltUsed, syncKeyCheckUsed };
   }
 
@@ -1033,9 +1033,7 @@ export async function pushWorkspaceToProvider(
       serializedPayload
     );
     const metaRes = await writeRemoteVaultMeta('local_folder', serializedPayload);
-    if (!metaRes.ok) {
-      reportRemoteVaultMetaFailure(metaRes);
-    }
+    handleRemoteVaultMetaResult(metaRes);
     return { syncSaltUsed, syncKeyCheckUsed };
   }
 

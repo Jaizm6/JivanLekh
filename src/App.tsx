@@ -67,7 +67,13 @@ import {
   type StorageWriteResult,
   type WorkspaceLoadResult,
 } from './lib/storage';
-import { subscribeStorageFailures } from './lib/storageErrors';
+import {
+  clearStorageErrorEntry,
+  setStorageErrorEntry,
+  type StorageErrorMap,
+  subscribeStorageFailureClears,
+  subscribeStorageFailures,
+} from './lib/storageErrors';
 import {
   exportWorkspaceAsJsonFile,
   triggerBlobDownload,
@@ -467,13 +473,24 @@ function AppWorkspace({
   const [workspace, setWorkspace] = useState<JivanlekhWorkspaceData>(
     () => initialWorkspace
   );
-  const [storageSaveError, setStorageSaveError] =
-    useState<(StorageWriteResult & { label?: string }) | null>(() =>
+  const [storageSaveErrors, setStorageSaveErrors] = useState<StorageErrorMap>(
+    (): StorageErrorMap =>
       initialLoadResult.initialSaveResult &&
       !initialLoadResult.initialSaveResult.ok
-        ? initialLoadResult.initialSaveResult
-        : null
-    );
+        ? { workspace: initialLoadResult.initialSaveResult }
+        : {}
+  );
+  const setStorageErrorForLabel = useCallback(
+    (label: string, result: StorageWriteResult) => {
+      setStorageSaveErrors((prev) =>
+        setStorageErrorEntry(prev, label, result)
+      );
+    },
+    []
+  );
+  const clearStorageErrorForLabel = useCallback((label: string) => {
+    setStorageSaveErrors((prev) => clearStorageErrorEntry(prev, label));
+  }, []);
   const [syncRules, setSyncRules] = useState<SyncRulesConfig>(() =>
     loadSyncRules()
   );
@@ -895,19 +912,21 @@ function AppWorkspace({
     const timer = window.setTimeout(() => {
       const res = saveWorkspaceData(workspaceRef.current);
       if (!res.ok) {
-        setStorageSaveError(res);
+        setStorageErrorForLabel('workspace', res);
       } else {
-        setStorageSaveError(null);
+        clearStorageErrorForLabel('workspace');
       }
     }, 240);
     return () => window.clearTimeout(timer);
-  }, [workspace]);
+  }, [workspace, setStorageErrorForLabel, clearStorageErrorForLabel]);
 
   useEffect(() => {
     const flushWorkspace = () => {
       const res = saveWorkspaceData(workspaceRef.current);
       if (!res.ok) {
-        setStorageSaveError(res);
+        setStorageErrorForLabel('workspace', res);
+      } else {
+        clearStorageErrorForLabel('workspace');
       }
     };
     const onVisibilityChange = () => {
@@ -924,14 +943,16 @@ function AppWorkspace({
       window.removeEventListener('beforeunload', flushWorkspace);
       document.removeEventListener('visibilitychange', onVisibilityChange);
     };
-  }, []);
+  }, [setStorageErrorForLabel, clearStorageErrorForLabel]);
 
   useEffect(() => {
     const res = saveSyncRules(syncRules);
     if (!res.ok) {
-      setStorageSaveError({ ...res, label: 'Sync rules' });
+      setStorageErrorForLabel('Sync rules', res);
+    } else {
+      clearStorageErrorForLabel('Sync rules');
     }
-  }, [syncRules]);
+  }, [syncRules, setStorageErrorForLabel, clearStorageErrorForLabel]);
 
   useEffect(() => {
     if (
@@ -945,28 +966,38 @@ function AppWorkspace({
   useEffect(() => {
     const res = saveBackupRules(backupRules);
     if (!res.ok) {
-      setStorageSaveError({ ...res, label: 'Backup rules' });
+      setStorageErrorForLabel('Backup rules', res);
+    } else {
+      clearStorageErrorForLabel('Backup rules');
     }
-  }, [backupRules]);
+  }, [backupRules, setStorageErrorForLabel, clearStorageErrorForLabel]);
 
   useEffect(() => {
     const res = saveProviderStates(providers);
     if (!res.ok) {
-      setStorageSaveError({ ...res, label: 'Provider states' });
+      setStorageErrorForLabel('Provider states', res);
+    } else {
+      clearStorageErrorForLabel('Provider states');
     }
-  }, [providers]);
+  }, [providers, setStorageErrorForLabel, clearStorageErrorForLabel]);
 
   useEffect(() => {
-    return subscribeStorageFailures((failure) => {
-      setStorageSaveError({
+    const unsubFail = subscribeStorageFailures((failure) => {
+      setStorageErrorForLabel(failure.label, {
         ok: false,
         error: failure.message,
         quotaExceeded: failure.quotaExceeded,
         bytesWritten: 0,
-        label: failure.label,
       });
     });
-  }, []);
+    const unsubClear = subscribeStorageFailureClears((label) => {
+      clearStorageErrorForLabel(label);
+    });
+    return () => {
+      unsubFail();
+      unsubClear();
+    };
+  }, [setStorageErrorForLabel, clearStorageErrorForLabel]);
 
   // Apply built-in JivanLekh-Next theme palette (Warm Sepia, Soft Sage, Midnight Blue, etc.)
   const activePalette = useMemo(() => {
@@ -3668,34 +3699,41 @@ function AppWorkspace({
         onWorkspacePurged={(next) => setWorkspace(next)}
       />
 
-      {storageSaveError && (
-        <div
-          role="alert"
-          className="w-full shrink-0 z-[110] bg-rose-600 text-white px-3 sm:px-4 py-2 border-b border-rose-700 shadow-md flex flex-wrap items-center justify-between gap-2"
-        >
-          <div className="flex items-center gap-2 min-w-0">
-            <AlertTriangle className="w-4 h-4 shrink-0 text-white" />
-            <span className="text-xs sm:text-[13px] font-bold">
-              Changes are NOT being saved
-              {storageSaveError.label ? ` (${storageSaveError.label})` : ''}
-              {storageSaveError.quotaExceeded ? ' – storage full' : ''}
-            </span>
-            {storageSaveError.error && !storageSaveError.quotaExceeded && (
-              <span className="text-[11px] text-rose-100 truncate">
-                ({storageSaveError.error})
-              </span>
-            )}
-          </div>
-          <button
-            type="button"
-            onClick={() => exportWorkspaceAsJsonFile(workspaceRef.current)}
-            className="h-7 px-3 rounded-lg bg-white text-rose-700 hover:bg-rose-50 text-xs font-bold inline-flex items-center gap-1.5 shrink-0 shadow-xs transition-colors"
+      {Object.keys(storageSaveErrors).length > 0 && (() => {
+        const activeEntries = Object.entries(storageSaveErrors);
+        const anyQuota = activeEntries.some(([, err]) => err.quotaExceeded);
+        const detailMessages = activeEntries
+          .filter(([, err]) => Boolean(err.error) && !err.quotaExceeded)
+          .map(([label, err]) => `${label}: ${err.error}`);
+        return (
+          <div
+            role="alert"
+            className="w-full shrink-0 z-[110] bg-rose-600 text-white px-3 sm:px-4 py-2 border-b border-rose-700 shadow-md flex flex-wrap items-center justify-between gap-2"
           >
-            <Download className="w-3.5 h-3.5" />
-            Export now
-          </button>
-        </div>
-      )}
+            <div className="flex items-center gap-2 min-w-0">
+              <AlertTriangle className="w-4 h-4 shrink-0 text-white" />
+              <span className="text-xs sm:text-[13px] font-bold">
+                Changes are NOT being saved (
+                {activeEntries.map(([label]) => label).join(', ')})
+                {anyQuota ? ' – storage full' : ''}
+              </span>
+              {detailMessages.length > 0 && (
+                <span className="text-[11px] text-rose-100 truncate">
+                  ({detailMessages.join('; ')})
+                </span>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={() => exportWorkspaceAsJsonFile(workspaceRef.current)}
+              className="h-7 px-3 rounded-lg bg-white text-rose-700 hover:bg-rose-50 text-xs font-bold inline-flex items-center gap-1.5 shrink-0 shadow-xs transition-colors"
+            >
+              <Download className="w-3.5 h-3.5" />
+              Export now
+            </button>
+          </div>
+        );
+      })()}
 
       {backupStorageWarning && (
         <div

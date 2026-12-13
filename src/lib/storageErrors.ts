@@ -12,9 +12,37 @@ export interface StorageFailureEvent {
   timestamp: number;
 }
 
+export type StorageErrorMap = Record<string, StorageWriteResult>;
 export type StorageFailureListener = (event: StorageFailureEvent) => void;
+export type StorageFailureClearListener = (label: string) => void;
+
+const STORAGE_FAILURE_DEDUPE_MS = 5_000;
 
 const listeners = new Set<StorageFailureListener>();
+const clearListeners = new Set<StorageFailureClearListener>();
+const lastNotifiedByKey = new Map<string, number>();
+
+export function resetStorageFailureDedupeForTests(): void {
+  lastNotifiedByKey.clear();
+}
+
+export function setStorageErrorEntry(
+  map: StorageErrorMap,
+  label: string,
+  result: StorageWriteResult
+): StorageErrorMap {
+  return { ...map, [label]: result };
+}
+
+export function clearStorageErrorEntry(
+  map: StorageErrorMap,
+  label: string
+): StorageErrorMap {
+  if (!(label in map)) return map;
+  const next = { ...map };
+  delete next[label];
+  return next;
+}
 
 export function isQuotaExceededError(err: unknown): boolean {
   if (err instanceof DOMException) {
@@ -75,15 +103,39 @@ export function reportStorageFailure(
   message: string,
   options?: { quotaExceeded?: boolean }
 ): void {
+  const now = Date.now();
+  const dedupeKey = `${label}\0${message}`;
+  const prev = lastNotifiedByKey.get(dedupeKey);
+  if (prev !== undefined && now - prev < STORAGE_FAILURE_DEDUPE_MS) {
+    return;
+  }
+  lastNotifiedByKey.set(dedupeKey, now);
+
   const event: StorageFailureEvent = {
     label,
     message,
     quotaExceeded: options?.quotaExceeded,
-    timestamp: Date.now(),
+    timestamp: now,
   };
   for (const listener of listeners) {
     try {
       listener(event);
+    } catch {
+      // Never let a listener failure crash storage callers
+    }
+  }
+}
+
+export function clearStorageFailure(label: string): void {
+  const prefix = `${label}\0`;
+  for (const key of Array.from(lastNotifiedByKey.keys())) {
+    if (key.startsWith(prefix)) {
+      lastNotifiedByKey.delete(key);
+    }
+  }
+  for (const listener of clearListeners) {
+    try {
+      listener(label);
     } catch {
       // Never let a listener failure crash storage callers
     }
@@ -96,5 +148,14 @@ export function subscribeStorageFailures(
   listeners.add(cb);
   return () => {
     listeners.delete(cb);
+  };
+}
+
+export function subscribeStorageFailureClears(
+  cb: StorageFailureClearListener
+): () => void {
+  clearListeners.add(cb);
+  return () => {
+    clearListeners.delete(cb);
   };
 }
