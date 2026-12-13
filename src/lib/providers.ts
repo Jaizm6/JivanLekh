@@ -6,12 +6,14 @@ import type {
   JivanlekhWorkspaceData,
   ProviderConnectionState,
   RemoteVaultMeta,
+  SyncKeyCheckValue,
 } from '../types/jivanlekh';
 import {
   clearGoogleAccessToken,
   getGoogleAccessToken,
 } from './googleAuth';
 import {
+  assertSyncKeyVerifiedForPush,
   deserializeWorkspaceFromSync,
   encryptBackupPayload,
   formatBackupFilename,
@@ -467,8 +469,14 @@ async function tryDropboxPull(
     },
   });
   if (res.status === 409) {
-    // path/not_found on first sync is normal
-    return null;
+    const errText = await res.text().catch(() => '');
+    if (errText.includes('not_found')) {
+      // Genuine file-not-found on first sync
+      return null;
+    }
+    throw new Error(
+      `Dropbox download failed (HTTP 409): ${errText.slice(0, 120)}`
+    );
   }
   if (!res.ok) {
     throw new Error(
@@ -580,11 +588,11 @@ export async function pullWorkspaceFromProvider(
     throw new Error(`${getProviderName(provider.id)} pull is not supported.`);
   }
 
-  if (!rawText) return null;
+  // Only a genuine "file not found" returns null from the transport layer.
+  // An existing file with empty text ("") must reach deserializeWorkspaceFromSync and throw.
+  if (rawText === null) return null;
   const decoded = await deserializeWorkspaceFromSync(rawText, syncPassphrase);
-  if (decoded) {
-    await writeRemoteVaultMeta(provider.id, rawText);
-  }
+  await writeRemoteVaultMeta(provider.id, rawText);
   return decoded;
 }
 
@@ -594,9 +602,18 @@ export async function pushWorkspaceToProvider(
   options?: {
     syncPassphrase?: string;
     syncSalt?: string | null;
+    syncKeyCheck?: SyncKeyCheckValue | null;
     encryptionEnabled?: boolean;
   }
-): Promise<{ syncSaltUsed?: string }> {
+): Promise<{ syncSaltUsed?: string; syncKeyCheckUsed?: SyncKeyCheckValue }> {
+  const shouldEncrypt =
+    options?.encryptionEnabled !== undefined
+      ? options.encryptionEnabled
+      : Boolean((options?.syncPassphrase || '').trim());
+  if (shouldEncrypt) {
+    assertSyncKeyVerifiedForPush(options?.syncSalt);
+  }
+
   if (!provider.connected) {
     throw new Error(`${getProviderName(provider.id)} is not connected.`);
   }
@@ -609,8 +626,11 @@ export async function pushWorkspaceToProvider(
     );
   }
 
-  const { serialized: serializedPayload, syncSaltUsed } =
-    await serializeWorkspaceForSync(data, options);
+  const {
+    serialized: serializedPayload,
+    syncSaltUsed,
+    syncKeyCheckUsed,
+  } = await serializeWorkspaceForSync(data, options);
 
   if (provider.id === 'jivanlekh_cloud') {
     const token = resolveGoogleToken(provider);
@@ -620,7 +640,7 @@ export async function pushWorkspaceToProvider(
       serializedPayload
     );
     await writeRemoteVaultMeta('jivanlekh_cloud', serializedPayload);
-    return { syncSaltUsed };
+    return { syncSaltUsed, syncKeyCheckUsed };
   }
 
   if (provider.id === 'gdrive') {
@@ -631,7 +651,7 @@ export async function pushWorkspaceToProvider(
       serializedPayload
     );
     await writeRemoteVaultMeta('gdrive', serializedPayload);
-    return { syncSaltUsed };
+    return { syncSaltUsed, syncKeyCheckUsed };
   }
 
   if (provider.id === 'dropbox') {
@@ -641,7 +661,7 @@ export async function pushWorkspaceToProvider(
       serializedPayload
     );
     await writeRemoteVaultMeta('dropbox', serializedPayload);
-    return { syncSaltUsed };
+    return { syncSaltUsed, syncKeyCheckUsed };
   }
 
   if (provider.id === 'webdav') {
@@ -653,7 +673,7 @@ export async function pushWorkspaceToProvider(
       serializedPayload
     );
     await writeRemoteVaultMeta('webdav', serializedPayload);
-    return { syncSaltUsed };
+    return { syncSaltUsed, syncKeyCheckUsed };
   }
 
   if (provider.id === 'local_folder') {
@@ -669,7 +689,7 @@ export async function pushWorkspaceToProvider(
       serializedPayload
     );
     await writeRemoteVaultMeta('local_folder', serializedPayload);
-    return { syncSaltUsed };
+    return { syncSaltUsed, syncKeyCheckUsed };
   }
 
   throw new Error(`${getProviderName(provider.id)} push is not supported.`);

@@ -9,19 +9,32 @@ import type {
   SyncRulesConfig,
 } from '../types/jivanlekh';
 import { PROVIDER_CATALOG } from '../lib/providerCatalog';
-import { hasCachedSyncKey } from '../lib/cryptoBackup';
+import { isSyncKeyVerified } from '../lib/cryptoBackup';
 import { ProviderLogo } from './ProviderLogos';
 
+export type SyncRulesSaveAction =
+  | 'save_rules'
+  | 'enable_encryption'
+  | 'unlock_sync'
+  | 'change_passphrase'
+  | 'disable_encryption';
+
 export interface SyncRulesSaveRequest {
+  action: SyncRulesSaveAction;
   nextRules: SyncRulesConfig;
   passphrase: string;
   oldPassphrase?: string;
-  isPassphraseChange: boolean;
   forceReplaceUnreadableRemote?: boolean;
 }
 
+export type SyncReplaceConfirmKind =
+  | 'replace_unreadable_remote_encrypted'
+  | 'replace_unreadable_remote_enable'
+  | 'replace_unreadable_remote_unencrypted';
+
 export interface SyncRulesSaveResult {
   status: 'saved' | 'needs_replace_confirm' | 'error';
+  replaceKind?: SyncReplaceConfirmKind;
   message?: string;
 }
 
@@ -43,10 +56,42 @@ const INTERVAL_OPTIONS: { value: SyncIntervalMinutes; label: string }[] = [
   { value: 60, label: 'Every 60 min' },
 ];
 
-type PendingConfirmKind =
+type PendingConfirmState =
   | null
-  | { kind: 'disable_encryption'; request: SyncRulesSaveRequest }
-  | { kind: 'replace_unreadable_remote'; request: SyncRulesSaveRequest };
+  | {
+      kind: 'disable_encryption' | SyncReplaceConfirmKind;
+      request: SyncRulesSaveRequest;
+    };
+
+function getConfirmDialogCopy(
+  kind: 'disable_encryption' | SyncReplaceConfirmKind
+): { message: string; confirmLabel: string } {
+  switch (kind) {
+    case 'disable_encryption':
+      return {
+        message: 'Your notes will be uploaded unencrypted',
+        confirmLabel: 'Confirm & upload unencrypted',
+      };
+    case 'replace_unreadable_remote_unencrypted':
+      return {
+        message:
+          "The remote file can't be read with your old passphrase. Replace it with a new unencrypted copy of this device's data?",
+        confirmLabel: 'Replace with unencrypted copy',
+      };
+    case 'replace_unreadable_remote_enable':
+      return {
+        message:
+          "The remote file is already encrypted and can't be read with this passphrase. Replace it with a new encrypted copy of this device's data?",
+        confirmLabel: 'Replace remote copy',
+      };
+    case 'replace_unreadable_remote_encrypted':
+      return {
+        message:
+          "The remote file can't be read with your old passphrase. Replace it with a new encrypted copy of this device's data?",
+        confirmLabel: 'Replace remote copy',
+      };
+  }
+}
 
 export function SyncRulesModal({
   open,
@@ -57,14 +102,19 @@ export function SyncRulesModal({
   onSave,
 }: Props) {
   const [draft, setDraft] = useState<SyncRulesConfig>(rules);
-  const [passphrase, setPassphrase] = useState(runtimePassphrase);
-  const [oldPassphrase, setOldPassphrase] = useState('');
-  const [changePassphraseAfterRestart, setChangePassphraseAfterRestart] =
+  // Flow (a): Unlock sync (when encryption is on and no key is in memory after restart)
+  const [unlockPassphrase, setUnlockPassphrase] = useState('');
+  // Flow (b): Change passphrase (requires old passphrase + new passphrase)
+  const [showChangePassphraseFlow, setShowChangePassphraseFlow] =
     useState(false);
+  const [oldPassphrase, setOldPassphrase] = useState('');
+  const [newPassphrase, setNewPassphrase] = useState('');
+  // Turning encryption ON from off
+  const [enablePassphrase, setEnablePassphrase] = useState('');
   const [passphraseError, setPassphraseError] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
   const [pendingConfirm, setPendingConfirm] =
-    useState<PendingConfirmKind>(null);
+    useState<PendingConfirmState>(null);
 
   if (!open) return null;
 
@@ -72,21 +122,59 @@ export function SyncRulesModal({
     (p) => !p.secondaryBackupOnly && !p.comingSoon && providers[p.id]?.connected
   );
 
-  const hasSessionKey = hasCachedSyncKey(draft.syncSalt);
+  const hasSessionKey = isSyncKeyVerified(rules.syncSalt ?? draft.syncSalt);
   const wasEncrypted = Boolean(rules.syncEncryptionEnabled);
-  const hasUnlockedSession = hasSessionKey || Boolean(runtimePassphrase.trim());
+  const hasUnlockedSession = hasSessionKey;
+  const isDisableUnlockStep =
+    wasEncrypted && !draft.syncEncryptionEnabled && !hasUnlockedSession;
+  const isUnlockFlow =
+    wasEncrypted &&
+    Boolean(draft.syncEncryptionEnabled) &&
+    !hasUnlockedSession &&
+    !showChangePassphraseFlow;
+  const isChangeFlow =
+    wasEncrypted &&
+    Boolean(draft.syncEncryptionEnabled) &&
+    showChangePassphraseFlow;
+  const isEnableFlow = !wasEncrypted && Boolean(draft.syncEncryptionEnabled);
 
-  const runSaveRequest = async (request: SyncRulesSaveRequest) => {
+  const runSaveRequest = async (
+    request: SyncRulesSaveRequest,
+    options?: { openDisableConfirmAfterUnlock?: boolean }
+  ) => {
     setIsSaving(true);
     setPassphraseError(null);
     try {
       const result = await onSave(request);
       if (result.status === 'saved') {
+        if (options?.openDisableConfirmAfterUnlock) {
+          setUnlockPassphrase('');
+          setPendingConfirm({
+            kind: 'disable_encryption',
+            request: {
+              action: 'disable_encryption',
+              nextRules: draft,
+              passphrase: '',
+              oldPassphrase: request.passphrase,
+              forceReplaceUnreadableRemote: false,
+            },
+          });
+          return;
+        }
         setPendingConfirm(null);
         onClose();
-      } else if (result.status === 'needs_replace_confirm') {
+      } else if (
+        result.status === 'needs_replace_confirm' &&
+        request.action !== 'unlock_sync'
+      ) {
         setPendingConfirm({
-          kind: 'replace_unreadable_remote',
+          kind:
+            result.replaceKind ??
+            (request.action === 'disable_encryption'
+              ? 'replace_unreadable_remote_unencrypted'
+              : request.action === 'enable_encryption'
+                ? 'replace_unreadable_remote_enable'
+                : 'replace_unreadable_remote_encrypted'),
           request: { ...request, forceReplaceUnreadableRemote: true },
         });
       } else {
@@ -105,52 +193,123 @@ export function SyncRulesModal({
     }
   };
 
+  // Flow (a): Unlock sync — takes only current passphrase, never creates a salt, never reaches Replace
+  const handleUnlockSyncSubmit = async (openDisableConfirmAfterUnlock = false) => {
+    const trimmed = unlockPassphrase.trim();
+    if (!trimmed) {
+      setPassphraseError('Enter your current Sync Passphrase to unlock sync.');
+      return;
+    }
+    await runSaveRequest(
+      {
+        action: 'unlock_sync',
+        nextRules: openDisableConfirmAfterUnlock
+          ? { ...draft, syncEncryptionEnabled: true }
+          : draft,
+        passphrase: trimmed,
+        forceReplaceUnreadableRemote: false,
+      },
+      { openDisableConfirmAfterUnlock }
+    );
+  };
+
+  // Flow (b): Change passphrase — requires old passphrase and new passphrase
+  const handleChangePassphraseSubmit = async () => {
+    const trimmedOld = oldPassphrase.trim();
+    const trimmedNew = newPassphrase.trim();
+    if (!trimmedOld) {
+      setPassphraseError(
+        'Enter your current (old) Sync Passphrase to change it.'
+      );
+      return;
+    }
+    if (!trimmedNew) {
+      setPassphraseError('Enter a new Sync Passphrase.');
+      return;
+    }
+    if (trimmedOld === trimmedNew) {
+      setPassphraseError(
+        'New Sync Passphrase must be different from your current passphrase.'
+      );
+      return;
+    }
+    await runSaveRequest({
+      action: 'change_passphrase',
+      nextRules: draft,
+      oldPassphrase: trimmedOld,
+      passphrase: trimmedNew,
+      forceReplaceUnreadableRemote: false,
+    });
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (isSaving) return;
 
-    const trimmedNewPass = passphrase.trim();
-    const initialPass = runtimePassphrase.trim();
-    const turningEncryptionOff = wasEncrypted && !draft.syncEncryptionEnabled;
-    const isPassphraseChange =
-      wasEncrypted &&
-      Boolean(draft.syncEncryptionEnabled) &&
-      (hasUnlockedSession
-        ? Boolean(trimmedNewPass) && trimmedNewPass !== initialPass
-        : changePassphraseAfterRestart);
-
-    if (
-      draft.syncEncryptionEnabled &&
-      !trimmedNewPass &&
-      (!hasSessionKey || isPassphraseChange)
-    ) {
-      setPassphraseError(
-        isPassphraseChange
-          ? 'Enter a new Sync Passphrase.'
-          : 'Enter a Sync Passphrase to enable AES-256-GCM client-side encryption.'
-      );
+    // Turning encryption OFF -> require Unlock verification first if no key is unlocked in this session
+    if (isDisableUnlockStep) {
+      await handleUnlockSyncSubmit(true);
       return;
     }
 
-    const request: SyncRulesSaveRequest = {
-      nextRules: draft,
-      passphrase: draft.syncEncryptionEnabled ? trimmedNewPass : '',
-      oldPassphrase:
-        changePassphraseAfterRestart && !hasUnlockedSession
-          ? oldPassphrase.trim()
-          : initialPass,
-      isPassphraseChange,
-      forceReplaceUnreadableRemote: false,
-    };
-
-    if (turningEncryptionOff) {
+    // Turning encryption OFF (session key already unlocked/verified) -> confirm unencrypted upload
+    if (wasEncrypted && !draft.syncEncryptionEnabled) {
       setPassphraseError(null);
-      setPendingConfirm({ kind: 'disable_encryption', request });
+      setPendingConfirm({
+        kind: 'disable_encryption',
+        request: {
+          action: 'disable_encryption',
+          nextRules: draft,
+          passphrase: '',
+          oldPassphrase: (runtimePassphrase || unlockPassphrase).trim(),
+          forceReplaceUnreadableRemote: false,
+        },
+      });
       return;
     }
 
-    await runSaveRequest(request);
+    // Flow (a): Unlock sync after restart
+    if (isUnlockFlow) {
+      await handleUnlockSyncSubmit(false);
+      return;
+    }
+
+    // Flow (b): Change passphrase
+    if (isChangeFlow) {
+      await handleChangePassphraseSubmit();
+      return;
+    }
+
+    // Enabling encryption from off
+    if (isEnableFlow) {
+      const trimmedEnable = enablePassphrase.trim();
+      if (!trimmedEnable) {
+        setPassphraseError(
+          'Enter a Sync Passphrase to enable AES-256-GCM client-side encryption.'
+        );
+        return;
+      }
+      await runSaveRequest({
+        action: 'enable_encryption',
+        nextRules: draft,
+        passphrase: trimmedEnable,
+        forceReplaceUnreadableRemote: false,
+      });
+      return;
+    }
+
+    // Saving non-passphrase rules (encryption stays off, or already unlocked without changing passphrase)
+    await runSaveRequest({
+      action: 'save_rules',
+      nextRules: draft,
+      passphrase: '',
+      forceReplaceUnreadableRemote: false,
+    });
   };
+
+  const confirmDialogCopy = pendingConfirm
+    ? getConfirmDialogCopy(pendingConfirm.kind)
+    : null;
 
   return (
     <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-950/50 backdrop-blur-xs p-0 sm:p-4">
@@ -354,6 +513,7 @@ export function SyncRulesModal({
                 onChange={(e) => {
                   setPassphraseError(null);
                   setPendingConfirm(null);
+                  setShowChangePassphraseFlow(false);
                   setDraft((d) => ({
                     ...d,
                     syncEncryptionEnabled: e.target.checked,
@@ -363,32 +523,112 @@ export function SyncRulesModal({
               />
             </label>
 
+            {isDisableUnlockStep && (
+              <div className="p-3 rounded-xl border border-amber-200 dark:border-amber-900/60 bg-amber-50/40 dark:bg-amber-950/20 space-y-2">
+                <label className="block text-xs font-semibold text-slate-800 dark:text-slate-200">
+                  Unlock Sync — Enter Current Passphrase Before Turning Encryption Off
+                </label>
+                <input
+                  type="password"
+                  disabled={isSaving}
+                  value={unlockPassphrase}
+                  onChange={(e) => {
+                    setPassphraseError(null);
+                    setUnlockPassphrase(e.target.value);
+                  }}
+                  placeholder="Enter your current Sync Passphrase"
+                  className="w-full h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                />
+                <p className="text-[11px] text-slate-600 dark:text-slate-400">
+                  No sync key is unlocked in this session. Verify your current passphrase first before turning off encryption.
+                </p>
+              </div>
+            )}
+
             {draft.syncEncryptionEnabled && (
               <div className="p-3 rounded-xl border border-emerald-200 dark:border-emerald-900/60 bg-emerald-50/40 dark:bg-emerald-950/20 space-y-2.5">
-                {wasEncrypted && !hasUnlockedSession && (
-                  <label className="flex items-center gap-2 text-[11px] font-medium text-slate-700 dark:text-slate-300 cursor-pointer">
+                {/* Flow (a): Unlock sync (encryption ON, no key in memory after restart) */}
+                {isUnlockFlow && (
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <label className="block text-xs font-semibold text-slate-800 dark:text-slate-200">
+                        Unlock Sync — Current Passphrase
+                      </label>
+                      <button
+                        type="button"
+                        disabled={isSaving}
+                        onClick={() => {
+                          setPassphraseError(null);
+                          setPendingConfirm(null);
+                          setShowChangePassphraseFlow(true);
+                        }}
+                        className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400 hover:underline disabled:opacity-50"
+                      >
+                        Change passphrase
+                      </button>
+                    </div>
                     <input
-                      type="checkbox"
+                      type="password"
                       disabled={isSaving}
-                      checked={changePassphraseAfterRestart}
+                      value={unlockPassphrase}
                       onChange={(e) => {
                         setPassphraseError(null);
-                        setChangePassphraseAfterRestart(e.target.checked);
+                        setUnlockPassphrase(e.target.value);
                       }}
-                      className="h-3.5 w-3.5 accent-emerald-600"
+                      placeholder="Re-enter your current Sync Passphrase"
+                      className="w-full h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-emerald-500"
                     />
-                    <span>
-                      Change to a new passphrase (generates a new salt &amp; re-encrypts remote)
-                    </span>
-                  </label>
+                  </div>
                 )}
 
-                {wasEncrypted &&
-                  !hasUnlockedSession &&
-                  changePassphraseAfterRestart && (
+                {/* Unlocked session (not changing passphrase yet) */}
+                {wasEncrypted && hasUnlockedSession && !isChangeFlow && (
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-medium text-emerald-800 dark:text-emerald-300">
+                      Sync key is unlocked for this session.
+                    </span>
+                    <button
+                      type="button"
+                      disabled={isSaving}
+                      onClick={() => {
+                        setPassphraseError(null);
+                        setPendingConfirm(null);
+                        setOldPassphrase('');
+                        setNewPassphrase('');
+                        setShowChangePassphraseFlow(true);
+                      }}
+                      className="text-xs font-semibold text-emerald-700 dark:text-emerald-400 hover:underline shrink-0 disabled:opacity-50"
+                    >
+                      Change passphrase
+                    </button>
+                  </div>
+                )}
+
+                {/* Flow (b): Change passphrase (requires old passphrase + new passphrase) */}
+                {isChangeFlow && (
+                  <div className="space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-slate-800 dark:text-slate-200">
+                        Change Sync Passphrase
+                      </span>
+                      <button
+                        type="button"
+                        disabled={isSaving}
+                        onClick={() => {
+                          setPassphraseError(null);
+                          setPendingConfirm(null);
+                          setShowChangePassphraseFlow(false);
+                        }}
+                        className="text-[11px] font-semibold text-slate-600 dark:text-slate-400 hover:underline disabled:opacity-50"
+                      >
+                        {hasUnlockedSession
+                          ? 'Keep current passphrase'
+                          : 'Back to unlock'}
+                      </button>
+                    </div>
                     <div className="space-y-1">
                       <label className="block text-xs font-semibold text-slate-800 dark:text-slate-200">
-                        Current Sync Passphrase
+                        Current (Old) Sync Passphrase
                       </label>
                       <input
                         type="password"
@@ -402,34 +642,45 @@ export function SyncRulesModal({
                         className="w-full h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-emerald-500"
                       />
                     </div>
-                  )}
+                    <div className="space-y-1">
+                      <label className="block text-xs font-semibold text-slate-800 dark:text-slate-200">
+                        New Sync Passphrase
+                      </label>
+                      <input
+                        type="password"
+                        disabled={isSaving}
+                        value={newPassphrase}
+                        onChange={(e) => {
+                          setPassphraseError(null);
+                          setNewPassphrase(e.target.value);
+                        }}
+                        placeholder="Enter new Sync Passphrase"
+                        className="w-full h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                      />
+                    </div>
+                  </div>
+                )}
 
-                <div className="space-y-1">
-                  <label className="block text-xs font-semibold text-slate-800 dark:text-slate-200">
-                    {wasEncrypted &&
-                    !hasUnlockedSession &&
-                    changePassphraseAfterRestart
-                      ? 'New Sync Passphrase'
-                      : 'Sync Passphrase'}
-                  </label>
-                  <input
-                    type="password"
-                    disabled={isSaving}
-                    value={passphrase}
-                    onChange={(e) => {
-                      setPassphraseError(null);
-                      setPassphrase(e.target.value);
-                    }}
-                    placeholder={
-                      hasSessionKey
-                        ? 'Key unlocked for this session (enter a different passphrase to change)'
-                        : wasEncrypted && !changePassphraseAfterRestart
-                          ? 'Re-enter your current Sync Passphrase'
-                          : 'Enter Sync Passphrase (same on all devices)'
-                    }
-                    className="w-full h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-emerald-500"
-                  />
-                </div>
+                {/* Turning encryption ON from off */}
+                {isEnableFlow && (
+                  <div className="space-y-1">
+                    <label className="block text-xs font-semibold text-slate-800 dark:text-slate-200">
+                      Sync Passphrase
+                    </label>
+                    <input
+                      type="password"
+                      disabled={isSaving}
+                      value={enablePassphrase}
+                      onChange={(e) => {
+                        setPassphraseError(null);
+                        setEnablePassphrase(e.target.value);
+                      }}
+                      placeholder="Enter Sync Passphrase (same on all devices)"
+                      className="w-full h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                    />
+                  </div>
+                )}
+
                 <div className="space-y-1">
                   <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400">
                     Optional Passphrase Hint
@@ -464,7 +715,7 @@ export function SyncRulesModal({
               </div>
             )}
 
-            {pendingConfirm && !isSaving && (
+            {pendingConfirm && confirmDialogCopy && !isSaving && (
               <div
                 role="alertdialog"
                 aria-modal="false"
@@ -473,9 +724,7 @@ export function SyncRulesModal({
                 <div className="flex items-start gap-2.5">
                   <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
                   <p className="text-xs font-semibold text-amber-950 dark:text-amber-100 leading-relaxed">
-                    {pendingConfirm.kind === 'disable_encryption'
-                      ? 'Your notes will be uploaded unencrypted'
-                      : "The remote file can't be read with your old passphrase. Replace it with a new encrypted copy of this device's data?"}
+                    {confirmDialogCopy.message}
                   </p>
                 </div>
                 <div className="flex items-center justify-end gap-2">
@@ -495,9 +744,7 @@ export function SyncRulesModal({
                     }}
                     className="h-8 px-3 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold"
                   >
-                    {pendingConfirm.kind === 'disable_encryption'
-                      ? 'Confirm & upload unencrypted'
-                      : 'Replace remote copy'}
+                    {confirmDialogCopy.confirmLabel}
                   </button>
                 </div>
               </div>
@@ -529,7 +776,13 @@ export function SyncRulesModal({
               className="h-8.5 px-4 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold transition-colors inline-flex items-center gap-1.5 disabled:opacity-60"
             >
               {isSaving && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-              {isSaving ? 'Preparing encryption…' : 'Save Sync Rules'}
+              {isSaving
+                ? 'Preparing encryption…'
+                : isUnlockFlow || isDisableUnlockStep
+                  ? 'Unlock Sync'
+                  : isChangeFlow
+                    ? 'Change Passphrase'
+                    : 'Save Sync Rules'}
             </button>
           </div>
         </form>

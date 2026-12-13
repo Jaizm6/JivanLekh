@@ -245,6 +245,11 @@ export type SyncIntervalMinutes = 1 | 2 | 5 | 15 | 30 | 60;
 export type NetworkPreference = 'any' | 'wifi_only';
 export type BackupIntervalId = '6h' | '12h' | '24h' | '48h' | '7d' | 'manual';
 
+export interface SyncKeyCheckValue {
+  iv: string;
+  ciphertext: string;
+}
+
 export interface SyncRulesConfig {
   activeProvider: SyncProviderId;
   autoSyncOnEdit: boolean;
@@ -254,6 +259,8 @@ export interface SyncRulesConfig {
   syncPassphraseHint?: string;
   /** Random base64 salt generated once when sync encryption is first enabled or adopted from remote sync bundle. */
   syncSalt?: string | null;
+  /** Encrypted verification token ('jivanlekh-sync-key-check-v1') verifying the derived sync key matches this vault. */
+  syncKeyCheck?: SyncKeyCheckValue | null;
 }
 
 export interface BackupRulesConfig {

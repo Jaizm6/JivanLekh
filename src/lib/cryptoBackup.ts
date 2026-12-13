@@ -2,6 +2,7 @@ import type {
   AppLockPinHash,
   EncryptedVaultEnvelope,
   JivanlekhWorkspaceData,
+  SyncKeyCheckValue,
   WorkspaceSettings,
 } from '../types/jivanlekh';
 import {
@@ -18,8 +19,15 @@ export const LEGACY_PBKDF2_ITERATIONS = 100_000;
 export const PIN_PBKDF2_ITERATIONS = PBKDF2_ITERATIONS_NEW;
 export const MAX_SUPPORTED_SYNC_SCHEMA_VERSION = 2;
 export const JIVANLEKH_E2EE_SYNC_FORMAT = 'jivanlekh-e2ee-sync-v1';
+export const SYNC_KEY_CHECK_PLAINTEXT = 'jivanlekh-sync-key-check-v1';
+export const SYNC_KEY_CHECK_AAD = 'jivanlekh:sync-key-check:v1';
+export const WRONG_SYNC_PASSPHRASE_MESSAGE = 'Wrong sync passphrase';
+export const SYNC_KEY_NOT_VERIFIED_MESSAGE =
+  'Sync key not verified. Enter your passphrase.';
 export const SYNC_DECRYPT_MISMATCH_MESSAGE =
   "Sync encryption passphrase doesn't match the remote file. Enter the current passphrase.";
+export const SYNC_REMOTE_DAMAGED_MESSAGE =
+  'Remote sync file is damaged or incomplete';
 
 export class SyncDecryptError extends Error {
   readonly code = 'SYNC_DECRYPT_FAILED' as const;
@@ -30,6 +38,15 @@ export class SyncDecryptError extends Error {
   }
 }
 
+export class SyncRemoteDamagedError extends Error {
+  readonly code = 'SYNC_REMOTE_DAMAGED' as const;
+
+  constructor(message = SYNC_REMOTE_DAMAGED_MESSAGE) {
+    super(message);
+    this.name = 'SyncRemoteDamagedError';
+  }
+}
+
 export interface EncryptedSyncBundle {
   format: typeof JIVANLEKH_E2EE_SYNC_FORMAT;
   version: 1;
@@ -37,6 +54,8 @@ export interface EncryptedSyncBundle {
   kdf: 'PBKDF2-SHA256';
   /** Shared random salt for this encrypted sync vault so devices derive the session key once per salt. */
   syncSalt: string;
+  /** Encrypted verification token ('jivanlekh-sync-key-check-v1') so any device can verify its passphrase. */
+  syncKeyCheck?: SyncKeyCheckValue;
   updatedAt: string;
   envelope: EncryptedVaultEnvelope;
 }
@@ -44,11 +63,14 @@ export interface EncryptedSyncBundle {
 export interface SyncDeserializeResult {
   workspace: JivanlekhWorkspaceData;
   adoptedSyncSalt?: string;
+  remoteSyncKeyCheck?: SyncKeyCheckValue;
+  createdSyncKeyCheck?: SyncKeyCheckValue;
 }
 
 export interface SyncSerializeResult {
   serialized: string;
   syncSaltUsed?: string;
+  syncKeyCheckUsed?: SyncKeyCheckValue;
 }
 
 // ============================================================================
@@ -196,14 +218,24 @@ export async function verifyAppLockPin(
 // SYNC SESSION KEY CACHE (Salt-Only Keyed, Non-Extractable CryptoKey)
 // ============================================================================
 
+interface CachedSyncKeyEntry {
+  key: CryptoKey;
+  iterations: number;
+  verified: boolean;
+  syncKeyCheck?: SyncKeyCheckValue;
+}
+
 /**
  * In-memory cache of non-extractable AES-256-GCM CryptoKeys keyed ONLY by the
  * base64 salt string (never by passphrase text).
  */
-const syncAesKeyCache = new Map<
-  string,
-  { key: CryptoKey; iterations: number }
->();
+const syncAesKeyCache = new Map<string, CachedSyncKeyEntry>();
+
+/**
+ * Remembers the most recently observed remote header `syncKeyCheck` per salt
+ * so unlockSyncAesKey can verify against it even after the key cache is cleared.
+ */
+const lastRemoteSyncKeyCheckBySalt = new Map<string, SyncKeyCheckValue>();
 
 /**
  * Monotonically increasing request counter guarding async PBKDF2 key derivations
@@ -211,6 +243,45 @@ const syncAesKeyCache = new Map<
  * repopulate a cleared cache.
  */
 let syncKeyDerivationCounter = 0;
+
+export function isValidSyncKeyCheck(
+  value: unknown
+): value is SyncKeyCheckValue {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return false;
+  }
+  const obj = value as Record<string, unknown>;
+  return (
+    typeof obj.iv === 'string' &&
+    obj.iv.trim().length > 0 &&
+    typeof obj.ciphertext === 'string' &&
+    obj.ciphertext.trim().length > 0
+  );
+}
+
+export function setLastRemoteSyncKeyCheck(
+  saltB64: string,
+  check: SyncKeyCheckValue
+): void {
+  const cleanSalt = saltB64.trim();
+  if (!cleanSalt || !isValidSyncKeyCheck(check)) return;
+  if (
+    lastRemoteSyncKeyCheckBySalt.size >= 16 &&
+    !lastRemoteSyncKeyCheckBySalt.has(cleanSalt)
+  ) {
+    const oldest = lastRemoteSyncKeyCheckBySalt.keys().next().value;
+    if (oldest) lastRemoteSyncKeyCheckBySalt.delete(oldest);
+  }
+  lastRemoteSyncKeyCheckBySalt.set(cleanSalt, check);
+}
+
+export function getLastRemoteSyncKeyCheck(
+  saltB64?: string | null
+): SyncKeyCheckValue | null {
+  const cleanSalt = saltB64?.trim();
+  if (!cleanSalt) return null;
+  return lastRemoteSyncKeyCheckBySalt.get(cleanSalt) ?? null;
+}
 
 export function generateSyncSalt(): string {
   const bytes = crypto.getRandomValues(new Uint8Array(16));
@@ -222,9 +293,28 @@ export function clearSyncKeyCache(): void {
   syncAesKeyCache.clear();
 }
 
-export function hasCachedSyncKey(saltB64?: string | null): boolean {
+export function isSyncKeyVerified(saltB64?: string | null): boolean {
   if (!saltB64 || !saltB64.trim()) return false;
-  return syncAesKeyCache.has(saltB64.trim());
+  const entry = syncAesKeyCache.get(saltB64.trim());
+  return Boolean(entry?.verified);
+}
+
+export function hasCachedSyncKey(saltB64?: string | null): boolean {
+  return isSyncKeyVerified(saltB64);
+}
+
+export function assertSyncKeyVerifiedForPush(
+  saltB64?: string | null
+): CryptoKey {
+  const cleanSalt = saltB64?.trim() || '';
+  if (!cleanSalt) {
+    throw new Error(SYNC_KEY_NOT_VERIFIED_MESSAGE);
+  }
+  const entry = syncAesKeyCache.get(cleanSalt);
+  if (!entry || !entry.verified) {
+    throw new Error(SYNC_KEY_NOT_VERIFIED_MESSAGE);
+  }
+  return entry.key;
 }
 
 export function getCachedSyncKey(
@@ -232,7 +322,7 @@ export function getCachedSyncKey(
   expectedIterations?: number
 ): CryptoKey | null {
   const entry = syncAesKeyCache.get(saltB64);
-  if (!entry) return null;
+  if (!entry || !entry.verified) return null;
   if (
     expectedIterations !== undefined &&
     entry.iterations !== expectedIterations
@@ -246,7 +336,8 @@ export function cacheSyncKey(
   saltB64: string,
   key: CryptoKey,
   iterations: number,
-  requestId?: number
+  requestId?: number,
+  meta?: { verified?: boolean; syncKeyCheck?: SyncKeyCheckValue }
 ): boolean {
   if (requestId !== undefined && requestId !== syncKeyDerivationCounter) {
     return false;
@@ -255,7 +346,12 @@ export function cacheSyncKey(
     const oldest = syncAesKeyCache.keys().next().value;
     if (oldest) syncAesKeyCache.delete(oldest);
   }
-  syncAesKeyCache.set(saltB64, { key, iterations });
+  syncAesKeyCache.set(saltB64, {
+    key,
+    iterations,
+    verified: Boolean(meta?.verified),
+    syncKeyCheck: meta?.syncKeyCheck,
+  });
   return true;
 }
 
@@ -293,15 +389,71 @@ async function deriveAesGcmKey(
 }
 
 /**
- * Derives and caches the non-extractable AES-256-GCM sync CryptoKey once for a
- * given base64 salt (using 600,000 iterations by default).
- * Uses a monotonic request counter so an older derivation never overwrites a newer key.
+ * Encrypts the fixed key-check token with the derived AES-256-GCM sync key
+ * using a fresh random 12-byte IV.
  */
-export async function unlockSyncAesKey(
+export async function createSyncKeyCheck(
+  key: CryptoKey
+): Promise<SyncKeyCheckValue> {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const plaintextBytes = new TextEncoder().encode(SYNC_KEY_CHECK_PLAINTEXT);
+  const aadBytes = new TextEncoder().encode(SYNC_KEY_CHECK_AAD);
+  const encryptedBuffer = await crypto.subtle.encrypt(
+    {
+      name: 'AES-GCM',
+      iv: iv.buffer as ArrayBuffer,
+      additionalData: aadBytes.buffer as ArrayBuffer,
+    },
+    key,
+    plaintextBytes
+  );
+  return {
+    iv: toBase64Fast(iv),
+    ciphertext: toBase64Fast(new Uint8Array(encryptedBuffer)),
+  };
+}
+
+/**
+ * Verifies a derived AES-256-GCM sync key against a stored/remote syncKeyCheck.
+ * Returns true strictly when decryption succeeds and equals SYNC_KEY_CHECK_PLAINTEXT.
+ */
+export async function verifySyncKeyCheck(
+  key: CryptoKey,
+  check: SyncKeyCheckValue | null | undefined
+): Promise<boolean> {
+  if (!isValidSyncKeyCheck(check)) return false;
+  try {
+    const iv = fromBase64Fast(check.iv);
+    const ciphertext = fromBase64Fast(check.ciphertext);
+    if (iv.byteLength !== 12 || ciphertext.byteLength < 16) {
+      return false;
+    }
+    const aadBytes = new TextEncoder().encode(SYNC_KEY_CHECK_AAD);
+    const decryptedBuffer = await crypto.subtle.decrypt(
+      {
+        name: 'AES-GCM',
+        iv: iv.buffer as ArrayBuffer,
+        additionalData: aadBytes.buffer as ArrayBuffer,
+      },
+      key,
+      ciphertext.buffer as ArrayBuffer
+    );
+    const decoded = new TextDecoder().decode(decryptedBuffer);
+    return decoded === SYNC_KEY_CHECK_PLAINTEXT;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Creates and caches a brand-new verified AES-256-GCM sync key + syncKeyCheck
+ * when enabling sync encryption or changing to a new passphrase.
+ */
+export async function createVerifiedSyncKey(
   passphrase: string,
   saltB64: string,
   iterations = SYNC_PBKDF2_ITERATIONS
-): Promise<CryptoKey> {
+): Promise<{ key: CryptoKey; syncKeyCheck: SyncKeyCheckValue }> {
   const cleanPass = passphrase.trim();
   const cleanSalt = saltB64.trim();
   if (!cleanPass) {
@@ -313,7 +465,71 @@ export async function unlockSyncAesKey(
   const requestId = ++syncKeyDerivationCounter;
   const saltBytes = fromBase64Fast(cleanSalt);
   const key = await deriveAesGcmKey(cleanPass, saltBytes, iterations);
-  cacheSyncKey(cleanSalt, key, iterations, requestId);
+  const syncKeyCheck = await createSyncKeyCheck(key);
+  setLastRemoteSyncKeyCheck(cleanSalt, syncKeyCheck);
+  cacheSyncKey(cleanSalt, key, iterations, requestId, {
+    verified: true,
+    syncKeyCheck,
+  });
+  return { key, syncKeyCheck };
+}
+
+/**
+ * Derives the non-extractable AES-256-GCM sync CryptoKey for a given salt and
+ * MUST verify it against `syncKeyCheck` (local, else from the last remote header).
+ * Throws SyncDecryptError('Wrong sync passphrase') on mismatch or if no check exists.
+ */
+export async function unlockSyncAesKey(
+  passphrase: string,
+  saltB64: string,
+  optionsOrIterations?:
+    | number
+    | {
+        iterations?: number;
+        syncKeyCheck?: SyncKeyCheckValue | null;
+      }
+): Promise<CryptoKey> {
+  const cleanPass = passphrase.trim();
+  const cleanSalt = saltB64.trim();
+  if (!cleanPass) {
+    clearSyncKeyCache();
+    throw new SyncDecryptError(WRONG_SYNC_PASSPHRASE_MESSAGE);
+  }
+  if (!cleanSalt) {
+    clearSyncKeyCache();
+    throw new SyncDecryptError(WRONG_SYNC_PASSPHRASE_MESSAGE);
+  }
+
+  const iterations =
+    typeof optionsOrIterations === 'number'
+      ? optionsOrIterations
+      : optionsOrIterations?.iterations ?? SYNC_PBKDF2_ITERATIONS;
+  const explicitCheck =
+    typeof optionsOrIterations === 'object'
+      ? optionsOrIterations?.syncKeyCheck
+      : undefined;
+  const checkToVerify = isValidSyncKeyCheck(explicitCheck)
+    ? explicitCheck
+    : getLastRemoteSyncKeyCheck(cleanSalt);
+
+  if (!isValidSyncKeyCheck(checkToVerify)) {
+    clearSyncKeyCache();
+    throw new SyncDecryptError(WRONG_SYNC_PASSPHRASE_MESSAGE);
+  }
+
+  const requestId = ++syncKeyDerivationCounter;
+  const saltBytes = fromBase64Fast(cleanSalt);
+  const key = await deriveAesGcmKey(cleanPass, saltBytes, iterations);
+  const matches = await verifySyncKeyCheck(key, checkToVerify);
+  if (!matches) {
+    clearSyncKeyCache();
+    throw new SyncDecryptError(WRONG_SYNC_PASSPHRASE_MESSAGE);
+  }
+  setLastRemoteSyncKeyCheck(cleanSalt, checkToVerify);
+  cacheSyncKey(cleanSalt, key, iterations, requestId, {
+    verified: true,
+    syncKeyCheck: checkToVerify,
+  });
   return key;
 }
 
@@ -322,8 +538,7 @@ export type EncryptedEnvelope = EncryptedVaultEnvelope;
 /**
  * Encrypts a UTF-8 JSON payload locally using Web Crypto PBKDF2-SHA256 + AES-256-GCM.
  * When `reuseCachedKey: true` and `saltB64` is supplied, reuses the session's
- * cached non-extractable CryptoKey for that salt (deriving once if not cached)
- * and generates only a fresh random 12-byte IV.
+ * verified cached non-extractable CryptoKey and generates only a fresh random 12-byte IV.
  */
 export async function encryptPayloadAesGcm(
   plaintextJson: string,
@@ -334,6 +549,7 @@ export async function encryptPayloadAesGcm(
         aad?: string;
         saltB64?: string;
         reuseCachedKey?: boolean;
+        requireVerifiedKey?: boolean;
       }
 ): Promise<EncryptedEnvelope> {
   const aad =
@@ -342,6 +558,9 @@ export async function encryptPayloadAesGcm(
       : optionsOrAad?.aad ?? 'jivanlekh:sync:v1';
   const reuseCachedKey =
     typeof optionsOrAad === 'object' && Boolean(optionsOrAad?.reuseCachedKey);
+  const requireVerifiedKey =
+    typeof optionsOrAad === 'object' &&
+    Boolean(optionsOrAad?.requireVerifiedKey);
   const providedSaltB64 =
     typeof optionsOrAad === 'object' ? optionsOrAad?.saltB64?.trim() : undefined;
 
@@ -349,9 +568,20 @@ export async function encryptPayloadAesGcm(
   const saltBytes = fromBase64Fast(saltB64);
   const iv = crypto.getRandomValues(new Uint8Array(12));
 
-  let key: CryptoKey | null = reuseCachedKey
-    ? getCachedSyncKey(saltB64, SYNC_PBKDF2_ITERATIONS)
-    : null;
+  let key: CryptoKey | null = null;
+  let iterationsUsed = SYNC_PBKDF2_ITERATIONS;
+
+  if (requireVerifiedKey) {
+    key = assertSyncKeyVerifiedForPush(saltB64);
+    const entry = syncAesKeyCache.get(saltB64);
+    iterationsUsed = entry?.iterations ?? SYNC_PBKDF2_ITERATIONS;
+  } else if (reuseCachedKey) {
+    const entry = syncAesKeyCache.get(saltB64);
+    if (entry?.verified) {
+      key = entry.key;
+      iterationsUsed = entry.iterations;
+    }
+  }
 
   if (!key) {
     const cleanPass = (passphrase || '').trim();
@@ -360,11 +590,7 @@ export async function encryptPayloadAesGcm(
         'Sync passphrase is required for AES-256-GCM encryption.'
       );
     }
-    const requestId = reuseCachedKey ? ++syncKeyDerivationCounter : undefined;
     key = await deriveAesGcmKey(cleanPass, saltBytes, SYNC_PBKDF2_ITERATIONS);
-    if (reuseCachedKey) {
-      cacheSyncKey(saltB64, key, SYNC_PBKDF2_ITERATIONS, requestId);
-    }
   }
 
   const plaintextBytes = new TextEncoder().encode(plaintextJson);
@@ -382,7 +608,7 @@ export async function encryptPayloadAesGcm(
     v: 2,
     alg: 'AES-256-GCM',
     kdf: 'PBKDF2-SHA256',
-    iterations: SYNC_PBKDF2_ITERATIONS,
+    iterations: iterationsUsed,
     salt: saltB64,
     iv: toBase64Fast(iv),
     aad,
@@ -586,14 +812,15 @@ export function validateDownloadedWorkspaceData(
  * Serializes workspace data for multi-drive sync:
  * - Strips transient unreadable note UI flags and all device-only settings
  *   (appLockPin, appLockPinHash, appLockEnabled, etc.)
- * - When encryption is enabled, reuses the session's cached non-extractable
- *   AES-256-GCM key for `syncSalt` and generates only a fresh 12-byte IV.
+ * - Push Guard: when encryption is enabled, strictly requires a verified sync key
+ *   in memory for `syncSalt` (blocking any push until verified).
  */
 export async function serializeWorkspaceForSync(
   data: JivanlekhWorkspaceData,
   options?: {
     syncPassphrase?: string;
     syncSalt?: string | null;
+    syncKeyCheck?: SyncKeyCheckValue | null;
     encryptionEnabled?: boolean;
   }
 ): Promise<SyncSerializeResult> {
@@ -614,11 +841,20 @@ export async function serializeWorkspaceForSync(
     return { serialized: plaintextJson };
   }
 
-  const saltToUse = options?.syncSalt?.trim() || generateSyncSalt();
-  const envelope = await encryptPayloadAesGcm(plaintextJson, cleanPass, {
+  const saltToUse = options?.syncSalt?.trim() || '';
+  const verifiedKey = assertSyncKeyVerifiedForPush(saltToUse);
+  const cachedEntry = syncAesKeyCache.get(saltToUse);
+  const keyCheck = isValidSyncKeyCheck(options?.syncKeyCheck)
+    ? options!.syncKeyCheck
+    : cachedEntry?.syncKeyCheck ??
+      getLastRemoteSyncKeyCheck(saltToUse) ??
+      (await createSyncKeyCheck(verifiedKey));
+
+  const envelope = await encryptPayloadAesGcm(plaintextJson, undefined, {
     aad: 'jivanlekh:sync:v1',
     saltB64: saltToUse,
     reuseCachedKey: true,
+    requireVerifiedKey: true,
   });
 
   const bundle: EncryptedSyncBundle = {
@@ -627,42 +863,49 @@ export async function serializeWorkspaceForSync(
     algorithm: 'AES-256-GCM',
     kdf: 'PBKDF2-SHA256',
     syncSalt: saltToUse,
+    syncKeyCheck: keyCheck,
     updatedAt: new Date().toISOString(),
     envelope,
   };
   return {
     serialized: JSON.stringify(bundle),
     syncSaltUsed: saltToUse,
+    syncKeyCheckUsed: keyCheck,
   };
+}
+
+function tryDecodeBase64(b64: string): Uint8Array | null {
+  try {
+    return fromBase64Fast(b64);
+  } catch {
+    return null;
+  }
 }
 
 /**
  * Parses, decrypts (if encrypted), and strictly validates a downloaded sync payload.
- * - Throws on invalid/corrupt JSON or invalid schema (never silently returns null)
- * - Adopts `syncSalt` from the remote bundle header (or legacy `envelope.salt`)
- * - Reuses the session's cached non-extractable CryptoKey when salt + iterations match,
- *   or derives once using `envelope.iterations` (defaulting to legacy 100,000) and caches
- *   only after decryption succeeds.
+ * - Throws SyncRemoteDamagedError on invalid/corrupt JSON, missing envelope fields,
+ *   or corrupted base64/IV lengths (never SyncDecryptError)
+ * - Records `syncKeyCheck` from the remote header and creates one if missing on legacy vaults
+ * - Marks the session key verified strictly after remote decryption succeeds
  */
 export async function deserializeWorkspaceFromSync(
   rawText: string,
   syncPassphrase?: string
-): Promise<SyncDeserializeResult | null> {
-  if (!rawText || !rawText.trim()) return null;
+): Promise<SyncDeserializeResult> {
+  if (typeof rawText !== 'string' || !rawText.trim()) {
+    throw new SyncRemoteDamagedError(SYNC_REMOTE_DAMAGED_MESSAGE);
+  }
 
   let parsed: unknown;
   try {
     parsed = JSON.parse(rawText);
   } catch {
-    throw new Error(
-      'Downloaded sync file is corrupted (not valid JSON). Local data was kept unchanged.'
-    );
+    throw new SyncRemoteDamagedError(SYNC_REMOTE_DAMAGED_MESSAGE);
   }
 
   if (!isPlainObject(parsed)) {
-    throw new Error(
-      'Downloaded sync file is invalid (expected a JSON object). Local data was kept unchanged.'
-    );
+    throw new SyncRemoteDamagedError(SYNC_REMOTE_DAMAGED_MESSAGE);
   }
 
   const maybeBundle = parsed as Partial<EncryptedSyncBundle>;
@@ -686,18 +929,35 @@ export async function deserializeWorkspaceFromSync(
       typeof envelope.iv !== 'string' ||
       typeof envelope.ciphertext !== 'string'
     ) {
-      throw new Error(
-        'Downloaded encrypted sync file is damaged (missing encryption envelope). Local data was kept unchanged.'
-      );
+      throw new SyncRemoteDamagedError(SYNC_REMOTE_DAMAGED_MESSAGE);
     }
 
     const remoteSalt =
       (typeof maybeBundle.syncSalt === 'string' && maybeBundle.syncSalt.trim()) ||
       envelope.salt.trim();
     if (!remoteSalt) {
-      throw new Error(
-        'Downloaded encrypted sync file is missing its salt. Local data was kept unchanged.'
-      );
+      throw new SyncRemoteDamagedError(SYNC_REMOTE_DAMAGED_MESSAGE);
+    }
+
+    const remoteSaltBytes = tryDecodeBase64(remoteSalt);
+    const ivBytes = tryDecodeBase64(envelope.iv);
+    const ciphertextBytes = tryDecodeBase64(envelope.ciphertext);
+    if (
+      !remoteSaltBytes ||
+      remoteSaltBytes.byteLength === 0 ||
+      !ivBytes ||
+      !ciphertextBytes ||
+      (envelope.alg !== 'XCHACHA20-POLY1305' &&
+        (ivBytes.byteLength !== 12 || ciphertextBytes.byteLength < 16))
+    ) {
+      throw new SyncRemoteDamagedError(SYNC_REMOTE_DAMAGED_MESSAGE);
+    }
+
+    const remoteCheck = isValidSyncKeyCheck(maybeBundle.syncKeyCheck)
+      ? maybeBundle.syncKeyCheck
+      : undefined;
+    if (remoteCheck) {
+      setLastRemoteSyncKeyCheck(remoteSalt, remoteCheck);
     }
 
     const envelopeIterations =
@@ -709,6 +969,7 @@ export async function deserializeWorkspaceFromSync(
 
     const cleanPass = (syncPassphrase || '').trim();
     let decryptedJson: string;
+    let activeKey: CryptoKey | null = null;
 
     if (envelope.alg === 'XCHACHA20-POLY1305') {
       if (!cleanPass) {
@@ -722,10 +983,15 @@ export async function deserializeWorkspaceFromSync(
         throw new SyncDecryptError();
       }
     } else {
-      const cachedKey = getCachedSyncKey(remoteSalt, envelopeIterations);
+      const cachedEntry = syncAesKeyCache.get(remoteSalt);
+      const cachedKey =
+        cachedEntry && cachedEntry.iterations === envelopeIterations
+          ? cachedEntry.key
+          : null;
       if (cachedKey) {
         try {
           decryptedJson = await decryptAesGcmWithKey(envelope, cachedKey);
+          activeKey = cachedKey;
         } catch {
           clearSyncKeyCache();
           if (!cleanPass) {
@@ -735,11 +1001,15 @@ export async function deserializeWorkspaceFromSync(
             const requestId = ++syncKeyDerivationCounter;
             const freshKey = await deriveAesGcmKey(
               cleanPass,
-              fromBase64Fast(remoteSalt),
+              remoteSaltBytes,
               envelopeIterations
             );
             decryptedJson = await decryptAesGcmWithKey(envelope, freshKey);
-            cacheSyncKey(remoteSalt, freshKey, envelopeIterations, requestId);
+            activeKey = freshKey;
+            cacheSyncKey(remoteSalt, freshKey, envelopeIterations, requestId, {
+              verified: true,
+              syncKeyCheck: remoteCheck,
+            });
           } catch {
             clearSyncKeyCache();
             throw new SyncDecryptError();
@@ -754,12 +1024,15 @@ export async function deserializeWorkspaceFromSync(
           const requestId = ++syncKeyDerivationCounter;
           const derivedKey = await deriveAesGcmKey(
             cleanPass,
-            fromBase64Fast(remoteSalt),
+            remoteSaltBytes,
             envelopeIterations
           );
           decryptedJson = await decryptAesGcmWithKey(envelope, derivedKey);
-          // Cache non-extractable CryptoKey keyed by salt ONLY after decryption succeeds
-          cacheSyncKey(remoteSalt, derivedKey, envelopeIterations, requestId);
+          activeKey = derivedKey;
+          cacheSyncKey(remoteSalt, derivedKey, envelopeIterations, requestId, {
+            verified: true,
+            syncKeyCheck: remoteCheck,
+          });
         } catch {
           clearSyncKeyCache();
           throw new SyncDecryptError();
@@ -771,14 +1044,30 @@ export async function deserializeWorkspaceFromSync(
     try {
       decryptedObj = JSON.parse(decryptedJson);
     } catch {
-      throw new Error(
-        'Decrypted sync file is not valid JSON. Local data was kept unchanged.'
-      );
+      throw new SyncRemoteDamagedError(SYNC_REMOTE_DAMAGED_MESSAGE);
+    }
+
+    let createdSyncKeyCheck: SyncKeyCheckValue | undefined;
+    if (activeKey) {
+      let effectiveCheck = remoteCheck;
+      if (!effectiveCheck) {
+        createdSyncKeyCheck = await createSyncKeyCheck(activeKey);
+        effectiveCheck = createdSyncKeyCheck;
+        setLastRemoteSyncKeyCheck(remoteSalt, effectiveCheck);
+      }
+      syncAesKeyCache.set(remoteSalt, {
+        key: activeKey,
+        iterations: envelopeIterations,
+        verified: true,
+        syncKeyCheck: effectiveCheck,
+      });
     }
 
     return {
       workspace: validateDownloadedWorkspaceData(decryptedObj),
       adoptedSyncSalt: remoteSalt,
+      ...(remoteCheck ? { remoteSyncKeyCheck: remoteCheck } : {}),
+      ...(createdSyncKeyCheck ? { createdSyncKeyCheck } : {}),
     };
   }
 

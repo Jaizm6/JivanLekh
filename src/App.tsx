@@ -75,11 +75,17 @@ import {
 } from './lib/syncMerge';
 import {
   SYNC_DECRYPT_MISMATCH_MESSAGE,
+  SYNC_KEY_NOT_VERIFIED_MESSAGE,
   SyncDecryptError,
+  SyncRemoteDamagedError,
+  WRONG_SYNC_PASSPHRASE_MESSAGE,
+  assertSyncKeyVerifiedForPush,
   clearSyncKeyCache,
+  createVerifiedSyncKey,
   generateSyncSalt,
-  hasCachedSyncKey,
+  getLastRemoteSyncKeyCheck,
   hashAppLockPin,
+  isSyncKeyVerified,
   normalizeBackupPassword,
   preserveLocalDeviceSettings,
   unlockSyncAesKey,
@@ -976,14 +982,13 @@ function AppWorkspace({
         );
         const runtimePass = syncRuntimePasswordRef.current.trim();
         let activeSyncSalt = syncRulesRef.current.syncSalt || null;
+        let activeSyncKeyCheck = syncRulesRef.current.syncKeyCheck ?? null;
         if (
           encryptionEnabled &&
           !runtimePass &&
-          !hasCachedSyncKey(activeSyncSalt)
+          !isSyncKeyVerified(activeSyncSalt)
         ) {
-          throw new Error(
-            'Enter your Sync Passphrase in Sync Rules before encrypted multi-drive sync.'
-          );
+          throw new Error(SYNC_KEY_NOT_VERIFIED_MESSAGE);
         }
         const activeSyncPassphrase = runtimePass || undefined;
         const pushSyncPassphrase = encryptionEnabled ? runtimePass : undefined;
@@ -1001,6 +1006,9 @@ function AppWorkspace({
               activeSyncPassphrase
             );
           } catch (pullErr) {
+            if (pullErr instanceof SyncRemoteDamagedError) {
+              throw pullErr;
+            }
             // PULL-FAILURE ABORT PATH: never merge and never push; keep local data untouched
             if (pullErr instanceof SyncDecryptError) {
               clearSyncKeyCache();
@@ -1010,15 +1018,26 @@ function AppWorkspace({
 
           const remote = pullResult?.workspace ?? null;
 
+          const pulledKeyCheck =
+            pullResult?.remoteSyncKeyCheck ?? pullResult?.createdSyncKeyCheck;
           if (
-            pullResult?.adoptedSyncSalt &&
-            pullResult.adoptedSyncSalt !== syncRulesRef.current.syncSalt
+            (pullResult?.adoptedSyncSalt &&
+              pullResult.adoptedSyncSalt !== syncRulesRef.current.syncSalt) ||
+            (pulledKeyCheck && !syncRulesRef.current.syncKeyCheck)
           ) {
-            activeSyncSalt = pullResult.adoptedSyncSalt;
-            setSyncRules((prev) => ({
-              ...prev,
-              syncSalt: pullResult.adoptedSyncSalt,
-            }));
+            if (pullResult?.adoptedSyncSalt) {
+              activeSyncSalt = pullResult.adoptedSyncSalt;
+            }
+            if (pulledKeyCheck) {
+              activeSyncKeyCheck = pulledKeyCheck;
+            }
+            const nextRules: SyncRulesConfig = {
+              ...syncRulesRef.current,
+              syncSalt: activeSyncSalt,
+              syncKeyCheck: activeSyncKeyCheck,
+            };
+            syncRulesRef.current = nextRules;
+            setSyncRules(nextRules);
           }
 
           // STEP 3: MERGE
@@ -1048,29 +1067,35 @@ function AppWorkspace({
             return;
           }
 
-          if (encryptionEnabled && !activeSyncSalt) {
-            activeSyncSalt = generateSyncSalt();
-            setSyncRules((prev) => ({
-              ...prev,
-              syncSalt: activeSyncSalt,
-            }));
+          // STEP 4: PUSH GUARD + PUSH
+          if (encryptionEnabled) {
+            assertSyncKeyVerifiedForPush(activeSyncSalt);
           }
 
-          // STEP 4: PUSH
           const pushRes = await pushWorkspaceToProvider(providerArg, merged, {
             syncPassphrase: pushSyncPassphrase,
             syncSalt: activeSyncSalt,
+            syncKeyCheck: activeSyncKeyCheck,
             encryptionEnabled,
           });
           if (
-            pushRes.syncSaltUsed &&
-            pushRes.syncSaltUsed !== syncRulesRef.current.syncSalt
+            (pushRes.syncSaltUsed &&
+              pushRes.syncSaltUsed !== syncRulesRef.current.syncSalt) ||
+            (pushRes.syncKeyCheckUsed && !syncRulesRef.current.syncKeyCheck)
           ) {
-            activeSyncSalt = pushRes.syncSaltUsed;
-            setSyncRules((prev) => ({
-              ...prev,
-              syncSalt: pushRes.syncSaltUsed,
-            }));
+            if (pushRes.syncSaltUsed) {
+              activeSyncSalt = pushRes.syncSaltUsed;
+            }
+            if (pushRes.syncKeyCheckUsed) {
+              activeSyncKeyCheck = pushRes.syncKeyCheckUsed;
+            }
+            const nextRules: SyncRulesConfig = {
+              ...syncRulesRef.current,
+              syncSalt: activeSyncSalt,
+              syncKeyCheck: activeSyncKeyCheck,
+            };
+            syncRulesRef.current = nextRules;
+            setSyncRules(nextRules);
           }
           lastSyncedHashByProviderRef.current[providerId] = finalHash;
         };
@@ -1078,6 +1103,9 @@ function AppWorkspace({
         try {
           await runSyncAttempt(activeProviderSnapshot);
         } catch (firstErr) {
+          if (firstErr instanceof SyncRemoteDamagedError) {
+            throw firstErr;
+          }
           // Never treat a pull decrypt failure as a Google auth error; abort sync cycle immediately
           if (firstErr instanceof SyncDecryptError) {
             clearSyncKeyCache();
@@ -1135,6 +1163,8 @@ function AppWorkspace({
       } catch (err) {
         if (err instanceof SyncDecryptError) {
           clearSyncKeyCache();
+          syncRuntimePasswordRef.current = '';
+          setSyncRuntimePassword('');
         }
         const msg =
           err instanceof SyncDecryptError
@@ -4429,10 +4459,10 @@ function AppWorkspace({
             providers={providers}
             onClose={() => setSyncRulesOpen(false)}
             onSave={async ({
+              action,
               nextRules,
               passphrase,
               oldPassphrase,
-              isPassphraseChange,
               forceReplaceUnreadableRemote,
             }) => {
               const prevRules = syncRulesRef.current;
@@ -4490,22 +4520,33 @@ function AppWorkspace({
                 return base;
               };
 
-              // Case 1: Encryption stays OFF
-              if (!prevEnabled && !nextEnabled) {
+              // Case 1: Saving non-passphrase rules while encryption stays OFF
+              if (action === 'save_rules' && !prevEnabled && !nextEnabled) {
                 clearSyncKeyCache();
                 syncRuntimePasswordRef.current = '';
                 setSyncRuntimePassword('');
                 const updated: SyncRulesConfig = {
                   ...nextRules,
                   syncEncryptionEnabled: false,
+                  syncSalt: null,
+                  syncKeyCheck: null,
                 };
                 syncRulesRef.current = updated;
                 setSyncRules(updated);
                 return { status: 'saved' };
               }
 
-              // Case 2: Turning encryption OFF (already confirmed "Your notes will be uploaded unencrypted")
-              if (prevEnabled && !nextEnabled) {
+              // Case 2: Turning encryption OFF (requires verified session passphrase first)
+              if (action === 'disable_encryption') {
+                if (
+                  prevEnabled &&
+                  (!prevPass || !isSyncKeyVerified(prevRules.syncSalt))
+                ) {
+                  return {
+                    status: 'error',
+                    message: SYNC_KEY_NOT_VERIFIED_MESSAGE,
+                  };
+                }
                 if (syncLockRef.current) {
                   return {
                     status: 'error',
@@ -4546,10 +4587,17 @@ function AppWorkspace({
                           }
                         }
                       } catch (pullErr) {
+                        if (pullErr instanceof SyncRemoteDamagedError) {
+                          throw pullErr;
+                        }
                         if (pullErr instanceof SyncDecryptError) {
                           clearSyncKeyCache();
                           if (!forceReplaceUnreadableRemote) {
-                            return { status: 'needs_replace_confirm' };
+                            return {
+                              status: 'needs_replace_confirm',
+                              replaceKind:
+                                'replace_unreadable_remote_unencrypted',
+                            };
                           }
                         } else {
                           throw pullErr;
@@ -4588,6 +4636,7 @@ function AppWorkspace({
                     ...nextRules,
                     syncEncryptionEnabled: false,
                     syncSalt: null,
+                    syncKeyCheck: null,
                   };
                   syncRulesRef.current = updated;
                   setSyncRules(updated);
@@ -4605,32 +4654,192 @@ function AppWorkspace({
                 }
               }
 
-              // Case 3: Re-entering the same passphrase after restart or updating non-passphrase rules
-              if (prevEnabled && nextEnabled && !isPassphraseChange) {
+              // Case 3: Unlock Sync (re-entry after restart) OR saving non-passphrase rules while unlocked
+              // Never generates a new salt and never reaches the Replace dialog.
+              if (
+                action === 'unlock_sync' ||
+                (action === 'save_rules' && prevEnabled && nextEnabled)
+              ) {
                 const existingSalt =
                   nextRules.syncSalt || prevRules.syncSalt || null;
-                if (newPass) {
-                  if (existingSalt) {
-                    await unlockSyncAesKey(newPass, existingSalt);
+                const existingKeyCheck =
+                  nextRules.syncKeyCheck ?? prevRules.syncKeyCheck ?? null;
+
+                if (action === 'save_rules') {
+                  if (!isSyncKeyVerified(existingSalt)) {
+                    return {
+                      status: 'error',
+                      message: SYNC_KEY_NOT_VERIFIED_MESSAGE,
+                    };
                   }
-                  syncRuntimePasswordRef.current = newPass;
-                  setSyncRuntimePassword(newPass);
+                  const updated: SyncRulesConfig = {
+                    ...nextRules,
+                    syncEncryptionEnabled: true,
+                    syncSalt: existingSalt,
+                    syncKeyCheck: existingKeyCheck,
+                  };
+                  syncRulesRef.current = updated;
+                  setSyncRules(updated);
+                  return { status: 'saved' };
                 }
+
+                if (!newPass) {
+                  return {
+                    status: 'error',
+                    message: WRONG_SYNC_PASSPHRASE_MESSAGE,
+                  };
+                }
+
+                if (activeProviderId) {
+                  if (syncLockRef.current) {
+                    return {
+                      status: 'error',
+                      message:
+                        'A sync is currently in progress. Please wait a moment and try again.',
+                    };
+                  }
+                  syncLockRef.current = true;
+                  try {
+                    const {
+                      computeWorkspaceHash,
+                      pullWorkspaceFromProvider,
+                    } = await import('./lib/providers');
+                    const providerSnapshot =
+                      await resolveActiveProviderSnapshot();
+                    let verifiedSalt = existingSalt;
+                    let verifiedKeyCheck = existingKeyCheck;
+
+                    if (providerSnapshot) {
+                      clearSyncKeyCache();
+                      const pullResult = await pullWorkspaceFromProvider(
+                        providerSnapshot,
+                        workspaceRef.current,
+                        newPass
+                      );
+                      if (pullResult?.adoptedSyncSalt) {
+                        verifiedSalt = pullResult.adoptedSyncSalt;
+                        verifiedKeyCheck =
+                          pullResult.remoteSyncKeyCheck ??
+                          pullResult.createdSyncKeyCheck ??
+                          verifiedKeyCheck ??
+                          getLastRemoteSyncKeyCheck(verifiedSalt);
+                      } else {
+                        await unlockSyncAesKey(newPass, verifiedSalt || '', {
+                          syncKeyCheck: existingKeyCheck,
+                        });
+                        verifiedKeyCheck =
+                          existingKeyCheck ??
+                          getLastRemoteSyncKeyCheck(verifiedSalt);
+                      }
+                      if (pullResult?.workspace) {
+                        const merged = mergeJivanlekhData(
+                          workspaceRef.current,
+                          pullResult.workspace
+                        );
+                        const localHash = await computeWorkspaceHash(
+                          workspaceRef.current
+                        );
+                        const mergedHash = await computeWorkspaceHash(merged);
+                        if (mergedHash !== localHash) {
+                          setWorkspace(recheckUnreadableNotesInMemory(merged));
+                        }
+                      }
+                    } else {
+                      clearSyncKeyCache();
+                      await unlockSyncAesKey(newPass, verifiedSalt || '', {
+                        syncKeyCheck: existingKeyCheck,
+                      });
+                      verifiedKeyCheck =
+                        existingKeyCheck ??
+                        getLastRemoteSyncKeyCheck(verifiedSalt);
+                    }
+
+                    syncRuntimePasswordRef.current = newPass;
+                    setSyncRuntimePassword(newPass);
+                    const updated: SyncRulesConfig = {
+                      ...nextRules,
+                      syncEncryptionEnabled: true,
+                      syncSalt: verifiedSalt,
+                      syncKeyCheck: verifiedKeyCheck,
+                    };
+                    syncRulesRef.current = updated;
+                    setSyncRules(updated);
+                    return { status: 'saved' };
+                  } catch (err) {
+                    if (err instanceof SyncRemoteDamagedError) {
+                      return {
+                        status: 'error',
+                        message: err.message,
+                      };
+                    }
+                    if (err instanceof SyncDecryptError) {
+                      clearSyncKeyCache();
+                      return {
+                        status: 'error',
+                        message: WRONG_SYNC_PASSPHRASE_MESSAGE,
+                      };
+                    }
+                    return {
+                      status: 'error',
+                      message:
+                        err instanceof Error
+                          ? err.message
+                          : 'Failed to unlock sync encryption.',
+                    };
+                  } finally {
+                    syncLockRef.current = false;
+                  }
+                }
+
+                // No connected remote provider: verify against local/last-remote syncKeyCheck only
+                try {
+                  clearSyncKeyCache();
+                  await unlockSyncAesKey(newPass, existingSalt || '', {
+                    syncKeyCheck: existingKeyCheck,
+                  });
+                } catch (err) {
+                  if (err instanceof SyncDecryptError) {
+                    clearSyncKeyCache();
+                    return {
+                      status: 'error',
+                      message: WRONG_SYNC_PASSPHRASE_MESSAGE,
+                    };
+                  }
+                  return {
+                    status: 'error',
+                    message:
+                      err instanceof Error
+                        ? err.message
+                        : 'Failed to unlock sync encryption.',
+                  };
+                }
+                const verifiedKeyCheck =
+                  existingKeyCheck ?? getLastRemoteSyncKeyCheck(existingSalt);
+                syncRuntimePasswordRef.current = newPass;
+                setSyncRuntimePassword(newPass);
                 const updated: SyncRulesConfig = {
                   ...nextRules,
                   syncEncryptionEnabled: true,
                   syncSalt: existingSalt,
+                  syncKeyCheck: verifiedKeyCheck,
                 };
                 syncRulesRef.current = updated;
                 setSyncRules(updated);
                 return { status: 'saved' };
               }
 
-              // Case 4: Turning encryption ON or changing to a NEW passphrase
+              // Case 4: Turning encryption ON (enable_encryption) OR changing to a NEW passphrase (change_passphrase)
               if (!newPass) {
                 return {
                   status: 'error',
                   message: 'Enter a Sync Passphrase.',
+                };
+              }
+              if (action === 'change_passphrase' && !prevPass) {
+                return {
+                  status: 'error',
+                  message:
+                    'Enter your current (old) Sync Passphrase to change it.',
                 };
               }
 
@@ -4646,7 +4855,11 @@ function AppWorkspace({
               try {
                 let workspaceToPush = workspaceRef.current;
                 let providerSnapshot: ProviderConnectionState | null = null;
-                let adoptedExistingSalt: string | null = null;
+                let caughtUpWithRemote = false;
+                let caughtUpRemoteSalt: string | null = null;
+                let caughtUpRemoteKeyCheck =
+                  prevRules.syncKeyCheck ?? null;
+                let caughtUpRemoteHash: string | null = null;
 
                 if (activeProviderId) {
                   const {
@@ -4657,50 +4870,81 @@ function AppWorkspace({
                   providerSnapshot = await resolveActiveProviderSnapshot();
 
                   if (providerSnapshot) {
-                    // Check before overwriting: pull remote and verify it can be read
-                    // with the old passphrase (or with no encryption) before pushing
+                    // Step 4a: Verify remote can be read with the old passphrase (or no encryption for enable_encryption)
                     let pullResult = null;
+                    if (action === 'change_passphrase') {
+                      // Clear cached key so prevPass is genuinely verified against the remote file
+                      clearSyncKeyCache();
+                    }
                     try {
                       pullResult = await pullWorkspaceFromProvider(
                         providerSnapshot,
                         workspaceRef.current,
-                        prevEnabled ? prevPass || undefined : undefined
+                        action === 'change_passphrase' ? prevPass : undefined
                       );
                     } catch (pullErr) {
+                      if (pullErr instanceof SyncRemoteDamagedError) {
+                        throw pullErr;
+                      }
                       if (pullErr instanceof SyncDecryptError) {
-                        if (!prevEnabled) {
-                          // Enabling encryption on a second device: try reading remote with newPass
-                          try {
-                            pullResult = await pullWorkspaceFromProvider(
-                              providerSnapshot,
-                              workspaceRef.current,
-                              newPass
-                            );
-                            if (pullResult?.adoptedSyncSalt) {
-                              adoptedExistingSalt = pullResult.adoptedSyncSalt;
-                            }
-                          } catch (secondErr) {
-                            if (secondErr instanceof SyncDecryptError) {
-                              clearSyncKeyCache();
-                              if (!forceReplaceUnreadableRemote) {
-                                return { status: 'needs_replace_confirm' };
-                              }
-                            } else {
-                              throw secondErr;
-                            }
+                        clearSyncKeyCache();
+                        // === CATCH-UP BEFORE REPLACE: try the new passphrase before ever offering "Replace" ===
+                        try {
+                          pullResult = await pullWorkspaceFromProvider(
+                            providerSnapshot,
+                            workspaceRef.current,
+                            newPass
+                          );
+                          if (pullResult?.adoptedSyncSalt) {
+                            caughtUpWithRemote = true;
+                            caughtUpRemoteSalt = pullResult.adoptedSyncSalt;
+                            caughtUpRemoteKeyCheck =
+                              pullResult.remoteSyncKeyCheck ??
+                              pullResult.createdSyncKeyCheck ??
+                              getLastRemoteSyncKeyCheck(caughtUpRemoteSalt);
                           }
-                        } else {
-                          clearSyncKeyCache();
-                          if (!forceReplaceUnreadableRemote) {
-                            return { status: 'needs_replace_confirm' };
+                        } catch (secondErr) {
+                          if (secondErr instanceof SyncRemoteDamagedError) {
+                            throw secondErr;
+                          }
+                          if (secondErr instanceof SyncDecryptError) {
+                            clearSyncKeyCache();
+                            // Both passphrases failed — offer Replace only now
+                            if (!forceReplaceUnreadableRemote) {
+                              return {
+                                status: 'needs_replace_confirm',
+                                replaceKind:
+                                  action === 'change_passphrase'
+                                    ? 'replace_unreadable_remote_encrypted'
+                                    : 'replace_unreadable_remote_enable',
+                              };
+                            }
+                          } else {
+                            // Transport error: never offer Replace and never overwrite
+                            throw secondErr;
                           }
                         }
                       } else {
+                        // Transport error: never offer Replace and never overwrite
                         throw pullErr;
                       }
                     }
 
+                    // If changing passphrase and remote had no encrypted bundle (null or plaintext),
+                    // still verify old passphrase against local/last-remote syncKeyCheck before rotating salt.
+                    if (
+                      action === 'change_passphrase' &&
+                      !pullResult?.adoptedSyncSalt
+                    ) {
+                      await unlockSyncAesKey(prevPass, prevRules.syncSalt || '', {
+                        syncKeyCheck: prevRules.syncKeyCheck ?? null,
+                      });
+                    }
+
                     if (pullResult?.workspace) {
+                      caughtUpRemoteHash = await computeWorkspaceHash(
+                        pullResult.workspace
+                      );
                       const merged = mergeJivanlekhData(
                         workspaceRef.current,
                         pullResult.workspace
@@ -4715,22 +4959,72 @@ function AppWorkspace({
                       }
                     }
 
-                    // New passphrase => always generate a fresh syncSalt (unless adopting matching salt on first enable)
-                    const nextSalt =
-                      !isPassphraseChange && adoptedExistingSalt
-                        ? adoptedExistingSalt
-                        : generateSyncSalt();
+                    // If catch-up succeeded with the new passphrase: adopt remote syncSalt, keep it,
+                    // do NOT re-encrypt with a new salt, and only push a normal merged sync if needed.
+                    if (caughtUpWithRemote && caughtUpRemoteSalt) {
+                      const mergedHash = await computeWorkspaceHash(
+                        workspaceToPush
+                      );
+                      if (
+                        !caughtUpRemoteHash ||
+                        mergedHash !== caughtUpRemoteHash
+                      ) {
+                        assertSyncKeyVerifiedForPush(caughtUpRemoteSalt);
+                        await pushWorkspaceToProvider(
+                          providerSnapshot,
+                          workspaceToPush,
+                          {
+                            syncPassphrase: newPass,
+                            syncSalt: caughtUpRemoteSalt,
+                            syncKeyCheck: caughtUpRemoteKeyCheck,
+                            encryptionEnabled: true,
+                          }
+                        );
+                      }
+                      lastSyncedHashByProviderRef.current[activeProviderId] =
+                        mergedHash;
+                      const syncedAt = new Date().toISOString();
+                      setProviders((prev) => ({
+                        ...prev,
+                        [activeProviderId]: {
+                          ...prev[activeProviderId],
+                          lastSyncedAt: syncedAt,
+                          lastError: null,
+                        },
+                      }));
+                      setLastGlobalSyncAt(syncedAt);
+                      setRuntimeStatus('synced');
+                      setStatusNote(null);
 
+                      syncRuntimePasswordRef.current = newPass;
+                      setSyncRuntimePassword(newPass);
+                      const updated: SyncRulesConfig = {
+                        ...nextRules,
+                        syncEncryptionEnabled: true,
+                        syncSalt: caughtUpRemoteSalt,
+                        syncKeyCheck: caughtUpRemoteKeyCheck,
+                      };
+                      syncRulesRef.current = updated;
+                      setSyncRules(updated);
+                      return { status: 'saved' };
+                    }
+
+                    // Normal rotation / first-time encryption / confirmed replace:
+                    // generate a fresh syncSalt, derive new key + syncKeyCheck, re-encrypt and push.
+                    const nextSalt = generateSyncSalt();
                     clearSyncKeyCache();
-                    await unlockSyncAesKey(newPass, nextSalt);
+                    const { syncKeyCheck: nextKeyCheck } =
+                      await createVerifiedSyncKey(newPass, nextSalt);
 
                     try {
+                      assertSyncKeyVerifiedForPush(nextSalt);
                       await pushWorkspaceToProvider(
                         providerSnapshot,
                         workspaceToPush,
                         {
                           syncPassphrase: newPass,
                           syncSalt: nextSalt,
+                          syncKeyCheck: nextKeyCheck,
                           encryptionEnabled: true,
                         }
                       );
@@ -4763,6 +5057,7 @@ function AppWorkspace({
                       ...nextRules,
                       syncEncryptionEnabled: true,
                       syncSalt: nextSalt,
+                      syncKeyCheck: nextKeyCheck,
                     };
                     syncRulesRef.current = updated;
                     setSyncRules(updated);
@@ -4770,21 +5065,38 @@ function AppWorkspace({
                   }
                 }
 
-                // No connected remote provider: generate a new salt and await derivation locally
+                // No connected remote provider:
+                // When changing passphrase, verify the old passphrase against syncKeyCheck first.
+                if (action === 'change_passphrase') {
+                  clearSyncKeyCache();
+                  await unlockSyncAesKey(prevPass, prevRules.syncSalt || '', {
+                    syncKeyCheck: prevRules.syncKeyCheck ?? null,
+                  });
+                }
+
                 const nextSalt = generateSyncSalt();
                 clearSyncKeyCache();
-                await unlockSyncAesKey(newPass, nextSalt);
+                const { syncKeyCheck: nextKeyCheck } =
+                  await createVerifiedSyncKey(newPass, nextSalt);
                 syncRuntimePasswordRef.current = newPass;
                 setSyncRuntimePassword(newPass);
                 const updated: SyncRulesConfig = {
                   ...nextRules,
                   syncEncryptionEnabled: true,
                   syncSalt: nextSalt,
+                  syncKeyCheck: nextKeyCheck,
                 };
                 syncRulesRef.current = updated;
                 setSyncRules(updated);
                 return { status: 'saved' };
               } catch (err) {
+                if (err instanceof SyncDecryptError) {
+                  clearSyncKeyCache();
+                  return {
+                    status: 'error',
+                    message: WRONG_SYNC_PASSPHRASE_MESSAGE,
+                  };
+                }
                 return {
                   status: 'error',
                   message:
