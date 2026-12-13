@@ -296,6 +296,66 @@ describe('snapshot sealing, migration, lock, rotation, and timeout', () => {
     expect(putSpy).not.toHaveBeenCalled();
   });
 
+  it('0. missing test: re-seals plaintext safety_x already stored in IndexedDB when only metadata is in local_device list', async () => {
+    const store = new IndexedDbSnapshotStore();
+    setSnapshotStore(store);
+    const plaintextTitle = 'Direct IDB Plaintext Safety Title';
+    const plaintextContent = 'Direct IDB unsealed body text that must be sealed';
+    const plaintextSafetyManifest = JSON.stringify(
+      {
+        format: 'jivanlekh-backup-v2',
+        version: 2,
+        createdAt: '2025-01-12T09:00:00.000Z',
+        destinationId: 'local_device',
+        algorithm: 'NONE',
+        itemCounts: { notes: 1, notebooks: 0, tags: 0, attachments: 0, workspaces: 0 },
+        workspace: makeWorkspace([
+          makeNote('n_idb_1', plaintextTitle, plaintextContent, ['idb-tag']),
+        ]),
+      },
+      null,
+      2
+    );
+
+    await store.put('safety_x', { payloadJson: plaintextSafetyManifest });
+    const metaOnlyRecord: BackupSnapshotRecord = {
+      id: 'safety_x',
+      destinationId: 'local_device',
+      filename: 'Jivanlekh-safety-before-import-2025-01-12-0900.json',
+      createdAt: '2025-01-12T09:00:00.000Z',
+      contentHash: 'hash_safety_x',
+      encrypted: false,
+      itemCount: 1,
+      sizeBytes: plaintextSafetyManifest.length,
+    };
+    localStorage.setItem(
+      LOCAL_DEVICE_SNAPSHOTS_KEY,
+      JSON.stringify([metaOnlyRecord])
+    );
+
+    await migrateLegacySnapshotsToStore();
+
+    expect(listBackupSnapshotsForDestination('local_device')).toEqual([]);
+    const safetyList = listSafetySnapshots();
+    expect(safetyList).toHaveLength(1);
+    expect(safetyList[0].id).toBe('safety_x');
+
+    const storedAfter = await store.get('safety_x');
+    expect(storedAfter?.payloadJson).toBeDefined();
+    expect(storedAfter!.payloadJson!).not.toContain(plaintextTitle);
+    expect(storedAfter!.payloadJson!).not.toContain(plaintextContent);
+
+    const restored = await extractWorkspaceFromSafetySnapshot(safetyList[0]);
+    expect(restored.notes).toHaveLength(1);
+    expect(restored.notes[0].title).toBe(plaintextTitle);
+    expect(restored.notes[0].content).toBe(plaintextContent);
+    expect(restored.notes[0].tags).toEqual(['idb-tag']);
+
+    const putSpy = vi.spyOn(store, 'put');
+    await migrateLegacySnapshotsToStore();
+    expect(putSpy).not.toHaveBeenCalled();
+  });
+
   it('3. lock: concurrent backup-style writes and migration resolve within 5s with both snapshots preserved', async () => {
     const legacyGdrivePayload = JSON.stringify({
       format: 'jivanlekh-backup-v2',

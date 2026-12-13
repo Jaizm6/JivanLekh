@@ -46,6 +46,12 @@ import {
   getSnapshotStore,
   type SnapshotContentPayload,
 } from './snapshotStore';
+import {
+  isQuotaExceededError,
+  reportStorageFailure,
+  type StorageWriteResult,
+  writeLocalStorageVerified,
+} from './storageErrors';
 
 export {
   downloadSnapshotAsFile,
@@ -355,28 +361,55 @@ export function readRemoteVaultMeta(
   }
 }
 
-async function writeRemoteVaultMeta(
+const REMOTE_VAULT_META_FAILURE_LABEL = 'Remote sync metadata';
+const REMOTE_VAULT_META_DEDUPE_MS = 60_000;
+const lastRemoteMetaFailureByLabel = new Map<string, number>();
+
+export function resetRemoteVaultMetaFailureDedupeForTests(): void {
+  lastRemoteMetaFailureByLabel.clear();
+}
+
+function reportRemoteVaultMetaFailure(res: StorageWriteResult): void {
+  const label = REMOTE_VAULT_META_FAILURE_LABEL;
+  const now = Date.now();
+  const lastReportedAt = lastRemoteMetaFailureByLabel.get(label);
+  if (
+    lastReportedAt !== undefined &&
+    now - lastReportedAt < REMOTE_VAULT_META_DEDUPE_MS
+  ) {
+    return;
+  }
+  lastRemoteMetaFailureByLabel.set(label, now);
+  reportStorageFailure(
+    label,
+    res.error || 'Failed to store remote sync metadata.',
+    { quotaExceeded: res.quotaExceeded }
+  );
+}
+
+export async function writeRemoteVaultMeta(
   providerId: ConcreteProviderId,
   rawPayloadText: string
-): Promise<{ ok: boolean; error?: string }> {
+): Promise<StorageWriteResult> {
   try {
     const hash = await sha256Hex(rawPayloadText);
     const meta: RemoteVaultMeta = {
       hash,
       timestamp: new Date().toISOString(),
     };
-    localStorage.setItem(
+    return writeLocalStorageVerified(
       `${REMOTE_VAULT_PREFIX}${providerId}`,
       JSON.stringify(meta)
     );
-    return { ok: true };
   } catch (err) {
     return {
       ok: false,
+      quotaExceeded: isQuotaExceededError(err),
       error:
         err instanceof Error
           ? err.message
           : 'Failed to store remote sync metadata.',
+      bytesWritten: 0,
     };
   }
 }
@@ -888,7 +921,10 @@ export async function pullWorkspaceFromProvider(
     syncPassphrase,
     options
   );
-  await writeRemoteVaultMeta(provider.id, rawText);
+  const metaRes = await writeRemoteVaultMeta(provider.id, rawText);
+  if (!metaRes.ok) {
+    reportRemoteVaultMetaFailure(metaRes);
+  }
   return decoded;
 }
 
@@ -935,7 +971,10 @@ export async function pushWorkspaceToProvider(
       'jivanlekh-cloud-sync.json',
       serializedPayload
     );
-    await writeRemoteVaultMeta('jivanlekh_cloud', serializedPayload);
+    const metaRes = await writeRemoteVaultMeta('jivanlekh_cloud', serializedPayload);
+    if (!metaRes.ok) {
+      reportRemoteVaultMetaFailure(metaRes);
+    }
     return { syncSaltUsed, syncKeyCheckUsed };
   }
 
@@ -946,7 +985,10 @@ export async function pushWorkspaceToProvider(
       'jivanlekh-sync.json',
       serializedPayload
     );
-    await writeRemoteVaultMeta('gdrive', serializedPayload);
+    const metaRes = await writeRemoteVaultMeta('gdrive', serializedPayload);
+    if (!metaRes.ok) {
+      reportRemoteVaultMetaFailure(metaRes);
+    }
     return { syncSaltUsed, syncKeyCheckUsed };
   }
 
@@ -956,7 +998,10 @@ export async function pushWorkspaceToProvider(
       '/jivanlekh-sync.json',
       serializedPayload
     );
-    await writeRemoteVaultMeta('dropbox', serializedPayload);
+    const metaRes = await writeRemoteVaultMeta('dropbox', serializedPayload);
+    if (!metaRes.ok) {
+      reportRemoteVaultMetaFailure(metaRes);
+    }
     return { syncSaltUsed, syncKeyCheckUsed };
   }
 
@@ -968,7 +1013,10 @@ export async function pushWorkspaceToProvider(
       'jivanlekh-sync.json',
       serializedPayload
     );
-    await writeRemoteVaultMeta('webdav', serializedPayload);
+    const metaRes = await writeRemoteVaultMeta('webdav', serializedPayload);
+    if (!metaRes.ok) {
+      reportRemoteVaultMetaFailure(metaRes);
+    }
     return { syncSaltUsed, syncKeyCheckUsed };
   }
 
@@ -984,7 +1032,10 @@ export async function pushWorkspaceToProvider(
       'jivanlekh-sync.json',
       serializedPayload
     );
-    await writeRemoteVaultMeta('local_folder', serializedPayload);
+    const metaRes = await writeRemoteVaultMeta('local_folder', serializedPayload);
+    if (!metaRes.ok) {
+      reportRemoteVaultMetaFailure(metaRes);
+    }
     return { syncSaltUsed, syncKeyCheckUsed };
   }
 

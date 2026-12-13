@@ -15,6 +15,11 @@ import {
 } from 'lucide-react';
 import type { NoteItem } from '../types/jivanlekh';
 import { stripInlineFormatting } from '../lib/inlineRichText';
+import {
+  reportStorageFailure,
+  type StorageWriteResult,
+  writeLocalStorageVerified,
+} from '../lib/storageErrors';
 
 export type ShareCardThemeId = 'warm_paper' | 'midnight_ink' | 'emerald_studio';
 
@@ -225,6 +230,18 @@ export function exportNoteAsShareCardPng(options: {
 
 const SCRATCHPAD_STORAGE_KEY = 'jivanlekh_popup_scratchpad_v1';
 
+export function persistScratchpadText(val: string): StorageWriteResult {
+  const res = writeLocalStorageVerified(SCRATCHPAD_STORAGE_KEY, val);
+  if (!res.ok) {
+    reportStorageFailure(
+      'Popup scratchpad',
+      res.error || 'Failed to save popup scratchpad.',
+      { quotaExceeded: res.quotaExceeded }
+    );
+  }
+  return res;
+}
+
 interface FloatingPopupNoteProps {
   currentNoteId: string;
   allNotes: NoteItem[];
@@ -293,11 +310,7 @@ export function FloatingPopupNote({
 
   const handleScratchChange = (val: string) => {
     setScratchText(val);
-    try {
-      localStorage.setItem(SCRATCHPAD_STORAGE_KEY, val);
-    } catch {
-      // ignore storage quota errors
-    }
+    persistScratchpadText(val);
   };
 
   if (minimized) {

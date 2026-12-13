@@ -1,3 +1,8 @@
+import {
+  reportStorageFailure,
+  writeLocalStorageVerified,
+} from './storageErrors';
+
 export interface NoteTemplateItem {
   id: string;
   name: string;
@@ -165,9 +170,22 @@ export function saveCustomNoteTemplate(input: {
   };
   const next = [created, ...existing];
   try {
-    window.localStorage.setItem(CUSTOM_TEMPLATES_STORAGE_KEY, JSON.stringify(next));
-  } catch {
-    // ignore storage quota errors
+    const res = writeLocalStorageVerified(
+      CUSTOM_TEMPLATES_STORAGE_KEY,
+      JSON.stringify(next)
+    );
+    if (!res.ok) {
+      reportStorageFailure(
+        'Custom templates',
+        res.error || 'Failed to save custom template.',
+        { quotaExceeded: res.quotaExceeded }
+      );
+    }
+  } catch (err) {
+    reportStorageFailure(
+      'Custom templates',
+      err instanceof Error ? err.message : 'Failed to save custom template.'
+    );
   }
   return created;
 }
@@ -175,9 +193,22 @@ export function saveCustomNoteTemplate(input: {
 export function deleteCustomNoteTemplate(templateId: string): NoteTemplateItem[] {
   const next = loadCustomNoteTemplates().filter((t) => t.id !== templateId);
   try {
-    window.localStorage.setItem(CUSTOM_TEMPLATES_STORAGE_KEY, JSON.stringify(next));
-  } catch {
-    // ignore
+    const res = writeLocalStorageVerified(
+      CUSTOM_TEMPLATES_STORAGE_KEY,
+      JSON.stringify(next)
+    );
+    if (!res.ok) {
+      reportStorageFailure(
+        'Custom templates',
+        res.error || 'Failed to delete custom template.',
+        { quotaExceeded: res.quotaExceeded }
+      );
+    }
+  } catch (err) {
+    reportStorageFailure(
+      'Custom templates',
+      err instanceof Error ? err.message : 'Failed to delete custom template.'
+    );
   }
   return next;
 }

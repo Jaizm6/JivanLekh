@@ -4,6 +4,12 @@ import type {
   LocalProReceipt,
   OwnerGatewayConfig,
 } from '../types/jivanlekh';
+import {
+  isQuotaExceededError,
+  reportStorageFailure,
+  type StorageWriteResult,
+  writeLocalStorageVerified,
+} from '../lib/storageErrors';
 
 const CLOUD_META_KEY = 'jivanlekh_cloud_meta_v1';
 
@@ -42,11 +48,30 @@ function readCloudMeta(): JivanlekhCloudMeta {
   }
 }
 
-function writeCloudMeta(meta: JivanlekhCloudMeta): void {
+export function writeCloudMeta(meta: JivanlekhCloudMeta): StorageWriteResult {
   try {
-    localStorage.setItem(CLOUD_META_KEY, JSON.stringify(meta));
-  } catch {
-    // Ignore storage quota errors cleanly for non-critical cloud metadata
+    const res = writeLocalStorageVerified(CLOUD_META_KEY, JSON.stringify(meta));
+    if (!res.ok) {
+      reportStorageFailure(
+        'Subscription metadata',
+        res.error || 'Failed to save subscription metadata.',
+        { quotaExceeded: res.quotaExceeded }
+      );
+    }
+    return res;
+  } catch (err) {
+    const quotaExceeded = isQuotaExceededError(err);
+    const message =
+      err instanceof Error
+        ? err.message
+        : 'Failed to save subscription metadata.';
+    reportStorageFailure('Subscription metadata', message, { quotaExceeded });
+    return {
+      ok: false,
+      quotaExceeded,
+      error: message,
+      bytesWritten: 0,
+    };
   }
 }
 

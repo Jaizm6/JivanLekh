@@ -7,6 +7,10 @@ import type {
   NoteItem,
   SensitiveNotePayload,
 } from '../types/jivanlekh';
+import {
+  reportStorageFailure,
+  writeLocalStorageVerified,
+} from './storageErrors';
 
 const DEVICE_MWK_STORAGE_KEY = 'jivanlekh_device_mwk_v2';
 export const PBKDF2_ITERATIONS_NEW = 600_000;
@@ -73,14 +77,18 @@ export function getOrCreateSessionMasterKey(): Uint8Array {
     return parsed;
   }
   const fresh = crypto.getRandomValues(new Uint8Array(32));
-  try {
-    localStorage.setItem(DEVICE_MWK_STORAGE_KEY, toBase64Fast(fresh));
-  } catch (err) {
-    throw new Error(
-      err instanceof Error
-        ? `Failed to save device master key to browser storage: ${err.message}`
-        : 'Failed to save device master key to browser storage.'
-    );
+  const res = writeLocalStorageVerified(
+    DEVICE_MWK_STORAGE_KEY,
+    toBase64Fast(fresh)
+  );
+  if (!res.ok) {
+    const msg = res.error
+      ? `Failed to save device master key to browser storage: ${res.error}`
+      : 'Failed to save device master key to browser storage.';
+    reportStorageFailure('Device encryption key', msg, {
+      quotaExceeded: res.quotaExceeded,
+    });
+    throw new Error(msg);
   }
   cachedMasterKey = fresh;
   return fresh;

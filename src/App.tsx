@@ -67,6 +67,7 @@ import {
   type StorageWriteResult,
   type WorkspaceLoadResult,
 } from './lib/storage';
+import { subscribeStorageFailures } from './lib/storageErrors';
 import {
   exportWorkspaceAsJsonFile,
   triggerBlobDownload,
@@ -467,7 +468,7 @@ function AppWorkspace({
     () => initialWorkspace
   );
   const [storageSaveError, setStorageSaveError] =
-    useState<StorageWriteResult | null>(() =>
+    useState<(StorageWriteResult & { label?: string }) | null>(() =>
       initialLoadResult.initialSaveResult &&
       !initialLoadResult.initialSaveResult.ok
         ? initialLoadResult.initialSaveResult
@@ -928,7 +929,7 @@ function AppWorkspace({
   useEffect(() => {
     const res = saveSyncRules(syncRules);
     if (!res.ok) {
-      setStorageSaveError(res);
+      setStorageSaveError({ ...res, label: 'Sync rules' });
     }
   }, [syncRules]);
 
@@ -944,16 +945,28 @@ function AppWorkspace({
   useEffect(() => {
     const res = saveBackupRules(backupRules);
     if (!res.ok) {
-      setStorageSaveError(res);
+      setStorageSaveError({ ...res, label: 'Backup rules' });
     }
   }, [backupRules]);
 
   useEffect(() => {
     const res = saveProviderStates(providers);
     if (!res.ok) {
-      setStorageSaveError(res);
+      setStorageSaveError({ ...res, label: 'Provider states' });
     }
   }, [providers]);
+
+  useEffect(() => {
+    return subscribeStorageFailures((failure) => {
+      setStorageSaveError({
+        ok: false,
+        error: failure.message,
+        quotaExceeded: failure.quotaExceeded,
+        bytesWritten: 0,
+        label: failure.label,
+      });
+    });
+  }, []);
 
   // Apply built-in JivanLekh-Next theme palette (Warm Sepia, Soft Sage, Midnight Blue, etc.)
   const activePalette = useMemo(() => {
@@ -3663,7 +3676,9 @@ function AppWorkspace({
           <div className="flex items-center gap-2 min-w-0">
             <AlertTriangle className="w-4 h-4 shrink-0 text-white" />
             <span className="text-xs sm:text-[13px] font-bold">
-              Changes are NOT being saved – storage full
+              Changes are NOT being saved
+              {storageSaveError.label ? ` (${storageSaveError.label})` : ''}
+              {storageSaveError.quotaExceeded ? ' – storage full' : ''}
             </span>
             {storageSaveError.error && !storageSaveError.quotaExceeded && (
               <span className="text-[11px] text-rose-100 truncate">

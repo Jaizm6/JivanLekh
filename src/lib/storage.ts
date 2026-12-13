@@ -18,6 +18,13 @@ import {
   isProviderComingSoon,
   isSecondaryBackupOnlyProvider,
 } from './providerCatalog';
+import {
+  isQuotaExceededError,
+  type StorageWriteResult,
+  writeLocalStorageVerified,
+} from './storageErrors';
+
+export type { StorageWriteResult } from './storageErrors';
 
 export const WORKSPACE_STORAGE_KEY = 'jivanlekh_workspace_v1';
 export const WORKSPACE_RECOVERY_KEY_PREFIX = 'jivanlekh_workspace_recovery_';
@@ -32,13 +39,6 @@ export const STORAGE_WARNING_THRESHOLD_PERCENT = 70;
 
 export const DEFAULT_WORKSPACE_ID = 'ws_personal';
 export const DEFAULT_GENERAL_NOTEBOOK_ID = 'nb_general';
-
-export interface StorageWriteResult {
-  ok: boolean;
-  error?: string;
-  quotaExceeded?: boolean;
-  bytesWritten: number;
-}
 
 export type WorkspaceLoadResult =
   | {
@@ -64,52 +64,6 @@ export interface LocalStorageUsageInfo {
   snapshotBytes: number;
   otherBytes: number;
   keyCount: number;
-}
-
-function isQuotaExceededError(err: unknown): boolean {
-  if (err instanceof DOMException) {
-    return (
-      err.name === 'QuotaExceededError' ||
-      err.name === 'NS_ERROR_DOM_QUOTA_REACHED' ||
-      err.code === 22 ||
-      err.code === 1014
-    );
-  }
-  if (err instanceof Error) {
-    return /quota/i.test(err.message);
-  }
-  return false;
-}
-
-function writeLocalStorageVerified(key: string, value: string): StorageWriteResult {
-  try {
-    localStorage.setItem(key, value);
-    const readBack = localStorage.getItem(key);
-    if (readBack !== value) {
-      return {
-        ok: false,
-        quotaExceeded: false,
-        error: 'Storage verification failed: written data could not be read back cleanly.',
-        bytesWritten: 0,
-      };
-    }
-    return {
-      ok: true,
-      bytesWritten: value.length,
-    };
-  } catch (err) {
-    const quotaExceeded = isQuotaExceededError(err);
-    return {
-      ok: false,
-      quotaExceeded,
-      error: quotaExceeded
-        ? 'Browser local storage quota exceeded.'
-        : err instanceof Error
-          ? err.message
-          : 'Failed to write to local storage.',
-      bytesWritten: 0,
-    };
-  }
 }
 
 export function measureLocalStorageUsage(): LocalStorageUsageInfo {
