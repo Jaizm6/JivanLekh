@@ -109,8 +109,8 @@ interface Props {
   onOpenSyncRules: () => void;
   onOpenBackupRules: () => void;
   onOpenPaymentModal: () => void;
-  onConnectCloud: () => void;
-  onDisconnectCloud: () => void;
+  onConnectGoogle: () => void;
+  onDisconnectGoogle: () => void;
   onActivateTrial: () => void;
   onBackupLocalNow: () => void;
   onImportWorkspace: (
@@ -354,8 +354,8 @@ export function SettingsView({
   onOpenSyncRules,
   onOpenBackupRules,
   onOpenPaymentModal,
-  onConnectCloud,
-  onDisconnectCloud,
+  onConnectGoogle,
+  onDisconnectGoogle,
   onActivateTrial,
   onBackupLocalNow,
   onImportWorkspace,
@@ -409,7 +409,7 @@ export function SettingsView({
 
   const activeNotes = workspace.notes.filter((n) => !n.deletedAt);
   const lockedNotesCount = activeNotes.filter((n) => n.locked).length;
-  const cloudProvider = providers.jivanlekh_cloud;
+  const googleProvider = providers.gdrive;
   const connectedProviderCount = Object.values(providers).filter(
     (p) => p.connected
   ).length;
@@ -949,8 +949,8 @@ export function SettingsView({
     </div>
   );
 
-  const accountDisplayName = cloudProvider.connected
-    ? cloudProvider.accountLabel || 'Jivanlekh Cloud'
+  const accountDisplayName = googleProvider.connected
+    ? googleProvider.accountLabel || 'Google Drive'
     : 'Jivanlekh Account';
 
   const sectionTitles: Record<SettingsSectionId, string> = {
@@ -1020,9 +1020,9 @@ export function SettingsView({
                         {accountDisplayName}
                       </div>
                       <p className="text-xs text-slate-500 dark:text-slate-400 truncate mt-0.5">
-                        {cloudProvider.connected
-                          ? `${planLabel} · Manage cloud & subscription`
-                          : `${planLabel} · Sign in, 14-day trial & Pro plans`}
+                        {googleProvider.connected
+                          ? `${planLabel} · Google Drive connected`
+                          : `${planLabel} · 14-day trial & Pro plans`}
                       </p>
                     </div>
                   </div>
@@ -1095,31 +1095,31 @@ export function SettingsView({
             {/* 1. PROFILE / ACCOUNT */}
             {activeSection === 'profile' && (
               <div className="space-y-4">
-                <SettingsCard caption="Jivanlekh Cloud Account">
+                <SettingsCard caption="Jivanlekh Account">
                   <CardRow
                     title={accountDisplayName}
                     description={
-                      cloudProvider.connected
-                        ? `Signed in · ${planLabel}`
-                        : 'Optional cloud account. Local notes and custom drives work offline without signing in.'
+                      googleProvider.connected
+                        ? `Google Drive connected · ${planLabel}`
+                        : 'Local-first notes work offline. Connect Google Drive or another drive in Sync & Backup if you want sync.'
                     }
                     control={
-                      cloudProvider.connected ? (
+                      googleProvider.connected ? (
                         <button
                           type="button"
-                          onClick={onDisconnectCloud}
+                          onClick={onDisconnectGoogle}
                           className="h-8 px-3.5 rounded-full border border-rose-200 dark:border-rose-900 text-rose-600 dark:text-rose-400 text-xs font-semibold"
                         >
-                          Sign Out
+                          Disconnect
                         </button>
                       ) : (
                         <button
                           type="button"
-                          onClick={onConnectCloud}
+                          onClick={onConnectGoogle}
                           className="h-8 px-3.5 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold inline-flex items-center gap-1.5"
                         >
                           <Cloud className="w-3.5 h-3.5" />
-                          Sign In
+                          Connect Google Drive
                         </button>
                       )
                     }

@@ -83,6 +83,15 @@ import {
   mergeJivanlekhData,
 } from './lib/syncMerge';
 import {
+  capturePendingJivanlekhCloudMigrationSync,
+  dismissLegacyCloudMigration,
+  hasPendingLegacyCloudMigration,
+  isLegacyJivanlekhCloudMigrated,
+  migrateLegacyJivanlekhCloudAtStartup,
+  retryLegacyCloudMigrationOnGoogleSignIn,
+  runManualLegacyCloudImport,
+} from './lib/legacyCloudMigration';
+import {
   MIN_SYNC_PASSPHRASE_LENGTH,
   SYNC_DECRYPT_MISMATCH_MESSAGE,
   SYNC_KEY_NOT_VERIFIED_MESSAGE,
@@ -491,9 +500,10 @@ function AppWorkspace({
   const clearStorageErrorForLabel = useCallback((label: string) => {
     setStorageSaveErrors((prev) => clearStorageErrorEntry(prev, label));
   }, []);
-  const [syncRules, setSyncRules] = useState<SyncRulesConfig>(() =>
-    loadSyncRules()
-  );
+  const [syncRules, setSyncRules] = useState<SyncRulesConfig>(() => {
+    capturePendingJivanlekhCloudMigrationSync();
+    return loadSyncRules();
+  });
   const [backupRules, setBackupRules] = useState<BackupRulesConfig>(() =>
     loadBackupRules()
   );
@@ -508,7 +518,7 @@ function AppWorkspace({
   const scheduledBackupLockRef = useRef(false);
   const scheduledBackupFailuresRef = useRef(0);
   const [scheduledBackupGoogleAuthDests, setScheduledBackupGoogleAuthDests] =
-    useState<Array<'gdrive' | 'jivanlekh_cloud'>>([]);
+    useState<Array<'gdrive'>>([]);
   const [reconnectingGoogleForBackup, setReconnectingGoogleForBackup] =
     useState(false);
   const [scheduledBackupFailureBanner, setScheduledBackupFailureBanner] =
@@ -657,6 +667,35 @@ function AppWorkspace({
     void import('./lib/providers').then((m) =>
       m.compactLegacyRemoteVaultMirrors()
     );
+    void migrationPromise
+      .then(async () => {
+        if (!mounted) return;
+        const legacyRes = await migrateLegacyJivanlekhCloudAtStartup({
+          getCurrentWorkspace: () => workspaceRef.current,
+          applyMergedWorkspace: (merged) => {
+            setWorkspace(recheckUnreadableNotesInMemory(merged));
+          },
+          syncPassphrase: syncRuntimePasswordRef.current,
+          onSyncRulesUpdated: (rules) => {
+            syncRulesRef.current = rules;
+            setSyncRules(rules);
+          },
+          onBackupRulesUpdated: (rules) => {
+            backupRulesRef.current = rules;
+            setBackupRules(rules);
+          },
+          onProvidersUpdated: (nextProviders) => {
+            providersRef.current = nextProviders;
+            setProviders(nextProviders);
+          },
+        });
+        if (mounted && legacyRes.notice) {
+          setStatusNote(legacyRes.notice);
+        }
+      })
+      .catch(() => {
+        // Non-fatal: migration flag stays unset so startup can retry
+      });
     return () => {
       mounted = false;
       if (delayTimer !== null) {
@@ -665,6 +704,53 @@ function AppWorkspace({
       }
     };
   }, []);
+
+  const gdriveConnected = Boolean(providers.gdrive?.connected);
+  const gdriveAccessToken = providers.gdrive?.credentials?.accessToken ?? null;
+  const gdriveMigrationReady = gdriveConnected && Boolean(gdriveAccessToken);
+  const prevGdriveMigrationReadyRef = useRef<boolean>(gdriveMigrationReady);
+
+  // Automatic non-interactive retry once per launch when Google connection becomes active while migration is pending
+  useEffect(() => {
+    const wasReady = prevGdriveMigrationReadyRef.current;
+    prevGdriveMigrationReadyRef.current = gdriveMigrationReady;
+    if (wasReady || !gdriveMigrationReady) return;
+    if (isLegacyJivanlekhCloudMigrated() || !hasPendingLegacyCloudMigration()) {
+      return;
+    }
+    let cancelled = false;
+    void retryLegacyCloudMigrationOnGoogleSignIn({
+      getCurrentWorkspace: () => workspaceRef.current,
+      applyMergedWorkspace: (merged) => {
+        setWorkspace(recheckUnreadableNotesInMemory(merged));
+      },
+      syncPassphrase: syncRuntimePasswordRef.current,
+      getAccessToken: () => gdriveAccessToken,
+      onSyncRulesUpdated: (rules) => {
+        syncRulesRef.current = rules;
+        setSyncRules(rules);
+      },
+      onBackupRulesUpdated: (rules) => {
+        backupRulesRef.current = rules;
+        setBackupRules(rules);
+      },
+      onProvidersUpdated: (nextProviders) => {
+        providersRef.current = nextProviders;
+        setProviders(nextProviders);
+      },
+    })
+      .then((res) => {
+        if (!cancelled && res.notice) {
+          setStatusNote(res.notice);
+        }
+      })
+      .catch(() => {
+        // Keep pending state untouched if retry throws unexpectedly
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [gdriveMigrationReady, gdriveAccessToken]);
 
   // Automatically migrate any existing legacy plaintext appLockPin to a salted PBKDF2 hash on startup
   useEffect(() => {
@@ -1019,20 +1105,6 @@ function AppWorkspace({
     applyAppLogoFavicon(workspace.settings?.appLogoId);
   }, [workspace.settings?.appLogoId]);
 
-  // Keep cloud subscription UI flag aligned with direct Google OAuth connection
-  useEffect(() => {
-    if (
-      providers.jivanlekh_cloud.connected &&
-      !subscription.meta.cloudOptInConnected
-    ) {
-      subscription.markCloudSignedIn();
-    }
-  }, [
-    providers.jivanlekh_cloud.connected,
-    subscription.meta.cloudOptInConnected,
-    subscription.markCloudSignedIn,
-  ]);
-
   // Helper: Perform Silent LWW Sync on a given provider
   const performProviderSync = useCallback(
     async (providerId: ConcreteProviderId, isManual: boolean) => {
@@ -1091,8 +1163,7 @@ function AppWorkspace({
           import('./lib/googleAuth'),
         ]);
 
-        const isGoogleProvider =
-          providerId === 'gdrive' || providerId === 'jivanlekh_cloud';
+        const isGoogleProvider = providerId === 'gdrive';
 
         let activeProviderSnapshot = targetProvider;
         if (isGoogleProvider) {
@@ -1102,13 +1173,7 @@ function AppWorkspace({
           );
           if (!token) {
             setRuntimeStatus('idle');
-            setStatusNote(
-              `${
-                providerId === 'jivanlekh_cloud'
-                  ? 'Jivanlekh Cloud'
-                  : 'Google Drive'
-              } needs quick re-auth · Click Sync`
-            );
+            setStatusNote('Google Drive needs quick re-auth · Click Sync');
             setProviders((prev) => ({
               ...prev,
               [providerId]: {
@@ -1393,8 +1458,7 @@ function AppWorkspace({
         return `${pad(dt.getHours())}:${pad(dt.getMinutes())}`;
       };
 
-      const isGoogleDest =
-        destinationId === 'gdrive' || destinationId === 'jivanlekh_cloud';
+      const isGoogleDest = destinationId === 'gdrive';
       const isGoogleExpiredError = (msg: string): boolean => {
         const low = msg.toLowerCase();
         return (
@@ -1660,7 +1724,7 @@ function AppWorkspace({
       let anySucceeded = false;
       let firstWarning: string | null = null;
       const failures: ScheduledBackupFailureItem[] = [];
-      const googleAuthNeededDests: Array<'gdrive' | 'jivanlekh_cloud'> = [];
+      const googleAuthNeededDests: Array<'gdrive'> = [];
 
       for (const dest of rules.enabledDestinations) {
         const destName = getProviderName(dest);
@@ -1692,7 +1756,7 @@ function AppWorkspace({
         let providerState =
           dest !== 'local_device' ? providersRef.current[dest] : undefined;
 
-        if (dest === 'gdrive' || dest === 'jivanlekh_cloud') {
+        if (dest === 'gdrive') {
           const token = getGoogleAccessToken();
           if (!token) {
             googleAuthNeededDests.push(dest);
@@ -1752,10 +1816,7 @@ function AppWorkspace({
             err instanceof Error
               ? err.message
               : `Scheduled backup to ${destName} failed.`;
-          if (
-            (dest === 'gdrive' || dest === 'jivanlekh_cloud') &&
-            isGoogleTokenError(msg)
-          ) {
+          if (dest === 'gdrive' && isGoogleTokenError(msg)) {
             if (!googleAuthNeededDests.includes(dest)) {
               googleAuthNeededDests.push(dest);
             }
@@ -1830,8 +1891,7 @@ function AppWorkspace({
         const nonGoogleAuthFailures = failures.filter(
           (f) =>
             !(
-              (f.destinationId === 'gdrive' ||
-                f.destinationId === 'jivanlekh_cloud') &&
+              f.destinationId === 'gdrive' &&
               googleAuthNeededDests.includes(f.destinationId)
             )
         );
@@ -1901,7 +1961,7 @@ function AppWorkspace({
           session.email ||
           session.displayName ||
           existing.accountLabel ||
-          (destId === 'jivanlekh_cloud' ? 'Cloud Account' : 'Google Drive');
+          'Google Drive';
         nextProviders[destId] = {
           ...existing,
           connected: true,
@@ -1938,19 +1998,16 @@ function AppWorkspace({
       setStatusNote(`${getProviderName(id)} uploads are coming soon.`);
       return;
     }
-    if (id === 'jivanlekh_cloud' || id === 'gdrive') {
+    if (id === 'gdrive') {
       try {
         const { connectGoogleAccount } = await import('./lib/googleAuth');
         const session = await connectGoogleAccount(
           providersRef.current[id]?.accountLabel
         );
-        if (id === 'jivanlekh_cloud') {
-          subscription.markCloudSignedIn();
-        }
         const label =
           session.email ||
           session.displayName ||
-          (id === 'jivanlekh_cloud' ? 'Cloud Account' : 'Google Drive');
+          'Google Drive';
         setProviders((prev) => ({
           ...prev,
           [id]: {
@@ -1975,12 +2032,7 @@ function AppWorkspace({
         );
       } catch (err) {
         const raw = err instanceof Error ? err.message : '';
-        setStatusNote(
-          raw ||
-            `${
-              id === 'jivanlekh_cloud' ? 'Jivanlekh Cloud' : 'Google Drive'
-            } sign-in cancelled.`
-        );
+        setStatusNote(raw || 'Google Drive sign-in cancelled.');
       }
       return;
     }
@@ -2014,16 +2066,9 @@ function AppWorkspace({
   };
 
   const handleDisconnectProvider = async (id: ConcreteProviderId) => {
-    if (id === 'jivanlekh_cloud' || id === 'gdrive') {
-      const otherGoogleId: ConcreteProviderId =
-        id === 'jivanlekh_cloud' ? 'gdrive' : 'jivanlekh_cloud';
-      if (!providersRef.current[otherGoogleId]?.connected) {
-        const { disconnectGoogleAccount } = await import('./lib/googleAuth');
-        await disconnectGoogleAccount();
-      }
-      if (id === 'jivanlekh_cloud') {
-        subscription.markCloudSignedOut();
-      }
+    if (id === 'gdrive') {
+      const { disconnectGoogleAccount } = await import('./lib/googleAuth');
+      await disconnectGoogleAccount();
     }
 
     setProviders((prev) => ({
@@ -4211,8 +4256,6 @@ function AppWorkspace({
               onDismissBackupWarning={() => setBackupStorageWarning(null)}
               syncingProviderId={syncingProviderId}
               backingUpDestId={backingUpDestId}
-              cloudMeta={subscription.meta}
-              planLabel={subscription.planLabel}
               onSyncNow={() => void handleTriggerSyncNow(true)}
               onOpenSyncRules={() => setSyncRulesOpen(true)}
               onOpenBackupRules={() => setBackupRulesOpen(true)}
@@ -4221,12 +4264,58 @@ function AppWorkspace({
               onBackupDestination={(dest) => void handleBackupDestination(dest)}
               onOpenRestore={(dest) => setRestoreDestId(dest)}
               onDisconnectProvider={(id) => void handleDisconnectProvider(id)}
-              onActivateTrial={() => void subscription.activateTrial()}
-              onOpenPaymentModal={() => setPaymentModalOpen(true)}
               onOpenConflictNote={(noteId) => {
                 setSelectedNoteId(noteId);
                 setActiveSection('all_notes');
                 setMobileShowEditor(true);
+              }}
+              onImportLegacyCloudSync={async (passphrase) => {
+                const res = await runManualLegacyCloudImport({
+                  getCurrentWorkspace: () => workspaceRef.current,
+                  applyMergedWorkspace: (merged) => {
+                    setWorkspace(recheckUnreadableNotesInMemory(merged));
+                  },
+                  syncPassphrase: passphrase,
+                  onGoogleConnected: (session) => {
+                    const label =
+                      session.email || session.displayName || 'Google Drive';
+                    setProviders((prev) => ({
+                      ...prev,
+                      gdrive: {
+                        ...prev.gdrive,
+                        connected: true,
+                        accountLabel: label,
+                        lastError: null,
+                        credentials: {
+                          accountLabel: label,
+                          accessToken: session.accessToken,
+                        },
+                      },
+                    }));
+                  },
+                  onSyncRulesUpdated: (rules) => {
+                    syncRulesRef.current = rules;
+                    setSyncRules(rules);
+                  },
+                  onBackupRulesUpdated: (rules) => {
+                    backupRulesRef.current = rules;
+                    setBackupRules(rules);
+                  },
+                  onProvidersUpdated: (nextProviders) => {
+                    providersRef.current = nextProviders;
+                    setProviders(nextProviders);
+                  },
+                });
+                if (res.status === 'merged' && res.notice) {
+                  setStatusNote(res.notice);
+                }
+                return res;
+              }}
+              onDismissLegacyCloudSync={() => {
+                dismissLegacyCloudMigration();
+                setStatusNote((prev) =>
+                  prev && /jivanlekh cloud/i.test(prev) ? null : prev
+                );
               }}
               onBack={handleNavigateBack}
             />
@@ -4298,9 +4387,9 @@ function AppWorkspace({
               onOpenSyncRules={() => setSyncRulesOpen(true)}
               onOpenBackupRules={() => setBackupRulesOpen(true)}
               onOpenPaymentModal={() => setPaymentModalOpen(true)}
-              onConnectCloud={() => void handleConnectProvider('jivanlekh_cloud')}
-              onDisconnectCloud={() =>
-                void handleDisconnectProvider('jivanlekh_cloud')
+              onConnectGoogle={() => void handleConnectProvider('gdrive')}
+              onDisconnectGoogle={() =>
+                void handleDisconnectProvider('gdrive')
               }
               onActivateTrial={() => void subscription.activateTrial()}
               onBackupLocalNow={() => void handleBackupDestination('local_device')}
@@ -4728,10 +4817,7 @@ function AppWorkspace({
                 if (!activeProviderId) return null;
                 const base = providersRef.current[activeProviderId];
                 if (!base?.connected) return null;
-                if (
-                  activeProviderId === 'gdrive' ||
-                  activeProviderId === 'jivanlekh_cloud'
-                ) {
+                if (activeProviderId === 'gdrive') {
                   const { ensureGoogleAccessToken } = await import(
                     './lib/googleAuth'
                   );

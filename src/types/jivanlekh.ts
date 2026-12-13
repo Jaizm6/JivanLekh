@@ -1,5 +1,4 @@
 export type SyncProviderId =
-  | 'jivanlekh_cloud'
   | 'gdrive'
   | 'dropbox'
   | 'webdav'

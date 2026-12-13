@@ -47,12 +47,6 @@ export interface ProviderMeta {
 
 export const PROVIDER_CATALOG: ProviderMeta[] = [
   {
-    id: 'jivanlekh_cloud',
-    name: 'Jivanlekh Cloud',
-    subtitle: 'Google OAuth appDataFolder sync & Pro account',
-    badge: 'Cloud',
-  },
-  {
     id: 'gdrive',
     name: 'Google Drive',
     subtitle: 'OAuth appDataFolder sync + Drive Backups folder',
@@ -149,10 +143,13 @@ export function hasConnectedPrimaryProvider(
   );
 }
 
-export function getProviderName(id: BackupDestinationId | 'none'): string {
+export function getProviderName(id: BackupDestinationId | 'none' | string): string {
   if (id === 'none') return 'None';
   if (id === 'local_device') return 'Local Device';
-  return PROVIDER_CATALOG.find((p) => p.id === id)?.name ?? id;
+  if (id === 'jivanlekh_cloud') {
+    return PROVIDER_CATALOG.find((p) => p.id === 'gdrive')?.name ?? 'Google Drive';
+  }
+  return PROVIDER_CATALOG.find((p) => p.id === id)?.name ?? String(id);
 }
 
 export function toSnapshotMetadataOnly(
@@ -176,10 +173,29 @@ export function listBackupSnapshotsForDestination(
   destinationId: BackupDestinationId
 ): BackupSnapshotRecord[] {
   try {
-    const raw = localStorage.getItem(`${SNAPSHOTS_KEY_PREFIX}${destinationId}`);
-    if (!raw) return [];
-    const list = JSON.parse(raw) as BackupSnapshotRecord[];
-    return Array.isArray(list) ? list.map(toSnapshotMetadataOnly) : [];
+    const readList = (key: string): BackupSnapshotRecord[] => {
+      const raw = localStorage.getItem(key);
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      if (!Array.isArray(parsed)) return [];
+      return (parsed as BackupSnapshotRecord[])
+        .filter((r) => Boolean(r) && typeof r === 'object' && !Array.isArray(r))
+        .map(toSnapshotMetadataOnly);
+    };
+    const primary = readList(`${SNAPSHOTS_KEY_PREFIX}${destinationId}`);
+    if (destinationId !== 'gdrive') {
+      return primary;
+    }
+    const legacy = readList(`${SNAPSHOTS_KEY_PREFIX}jivanlekh_cloud`).map((r) => ({
+      ...r,
+      destinationId: 'gdrive' as BackupDestinationId,
+    }));
+    if (legacy.length === 0) return primary;
+    const seen = new Set(primary.map((r) => r.id));
+    return [...primary, ...legacy.filter((r) => !seen.has(r.id))].sort(
+      (a, b) =>
+        parseSnapshotTimestamp(b.createdAt) - parseSnapshotTimestamp(a.createdAt)
+    );
   } catch {
     return [];
   }
@@ -699,6 +715,7 @@ export function hasLegacySnapshotsToMigrate(): boolean {
   const destinations: BackupDestinationId[] = [
     'local_device',
     ...PROVIDER_CATALOG.map((p) => p.id),
+    'jivanlekh_cloud' as BackupDestinationId,
   ];
   for (const dest of destinations) {
     const list = readRawSnapshotRecordsForDestination(dest);
@@ -892,6 +909,7 @@ export function migrateLegacySnapshotsToStore(): Promise<LegacySnapshotMigration
       const destinations: BackupDestinationId[] = [
         'local_device',
         ...PROVIDER_CATALOG.map((p) => p.id),
+        'jivanlekh_cloud' as BackupDestinationId,
       ];
 
       let abortedByTimeout = false;

@@ -1,11 +1,11 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   AlertTriangle,
-  ArrowLeft,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
   FolderArchive,
+  KeyRound,
   Loader2,
   RefreshCw,
   ShieldCheck,
@@ -16,7 +16,6 @@ import type {
   BackupFeedbackState,
   BackupRulesConfig,
   ConcreteProviderId,
-  JivanlekhCloudMeta,
   JivanlekhWorkspaceData,
   ProviderConnectionState,
   SyncRulesConfig,
@@ -28,6 +27,11 @@ import {
   listBackupSnapshotsForDestination,
   PROVIDER_CATALOG,
 } from '../lib/providerCatalog';
+import {
+  dismissLegacyCloudMigration,
+  shouldShowLegacyCloudImportCard,
+  type LegacyCloudMigrationResult,
+} from '../lib/legacyCloudMigration';
 import { SyncProviderRow } from './SyncProviderRow';
 
 interface Props {
@@ -44,8 +48,6 @@ interface Props {
   onDismissBackupWarning?: () => void;
   syncingProviderId: ConcreteProviderId | null;
   backingUpDestId: BackupDestinationId | null;
-  cloudMeta: JivanlekhCloudMeta;
-  planLabel: string;
   onSyncNow: () => void;
   onOpenSyncRules: () => void;
   onOpenBackupRules: () => void;
@@ -54,9 +56,11 @@ interface Props {
   onBackupDestination: (destId: BackupDestinationId) => void;
   onOpenRestore: (destId: BackupDestinationId) => void;
   onDisconnectProvider: (id: ConcreteProviderId) => void;
-  onActivateTrial: () => void;
-  onOpenPaymentModal: () => void;
   onOpenConflictNote?: (noteId: string) => void;
+  onImportLegacyCloudSync?: (
+    passphrase?: string
+  ) => Promise<LegacyCloudMigrationResult>;
+  onDismissLegacyCloudSync?: () => void;
   onBack?: () => void;
 }
 
@@ -84,8 +88,6 @@ export function SyncBackupPanel({
   onDismissBackupWarning,
   syncingProviderId,
   backingUpDestId,
-  cloudMeta,
-  planLabel,
   onSyncNow,
   onOpenSyncRules,
   onOpenBackupRules,
@@ -94,12 +96,72 @@ export function SyncBackupPanel({
   onBackupDestination,
   onOpenRestore,
   onDisconnectProvider,
-  onActivateTrial,
-  onOpenPaymentModal,
   onOpenConflictNote,
+  onImportLegacyCloudSync,
+  onDismissLegacyCloudSync,
   onBack,
 }: Props) {
   const [advancedOpen, setAdvancedOpen] = useState(false);
+  const [showLegacyImportCard, setShowLegacyImportCard] = useState(() =>
+    shouldShowLegacyCloudImportCard()
+  );
+  const [legacyImportPhase, setLegacyImportPhase] = useState<
+    'idle' | 'needs_passphrase' | 'unreadable' | 'error'
+  >('idle');
+  const [legacyImportBusy, setLegacyImportBusy] = useState(false);
+  const [legacyPassphrase, setLegacyPassphrase] = useState('');
+  const [legacyErrorMessage, setLegacyErrorMessage] = useState<string | null>(
+    null
+  );
+
+  useEffect(() => {
+    setShowLegacyImportCard(shouldShowLegacyCloudImportCard());
+  }, [providers.gdrive?.connected, workspace.notes.length, statusNote]);
+
+  const handleLegacyImportClick = async (passphraseArg?: string) => {
+    if (!onImportLegacyCloudSync || legacyImportBusy) return;
+    setLegacyImportBusy(true);
+    setLegacyErrorMessage(null);
+    const trimmed = (passphraseArg ?? '').trim();
+    try {
+      const res = await onImportLegacyCloudSync(trimmed || undefined);
+      setLegacyPassphrase('');
+      if (
+        res.status === 'merged' ||
+        res.status === 'no_remote_file' ||
+        res.status === 'migrated_config_only' ||
+        res.status === 'already_migrated' ||
+        res.status === 'dismissed' ||
+        res.status === 'not_needed'
+      ) {
+        setShowLegacyImportCard(false);
+        setLegacyImportPhase('idle');
+      } else if (res.status === 'needs_passphrase') {
+        setLegacyImportPhase('needs_passphrase');
+      } else if (res.status === 'unreadable_remote') {
+        setLegacyImportPhase('unreadable');
+        setLegacyErrorMessage("Couldn't read the old file");
+      } else if (res.status === 'pull_failed') {
+        setLegacyImportPhase('error');
+        setLegacyErrorMessage(
+          res.notice || 'Could not import your previous Jivanlekh Cloud sync.'
+        );
+      }
+    } finally {
+      setLegacyImportBusy(false);
+    }
+  };
+
+  const handleDismissLegacyCard = () => {
+    setLegacyPassphrase('');
+    setLegacyErrorMessage(null);
+    if (onDismissLegacyCloudSync) {
+      onDismissLegacyCloudSync();
+    } else {
+      dismissLegacyCloudMigration();
+    }
+    setShowLegacyImportCard(false);
+  };
 
   const primaryProviders = PROVIDER_CATALOG.filter((p) => !p.advanced);
   const advancedProviders = PROVIDER_CATALOG.filter((p) => p.advanced);
@@ -195,6 +257,123 @@ export function SyncBackupPanel({
               >
                 Dismiss
               </button>
+            )}
+          </div>
+        )}
+
+        {showLegacyImportCard && (
+          <div
+            data-testid="legacy-cloud-import-card"
+            className="p-3.5 sm:p-4 rounded-xl border border-emerald-200 dark:border-emerald-900/60 bg-white dark:bg-slate-900 shadow-2xs space-y-3"
+          >
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
+              <div className="min-w-0">
+                <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                  Import notes from your previous Jivanlekh Cloud sync
+                </p>
+                {legacyImportPhase === 'unreadable' && (
+                  <p className="text-xs text-rose-600 dark:text-rose-400 font-medium mt-0.5">
+                    Couldn't read the old file
+                  </p>
+                )}
+                {legacyImportPhase === 'error' && legacyErrorMessage && (
+                  <p className="text-xs text-rose-600 dark:text-rose-400 mt-0.5">
+                    {legacyErrorMessage}
+                  </p>
+                )}
+              </div>
+
+              {legacyImportPhase !== 'needs_passphrase' &&
+                legacyImportPhase !== 'unreadable' && (
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      disabled={legacyImportBusy || !onImportLegacyCloudSync}
+                      onClick={() => void handleLegacyImportClick()}
+                      className="h-8 px-3.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap disabled:opacity-60"
+                    >
+                      {legacyImportBusy && (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      )}
+                      Import
+                    </button>
+                    <button
+                      type="button"
+                      disabled={legacyImportBusy}
+                      onClick={handleDismissLegacyCard}
+                      className="h-8 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 whitespace-nowrap disabled:opacity-60"
+                    >
+                      Dismiss
+                    </button>
+                  </div>
+                )}
+
+              {legacyImportPhase === 'unreadable' && (
+                <div className="flex items-center gap-2 shrink-0 flex-wrap">
+                  <button
+                    type="button"
+                    disabled={legacyImportBusy}
+                    onClick={() => {
+                      setLegacyPassphrase('');
+                      setLegacyErrorMessage(null);
+                      setLegacyImportPhase('needs_passphrase');
+                    }}
+                    className="h-8 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold whitespace-nowrap disabled:opacity-60"
+                  >
+                    Try another passphrase
+                  </button>
+                  <button
+                    type="button"
+                    disabled={legacyImportBusy}
+                    onClick={handleDismissLegacyCard}
+                    className="h-8 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 whitespace-nowrap disabled:opacity-60"
+                  >
+                    Dismiss
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {legacyImportPhase === 'needs_passphrase' && (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void handleLegacyImportClick(legacyPassphrase);
+                }}
+                className="flex flex-col sm:flex-row sm:items-center gap-2 pt-1"
+              >
+                <div className="relative flex-1 min-w-0">
+                  <KeyRound className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="password"
+                    value={legacyPassphrase}
+                    onChange={(e) => setLegacyPassphrase(e.target.value)}
+                    placeholder="Enter sync passphrase for old file"
+                    autoComplete="new-password"
+                    className="w-full h-8.5 pl-8.5 pr-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs text-slate-900 dark:text-slate-100"
+                  />
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="submit"
+                    disabled={legacyImportBusy || !legacyPassphrase.trim()}
+                    className="h-8.5 px-3.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap disabled:opacity-60"
+                  >
+                    {legacyImportBusy && (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    )}
+                    Import
+                  </button>
+                  <button
+                    type="button"
+                    disabled={legacyImportBusy}
+                    onClick={handleDismissLegacyCard}
+                    className="h-8.5 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 whitespace-nowrap disabled:opacity-60"
+                  >
+                    Dismiss
+                  </button>
+                </div>
+              </form>
             )}
           </div>
         )}
@@ -369,9 +548,6 @@ export function SyncBackupPanel({
                 isSyncingProvider={syncingProviderId === meta.id}
                 isBackingUpProvider={backingUpDestId === meta.id}
                 hasConnectedPrimary={hasConnectedPrimary}
-                cloudSignedIn={cloudMeta.cloudOptInConnected}
-                trialActivated={cloudMeta.trialExplicitlyActivated}
-                planLabel={planLabel}
                 onConnect={onConnectProvider}
                 onSyncProvider={onSyncSingleProvider}
                 onBackupProvider={(id) => onBackupDestination(id)}
@@ -379,8 +555,6 @@ export function SyncBackupPanel({
                 onOpenBackupRules={onOpenBackupRules}
                 onOpenRestore={(id) => onOpenRestore(id)}
                 onDisconnect={onDisconnectProvider}
-                onActivateTrial={onActivateTrial}
-                onOpenPaymentModal={onOpenPaymentModal}
               />
             ))}
           </div>

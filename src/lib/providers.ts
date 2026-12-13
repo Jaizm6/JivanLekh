@@ -430,15 +430,14 @@ export async function writeRemoteVaultMeta(
  */
 export async function compactLegacyRemoteVaultMirrors(): Promise<void> {
   const realProviders: ConcreteProviderId[] = [
-    'jivanlekh_cloud',
     'gdrive',
     'dropbox',
     'webdav',
     'local_folder',
   ];
-  const secondaryProviders: ConcreteProviderId[] = ['mega', 's3'];
+  const secondaryOrRetiredProviders: string[] = ['jivanlekh_cloud', 'mega', 's3'];
 
-  for (const id of secondaryProviders) {
+  for (const id of secondaryOrRetiredProviders) {
     try {
       localStorage.removeItem(`${REMOTE_VAULT_PREFIX}${id}`);
     } catch {
@@ -593,7 +592,7 @@ export interface RemoteSyncArchiveResult {
 }
 
 function formatSyncArchiveFilename(
-  syncBaseName: 'jivanlekh-sync' | 'jivanlekh-cloud-sync',
+  syncBaseName: 'jivanlekh-sync',
   now = new Date()
 ): string {
   const stamp = now.toISOString().replace(/[:.]/g, '-');
@@ -602,7 +601,7 @@ function formatSyncArchiveFilename(
 
 function isSyncArchiveFilename(
   name: string,
-  syncBaseName: 'jivanlekh-sync' | 'jivanlekh-cloud-sync'
+  syncBaseName: 'jivanlekh-sync'
 ): boolean {
   return (
     name.startsWith(`${syncBaseName}.replaced-`) && name.endsWith('.json')
@@ -611,7 +610,7 @@ function isSyncArchiveFilename(
 
 async function tryGoogleDriveSyncArchive(
   accessToken: string | null,
-  syncBaseName: 'jivanlekh-sync' | 'jivanlekh-cloud-sync'
+  syncBaseName: 'jivanlekh-sync'
 ): Promise<RemoteSyncArchiveResult> {
   if (!accessToken) {
     throw new Error('Google login expired, tap to reconnect');
@@ -842,12 +841,6 @@ export async function archiveRemoteSyncFileIfExists(
     );
   }
 
-  if (provider.id === 'jivanlekh_cloud') {
-    return await tryGoogleDriveSyncArchive(
-      resolveGoogleToken(provider),
-      'jivanlekh-cloud-sync'
-    );
-  }
   if (provider.id === 'gdrive') {
     return await tryGoogleDriveSyncArchive(
       resolveGoogleToken(provider),
@@ -869,6 +862,25 @@ export async function archiveRemoteSyncFileIfExists(
   }
 
   throw new Error(`${getProviderName(provider.id)} archive is not supported.`);
+}
+
+/**
+ * Read-only pull of the legacy Jivanlekh Cloud sync file (`jivanlekh-cloud-sync.json`)
+ * from Google Drive appDataFolder using the existing pull transport.
+ * Never deletes or modifies the remote file.
+ */
+export async function pullLegacyJivanlekhCloudSync(
+  accessToken: string | null,
+  syncPassphrase?: string,
+  options?: {
+    ignoreCachedKey?: boolean;
+    preserveCacheOnError?: boolean;
+  }
+): Promise<SyncDeserializeResult | null> {
+  const token = accessToken || getGoogleAccessToken() || null;
+  const rawText = await tryGoogleAppDataPull(token, 'jivanlekh-cloud-sync.json');
+  if (rawText === null) return null;
+  return await deserializeWorkspaceFromSync(rawText, syncPassphrase, options);
 }
 
 export async function pullWorkspaceFromProvider(
@@ -894,10 +906,7 @@ export async function pullWorkspaceFromProvider(
 
   let rawText: string | null = null;
 
-  if (provider.id === 'jivanlekh_cloud') {
-    const token = resolveGoogleToken(provider);
-    rawText = await tryGoogleAppDataPull(token, 'jivanlekh-cloud-sync.json');
-  } else if (provider.id === 'gdrive') {
+  if (provider.id === 'gdrive') {
     const token = resolveGoogleToken(provider);
     rawText = await tryGoogleAppDataPull(token, 'jivanlekh-sync.json');
   } else if (provider.id === 'dropbox') {
@@ -971,18 +980,6 @@ export async function pushWorkspaceToProvider(
     syncSaltUsed,
     syncKeyCheckUsed,
   } = await serializeWorkspaceForSync(data, options);
-
-  if (provider.id === 'jivanlekh_cloud') {
-    const token = resolveGoogleToken(provider);
-    await tryGoogleAppDataPush(
-      token,
-      'jivanlekh-cloud-sync.json',
-      serializedPayload
-    );
-    const metaRes = await writeRemoteVaultMeta('jivanlekh_cloud', serializedPayload);
-    handleRemoteVaultMetaResult(metaRes);
-    return { syncSaltUsed, syncKeyCheckUsed };
-  }
 
   if (provider.id === 'gdrive') {
     const token = resolveGoogleToken(provider);
@@ -1132,16 +1129,7 @@ export async function createBackupSnapshotForDestination(
   }
 
   // Push to real destination FIRST; any failure throws so nothing pretends to succeed
-  if (destinationId === 'jivanlekh_cloud') {
-    const token = resolveGoogleToken(options.providerState);
-    await uploadGoogleDriveBackupSnapshot(
-      token,
-      record.filename,
-      uploadText,
-      false,
-      'jivanlekhCloudBackup'
-    );
-  } else if (destinationId === 'gdrive') {
+  if (destinationId === 'gdrive') {
     const token = resolveGoogleToken(options.providerState);
     await uploadGoogleDriveBackupSnapshot(
       token,

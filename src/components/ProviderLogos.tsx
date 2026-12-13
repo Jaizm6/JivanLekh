@@ -1,7 +1,6 @@
 import React from 'react';
 import type { ConcreteProviderId } from '../types/jivanlekh';
 import {
-  Cloud,
   Database,
   FolderSync,
   HardDrive,
@@ -18,14 +17,6 @@ export function ProviderLogo({
   const baseClass = `w-9 h-9 rounded-lg flex items-center justify-center shrink-0 border ${className}`.trim();
 
   switch (id) {
-    case 'jivanlekh_cloud':
-      return (
-        <div
-          className={`${baseClass} bg-emerald-50 dark:bg-emerald-950/50 border-emerald-200 dark:border-emerald-800 text-emerald-600 dark:text-emerald-400`}
-        >
-          <Cloud className="w-4.5 h-4.5" />
-        </div>
-      );
     case 'gdrive':
       return (
         <div

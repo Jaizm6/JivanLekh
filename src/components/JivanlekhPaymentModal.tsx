@@ -159,7 +159,7 @@ export function JivanlekhPaymentModal({
     await onActivateTrial();
     setStatusMsg({
       type: 'ok',
-      text: '14-Day Free Trial explicitly activated for your Jivanlekh Cloud account.',
+      text: '14-Day Free Trial explicitly activated for your Jivanlekh account.',
     });
   };
 
@@ -169,7 +169,7 @@ export function JivanlekhPaymentModal({
         <div className="flex items-center justify-between px-4 sm:px-5 py-3.5 border-b border-slate-200 dark:border-slate-800">
           <div>
             <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-              Jivanlekh Cloud Plans & Payment
+              Jivanlekh Pro Plans & Payment
             </h3>
             <p className="text-[11px] text-slate-500 dark:text-slate-400">
               Current tier: <span className="font-semibold text-emerald-600 dark:text-emerald-400">{planLabel}</span>

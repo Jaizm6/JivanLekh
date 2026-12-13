@@ -1,4 +1,5 @@
 import type {
+  BackupDestinationId,
   BackupRulesConfig,
   ConcreteProviderId,
   JivanlekhWorkspaceData,
@@ -268,7 +269,7 @@ export function createInitialWorkspaceData(): JivanlekhWorkspaceData {
       {
         id: 'note_welcome_jivanlekh',
         title: 'Welcome to Jivanlekh',
-        content: `# Jivanlekh Workspace\n\nJivanlekh combines **end-to-end encrypted privacy** with **silent item-level auto-sync**.\n\n## Active Capabilities\n- [x] Silent item-level Last-Write-Wins (LWW) merge across PC & mobile (zero conflict popups)\n- [x] Multi-destination rotating backups (last 4 snapshots per provider) with AES-256-GCM encryption\n- [x] 30-day Trash / Bin recovery using \`deletedAt\` tombstones\n- [x] Isolated Google Drive OAuth that never signs you into Jivanlekh Cloud\n- [ ] Connect your primary auto-sync drive in **Sync & Backup**`,
+        content: `# Jivanlekh Workspace\n\nJivanlekh combines **end-to-end encrypted privacy** with **silent item-level auto-sync**.\n\n## Active Capabilities\n- [x] Silent item-level Last-Write-Wins (LWW) merge across PC & mobile (zero conflict popups)\n- [x] Multi-destination rotating backups (last 4 snapshots per provider) with AES-256-GCM encryption\n- [x] 30-day Trash / Bin recovery using \`deletedAt\` tombstones\n- [x] Direct Google Drive OAuth sync into your private Drive app folder\n- [ ] Connect your primary auto-sync drive in **Sync & Backup**`,
         notebookId: 'nb_journal',
         tags: ['privacy', 'sync'],
         pinned: true,
@@ -281,7 +282,7 @@ export function createInitialWorkspaceData(): JivanlekhWorkspaceData {
       {
         id: 'note_sync_checklist',
         title: 'Cross-Device Sync Checklist',
-        content: `## Setup Checklist\n- [ ] Connect one primary auto-sync drive (Jivanlekh Cloud, Google Drive, Dropbox, WebDAV, or Syncthing folder)\n- [ ] Confirm edits debounce ~3 seconds and push silently\n- [ ] Configure multi-destination scheduled backups in **Backup Rules**\n\n> Tip: Lock sensitive notes with XChaCha20-Poly1305 Vault protection using the Lock button in the editor toolbar.`,
+        content: `## Setup Checklist\n- [ ] Connect one primary auto-sync drive (Google Drive, Dropbox, WebDAV, or Syncthing folder)\n- [ ] Confirm edits debounce ~3 seconds and push silently\n- [ ] Configure multi-destination scheduled backups in **Backup Rules**\n\n> Tip: Lock sensitive notes with XChaCha20-Poly1305 Vault protection using the Lock button in the editor toolbar.`,
         notebookId: 'nb_architecture',
         tags: ['sync', 'mobile'],
         pinned: false,
@@ -832,12 +833,20 @@ export const DEFAULT_SYNC_RULES: SyncRulesConfig = {
   syncKeyCheck: null,
 };
 
+export const LEGACY_JIVANLEKH_CLOUD_ID = 'jivanlekh_cloud';
+
 export function loadSyncRules(): SyncRulesConfig {
   try {
     const raw = localStorage.getItem(SYNC_RULES_STORAGE_KEY);
     if (!raw) return DEFAULT_SYNC_RULES;
-    const merged = { ...DEFAULT_SYNC_RULES, ...JSON.parse(raw) } as SyncRulesConfig;
-    if (
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    const merged = { ...DEFAULT_SYNC_RULES, ...parsed } as SyncRulesConfig;
+    const rawActive = parsed.activeProvider;
+    if (rawActive === LEGACY_JIVANLEKH_CLOUD_ID) {
+      merged.activeProvider = 'gdrive';
+    } else if (
+      typeof rawActive !== 'string' ||
+      (rawActive !== 'none' && !VALID_PROVIDER_ID_SET.has(rawActive)) ||
       isSecondaryBackupOnlyProvider(merged.activeProvider) ||
       isProviderComingSoon(merged.activeProvider)
     ) {
@@ -910,10 +919,27 @@ export function loadBackupRules(): BackupRulesConfig {
   try {
     const raw = localStorage.getItem(BACKUP_RULES_STORAGE_KEY);
     if (!raw) return DEFAULT_BACKUP_RULES;
-    const merged = { ...DEFAULT_BACKUP_RULES, ...JSON.parse(raw) } as BackupRulesConfig;
-    merged.enabledDestinations = (merged.enabledDestinations ?? []).filter(
-      (d) => !isProviderComingSoon(d)
-    );
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    const merged = { ...DEFAULT_BACKUP_RULES, ...parsed } as BackupRulesConfig;
+    const rawDests = Array.isArray(parsed.enabledDestinations)
+      ? parsed.enabledDestinations
+      : merged.enabledDestinations;
+    const seen = new Set<BackupDestinationId>();
+    const normalized: BackupDestinationId[] = [];
+    for (const item of rawDests ?? []) {
+      if (typeof item !== 'string') continue;
+      const mapped = item === LEGACY_JIVANLEKH_CLOUD_ID ? 'gdrive' : item;
+      const isKnown =
+        mapped === 'local_device' || VALID_PROVIDER_ID_SET.has(mapped);
+      if (!isKnown) continue;
+      const destId = mapped as BackupDestinationId;
+      if (isProviderComingSoon(destId)) continue;
+      if (!seen.has(destId)) {
+        seen.add(destId);
+        normalized.push(destId);
+      }
+    }
+    merged.enabledDestinations = normalized;
     return merged;
   } catch {
     return DEFAULT_BACKUP_RULES;
@@ -936,7 +962,6 @@ export function saveBackupRules(rules: BackupRulesConfig): StorageWriteResult {
 }
 
 const ALL_PROVIDER_IDS: ConcreteProviderId[] = [
-  'jivanlekh_cloud',
   'gdrive',
   'dropbox',
   'webdav',
@@ -944,6 +969,74 @@ const ALL_PROVIDER_IDS: ConcreteProviderId[] = [
   'mega',
   's3',
 ];
+const VALID_PROVIDER_ID_SET = new Set<string>(ALL_PROVIDER_IDS);
+
+export interface LegacyJivanlekhCloudInspection {
+  hasAnyReference: boolean;
+  wasConnected: boolean;
+  accountLabel?: string;
+}
+
+export function inspectLegacyJivanlekhCloudInStorage(): LegacyJivanlekhCloudInspection {
+  let hasSyncRuleRef = false;
+  let hasBackupRuleRef = false;
+  let wasConnected = false;
+  let accountLabel: string | undefined;
+
+  try {
+    const rawSync = localStorage.getItem(SYNC_RULES_STORAGE_KEY);
+    if (rawSync) {
+      const parsed = JSON.parse(rawSync) as Record<string, unknown>;
+      if (parsed?.activeProvider === LEGACY_JIVANLEKH_CLOUD_ID) {
+        hasSyncRuleRef = true;
+      }
+    }
+  } catch {
+    // Ignore parse error
+  }
+
+  try {
+    const rawBackup = localStorage.getItem(BACKUP_RULES_STORAGE_KEY);
+    if (rawBackup) {
+      const parsed = JSON.parse(rawBackup) as Record<string, unknown>;
+      if (
+        Array.isArray(parsed?.enabledDestinations) &&
+        parsed.enabledDestinations.includes(LEGACY_JIVANLEKH_CLOUD_ID)
+      ) {
+        hasBackupRuleRef = true;
+      }
+    }
+  } catch {
+    // Ignore parse error
+  }
+
+  try {
+    const rawProviders = localStorage.getItem(PROVIDERS_STORAGE_KEY);
+    if (rawProviders) {
+      const parsed = JSON.parse(rawProviders) as Record<
+        string,
+        Partial<ProviderConnectionState> | undefined
+      >;
+      const legacy = parsed?.[LEGACY_JIVANLEKH_CLOUD_ID];
+      if (legacy && typeof legacy === 'object') {
+        if (legacy.connected) {
+          wasConnected = true;
+        }
+        if (typeof legacy.accountLabel === 'string' && legacy.accountLabel.trim()) {
+          accountLabel = legacy.accountLabel.trim();
+        }
+      }
+    }
+  } catch {
+    // Ignore parse error
+  }
+
+  return {
+    hasAnyReference: hasSyncRuleRef || hasBackupRuleRef || wasConnected,
+    wasConnected,
+    accountLabel,
+  };
+}
 
 export function createDefaultProviders(): Record<
   ConcreteProviderId,
@@ -971,17 +1064,36 @@ export function loadProviderStates(): Record<
   try {
     const raw = localStorage.getItem(PROVIDERS_STORAGE_KEY);
     if (!raw) return defaults;
-    const parsed = JSON.parse(raw) as Partial<
-      Record<ConcreteProviderId, ProviderConnectionState>
+    const parsed = JSON.parse(raw) as Record<
+      string,
+      Partial<ProviderConnectionState> | undefined
     >;
     for (const id of ALL_PROVIDER_IDS) {
-      if (parsed[id]) {
-        defaults[id] = { ...defaults[id], ...parsed[id] };
+      const entry = parsed[id];
+      if (entry && typeof entry === 'object') {
+        defaults[id] = { ...defaults[id], ...entry, id };
       }
       if (isProviderComingSoon(id)) {
         defaults[id] = {
           ...defaults[id],
           connected: false,
+        };
+      }
+    }
+    const legacyCloud = parsed[LEGACY_JIVANLEKH_CLOUD_ID];
+    if (legacyCloud && typeof legacyCloud === 'object' && legacyCloud.connected) {
+      if (!defaults.gdrive.connected) {
+        defaults.gdrive = {
+          ...defaults.gdrive,
+          ...legacyCloud,
+          id: 'gdrive',
+          connected: true,
+          accountLabel: legacyCloud.accountLabel || defaults.gdrive.accountLabel,
+        };
+      } else if (!defaults.gdrive.accountLabel && legacyCloud.accountLabel) {
+        defaults.gdrive = {
+          ...defaults.gdrive,
+          accountLabel: legacyCloud.accountLabel,
         };
       }
     }
