@@ -541,6 +541,7 @@ function AppWorkspace({
 
   // Sync / Backup runtime UI states
   const [runtimeStatus, setRuntimeStatus] = useState<SyncRuntimeStatus>('idle');
+  const [syncLocked, setSyncLocked] = useState(false);
   const [lastGlobalSyncAt, setLastGlobalSyncAt] = useState<string | null>(null);
   const [statusNote, setStatusNote] = useState<string | null>(null);
   const [backupFeedback, setBackupFeedback] =
@@ -850,6 +851,15 @@ function AppWorkspace({
   }, [syncRules]);
 
   useEffect(() => {
+    if (
+      !syncRules.syncEncryptionEnabled ||
+      isSyncKeyVerified(syncRules.syncSalt)
+    ) {
+      setSyncLocked(false);
+    }
+  }, [syncRules, syncRuntimePassword]);
+
+  useEffect(() => {
     const res = saveBackupRules(backupRules);
     if (!res.ok) {
       setStorageSaveError(res);
@@ -914,6 +924,20 @@ function AppWorkspace({
       const targetProvider = providersRef.current[providerId];
       if (!targetProvider?.connected) return;
 
+      const encryptionEnabled = Boolean(
+        syncRulesRef.current.syncEncryptionEnabled
+      );
+      const lockedSyncSalt = syncRulesRef.current.syncSalt || null;
+      if (encryptionEnabled && !isSyncKeyVerified(lockedSyncSalt)) {
+        setSyncLocked(true);
+        setRuntimeStatus('paused');
+        setStatusNote('Sync is locked. Enter your sync passphrase');
+        if (isManual) {
+          setSyncRulesOpen(true);
+        }
+        return;
+      }
+
       if (!isManual) {
         const netOk = await checkNetworkAllowed(syncRulesRef.current.network);
         if (!netOk) {
@@ -977,9 +1001,6 @@ function AppWorkspace({
           };
         }
 
-        const encryptionEnabled = Boolean(
-          syncRulesRef.current.syncEncryptionEnabled
-        );
         const runtimePass = syncRuntimePasswordRef.current.trim();
         let activeSyncSalt = syncRulesRef.current.syncSalt || null;
         let activeSyncKeyCheck = syncRulesRef.current.syncKeyCheck ?? null;
@@ -988,7 +1009,13 @@ function AppWorkspace({
           !runtimePass &&
           !isSyncKeyVerified(activeSyncSalt)
         ) {
-          throw new Error(SYNC_KEY_NOT_VERIFIED_MESSAGE);
+          setSyncLocked(true);
+          setRuntimeStatus('paused');
+          setStatusNote('Sync is locked. Enter your sync passphrase');
+          if (isManual) {
+            setSyncRulesOpen(true);
+          }
+          return;
         }
         const activeSyncPassphrase = runtimePass || undefined;
         const pushSyncPassphrase = encryptionEnabled ? runtimePass : undefined;
@@ -1165,6 +1192,22 @@ function AppWorkspace({
           clearSyncKeyCache();
           syncRuntimePasswordRef.current = '';
           setSyncRuntimePassword('');
+          if (!isManual) {
+            setSyncLocked(true);
+            setRuntimeStatus('paused');
+            setStatusNote('Sync is locked. Enter your sync passphrase');
+            return;
+          }
+        }
+        if (
+          !isManual &&
+          err instanceof Error &&
+          err.message === SYNC_KEY_NOT_VERIFIED_MESSAGE
+        ) {
+          setSyncLocked(true);
+          setRuntimeStatus('paused');
+          setStatusNote('Sync is locked. Enter your sync passphrase');
+          return;
         }
         const msg =
           err instanceof SyncDecryptError
@@ -1193,7 +1236,19 @@ function AppWorkspace({
   const handleTriggerSyncNow = useCallback(
     async (isManual = true) => {
       const activeId = syncRulesRef.current.activeProvider;
-      if (activeId === 'none') return;
+      if (activeId === 'none') {
+        if (
+          isManual &&
+          syncRulesRef.current.syncEncryptionEnabled &&
+          !isSyncKeyVerified(syncRulesRef.current.syncSalt)
+        ) {
+          setSyncLocked(true);
+          setRuntimeStatus('paused');
+          setStatusNote('Sync is locked. Enter your sync passphrase');
+          setSyncRulesOpen(true);
+        }
+        return;
+      }
       await performProviderSync(activeId, isManual);
     },
     [performProviderSync]
@@ -3566,6 +3621,29 @@ function AppWorkspace({
         </div>
       )}
 
+      {syncLocked &&
+        Boolean(syncRules.syncEncryptionEnabled) &&
+        !isSyncKeyVerified(syncRules.syncSalt) && (
+          <div
+            role="status"
+            className="w-full shrink-0 z-[104] bg-slate-800 dark:bg-slate-900 text-white px-3 sm:px-4 py-2 border-b border-slate-700 shadow-sm flex flex-wrap items-center justify-between gap-2"
+          >
+            <div className="flex items-center gap-2 min-w-0 flex-1">
+              <Lock className="w-4 h-4 shrink-0 text-amber-300" />
+              <span className="text-xs sm:text-[13px] font-semibold">
+                Sync is locked. Enter your sync passphrase
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setSyncRulesOpen(true)}
+              className="h-7 px-3 rounded-lg bg-white text-slate-900 hover:bg-slate-100 text-xs font-bold shrink-0 shadow-xs transition-colors"
+            >
+              Unlock
+            </button>
+          </div>
+        )}
+
       {scheduledBackupWaitingForPassword && (
         <div
           role="alert"
@@ -4463,7 +4541,7 @@ function AppWorkspace({
               nextRules,
               passphrase,
               oldPassphrase,
-              forceReplaceUnreadableRemote,
+              replaceConfirmWord,
             }) => {
               const prevRules = syncRulesRef.current;
               const prevEnabled = Boolean(prevRules.syncEncryptionEnabled);
@@ -4525,6 +4603,7 @@ function AppWorkspace({
                 clearSyncKeyCache();
                 syncRuntimePasswordRef.current = '';
                 setSyncRuntimePassword('');
+                setSyncLocked(false);
                 const updated: SyncRulesConfig = {
                   ...nextRules,
                   syncEncryptionEnabled: false,
@@ -4592,16 +4671,12 @@ function AppWorkspace({
                         }
                         if (pullErr instanceof SyncDecryptError) {
                           clearSyncKeyCache();
-                          if (!forceReplaceUnreadableRemote) {
-                            return {
-                              status: 'needs_replace_confirm',
-                              replaceKind:
-                                'replace_unreadable_remote_unencrypted',
-                            };
-                          }
-                        } else {
-                          throw pullErr;
+                          return {
+                            status: 'error',
+                            message: WRONG_SYNC_PASSPHRASE_MESSAGE,
+                          };
                         }
+                        throw pullErr;
                       }
 
                       await pushWorkspaceToProvider(
@@ -4632,6 +4707,11 @@ function AppWorkspace({
                   clearSyncKeyCache();
                   syncRuntimePasswordRef.current = '';
                   setSyncRuntimePassword('');
+                  setSyncLocked(false);
+                  setStatusNote(null);
+                  setRuntimeStatus((prev) =>
+                    prev === 'paused' || prev === 'error' ? 'idle' : prev
+                  );
                   const updated: SyncRulesConfig = {
                     ...nextRules,
                     syncEncryptionEnabled: false,
@@ -4648,6 +4728,156 @@ function AppWorkspace({
                       err instanceof Error
                         ? err.message
                         : 'Failed to turn off sync encryption.',
+                  };
+                } finally {
+                  syncLockRef.current = false;
+                }
+              }
+
+              // Case 2b: Forgot passphrase reset — replaces cloud copy with local workspace without reading remote or checking old syncKeyCheck, and never writes to workspace.notes
+              if (action === 'reset_sync_encryption') {
+                if (replaceConfirmWord !== 'REPLACE') {
+                  return {
+                    status: 'error',
+                    message:
+                      'Type REPLACE to confirm replacing the cloud copy.',
+                  };
+                }
+                if (nextEnabled && !newPass) {
+                  return {
+                    status: 'error',
+                    message: 'Enter a new Sync Passphrase.',
+                  };
+                }
+                if (syncLockRef.current) {
+                  return {
+                    status: 'error',
+                    message:
+                      'A sync is currently in progress. Please wait a moment and try again.',
+                  };
+                }
+                syncLockRef.current = true;
+                try {
+                  const localSnapshot = workspaceRef.current;
+
+                  if (nextEnabled) {
+                    const nextSalt = generateSyncSalt();
+                    clearSyncKeyCache();
+                    const { syncKeyCheck: nextKeyCheck } =
+                      await createVerifiedSyncKey(newPass, nextSalt);
+
+                    if (activeProviderId) {
+                      const { computeWorkspaceHash, pushWorkspaceToProvider } =
+                        await import('./lib/providers');
+                      const providerSnapshot =
+                        await resolveActiveProviderSnapshot();
+                      if (providerSnapshot) {
+                        try {
+                          assertSyncKeyVerifiedForPush(nextSalt);
+                          await pushWorkspaceToProvider(
+                            providerSnapshot,
+                            localSnapshot,
+                            {
+                              syncPassphrase: newPass,
+                              syncSalt: nextSalt,
+                              syncKeyCheck: nextKeyCheck,
+                              encryptionEnabled: true,
+                            }
+                          );
+                        } catch (pushErr) {
+                          clearSyncKeyCache();
+                          throw pushErr;
+                        }
+                        const finalHash =
+                          await computeWorkspaceHash(localSnapshot);
+                        lastSyncedHashByProviderRef.current[activeProviderId] =
+                          finalHash;
+                        const syncedAt = new Date().toISOString();
+                        setProviders((prev) => ({
+                          ...prev,
+                          [activeProviderId]: {
+                            ...prev[activeProviderId],
+                            lastSyncedAt: syncedAt,
+                            lastError: null,
+                          },
+                        }));
+                        setLastGlobalSyncAt(syncedAt);
+                        setRuntimeStatus('synced');
+                      }
+                    }
+
+                    syncRuntimePasswordRef.current = newPass;
+                    setSyncRuntimePassword(newPass);
+                    setSyncLocked(false);
+                    setStatusNote(null);
+                    setRuntimeStatus((prev) =>
+                      prev === 'paused' || prev === 'error' ? 'idle' : prev
+                    );
+                    const updated: SyncRulesConfig = {
+                      ...nextRules,
+                      syncEncryptionEnabled: true,
+                      syncSalt: nextSalt,
+                      syncKeyCheck: nextKeyCheck,
+                    };
+                    syncRulesRef.current = updated;
+                    setSyncRules(updated);
+                    return { status: 'saved' };
+                  }
+
+                  // Reset & turn encryption off (push unencrypted local workspace)
+                  if (activeProviderId) {
+                    const { computeWorkspaceHash, pushWorkspaceToProvider } =
+                      await import('./lib/providers');
+                    const providerSnapshot =
+                      await resolveActiveProviderSnapshot();
+                    if (providerSnapshot) {
+                      await pushWorkspaceToProvider(
+                        providerSnapshot,
+                        localSnapshot,
+                        { encryptionEnabled: false }
+                      );
+                      const finalHash =
+                        await computeWorkspaceHash(localSnapshot);
+                      lastSyncedHashByProviderRef.current[activeProviderId] =
+                        finalHash;
+                      const syncedAt = new Date().toISOString();
+                      setProviders((prev) => ({
+                        ...prev,
+                        [activeProviderId]: {
+                          ...prev[activeProviderId],
+                          lastSyncedAt: syncedAt,
+                          lastError: null,
+                        },
+                      }));
+                      setLastGlobalSyncAt(syncedAt);
+                      setRuntimeStatus('synced');
+                    }
+                  }
+
+                  clearSyncKeyCache();
+                  syncRuntimePasswordRef.current = '';
+                  setSyncRuntimePassword('');
+                  setSyncLocked(false);
+                  setStatusNote(null);
+                  setRuntimeStatus((prev) =>
+                    prev === 'paused' || prev === 'error' ? 'idle' : prev
+                  );
+                  const updated: SyncRulesConfig = {
+                    ...nextRules,
+                    syncEncryptionEnabled: false,
+                    syncSalt: null,
+                    syncKeyCheck: null,
+                  };
+                  syncRulesRef.current = updated;
+                  setSyncRules(updated);
+                  return { status: 'saved' };
+                } catch (err) {
+                  return {
+                    status: 'error',
+                    message:
+                      err instanceof Error
+                        ? err.message
+                        : 'Failed to reset sync encryption.',
                   };
                 } finally {
                   syncLockRef.current = false;
@@ -4672,6 +4902,7 @@ function AppWorkspace({
                       message: SYNC_KEY_NOT_VERIFIED_MESSAGE,
                     };
                   }
+                  setSyncLocked(false);
                   const updated: SyncRulesConfig = {
                     ...nextRules,
                     syncEncryptionEnabled: true,
@@ -4756,6 +4987,11 @@ function AppWorkspace({
 
                     syncRuntimePasswordRef.current = newPass;
                     setSyncRuntimePassword(newPass);
+                    setSyncLocked(false);
+                    setStatusNote(null);
+                    setRuntimeStatus((prev) =>
+                      prev === 'paused' || prev === 'error' ? 'idle' : prev
+                    );
                     const updated: SyncRulesConfig = {
                       ...nextRules,
                       syncEncryptionEnabled: true,
@@ -4817,6 +5053,11 @@ function AppWorkspace({
                   existingKeyCheck ?? getLastRemoteSyncKeyCheck(existingSalt);
                 syncRuntimePasswordRef.current = newPass;
                 setSyncRuntimePassword(newPass);
+                setSyncLocked(false);
+                setStatusNote(null);
+                setRuntimeStatus((prev) =>
+                  prev === 'paused' || prev === 'error' ? 'idle' : prev
+                );
                 const updated: SyncRulesConfig = {
                   ...nextRules,
                   syncEncryptionEnabled: true,
@@ -4889,7 +5130,7 @@ function AppWorkspace({
                         throw pullErr;
                       }
                       if (pullErr instanceof SyncDecryptError) {
-                        // === CATCH-UP BEFORE REPLACE: try the new passphrase before ever offering "Replace" ===
+                        // === CATCH-UP BEFORE ERROR: try the new passphrase first ===
                         try {
                           pullResult = await pullWorkspaceFromProvider(
                             providerSnapshot,
@@ -4910,23 +5151,18 @@ function AppWorkspace({
                             throw secondErr;
                           }
                           if (secondErr instanceof SyncDecryptError) {
-                            // Both passphrases failed — offer Replace only now while preserving existing verified cache
-                            if (!forceReplaceUnreadableRemote) {
-                              return {
-                                status: 'needs_replace_confirm',
-                                replaceKind:
-                                  action === 'change_passphrase'
-                                    ? 'replace_unreadable_remote_encrypted'
-                                    : 'replace_unreadable_remote_enable',
-                              };
-                            }
-                          } else {
-                            // Transport error: never offer Replace and never overwrite
-                            throw secondErr;
+                            // Mistyped passphrase never reaches Replace — return a plain error
+                            return {
+                              status: 'error',
+                              message:
+                                action === 'change_passphrase'
+                                  ? "Current passphrase doesn't match"
+                                  : WRONG_SYNC_PASSPHRASE_MESSAGE,
+                            };
                           }
+                          throw secondErr;
                         }
                       } else {
-                        // Transport error: never offer Replace and never overwrite
                         throw pullErr;
                       }
                     }
@@ -5000,6 +5236,7 @@ function AppWorkspace({
 
                       syncRuntimePasswordRef.current = newPass;
                       setSyncRuntimePassword(newPass);
+                      setSyncLocked(false);
                       const updated: SyncRulesConfig = {
                         ...nextRules,
                         syncEncryptionEnabled: true,
@@ -5011,7 +5248,7 @@ function AppWorkspace({
                       return { status: 'saved' };
                     }
 
-                    // Normal rotation / first-time encryption / confirmed replace:
+                    // Normal rotation / first-time encryption:
                     // generate a fresh syncSalt, derive new key + syncKeyCheck, re-encrypt and push.
                     const nextSalt = generateSyncSalt();
                     clearSyncKeyCache();
@@ -5055,6 +5292,7 @@ function AppWorkspace({
 
                     syncRuntimePasswordRef.current = newPass;
                     setSyncRuntimePassword(newPass);
+                    setSyncLocked(false);
                     const updated: SyncRulesConfig = {
                       ...nextRules,
                       syncEncryptionEnabled: true,
@@ -5082,6 +5320,8 @@ function AppWorkspace({
                   await createVerifiedSyncKey(newPass, nextSalt);
                 syncRuntimePasswordRef.current = newPass;
                 setSyncRuntimePassword(newPass);
+                setSyncLocked(false);
+                setStatusNote(null);
                 const updated: SyncRulesConfig = {
                   ...nextRules,
                   syncEncryptionEnabled: true,
@@ -5095,7 +5335,10 @@ function AppWorkspace({
                 if (err instanceof SyncDecryptError) {
                   return {
                     status: 'error',
-                    message: WRONG_SYNC_PASSPHRASE_MESSAGE,
+                    message:
+                      action === 'change_passphrase'
+                        ? "Current passphrase doesn't match"
+                        : WRONG_SYNC_PASSPHRASE_MESSAGE,
                   };
                 }
                 return {
