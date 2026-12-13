@@ -74,8 +74,10 @@ import {
   mergeJivanlekhData,
 } from './lib/syncMerge';
 import {
+  MIN_SYNC_PASSPHRASE_LENGTH,
   SYNC_DECRYPT_MISMATCH_MESSAGE,
   SYNC_KEY_NOT_VERIFIED_MESSAGE,
+  SYNC_PASSPHRASE_TOO_SHORT_MESSAGE,
   SyncDecryptError,
   SyncRemoteDamagedError,
   WRONG_SYNC_PASSPHRASE_MESSAGE,
@@ -4534,6 +4536,7 @@ function AppWorkspace({
             open={syncRulesOpen}
             rules={syncRules}
             runtimePassphrase={syncRuntimePassword}
+            localNoteCount={workspace.notes.filter((n) => !n.deletedAt).length}
             providers={providers}
             onClose={() => setSyncRulesOpen(false)}
             onSave={async ({
@@ -4734,7 +4737,7 @@ function AppWorkspace({
                 }
               }
 
-              // Case 2b: Forgot passphrase reset — replaces cloud copy with local workspace without reading remote or checking old syncKeyCheck, and never writes to workspace.notes
+              // Case 2b: Forgot passphrase reset — archives existing cloud copy first, then pushes local workspace without reading remote contents or checking old syncKeyCheck, and never writes to workspace.notes
               if (action === 'reset_sync_encryption') {
                 if (replaceConfirmWord !== 'REPLACE') {
                   return {
@@ -4743,11 +4746,29 @@ function AppWorkspace({
                       'Type REPLACE to confirm replacing the cloud copy.',
                   };
                 }
-                if (nextEnabled && !newPass) {
+                const activeLocalNoteCount = workspaceRef.current.notes.filter(
+                  (n) => !n.deletedAt
+                ).length;
+                if (activeLocalNoteCount === 0) {
                   return {
                     status: 'error',
-                    message: 'Enter a new Sync Passphrase.',
+                    message:
+                      'This device has no notes, so replacing the cloud copy would leave it empty.',
                   };
+                }
+                if (nextEnabled) {
+                  if (!newPass) {
+                    return {
+                      status: 'error',
+                      message: 'Enter a new Sync Passphrase.',
+                    };
+                  }
+                  if (newPass.length < MIN_SYNC_PASSPHRASE_LENGTH) {
+                    return {
+                      status: 'error',
+                      message: SYNC_PASSPHRASE_TOO_SHORT_MESSAGE,
+                    };
+                  }
                 }
                 if (syncLockRef.current) {
                   return {
@@ -4759,6 +4780,36 @@ function AppWorkspace({
                 syncLockRef.current = true;
                 try {
                   const localSnapshot = workspaceRef.current;
+                  let archivedName: string | null = null;
+                  let providerSnapshot: ProviderConnectionState | null = null;
+                  let computeWorkspaceHashFn:
+                    | ((data: JivanlekhWorkspaceData) => Promise<string>)
+                    | null = null;
+                  let pushWorkspaceToProviderFn:
+                    | typeof import('./lib/providers').pushWorkspaceToProvider
+                    | null = null;
+
+                  if (activeProviderId) {
+                    const {
+                      archiveRemoteSyncFileIfExists,
+                      computeWorkspaceHash,
+                      pushWorkspaceToProvider,
+                    } = await import('./lib/providers');
+                    computeWorkspaceHashFn = computeWorkspaceHash;
+                    pushWorkspaceToProviderFn = pushWorkspaceToProvider;
+                    providerSnapshot = await resolveActiveProviderSnapshot();
+                    if (providerSnapshot) {
+                      const archiveResult =
+                        await archiveRemoteSyncFileIfExists(providerSnapshot);
+                      archivedName = archiveResult.archiveName;
+                    }
+                  }
+
+                  const postResetStatusMessage = archivedName
+                    ? `Cloud copy replaced. Previous file archived as ${archivedName}.`
+                    : providerSnapshot
+                      ? 'Cloud copy replaced.'
+                      : null;
 
                   if (nextEnabled) {
                     const nextSalt = generateSyncSalt();
@@ -4766,78 +4817,30 @@ function AppWorkspace({
                     const { syncKeyCheck: nextKeyCheck } =
                       await createVerifiedSyncKey(newPass, nextSalt);
 
-                    if (activeProviderId) {
-                      const { computeWorkspaceHash, pushWorkspaceToProvider } =
-                        await import('./lib/providers');
-                      const providerSnapshot =
-                        await resolveActiveProviderSnapshot();
-                      if (providerSnapshot) {
-                        try {
-                          assertSyncKeyVerifiedForPush(nextSalt);
-                          await pushWorkspaceToProvider(
-                            providerSnapshot,
-                            localSnapshot,
-                            {
-                              syncPassphrase: newPass,
-                              syncSalt: nextSalt,
-                              syncKeyCheck: nextKeyCheck,
-                              encryptionEnabled: true,
-                            }
-                          );
-                        } catch (pushErr) {
-                          clearSyncKeyCache();
-                          throw pushErr;
-                        }
-                        const finalHash =
-                          await computeWorkspaceHash(localSnapshot);
-                        lastSyncedHashByProviderRef.current[activeProviderId] =
-                          finalHash;
-                        const syncedAt = new Date().toISOString();
-                        setProviders((prev) => ({
-                          ...prev,
-                          [activeProviderId]: {
-                            ...prev[activeProviderId],
-                            lastSyncedAt: syncedAt,
-                            lastError: null,
-                          },
-                        }));
-                        setLastGlobalSyncAt(syncedAt);
-                        setRuntimeStatus('synced');
+                    if (
+                      activeProviderId &&
+                      providerSnapshot &&
+                      pushWorkspaceToProviderFn &&
+                      computeWorkspaceHashFn
+                    ) {
+                      try {
+                        assertSyncKeyVerifiedForPush(nextSalt);
+                        await pushWorkspaceToProviderFn(
+                          providerSnapshot,
+                          localSnapshot,
+                          {
+                            syncPassphrase: newPass,
+                            syncSalt: nextSalt,
+                            syncKeyCheck: nextKeyCheck,
+                            encryptionEnabled: true,
+                          }
+                        );
+                      } catch (pushErr) {
+                        clearSyncKeyCache();
+                        throw pushErr;
                       }
-                    }
-
-                    syncRuntimePasswordRef.current = newPass;
-                    setSyncRuntimePassword(newPass);
-                    setSyncLocked(false);
-                    setStatusNote(null);
-                    setRuntimeStatus((prev) =>
-                      prev === 'paused' || prev === 'error' ? 'idle' : prev
-                    );
-                    const updated: SyncRulesConfig = {
-                      ...nextRules,
-                      syncEncryptionEnabled: true,
-                      syncSalt: nextSalt,
-                      syncKeyCheck: nextKeyCheck,
-                    };
-                    syncRulesRef.current = updated;
-                    setSyncRules(updated);
-                    return { status: 'saved' };
-                  }
-
-                  // Reset & turn encryption off (push unencrypted local workspace)
-                  if (activeProviderId) {
-                    const { computeWorkspaceHash, pushWorkspaceToProvider } =
-                      await import('./lib/providers');
-                    const providerSnapshot =
-                      await resolveActiveProviderSnapshot();
-                    if (providerSnapshot) {
-                      await pushWorkspaceToProvider(
-                        providerSnapshot,
-                        localSnapshot,
-                        { encryptionEnabled: false }
-                      );
                       const finalHash =
-                        await computeWorkspaceHash(localSnapshot);
+                        await computeWorkspaceHashFn(localSnapshot);
                       lastSyncedHashByProviderRef.current[activeProviderId] =
                         finalHash;
                       const syncedAt = new Date().toISOString();
@@ -4851,17 +4854,65 @@ function AppWorkspace({
                       }));
                       setLastGlobalSyncAt(syncedAt);
                       setRuntimeStatus('synced');
+                    } else {
+                      setRuntimeStatus((prev) =>
+                        prev === 'paused' || prev === 'error' ? 'idle' : prev
+                      );
                     }
+
+                    syncRuntimePasswordRef.current = newPass;
+                    setSyncRuntimePassword(newPass);
+                    setSyncLocked(false);
+                    setStatusNote(postResetStatusMessage);
+                    const updated: SyncRulesConfig = {
+                      ...nextRules,
+                      syncEncryptionEnabled: true,
+                      syncSalt: nextSalt,
+                      syncKeyCheck: nextKeyCheck,
+                    };
+                    syncRulesRef.current = updated;
+                    setSyncRules(updated);
+                    return { status: 'saved' };
+                  }
+
+                  // Reset & turn encryption off (push unencrypted local workspace)
+                  if (
+                    activeProviderId &&
+                    providerSnapshot &&
+                    pushWorkspaceToProviderFn &&
+                    computeWorkspaceHashFn
+                  ) {
+                    await pushWorkspaceToProviderFn(
+                      providerSnapshot,
+                      localSnapshot,
+                      { encryptionEnabled: false }
+                    );
+                    const finalHash =
+                      await computeWorkspaceHashFn(localSnapshot);
+                    lastSyncedHashByProviderRef.current[activeProviderId] =
+                      finalHash;
+                    const syncedAt = new Date().toISOString();
+                    setProviders((prev) => ({
+                      ...prev,
+                      [activeProviderId]: {
+                        ...prev[activeProviderId],
+                        lastSyncedAt: syncedAt,
+                        lastError: null,
+                      },
+                    }));
+                    setLastGlobalSyncAt(syncedAt);
+                    setRuntimeStatus('synced');
+                  } else {
+                    setRuntimeStatus((prev) =>
+                      prev === 'paused' || prev === 'error' ? 'idle' : prev
+                    );
                   }
 
                   clearSyncKeyCache();
                   syncRuntimePasswordRef.current = '';
                   setSyncRuntimePassword('');
                   setSyncLocked(false);
-                  setStatusNote(null);
-                  setRuntimeStatus((prev) =>
-                    prev === 'paused' || prev === 'error' ? 'idle' : prev
-                  );
+                  setStatusNote(postResetStatusMessage);
                   const updated: SyncRulesConfig = {
                     ...nextRules,
                     syncEncryptionEnabled: false,
@@ -5074,6 +5125,12 @@ function AppWorkspace({
                 return {
                   status: 'error',
                   message: 'Enter a Sync Passphrase.',
+                };
+              }
+              if (newPass.length < MIN_SYNC_PASSPHRASE_LENGTH) {
+                return {
+                  status: 'error',
+                  message: SYNC_PASSPHRASE_TOO_SHORT_MESSAGE,
                 };
               }
               if (action === 'change_passphrase' && !prevPass) {

@@ -540,6 +540,393 @@ async function tryWebDavPull(
   return await res.text();
 }
 
+const MAX_REPLACED_SYNC_ARCHIVES = 3;
+
+export interface RemoteSyncArchiveResult {
+  archived: boolean;
+  archiveName: string | null;
+}
+
+function formatSyncArchiveFilename(
+  syncBaseName: 'jivanlekh-sync' | 'jivanlekh-cloud-sync',
+  now = new Date()
+): string {
+  const stamp = now.toISOString().replace(/[:.]/g, '-');
+  return `${syncBaseName}.replaced-${stamp}.json`;
+}
+
+function isSyncArchiveFilename(
+  name: string,
+  syncBaseName: 'jivanlekh-sync' | 'jivanlekh-cloud-sync'
+): boolean {
+  return (
+    name.startsWith(`${syncBaseName}.replaced-`) && name.endsWith('.json')
+  );
+}
+
+async function tryGoogleAppDataArchive(
+  accessToken: string | null,
+  syncBaseName: 'jivanlekh-sync' | 'jivanlekh-cloud-sync'
+): Promise<RemoteSyncArchiveResult> {
+  if (!accessToken) {
+    throw new Error('Google login expired, tap to reconnect');
+  }
+  const syncFilename = `${syncBaseName}.json`;
+  const q = encodeURIComponent(`name='${syncFilename}'`);
+  const listRes = await fetch(
+    `https://www.googleapis.com/drive/v3/files?spaces=appDataFolder&q=${q}&fields=files(id,name)`,
+    { headers: { Authorization: `Bearer ${accessToken}` } }
+  );
+  if (!listRes.ok) {
+    throw new Error(await parseDriveError(listRes));
+  }
+  const listJson = (await listRes.json()) as {
+    files?: { id: string; name: string }[];
+  };
+  const existingId = listJson.files?.[0]?.id;
+  if (!existingId) {
+    return { archived: false, archiveName: null };
+  }
+
+  const archiveName = formatSyncArchiveFilename(syncBaseName);
+  const renameRes = await fetch(
+    `https://www.googleapis.com/drive/v3/files/${existingId}?fields=id,name`,
+    {
+      method: 'PATCH',
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ name: archiveName }),
+    }
+  );
+  if (!renameRes.ok) {
+    throw new Error(await parseDriveError(renameRes));
+  }
+
+  // Keep only the 3 newest archives per provider and delete older ones
+  try {
+    const archiveQ = encodeURIComponent(
+      `name contains '${syncBaseName}.replaced-'`
+    );
+    const archivesRes = await fetch(
+      `https://www.googleapis.com/drive/v3/files?spaces=appDataFolder&q=${archiveQ}&orderBy=createdTime%20desc&fields=files(id,name,createdTime)`,
+      { headers: { Authorization: `Bearer ${accessToken}` } }
+    );
+    if (archivesRes.ok) {
+      const archivesJson = (await archivesRes.json()) as {
+        files?: { id: string; name: string }[];
+      };
+      const sorted = (archivesJson.files ?? [])
+        .filter((f) => isSyncArchiveFilename(f.name, syncBaseName))
+        .sort((a, b) => b.name.localeCompare(a.name));
+      const stale = sorted.slice(MAX_REPLACED_SYNC_ARCHIVES);
+      await Promise.all(
+        stale.map((f) =>
+          fetch(`https://www.googleapis.com/drive/v3/files/${f.id}`, {
+            method: 'DELETE',
+            headers: { Authorization: `Bearer ${accessToken}` },
+          })
+        )
+      );
+    }
+  } catch {
+    // Non-fatal cleanup of older archives
+  }
+
+  return { archived: true, archiveName };
+}
+
+async function tryDropboxArchiveSyncFile(
+  accessToken: string | undefined
+): Promise<RemoteSyncArchiveResult> {
+  if (!accessToken) {
+    throw new Error('Dropbox access token is missing. Reconnect Dropbox.');
+  }
+
+  const metaRes = await fetch(
+    'https://api.dropboxapi.com/2/files/get_metadata',
+    {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ path: '/jivanlekh-sync.json' }),
+    }
+  );
+  if (metaRes.status === 409) {
+    const errText = await metaRes.text().catch(() => '');
+    if (errText.includes('not_found')) {
+      return { archived: false, archiveName: null };
+    }
+    throw new Error(
+      `Dropbox metadata check failed (HTTP 409): ${errText.slice(0, 120)}`
+    );
+  }
+  if (!metaRes.ok) {
+    throw new Error(
+      metaRes.status === 401
+        ? 'Dropbox access token expired — reconnect Dropbox.'
+        : `Dropbox metadata check failed (HTTP ${metaRes.status}).`
+    );
+  }
+
+  const archiveName = formatSyncArchiveFilename('jivanlekh-sync');
+  const moveRes = await fetch('https://api.dropboxapi.com/2/files/move_v2', {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      from_path: '/jivanlekh-sync.json',
+      to_path: `/backups/${archiveName}`,
+      autorename: false,
+    }),
+  });
+  if (!moveRes.ok) {
+    const errText = await moveRes.text().catch(() => '');
+    throw new Error(
+      moveRes.status === 401
+        ? 'Dropbox access token expired — reconnect Dropbox.'
+        : `Dropbox archive move failed (HTTP ${moveRes.status}): ${errText.slice(0, 120)}`
+    );
+  }
+
+  // Keep only the 3 newest sync archives in /backups/ and delete older ones
+  try {
+    const listRes = await fetch(
+      'https://api.dropboxapi.com/2/files/list_folder',
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ path: '/backups' }),
+      }
+    );
+    if (listRes.ok) {
+      const listJson = (await listRes.json()) as {
+        entries?: Array<{
+          '.tag'?: string;
+          name: string;
+          path_lower?: string;
+        }>;
+      };
+      const sorted = (listJson.entries ?? [])
+        .filter(
+          (entry) =>
+            entry['.tag'] === 'file' &&
+            isSyncArchiveFilename(entry.name, 'jivanlekh-sync')
+        )
+        .sort((a, b) => b.name.localeCompare(a.name));
+      const stale = sorted.slice(MAX_REPLACED_SYNC_ARCHIVES);
+      await Promise.all(
+        stale.map((entry) =>
+          fetch('https://api.dropboxapi.com/2/files/delete_v2', {
+            method: 'POST',
+            headers: {
+              Authorization: `Bearer ${accessToken}`,
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({
+              path: entry.path_lower || `/backups/${entry.name}`,
+            }),
+          })
+        )
+      );
+    }
+  } catch {
+    // Non-fatal cleanup of older archives
+  }
+
+  return { archived: true, archiveName: `/backups/${archiveName}` };
+}
+
+async function tryWebDavArchiveSyncFile(
+  baseUrl: string | undefined,
+  username: string | undefined,
+  password: string | undefined
+): Promise<RemoteSyncArchiveResult> {
+  if (!baseUrl) {
+    throw new Error('WebDAV URL is missing. Reconnect WebDAV.');
+  }
+  const sourceUrl = baseUrl.endsWith('.json')
+    ? baseUrl
+    : `${baseUrl.replace(/\/$/, '')}/jivanlekh-sync.json`;
+  const lastSlash = sourceUrl.lastIndexOf('/');
+  const dirUrl =
+    lastSlash > 0 ? sourceUrl.slice(0, lastSlash) : baseUrl.replace(/\/$/, '');
+
+  const authHeaders: Record<string, string> = {};
+  if (username) {
+    authHeaders.Authorization = `Basic ${btoa(`${username}:${password ?? ''}`)}`;
+  }
+
+  let checkRes = await fetch(sourceUrl, { method: 'HEAD', headers: authHeaders });
+  if (checkRes.status === 405) {
+    checkRes = await fetch(sourceUrl, { method: 'GET', headers: authHeaders });
+  }
+  if (checkRes.status === 404) {
+    return { archived: false, archiveName: null };
+  }
+  if (!checkRes.ok) {
+    throw new Error(`WebDAV file check failed (HTTP ${checkRes.status}).`);
+  }
+
+  const archiveName = formatSyncArchiveFilename('jivanlekh-sync');
+  const destUrl = `${dirUrl}/${archiveName}`;
+  const moveRes = await fetch(sourceUrl, {
+    method: 'MOVE',
+    headers: {
+      ...authHeaders,
+      Destination: destUrl,
+      Overwrite: 'T',
+    },
+  });
+  if (!moveRes.ok) {
+    throw new Error(`WebDAV archive MOVE failed (HTTP ${moveRes.status}).`);
+  }
+
+  // Keep only the 3 newest archives and delete older ones via PROPFIND + DELETE
+  try {
+    const propRes = await fetch(`${dirUrl}/`, {
+      method: 'PROPFIND',
+      headers: {
+        ...authHeaders,
+        Depth: '1',
+      },
+    });
+    if (propRes.ok) {
+      const xml = await propRes.text();
+      const matches = Array.from(
+        xml.matchAll(/<(?:[a-zA-Z0-9_-]+:)?href>([^<]+)<\/(?:[a-zA-Z0-9_-]+:)?href>/gi)
+      );
+      const names = new Set<string>();
+      for (const m of matches) {
+        try {
+          const decoded = decodeURIComponent(m[1]);
+          const part = decoded.split('/').filter(Boolean).pop();
+          if (part && isSyncArchiveFilename(part, 'jivanlekh-sync')) {
+            names.add(part);
+          }
+        } catch {
+          // Ignore malformed href
+        }
+      }
+      const sorted = Array.from(names).sort((a, b) => b.localeCompare(a));
+      const stale = sorted.slice(MAX_REPLACED_SYNC_ARCHIVES);
+      await Promise.all(
+        stale.map((oldName) =>
+          fetch(`${dirUrl}/${oldName}`, {
+            method: 'DELETE',
+            headers: authHeaders,
+          })
+        )
+      );
+    }
+  } catch {
+    // Non-fatal cleanup of older archives
+  }
+
+  return { archived: true, archiveName };
+}
+
+type DirectoryHandleArchiveOps = FileSystemDirectoryHandle & {
+  values?: () => AsyncIterable<FileSystemHandle>;
+  removeEntry?: (name: string) => Promise<void>;
+};
+
+async function tryLocalFolderArchiveSyncFile(): Promise<RemoteSyncArchiveResult> {
+  const dirHandle = await loadLocalDirectoryHandle('sync_local_folder');
+  if (!dirHandle) {
+    throw new Error(
+      'No sync folder chosen. Reconnect Local / Syncthing folder and browse to select a folder.'
+    );
+  }
+  const existingText = await readFileFromDirectoryHandle(
+    dirHandle,
+    'jivanlekh-sync.json'
+  );
+  if (existingText === null) {
+    return { archived: false, archiveName: null };
+  }
+
+  const archiveName = formatSyncArchiveFilename('jivanlekh-sync');
+  await writeFileToDirectoryHandle(dirHandle, archiveName, existingText);
+
+  // Keep only the 3 newest archives in the folder and delete older ones
+  try {
+    const ops = dirHandle as DirectoryHandleArchiveOps;
+    if (ops.values && ops.removeEntry) {
+      const archiveNames: string[] = [];
+      for await (const entry of ops.values()) {
+        if (
+          entry.kind === 'file' &&
+          isSyncArchiveFilename(entry.name, 'jivanlekh-sync')
+        ) {
+          archiveNames.push(entry.name);
+        }
+      }
+      const sorted = archiveNames.sort((a, b) => b.localeCompare(a));
+      const stale = sorted.slice(MAX_REPLACED_SYNC_ARCHIVES);
+      for (const oldName of stale) {
+        await ops.removeEntry(oldName);
+      }
+    }
+  } catch {
+    // Non-fatal cleanup of older archives
+  }
+
+  return { archived: true, archiveName };
+}
+
+export async function archiveRemoteSyncFileIfExists(
+  provider: ProviderConnectionState
+): Promise<RemoteSyncArchiveResult> {
+  if (!provider.connected) {
+    throw new Error(`${getProviderName(provider.id)} is not connected.`);
+  }
+  if (
+    isSecondaryBackupOnlyProvider(provider.id) ||
+    isProviderComingSoon(provider.id)
+  ) {
+    throw new Error(
+      `${getProviderName(provider.id)} is secondary backup only and does not support sync.`
+    );
+  }
+
+  if (provider.id === 'jivanlekh_cloud') {
+    return await tryGoogleAppDataArchive(
+      resolveGoogleToken(provider),
+      'jivanlekh-cloud-sync'
+    );
+  }
+  if (provider.id === 'gdrive') {
+    return await tryGoogleAppDataArchive(
+      resolveGoogleToken(provider),
+      'jivanlekh-sync'
+    );
+  }
+  if (provider.id === 'dropbox') {
+    return await tryDropboxArchiveSyncFile(provider.credentials?.accessToken);
+  }
+  if (provider.id === 'webdav') {
+    return await tryWebDavArchiveSyncFile(
+      provider.credentials?.webdavUrl,
+      provider.credentials?.username,
+      provider.credentials?.password
+    );
+  }
+  if (provider.id === 'local_folder') {
+    return await tryLocalFolderArchiveSyncFile();
+  }
+
+  throw new Error(`${getProviderName(provider.id)} archive is not supported.`);
+}
+
 export async function pullWorkspaceFromProvider(
   provider: ProviderConnectionState,
   _localFallback: JivanlekhWorkspaceData,

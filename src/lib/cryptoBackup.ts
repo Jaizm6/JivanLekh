@@ -28,6 +28,34 @@ export const SYNC_DECRYPT_MISMATCH_MESSAGE =
   "Sync encryption passphrase doesn't match the remote file. Enter the current passphrase.";
 export const SYNC_REMOTE_DAMAGED_MESSAGE =
   'Remote sync file is damaged or incomplete';
+export const MIN_SYNC_PASSPHRASE_LENGTH = 8;
+export const SYNC_PASSPHRASE_TOO_SHORT_MESSAGE =
+  'Sync passphrase must be at least 8 characters.';
+
+export type SyncPassphraseStrengthLevel = 'short' | 'okay' | 'strong';
+
+export function getSyncPassphraseStrength(passphrase: string): {
+  level: SyncPassphraseStrengthLevel;
+  label: string;
+} {
+  const trimmed = passphrase.trim();
+  if (trimmed.length < MIN_SYNC_PASSPHRASE_LENGTH) {
+    return {
+      level: 'short',
+      label: 'short',
+    };
+  }
+  let classes = 0;
+  if (/[a-z]/.test(trimmed)) classes += 1;
+  if (/[A-Z]/.test(trimmed)) classes += 1;
+  if (/[0-9]/.test(trimmed)) classes += 1;
+  if (/[^A-Za-z0-9]/.test(trimmed)) classes += 1;
+
+  if (trimmed.length >= 12 && classes >= 3) {
+    return { level: 'strong', label: 'strong' };
+  }
+  return { level: 'okay', label: 'okay' };
+}
 
 export class SyncDecryptError extends Error {
   readonly code = 'SYNC_DECRYPT_FAILED' as const;

@@ -9,7 +9,12 @@ import type {
   SyncRulesConfig,
 } from '../types/jivanlekh';
 import { PROVIDER_CATALOG } from '../lib/providerCatalog';
-import { isSyncKeyVerified } from '../lib/cryptoBackup';
+import {
+  MIN_SYNC_PASSPHRASE_LENGTH,
+  SYNC_PASSPHRASE_TOO_SHORT_MESSAGE,
+  getSyncPassphraseStrength,
+  isSyncKeyVerified,
+} from '../lib/cryptoBackup';
 import { ProviderLogo } from './ProviderLogos';
 
 export type SyncRulesSaveAction =
@@ -37,6 +42,7 @@ interface Props {
   open: boolean;
   rules: SyncRulesConfig;
   runtimePassphrase?: string;
+  localNoteCount: number;
   providers: Record<ConcreteProviderId, ProviderConnectionState>;
   onClose: () => void;
   onSave: (request: SyncRulesSaveRequest) => Promise<SyncRulesSaveResult>;
@@ -64,6 +70,7 @@ export function SyncRulesModal({
   open,
   rules,
   runtimePassphrase = '',
+  localNoteCount,
   providers,
   onClose,
   onSave,
@@ -166,7 +173,7 @@ export function SyncRulesModal({
   };
 
   const handleConfirmForgotReplace = () => {
-    if (replaceConfirmText.trim() !== 'REPLACE') return;
+    if (localNoteCount === 0 || replaceConfirmText.trim() !== 'REPLACE') return;
     setPassphraseError(null);
     setReplaceConfirmText('');
     setForgotStep('choose_recovery');
@@ -178,6 +185,10 @@ export function SyncRulesModal({
       const trimmedNew = recoveryNewPassphrase.trim();
       if (!trimmedNew) {
         setPassphraseError('Enter a new Sync Passphrase.');
+        return;
+      }
+      if (trimmedNew.length < MIN_SYNC_PASSPHRASE_LENGTH) {
+        setPassphraseError(SYNC_PASSPHRASE_TOO_SHORT_MESSAGE);
         return;
       }
       await runSaveRequest({
@@ -228,6 +239,10 @@ export function SyncRulesModal({
     }
     if (!trimmedNew) {
       setPassphraseError('Enter a new Sync Passphrase.');
+      return;
+    }
+    if (trimmedNew.length < MIN_SYNC_PASSPHRASE_LENGTH) {
+      setPassphraseError(SYNC_PASSPHRASE_TOO_SHORT_MESSAGE);
       return;
     }
     if (trimmedOld === trimmedNew) {
@@ -297,6 +312,10 @@ export function SyncRulesModal({
         setPassphraseError(
           'Enter a Sync Passphrase to enable AES-256-GCM client-side encryption.'
         );
+        return;
+      }
+      if (trimmedEnable.length < MIN_SYNC_PASSPHRASE_LENGTH) {
+        setPassphraseError(SYNC_PASSPHRASE_TOO_SHORT_MESSAGE);
         return;
       }
       await runSaveRequest({
@@ -694,9 +713,25 @@ export function SyncRulesModal({
                           setPassphraseError(null);
                           setNewPassphrase(e.target.value);
                         }}
-                        placeholder="Enter new Sync Passphrase"
+                        placeholder="Enter new Sync Passphrase (min 8 chars)"
                         className="w-full h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-emerald-500"
                       />
+                      {(() => {
+                        const strength = getSyncPassphraseStrength(newPassphrase);
+                        return (
+                          <p
+                            className={`text-[11px] font-medium ${
+                              strength.level === 'strong'
+                                ? 'text-emerald-700 dark:text-emerald-400'
+                                : strength.level === 'okay'
+                                  ? 'text-amber-700 dark:text-amber-400'
+                                  : 'text-slate-500 dark:text-slate-400'
+                            }`}
+                          >
+                            Passphrase strength: {strength.label} (min {MIN_SYNC_PASSPHRASE_LENGTH} chars)
+                          </p>
+                        );
+                      })()}
                     </div>
                   </div>
                 )}
@@ -715,9 +750,25 @@ export function SyncRulesModal({
                         setPassphraseError(null);
                         setEnablePassphrase(e.target.value);
                       }}
-                      placeholder="Enter Sync Passphrase (same on all devices)"
+                      placeholder="Enter Sync Passphrase (min 8 chars, same on all devices)"
                       className="w-full h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-emerald-500"
                     />
+                    {(() => {
+                      const strength = getSyncPassphraseStrength(enablePassphrase);
+                      return (
+                        <p
+                          className={`text-[11px] font-medium ${
+                            strength.level === 'strong'
+                              ? 'text-emerald-700 dark:text-emerald-400'
+                              : strength.level === 'okay'
+                                ? 'text-amber-700 dark:text-amber-400'
+                                : 'text-slate-500 dark:text-slate-400'
+                          }`}
+                        >
+                          Passphrase strength: {strength.label} (min {MIN_SYNC_PASSPHRASE_LENGTH} chars)
+                        </p>
+                      );
+                    })()}
                   </div>
                 )}
 
@@ -753,23 +804,34 @@ export function SyncRulesModal({
               >
                 <div className="flex items-start gap-2.5">
                   <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
-                  <p className="text-xs font-semibold text-amber-950 dark:text-amber-100 leading-relaxed">
-                    Your cloud copy will be replaced by this device&apos;s notes. Changes that exist only in the cloud or on other devices will be lost. Notes on this device are not affected.
+                  <div className="space-y-1.5">
+                    <p className="text-xs font-semibold text-amber-950 dark:text-amber-100 leading-relaxed">
+                      Your cloud copy will be replaced by this device&apos;s notes. Changes that exist only in the cloud or on other devices will be lost. Notes on this device are not affected.
+                    </p>
+                    <p className="text-[11px] font-medium text-amber-900 dark:text-amber-200 leading-relaxed">
+                      This device has {localNoteCount} notes (not counting the Bin). The current cloud file will be kept as an archive.
+                    </p>
+                  </div>
+                </div>
+                {localNoteCount === 0 ? (
+                  <p className="text-xs font-semibold text-rose-700 dark:text-rose-300 bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900/60 rounded-lg px-3 py-2">
+                    This device has no notes, so replacing the cloud copy would leave it empty.
                   </p>
-                </div>
-                <div className="space-y-1.5">
-                  <label className="block text-[11px] font-semibold text-amber-900 dark:text-amber-200">
-                    Type REPLACE to confirm
-                  </label>
-                  <input
-                    type="text"
-                    value={replaceConfirmText}
-                    onChange={(e) => setReplaceConfirmText(e.target.value)}
-                    placeholder="REPLACE"
-                    autoComplete="off"
-                    className="w-full h-9 px-3 rounded-lg border border-amber-300 dark:border-amber-700 bg-white dark:bg-slate-900 text-xs font-mono text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-amber-500"
-                  />
-                </div>
+                ) : (
+                  <div className="space-y-1.5">
+                    <label className="block text-[11px] font-semibold text-amber-900 dark:text-amber-200">
+                      Type REPLACE to confirm
+                    </label>
+                    <input
+                      type="text"
+                      value={replaceConfirmText}
+                      onChange={(e) => setReplaceConfirmText(e.target.value)}
+                      placeholder="REPLACE"
+                      autoComplete="off"
+                      className="w-full h-9 px-3 rounded-lg border border-amber-300 dark:border-amber-700 bg-white dark:bg-slate-900 text-xs font-mono text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-amber-500"
+                    />
+                  </div>
+                )}
                 <div className="flex items-center justify-end gap-2">
                   <button
                     type="button"
@@ -783,7 +845,10 @@ export function SyncRulesModal({
                   </button>
                   <button
                     type="button"
-                    disabled={replaceConfirmText.trim() !== 'REPLACE'}
+                    disabled={
+                      localNoteCount === 0 ||
+                      replaceConfirmText.trim() !== 'REPLACE'
+                    }
                     onClick={handleConfirmForgotReplace}
                     className="h-8 px-3 rounded-lg bg-amber-600 hover:bg-amber-700 disabled:opacity-45 text-white text-xs font-semibold"
                   >
@@ -850,9 +915,27 @@ export function SyncRulesModal({
                         setPassphraseError(null);
                         setRecoveryNewPassphrase(e.target.value);
                       }}
-                      placeholder="Enter new Sync Passphrase"
+                      placeholder="Enter new Sync Passphrase (min 8 chars)"
                       className="w-full h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-emerald-500"
                     />
+                    {(() => {
+                      const strength = getSyncPassphraseStrength(
+                        recoveryNewPassphrase
+                      );
+                      return (
+                        <p
+                          className={`text-[11px] font-medium ${
+                            strength.level === 'strong'
+                              ? 'text-emerald-700 dark:text-emerald-400'
+                              : strength.level === 'okay'
+                                ? 'text-amber-700 dark:text-amber-400'
+                                : 'text-slate-500 dark:text-slate-400'
+                          }`}
+                        >
+                          Passphrase strength: {strength.label} (min {MIN_SYNC_PASSPHRASE_LENGTH} chars)
+                        </p>
+                      );
+                    })()}
                     <input
                       type="text"
                       value={draft.syncPassphraseHint || ''}
