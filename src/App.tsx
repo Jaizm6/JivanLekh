@@ -589,6 +589,9 @@ function AppWorkspace({
       }
       if (!snapshotMigrationPromiseRef.current) {
         setPreparingBackupStorage(false);
+        setStatusNote((prev) =>
+          prev === 'Preparing backup storage…' ? null : prev
+        );
       }
     }
   }, []);
@@ -627,6 +630,9 @@ function AppWorkspace({
       }
       if (mounted) {
         setPreparingBackupStorage(false);
+        setStatusNote((prev) =>
+          prev === 'Preparing backup storage…' ? null : prev
+        );
       }
     });
     snapshotMigrationPromiseRef.current = migrationPromise;
@@ -2001,6 +2007,14 @@ function AppWorkspace({
   ): Promise<{ safetySnapshotFilename?: string; safetyWarning?: string }> => {
     await awaitStartupSnapshotMigration();
     const safety = await createPreImportSafetySnapshot(workspaceRef.current);
+    if (!safety.ok && safety.blocked) {
+      const blockMsg =
+        safety.warning ||
+        'Import blocked: could not seal pre-import safety snapshot.';
+      setBackupStorageWarning(blockMsg);
+      setStatusNote(blockMsg);
+      throw new Error(blockMsg);
+    }
     if (safety.warning) {
       setBackupStorageWarning(safety.warning);
     }

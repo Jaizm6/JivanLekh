@@ -19,14 +19,72 @@ export interface SnapshotStore {
 
 const SNAPSHOT_DB_NAME = 'jivanlekh_snapshots_db_v1';
 const SNAPSHOT_STORE_NAME = 'snapshot_contents';
+export const SNAPSHOT_IDB_TIMEOUT_MS = 15_000;
 
-function openSnapshotDb(): Promise<IDBDatabase> {
-  return new Promise((resolve, reject) => {
-    if (typeof indexedDB === 'undefined') {
-      reject(new Error('IndexedDB is unavailable in this environment.'));
-      return;
-    }
+export function withIdbTimeout<T>(
+  operationLabel: string,
+  run: (
+    resolve: (value: T) => void,
+    reject: (reason?: unknown) => void
+  ) => void,
+  onTimeout?: () => void,
+  timeoutMs: number = SNAPSHOT_IDB_TIMEOUT_MS
+): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    let settled = false;
+    const effectiveTimeoutMs = Math.max(1, timeoutMs);
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      try {
+        onTimeout?.();
+      } catch {
+        // Ignore cleanup failures on timeout
+      }
+      reject(
+        new Error(
+          `IndexedDB ${operationLabel} timed out after ${Math.round(
+            effectiveTimeoutMs / 1000
+          )} seconds.`
+        )
+      );
+    }, effectiveTimeoutMs);
+
+    const safeResolve = (value: T) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(value);
+    };
+
+    const safeReject = (reason?: unknown) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      reject(reason);
+    };
+
     try {
+      run(safeResolve, safeReject);
+    } catch (err) {
+      safeReject(
+        err instanceof Error ? err : new Error(`IndexedDB ${operationLabel} failed.`)
+      );
+    }
+  });
+}
+
+function openSnapshotDb(
+  timeoutMs: number = SNAPSHOT_IDB_TIMEOUT_MS
+): Promise<IDBDatabase> {
+  if (typeof indexedDB === 'undefined') {
+    return Promise.reject(
+      new Error('IndexedDB is unavailable in this environment.')
+    );
+  }
+  return withIdbTimeout<IDBDatabase>(
+    'open',
+    (resolve, reject) => {
       const req = indexedDB.open(SNAPSHOT_DB_NAME, 1);
       req.onupgradeneeded = () => {
         const db = req.result;
@@ -37,10 +95,10 @@ function openSnapshotDb(): Promise<IDBDatabase> {
       req.onsuccess = () => resolve(req.result);
       req.onerror = () =>
         reject(req.error || new Error('Failed to open snapshot IndexedDB store.'));
-    } catch (err) {
-      reject(err instanceof Error ? err : new Error('Failed to open IndexedDB.'));
-    }
-  });
+    },
+    undefined,
+    timeoutMs
+  );
 }
 
 export class IndexedDbSnapshotStore implements SnapshotStore {
@@ -64,18 +122,31 @@ export class IndexedDbSnapshotStore implements SnapshotStore {
   }
 
   async put(snapshotId: string, content: SnapshotContentPayload): Promise<void> {
+    const deadline = Date.now() + SNAPSHOT_IDB_TIMEOUT_MS;
     let db: IDBDatabase | null = null;
     try {
-      db = await openSnapshotDb();
-      await new Promise<void>((resolve, reject) => {
-        const tx = db!.transaction(SNAPSHOT_STORE_NAME, 'readwrite');
-        tx.objectStore(SNAPSHOT_STORE_NAME).put(content, snapshotId);
-        tx.oncomplete = () => resolve();
-        tx.onerror = () =>
-          reject(tx.error || new Error('Failed to save snapshot content to IndexedDB.'));
-        tx.onabort = () =>
-          reject(tx.error || new Error('Snapshot IndexedDB write aborted.'));
-      });
+      db = await openSnapshotDb(deadline - Date.now());
+      let tx: IDBTransaction | null = null;
+      await withIdbTimeout<void>(
+        'put',
+        (resolve, reject) => {
+          tx = db!.transaction(SNAPSHOT_STORE_NAME, 'readwrite');
+          tx.objectStore(SNAPSHOT_STORE_NAME).put(content, snapshotId);
+          tx.oncomplete = () => resolve();
+          tx.onerror = () =>
+            reject(tx!.error || new Error('Failed to save snapshot content to IndexedDB.'));
+          tx.onabort = () =>
+            reject(tx!.error || new Error('Snapshot IndexedDB write aborted.'));
+        },
+        () => {
+          try {
+            tx?.abort();
+          } catch {
+            // ignore abort error
+          }
+        },
+        deadline - Date.now()
+      );
     } finally {
       try {
         db?.close();
@@ -86,23 +157,36 @@ export class IndexedDbSnapshotStore implements SnapshotStore {
   }
 
   async get(snapshotId: string): Promise<SnapshotContentPayload | null> {
+    const deadline = Date.now() + SNAPSHOT_IDB_TIMEOUT_MS;
     let db: IDBDatabase | null = null;
     try {
-      db = await openSnapshotDb();
-      return await new Promise<SnapshotContentPayload | null>((resolve, reject) => {
-        const tx = db!.transaction(SNAPSHOT_STORE_NAME, 'readonly');
-        const req = tx.objectStore(SNAPSHOT_STORE_NAME).get(snapshotId);
-        req.onsuccess = () => {
-          const val = req.result as SnapshotContentPayload | undefined;
-          resolve(val ?? null);
-        };
-        req.onerror = () =>
-          reject(req.error || new Error('Failed to read snapshot content from IndexedDB.'));
-        tx.onerror = () =>
-          reject(tx.error || new Error('Failed to read snapshot content from IndexedDB.'));
-        tx.onabort = () =>
-          reject(tx.error || new Error('Snapshot IndexedDB read aborted.'));
-      });
+      db = await openSnapshotDb(deadline - Date.now());
+      let tx: IDBTransaction | null = null;
+      return await withIdbTimeout<SnapshotContentPayload | null>(
+        'get',
+        (resolve, reject) => {
+          tx = db!.transaction(SNAPSHOT_STORE_NAME, 'readonly');
+          const req = tx.objectStore(SNAPSHOT_STORE_NAME).get(snapshotId);
+          req.onsuccess = () => {
+            const val = req.result as SnapshotContentPayload | undefined;
+            resolve(val ?? null);
+          };
+          req.onerror = () =>
+            reject(req.error || new Error('Failed to read snapshot content from IndexedDB.'));
+          tx.onerror = () =>
+            reject(tx!.error || new Error('Failed to read snapshot content from IndexedDB.'));
+          tx.onabort = () =>
+            reject(tx!.error || new Error('Snapshot IndexedDB read aborted.'));
+        },
+        () => {
+          try {
+            tx?.abort();
+          } catch {
+            // ignore abort error
+          }
+        },
+        deadline - Date.now()
+      );
     } finally {
       try {
         db?.close();
@@ -113,16 +197,31 @@ export class IndexedDbSnapshotStore implements SnapshotStore {
   }
 
   async delete(snapshotId: string): Promise<void> {
+    const deadline = Date.now() + SNAPSHOT_IDB_TIMEOUT_MS;
     let db: IDBDatabase | null = null;
     try {
-      db = await openSnapshotDb();
-      await new Promise<void>((resolve, reject) => {
-        const tx = db!.transaction(SNAPSHOT_STORE_NAME, 'readwrite');
-        tx.objectStore(SNAPSHOT_STORE_NAME).delete(snapshotId);
-        tx.oncomplete = () => resolve();
-        tx.onerror = () =>
-          reject(tx.error || new Error('Failed to delete snapshot content from IndexedDB.'));
-      });
+      db = await openSnapshotDb(deadline - Date.now());
+      let tx: IDBTransaction | null = null;
+      await withIdbTimeout<void>(
+        'delete',
+        (resolve, reject) => {
+          tx = db!.transaction(SNAPSHOT_STORE_NAME, 'readwrite');
+          tx.objectStore(SNAPSHOT_STORE_NAME).delete(snapshotId);
+          tx.oncomplete = () => resolve();
+          tx.onerror = () =>
+            reject(tx!.error || new Error('Failed to delete snapshot content from IndexedDB.'));
+          tx.onabort = () =>
+            reject(tx!.error || new Error('Snapshot IndexedDB delete aborted.'));
+        },
+        () => {
+          try {
+            tx?.abort();
+          } catch {
+            // ignore abort error
+          }
+        },
+        deadline - Date.now()
+      );
     } finally {
       try {
         db?.close();

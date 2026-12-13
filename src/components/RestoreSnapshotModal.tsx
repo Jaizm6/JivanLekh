@@ -8,11 +8,15 @@ import type {
 import {
   BackupImportError,
   downloadSnapshotAsFile,
+  extractWorkspaceFromSafetySnapshot,
   extractWorkspaceFromSnapshot,
   getProviderName,
   inspectWorkspaceBackupFile,
   isSecondaryBackupOnlyProvider,
   listBackupSnapshotsForDestination,
+  listSafetySnapshots,
+  MAX_SAFETY_SNAPSHOTS,
+  type SafetySnapshotRecord,
   type WorkspaceBackupPreview,
 } from '../lib/providerCatalog';
 import { computeWorkspaceCounts } from '../lib/backupExportImport';
@@ -67,6 +71,10 @@ export function RestoreSnapshotModal({
 
   const snapshots: BackupSnapshotRecord[] =
     listBackupSnapshotsForDestination(destinationId);
+  const safetySnapshots: SafetySnapshotRecord[] = listSafetySnapshots().slice(
+    0,
+    MAX_SAFETY_SNAPSHOTS
+  );
   const destName = getProviderName(destinationId);
 
   const handleRestoreSnapshot = async (snapshot: BackupSnapshotRecord) => {
@@ -75,12 +83,20 @@ export function RestoreSnapshotModal({
     setPendingEncrypted(null);
     setBusyId(snapshot.id);
     try {
-      const workspace = await extractWorkspaceFromSnapshot(
-        snapshot,
-        snapshot.encrypted && normalizeBackupPassword(decryptPassword)
-          ? decryptPassword
-          : undefined
-      );
+      const isSafetyCopy = snapshot.id.startsWith('safety_');
+      const workspace = isSafetyCopy
+        ? await extractWorkspaceFromSafetySnapshot(
+            snapshot,
+            snapshot.encrypted && normalizeBackupPassword(decryptPassword)
+              ? decryptPassword
+              : undefined
+          )
+        : await extractWorkspaceFromSnapshot(
+            snapshot,
+            snapshot.encrypted && normalizeBackupPassword(decryptPassword)
+              ? decryptPassword
+              : undefined
+          );
       setPendingPreview({
         workspace,
         counts: computeWorkspaceCounts(workspace),
@@ -378,6 +394,58 @@ export function RestoreSnapshotModal({
                     </div>
                   </div>
                 ))}
+              </div>
+            )}
+          </div>
+
+          <div className="space-y-2 pt-2 border-t border-slate-200 dark:border-slate-800">
+            <div className="flex items-center justify-between">
+              <h4 className="text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                Safety copies (made before imports)
+              </h4>
+              <span className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                {safetySnapshots.length} / {MAX_SAFETY_SNAPSHOTS} stored
+              </span>
+            </div>
+
+            {safetySnapshots.length === 0 ? (
+              <div className="p-3.5 rounded-xl border border-dashed border-slate-200 dark:border-slate-800 text-center">
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  No safety copies yet. A safety copy is saved automatically before every import or replace.
+                </p>
+              </div>
+            ) : (
+              <div className="space-y-2">
+                {safetySnapshots.map((snap) => {
+                  const noteCountLabel =
+                    typeof snap.noteCount === 'number'
+                      ? `${snap.noteCount} ${snap.noteCount === 1 ? 'note' : 'notes'}`
+                      : `${snap.itemCount} items`;
+                  return (
+                    <div
+                      key={snap.id}
+                      className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2.5"
+                    >
+                      <div className="min-w-0">
+                        <p className="text-xs font-medium text-slate-900 dark:text-slate-100 tabular-nums">
+                          {new Date(snap.createdAt).toLocaleString()}
+                        </p>
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">
+                          {noteCountLabel}
+                        </p>
+                      </div>
+
+                      <button
+                        type="button"
+                        disabled={busyId === snap.id}
+                        onClick={() => void handleRestoreSnapshot(snap)}
+                        className="h-7.5 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold disabled:opacity-60 shrink-0"
+                      >
+                        {busyId === snap.id ? 'Loading…' : 'Restore'}
+                      </button>
+                    </div>
+                  );
+                })}
               </div>
             )}
           </div>
