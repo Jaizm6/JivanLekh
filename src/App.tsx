@@ -41,6 +41,7 @@ import {
   createPreImportSafetySnapshot,
   getProviderName,
   hasConnectedPrimaryProvider,
+  hasLegacySnapshotsToMigrate,
   isProviderComingSoon,
   isSecondaryBackupOnlyProvider,
   migrateLegacySnapshotsToStore,
@@ -555,7 +556,7 @@ function AppWorkspace({
   const [backingUpDestId, setBackingUpDestId] =
     useState<BackupDestinationId | null>(null);
   const [preparingBackupStorage, setPreparingBackupStorage] = useState(false);
-  const snapshotMigrationPromiseRef = useRef<Promise<void> | null>(null);
+  const snapshotMigrationPromiseRef = useRef<Promise<unknown> | null>(null);
 
   const awaitStartupSnapshotMigration = useCallback(async () => {
     const pending = snapshotMigrationPromiseRef.current;
@@ -563,12 +564,29 @@ function AppWorkspace({
       await waitForLegacySnapshotMigration();
       return;
     }
-    setPreparingBackupStorage(true);
-    setStatusNote('Preparing backup storage…');
+    let done = false;
+    let delayTimer: number | null = null;
+    if (hasLegacySnapshotsToMigrate()) {
+      setPreparingBackupStorage(true);
+      setStatusNote('Preparing backup storage…');
+    } else {
+      delayTimer = window.setTimeout(() => {
+        delayTimer = null;
+        if (!done) {
+          setPreparingBackupStorage(true);
+          setStatusNote('Preparing backup storage…');
+        }
+      }, 400);
+    }
     try {
       await pending;
       await waitForLegacySnapshotMigration();
     } finally {
+      done = true;
+      if (delayTimer !== null) {
+        window.clearTimeout(delayTimer);
+        delayTimer = null;
+      }
       if (!snapshotMigrationPromiseRef.current) {
         setPreparingBackupStorage(false);
       }
@@ -584,8 +602,26 @@ function AppWorkspace({
       // Ignore storage access issues
     }
     let mounted = true;
-    setPreparingBackupStorage(true);
+    let settled = false;
+    let delayTimer: number | null = null;
+
+    if (hasLegacySnapshotsToMigrate()) {
+      setPreparingBackupStorage(true);
+    } else {
+      delayTimer = window.setTimeout(() => {
+        delayTimer = null;
+        if (mounted && !settled) {
+          setPreparingBackupStorage(true);
+        }
+      }, 400);
+    }
+
     const migrationPromise = migrateLegacySnapshotsToStore().finally(() => {
+      settled = true;
+      if (delayTimer !== null) {
+        window.clearTimeout(delayTimer);
+        delayTimer = null;
+      }
       if (snapshotMigrationPromiseRef.current === migrationPromise) {
         snapshotMigrationPromiseRef.current = null;
       }
@@ -599,6 +635,10 @@ function AppWorkspace({
     );
     return () => {
       mounted = false;
+      if (delayTimer !== null) {
+        window.clearTimeout(delayTimer);
+        delayTimer = null;
+      }
     };
   }, []);
 

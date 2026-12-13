@@ -89,7 +89,7 @@ const SNAPSHOTS_KEY_PREFIX = 'jivanlekh_snapshots_v1_';
 const SNAPSHOTS_MIGRATED_FLAG_KEY = 'jivanlekh_snapshots_migrated_v1';
 
 let snapshotListLockTail: Promise<void> = Promise.resolve();
-let activeMigrationPromise: Promise<void> | null = null;
+let activeMigrationPromise: Promise<LegacySnapshotMigrationResult> | null = null;
 
 /**
  * Serializes all reads/writes to per-destination snapshot lists in localStorage
@@ -112,7 +112,9 @@ export async function withSnapshotListLock<T>(
 }
 
 export function waitForLegacySnapshotMigration(): Promise<void> {
-  return activeMigrationPromise ?? Promise.resolve();
+  return activeMigrationPromise
+    ? activeMigrationPromise.then(() => undefined)
+    : Promise.resolve();
 }
 
 export function isSecondaryBackupOnlyProvider(
@@ -434,15 +436,26 @@ function markDestinationMigrated(dest: BackupDestinationId): boolean {
   }
 }
 
-function measureSnapshotPayloadLength(content: SnapshotContentPayload): number {
-  let total = 0;
-  if (typeof content.payloadJson === 'string') {
-    total += content.payloadJson.length;
+export function hasLegacySnapshotsToMigrate(): boolean {
+  const destinations: BackupDestinationId[] = [
+    'local_device',
+    ...PROVIDER_CATALOG.map((p) => p.id),
+  ];
+  for (const dest of destinations) {
+    const list = readRawSnapshotRecordsForDestination(dest);
+    if (
+      list.some(
+        (r) =>
+          Boolean(r) &&
+          typeof r === 'object' &&
+          !Array.isArray(r) &&
+          (r.payloadJson !== undefined || r.encryptedEnvelope !== undefined)
+      )
+    ) {
+      return true;
+    }
   }
-  if (content.encryptedEnvelope !== undefined) {
-    total += JSON.stringify(content.encryptedEnvelope).length;
-  }
-  return total;
+  return false;
 }
 
 function snapshotPayloadsMatch(
@@ -450,24 +463,25 @@ function snapshotPayloadsMatch(
   readBack: SnapshotContentPayload | null
 ): boolean {
   if (!readBack) return false;
-  const origHasJson = typeof original.payloadJson === 'string';
-  const readHasJson = typeof readBack.payloadJson === 'string';
-  if (origHasJson !== readHasJson) return false;
-  if (
-    origHasJson &&
-    readBack.payloadJson!.length !== original.payloadJson!.length
-  ) {
+
+  if (original.payloadJson !== readBack.payloadJson) {
     return false;
   }
 
-  const origHasEnv = original.encryptedEnvelope !== undefined;
-  const readHasEnv = readBack.encryptedEnvelope !== undefined;
-  if (origHasEnv !== readHasEnv) return false;
+  const origEnv =
+    original.encryptedEnvelope === undefined
+      ? undefined
+      : JSON.stringify(original.encryptedEnvelope);
+  const readEnv =
+    readBack.encryptedEnvelope === undefined
+      ? undefined
+      : JSON.stringify(readBack.encryptedEnvelope);
 
-  return (
-    measureSnapshotPayloadLength(readBack) ===
-    measureSnapshotPayloadLength(original)
-  );
+  return origEnv === readEnv;
+}
+
+export interface LegacySnapshotMigrationResult {
+  droppedMalformedCount: number;
 }
 
 /**
@@ -476,20 +490,22 @@ function snapshotPayloadsMatch(
  * verifying every record via store.get() before removing inline payloads from
  * localStorage and setting jivanlekh_snapshots_migrated_v1 per destination.
  */
-export function migrateLegacySnapshotsToStore(): Promise<void> {
+export function migrateLegacySnapshotsToStore(): Promise<LegacySnapshotMigrationResult> {
   if (activeMigrationPromise) {
     return activeMigrationPromise;
   }
 
-  const runPromise = withSnapshotListLock(async () => {
-    const store = getSnapshotStore();
-    const available =
-      typeof store.isAvailable === 'function'
-        ? await store.isAvailable()
-        : typeof indexedDB !== 'undefined';
-    if (!available) {
-      return;
-    }
+  const runPromise = withSnapshotListLock(
+    async (): Promise<LegacySnapshotMigrationResult> => {
+      let droppedMalformedCount = 0;
+      const store = getSnapshotStore();
+      const available =
+        typeof store.isAvailable === 'function'
+          ? await store.isAvailable()
+          : typeof indexedDB !== 'undefined';
+      if (!available) {
+        return { droppedMalformedCount: 0 };
+      }
 
     const destinations: BackupDestinationId[] = [
       'local_device',
@@ -520,28 +536,36 @@ export function migrateLegacySnapshotsToStore(): Promise<void> {
       const hasInlinePayload = list.some(
         (r) =>
           Boolean(r) &&
+          typeof r === 'object' &&
+          !Array.isArray(r) &&
           (r.payloadJson !== undefined || r.encryptedEnvelope !== undefined)
       );
-      if (!hasInlinePayload) {
-        if (migratedFlags[dest]) continue;
-        continue;
-      }
 
       const usedIds = new Set<string>(
         list
-          .map((r) => (typeof r?.id === 'string' ? r.id.trim() : ''))
+          .map((r) =>
+            r && typeof r === 'object' && !Array.isArray(r) && typeof r.id === 'string'
+              ? r.id.trim()
+              : ''
+          )
           .filter(Boolean)
       );
 
       const updatedList: BackupSnapshotRecord[] = [];
-      let malformedRecord = false;
+      let destDroppedCount = 0;
 
       for (let index = 0; index < list.length; index++) {
         const rec = list[index];
-        if (!rec || typeof rec !== 'object') {
-          malformedRecord = true;
-          break;
+        const isValidObject =
+          Boolean(rec) && typeof rec === 'object' && !Array.isArray(rec);
+        const hasPayload =
+          isValidObject &&
+          (rec.payloadJson !== undefined || rec.encryptedEnvelope !== undefined);
+        if (!isValidObject && !hasPayload) {
+          destDroppedCount += 1;
+          continue;
         }
+
         let assignedId = typeof rec.id === 'string' ? rec.id.trim() : '';
         if (!assignedId) {
           const createdPart =
@@ -562,7 +586,8 @@ export function migrateLegacySnapshotsToStore(): Promise<void> {
         updatedList.push(rec.id === assignedId ? rec : { ...rec, id: assignedId });
       }
 
-      if (malformedRecord) {
+      if (!hasInlinePayload && destDroppedCount === 0) {
+        if (migratedFlags[dest]) continue;
         continue;
       }
 
@@ -616,9 +641,12 @@ export function migrateLegacySnapshotsToStore(): Promise<void> {
         continue;
       }
 
+      droppedMalformedCount += destDroppedCount;
       markDestinationMigrated(dest);
     }
-  }).finally(() => {
+    return { droppedMalformedCount };
+  }
+  ).finally(() => {
     if (activeMigrationPromise === runPromise) {
       activeMigrationPromise = null;
     }
