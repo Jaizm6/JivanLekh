@@ -2347,7 +2347,7 @@ export function SettingsView({
 
                   <CardRow
                     title={APP_LICENSE_NOTICE}
-                    description={`Current license status: ${APP_LICENSE}.`}
+                    description="Released under the MIT License."
                     control={
                       <span className="text-xs font-mono text-slate-500">
                         {APP_LICENSE}
@@ -2425,6 +2425,12 @@ export function SettingsView({
                         Unlocked notes are sealed in local storage using a device key stored on this device next to the data. That protects against casual reading of browser storage, but it does not protect against someone who has full access to this device or browser profile.
                       </p>
                     </div>
+                  </div>
+                </SettingsCard>
+
+                <SettingsCard caption="Disclaimer">
+                  <div className="p-4 text-xs leading-relaxed text-slate-600 dark:text-slate-400">
+                    Free software provided as is, without warranty. Keep your own backups; the authors aren&apos;t liable for data loss.
                   </div>
                 </SettingsCard>
               </div>
