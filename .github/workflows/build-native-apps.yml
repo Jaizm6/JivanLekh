@@ -1,4 +1,4 @@
-name: Build & Release Native Apps (Android, Windows, Linux, macOS)
+name: Build & Release Native Apps (Android & Windows)
 
 on:
   push:
@@ -30,6 +30,7 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 22
+          cache: npm
 
       - name: Setup Java JDK 21 (Temurin)
         uses: actions/setup-java@v4
@@ -40,11 +41,15 @@ jobs:
       - name: Setup Android SDK
         uses: android-actions/setup-android@v3
 
-      - name: Install Dependencies & Build Web Bundle
+      - name: Install Dependencies, Verify & Build Web Bundle
         env:
           VITE_BASE_PATH: "./"
+          VITE_GOOGLE_WEB_CLIENT_ID: ${{ vars.VITE_GOOGLE_WEB_CLIENT_ID || '' }}
+          VITE_GOOGLE_ANDROID_CLIENT_ID: ${{ vars.VITE_GOOGLE_ANDROID_CLIENT_ID || '' }}
         run: |
-          npm install --legacy-peer-deps
+          npm ci
+          npm test
+          npm run lint
           npm run build
 
       - name: Bootstrap & Sync Capacitor Android Platform
@@ -54,6 +59,17 @@ jobs:
             npx cap add android
           fi
           npx cap sync android
+
+      - name: Stamp Android App Version from package.json
+        run: |
+          APP_VERSION=$(node -p "require('./package.json').version")
+          VERSION_CODE="${GITHUB_RUN_NUMBER:-1}"
+          echo "APP_VERSION=${APP_VERSION}" >> "$GITHUB_ENV"
+          GRADLE_FILE="android/app/build.gradle"
+          if [ -f "$GRADLE_FILE" ]; then
+            sed -i -E "s/versionName \"[^\"]+\"/versionName \"${APP_VERSION}\"/" "$GRADLE_FILE"
+            sed -i -E "s/versionCode [0-9]+/versionCode ${VERSION_CODE}/" "$GRADLE_FILE"
+          fi
 
       - name: Configure Android App Icon (Density Mipmaps Only)
         run: |
@@ -85,7 +101,7 @@ jobs:
         run: |
           mkdir -p ../release-android
           if [ -f "app/build/outputs/apk/debug/app-debug.apk" ]; then
-            cp app/build/outputs/apk/debug/app-debug.apk ../release-android/JivanLekh-Android-Debug.apk
+            cp app/build/outputs/apk/debug/app-debug.apk "../release-android/JivanLekh-Android-Debug-v${APP_VERSION}.apk"
           fi
 
           UNSIGNED_APK="app/build/outputs/apk/release/app-release-unsigned.apk"
@@ -119,15 +135,15 @@ jobs:
               --ks-key-alias "$KEY_ALIAS" \
               --ks-pass "pass:$KS_PASS" \
               --key-pass "pass:$KEY_PASS" \
-              --out ../release-android/JivanLekh-Android-Universal.apk \
+              --out "../release-android/JivanLekh-Android-Universal-v${APP_VERSION}.apk" \
               app-release-aligned.apk
           elif [ -f "$SIGNED_APK" ]; then
-            cp "$SIGNED_APK" ../release-android/JivanLekh-Android-Universal.apk
+            cp "$SIGNED_APK" "../release-android/JivanLekh-Android-Universal-v${APP_VERSION}.apk"
           fi
 
           AAB_FILE="app/build/outputs/bundle/release/app-release.aab"
           if [ -f "$AAB_FILE" ]; then
-            cp "$AAB_FILE" ../release-android/JivanLekh-Android-Bundle.aab
+            cp "$AAB_FILE" "../release-android/JivanLekh-Android-Bundle-v${APP_VERSION}.aab"
           fi
 
       - name: Upload Android Artifacts
@@ -138,7 +154,7 @@ jobs:
           if-no-files-found: error
 
   # ============================================================================
-  # 2. DESKTOP NATIVE APPS (Windows .exe, Linux .AppImage/.deb, macOS .dmg/.zip)
+  # 2. DESKTOP NATIVE APP (Windows .exe; Linux/macOS paused until stable)
   # ============================================================================
   build-desktop:
     name: Build Desktop (${{ matrix.os_label }})
@@ -151,14 +167,15 @@ jobs:
             os_label: Windows-x64
             platform_flag: "--win nsis portable"
             artifact_name: JivanLekh-Windows-Apps
-          - os: ubuntu-latest
-            os_label: Linux-x64
-            platform_flag: "--linux AppImage deb"
-            artifact_name: JivanLekh-Linux-Apps
-          - os: macos-latest
-            os_label: macOS-Universal
-            platform_flag: "--mac dmg zip"
-            artifact_name: JivanLekh-macOS-Apps
+          # Paused until stable:
+          # - os: ubuntu-latest
+          #   os_label: Linux-x64
+          #   platform_flag: "--linux AppImage deb"
+          #   artifact_name: JivanLekh-Linux-Apps
+          # - os: macos-latest
+          #   os_label: macOS-Universal
+          #   platform_flag: "--mac dmg zip"
+          #   artifact_name: JivanLekh-macOS-Apps
 
     steps:
       - name: Checkout Repository
@@ -168,12 +185,17 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 22
+          cache: npm
 
-      - name: Install Dependencies & Build Web Bundle
+      - name: Install Dependencies, Verify & Build Web Bundle
         env:
           VITE_BASE_PATH: "./"
+          VITE_GOOGLE_WEB_CLIENT_ID: ${{ vars.VITE_GOOGLE_WEB_CLIENT_ID || '' }}
+          VITE_GOOGLE_ANDROID_CLIENT_ID: ${{ vars.VITE_GOOGLE_ANDROID_CLIENT_ID || '' }}
         run: |
-          npm install --legacy-peer-deps
+          npm ci
+          npm test
+          npm run lint
           npm run build
 
       - name: Install Electron & Electron-Builder
@@ -192,14 +214,10 @@ jobs:
           name: ${{ matrix.artifact_name }}
           path: |
             release/*.exe
-            release/*.AppImage
-            release/*.deb
-            release/*.dmg
-            release/*.zip
-          if-no-files-found: warn
+          if-no-files-found: error
 
   # ============================================================================
-  # 3. AUTO-PUBLISH INSTALLERS TO GITHUB RELEASES PAGE
+  # 3. AUTO-PUBLISH INSTALLERS & CHANGELOG TO GITHUB RELEASES PAGE
   # ============================================================================
   publish-release:
     name: Publish Installers to GitHub Releases
@@ -207,6 +225,9 @@ jobs:
     if: always() && (needs.build-android.result == 'success' || needs.build-desktop.result == 'success')
     runs-on: ubuntu-latest
     steps:
+      - name: Checkout Repository (for CHANGELOG.md & version)
+        uses: actions/checkout@v4
+
       - name: Download All Compiled Native App Artifacts
         uses: actions/download-artifact@v4
         with:
@@ -216,19 +237,43 @@ jobs:
       - name: List Compiled Installers
         run: ls -lh compiled-artifacts/
 
-      - name: Determine Release Tag
+      - name: Determine Release Tag & Changelog Notes
         id: release_meta
         run: |
+          APP_VERSION=$(node -p "require('./package.json').version")
           SHORT_SHA="${GITHUB_SHA::7}"
           if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
             TAG_NAME="${GITHUB_REF#refs/tags/}"
             REL_TITLE="JivanLekh ${TAG_NAME}"
           else
             TAG_NAME="latest"
-            REL_TITLE="JivanLekh Latest Build (${SHORT_SHA})"
+            REL_TITLE="JivanLekh v${APP_VERSION} (Build ${SHORT_SHA})"
           fi
+          echo "app_version=${APP_VERSION}" >> "$GITHUB_OUTPUT"
           echo "tag_name=${TAG_NAME}" >> "$GITHUB_OUTPUT"
           echo "release_title=${REL_TITLE}" >> "$GITHUB_OUTPUT"
+
+          node -e '
+            const fs = require("fs");
+            const ver = process.argv[1];
+            let notes = "";
+            if (fs.existsSync("CHANGELOG.md")) {
+              const md = fs.readFileSync("CHANGELOG.md", "utf8");
+              const escaped = ver.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+              const re = new RegExp("## \\[" + escaped + "\\][^\\n]*\\n([\\s\\S]*?)(?=\\n## \\[|$)");
+              const m = md.match(re);
+              if (m && m[1]) notes = m[1].trim();
+            }
+            const body = [
+              `### JivanLekh v${ver} — Android & Windows Release`,
+              "",
+              "- **Android**: `JivanLekh-Android-Universal-v" + ver + ".apk` (direct install) / `JivanLekh-Android-Debug-v" + ver + ".apk` / `JivanLekh-Android-Bundle-v" + ver + ".aab`",
+              "- **Windows**: `JivanLekh-Windows-Setup-" + ver + ".exe` (installer) / `JivanLekh-Windows-Portable-" + ver + ".exe` (portable)",
+              "",
+              ...(notes ? ["### Changelog", "", notes] : []),
+            ].join("\n");
+            fs.writeFileSync("release-body.md", body, "utf8");
+          ' "$APP_VERSION"
 
       - name: Refresh Rolling Latest Release Tag
         if: "!startsWith(github.ref, 'refs/tags/')"
@@ -245,18 +290,9 @@ jobs:
           make_latest: true
           prerelease: false
           fail_on_unmatched_files: false
-          generate_release_notes: true
-          body: |
-            ### JivanLekh Installers (Auto-Compiled on Push)
-            - **Android**: `JivanLekh-Android-Universal.apk` (direct install) / `JivanLekh-Android-Bundle.aab`
-            - **Windows**: `JivanLekh-Windows-nsis-*.exe` (installer) / `JivanLekh-Windows-portable-*.exe` (portable)
-            - **Linux**: `JivanLekh-Linux-*.AppImage` / `JivanLekh-Linux-*.deb`
-            - **macOS**: `JivanLekh-macOS-*.dmg` / `JivanLekh-macOS-*.zip`
+          generate_release_notes: false
+          body_path: release-body.md
           files: |
             compiled-artifacts/*.apk
             compiled-artifacts/*.aab
             compiled-artifacts/*.exe
-            compiled-artifacts/*.AppImage
-            compiled-artifacts/*.deb
-            compiled-artifacts/*.dmg
-            compiled-artifacts/*.zip

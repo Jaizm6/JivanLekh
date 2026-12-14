@@ -195,4 +195,19 @@ describe('Step 8b: license, dependency hygiene, asset cleanup, and neutral provi
     const missingFromInApp = prodDeps.filter((dep) => !noticeNames.has(dep));
     expect(missingFromInApp).toEqual([]);
   });
+
+  it('(f) package.json version, APP_VERSION, CHANGELOG.md, and in-app changelog match', async () => {
+    const rootDir = process.cwd();
+    const pkgJson = JSON.parse(
+      fs.readFileSync(path.join(rootDir, 'package.json'), 'utf8')
+    ) as { version?: string };
+    const { APP_VERSION } = await import('../appConfig');
+    const { CHANGELOG_RELEASES } = await import('../changelog');
+
+    expect(pkgJson.version).toBe(APP_VERSION);
+    expect(fs.existsSync(path.join(rootDir, 'CHANGELOG.md'))).toBe(true);
+    const changelogMd = fs.readFileSync(path.join(rootDir, 'CHANGELOG.md'), 'utf8');
+    expect(changelogMd).toContain(`## [${APP_VERSION}]`);
+    expect(CHANGELOG_RELEASES[0]?.version).toBe(APP_VERSION);
+  });
 });

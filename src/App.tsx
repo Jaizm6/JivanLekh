@@ -937,7 +937,8 @@ function AppWorkspace({
     if (activeSection === 'settings' && settingsSubSection !== null) {
       if (
         settingsSubSection === 'about_privacy' ||
-        settingsSubSection === 'about_notices'
+        settingsSubSection === 'about_notices' ||
+        settingsSubSection === 'about_changelog'
       ) {
         setSettingsSubSection('about');
       } else {
@@ -3695,7 +3696,8 @@ function AppWorkspace({
     if (activeSection === 'settings' && settingsSubSection !== null) {
       if (
         settingsSubSection === 'about_privacy' ||
-        settingsSubSection === 'about_notices'
+        settingsSubSection === 'about_notices' ||
+        settingsSubSection === 'about_changelog'
       ) {
         return 'Back to About';
       }

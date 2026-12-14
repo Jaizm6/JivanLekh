@@ -91,7 +91,7 @@ function setupSystemTray() {
         },
       },
     ]);
-    tray.setToolTip('JivanLekh — Encrypted Note Workspace');
+    tray.setToolTip('JivanLekh — Local-First Note Workspace');
     tray.setContextMenu(contextMenu);
     tray.on('click', () => {
       if (!mainWindow) {

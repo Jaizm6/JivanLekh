@@ -77,6 +77,7 @@ import {
   APP_VERSION,
 } from '../lib/appConfig';
 import { THIRD_PARTY_NOTICES } from '../lib/thirdPartyNotices';
+import { CHANGELOG_RELEASES } from '../lib/changelog';
 
 export type SettingsSectionId =
   | 'appearance'
@@ -89,7 +90,8 @@ export type SettingsSectionId =
   | 'help_legal'
   | 'about'
   | 'about_privacy'
-  | 'about_notices';
+  | 'about_notices'
+  | 'about_changelog';
 
 interface SettingsRowDef {
   id: SettingsSectionId;
@@ -958,6 +960,7 @@ export function SettingsView({
     about: 'About',
     about_privacy: 'Privacy & security',
     about_notices: 'Open source notices',
+    about_changelog: 'Changelog',
   };
 
   return (
@@ -2345,6 +2348,22 @@ export function SettingsView({
                     <ChevronRight className="w-4 h-4 text-slate-300 dark:text-slate-600 shrink-0" />
                   </button>
 
+                  <button
+                    type="button"
+                    onClick={() => setActiveSection('about_changelog')}
+                    className="w-full px-4 py-3.5 min-h-[56px] flex items-center justify-between gap-3 text-left hover:bg-slate-50/90 dark:hover:bg-slate-800/50 transition"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <p className="text-[14px] font-medium text-slate-900 dark:text-slate-100 leading-snug">
+                        Changelog
+                      </p>
+                      <p className="text-[12px] text-slate-500 dark:text-slate-400 mt-0.5">
+                        Release notes for v{APP_VERSION} and recent updates.
+                      </p>
+                    </div>
+                    <ChevronRight className="w-4 h-4 text-slate-300 dark:text-slate-600 shrink-0" />
+                  </button>
+
                   <CardRow
                     title={APP_LICENSE_NOTICE}
                     description="Released under the MIT License."
@@ -2524,6 +2543,42 @@ export function SettingsView({
                 </div>
               );
             })()}
+
+            {/* 10c. ABOUT -> CHANGELOG */}
+            {activeSection === 'about_changelog' && (
+              <div className="space-y-4">
+                <button
+                  type="button"
+                  onClick={() => setActiveSection('about')}
+                  className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                  Back to About
+                </button>
+
+                {CHANGELOG_RELEASES.map((release) => (
+                  <SettingsCard
+                    key={release.version}
+                    caption={`v${release.version} (${release.date})`}
+                  >
+                    <div className="p-4 space-y-3 text-xs leading-relaxed text-slate-700 dark:text-slate-300">
+                      {release.sections.map((section) => (
+                        <div key={section.heading}>
+                          <p className="font-semibold text-slate-900 dark:text-slate-100">
+                            {section.heading}
+                          </p>
+                          <ul className="mt-1 space-y-1 list-disc list-inside text-slate-600 dark:text-slate-400">
+                            {section.items.map((item) => (
+                              <li key={item}>{item}</li>
+                            ))}
+                          </ul>
+                        </div>
+                      ))}
+                    </div>
+                  </SettingsCard>
+                ))}
+              </div>
+            )}
           </div>
         )}
       </div>

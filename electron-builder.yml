@@ -22,19 +22,22 @@ win:
     - target: portable
       arch:
         - x64
-  artifactName: "JivanLekh-Windows-${target}-${version}.${ext}"
 
 nsis:
+  artifactName: "JivanLekh-Windows-Setup-${version}.${ext}"
   oneClick: false
   allowToChangeInstallationDirectory: true
   createDesktopShortcut: true
   createStartMenuShortcut: true
   shortcutName: JivanLekh
 
+portable:
+  artifactName: "JivanLekh-Windows-Portable-${version}.${ext}"
+
 linux:
   icon: public/assets/aistudio/JivanLekh-Orange-Cream_27525b69.png
   category: Office
-  synopsis: End-to-end encrypted, local-first cross-platform note-taking workspace
+  synopsis: Local-first cross-platform note-taking workspace with note locks and optional encrypted sync
   target:
     - target: AppImage
       arch:

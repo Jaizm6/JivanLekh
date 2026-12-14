@@ -19,6 +19,7 @@ npm run build
 
 ## Documentation
 
+- [CHANGELOG.md](./CHANGELOG.md) — Release notes and version history
 - [PRIVACY.md](./PRIVACY.md) — How data is stored, what leaves your device, and exact encryption behavior
 - [SECURITY.md](./SECURITY.md) — How to report a security vulnerability
 - [THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md) — Third-party production dependency licenses and notices
