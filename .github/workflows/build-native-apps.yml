@@ -54,11 +54,24 @@ jobs:
 
       - name: Bootstrap & Sync Capacitor Android Platform
         run: |
-          npm install --no-save --no-package-lock --legacy-peer-deps @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7
-          if [ ! -d "android" ]; then
-            npx cap add android
-          fi
-          npx cap sync android
+          npx --yes --package=@capacitor/core@7 --package=@capacitor/cli@7 --package=@capacitor/android@7 node -e '
+            const fs = require("fs");
+            const path = require("path");
+            const { execFileSync } = require("child_process");
+            const npxBinDir = process.env.PATH.split(path.delimiter).find((p) => p.includes("_npx") && fs.existsSync(path.join(p, "cap")));
+            if (!npxBinDir) throw new Error("Capacitor CLI not found in npx PATH");
+            const npxNodeModules = path.dirname(npxBinDir);
+            const target = path.join("node_modules", "@capacitor");
+            if (!fs.existsSync(target)) {
+              fs.mkdirSync("node_modules", { recursive: true });
+              fs.symlinkSync(path.join(npxNodeModules, "@capacitor"), target, "dir");
+            }
+            const capBin = path.join(npxBinDir, "cap");
+            if (!fs.existsSync("android")) {
+              execFileSync(capBin, ["add", "android"], { stdio: "inherit" });
+            }
+            execFileSync(capBin, ["sync", "android"], { stdio: "inherit" });
+          '
 
       - name: Stamp Android App Version from package.json
         run: |
@@ -185,31 +198,26 @@ jobs:
         uses: actions/setup-node@v5
         with:
           node-version: 22
+          cache: npm
 
-      - name: Install Dependencies (fresh for Windows native binaries), Verify & Build Web Bundle
+      - name: Install Dependencies, Verify & Build Web Bundle
         shell: bash
         env:
           VITE_BASE_PATH: "./"
           VITE_GOOGLE_WEB_CLIENT_ID: ${{ vars.VITE_GOOGLE_WEB_CLIENT_ID || '' }}
           VITE_GOOGLE_ANDROID_CLIENT_ID: ${{ vars.VITE_GOOGLE_ANDROID_CLIENT_ID || '' }}
         run: |
-          rm -rf node_modules package-lock.json
-          npm install --no-package-lock
+          npm ci
           npm test
           npm run lint
           npm run build
-
-      - name: Install Electron & Electron-Builder
-        shell: bash
-        run: |
-          npm install --no-save --no-package-lock --legacy-peer-deps electron@33.2.1 electron-builder@25.1.8
 
       - name: Compile Native Desktop Installers (${{ matrix.os_label }})
         shell: bash
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
         run: |
-          npx electron-builder ${{ matrix.platform_flag }} --config electron-builder.yml --publish never
+          npx --yes electron-builder@25.1.8 -c.electronVersion=33.2.1 ${{ matrix.platform_flag }} --config electron-builder.yml --publish never
 
       - name: Upload Desktop Installer Artifacts (${{ matrix.os_label }})
         uses: actions/upload-artifact@v4

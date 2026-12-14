@@ -211,3 +211,62 @@ describe('Step 8b: license, dependency hygiene, asset cleanup, and neutral provi
     expect(CHANGELOG_RELEASES[0]?.version).toBe(APP_VERSION);
   });
 });
+
+describe('Step 8c: single lockfile, CI npm ci hygiene, and single version source', () => {
+  it('(a) repo root has exactly one lockfile (package-lock.json)', () => {
+    const rootDir = process.cwd();
+    const lockfileCandidates = [
+      'package-lock.json',
+      'bun.lock',
+      'bun.lockb',
+      'yarn.lock',
+      'pnpm-lock.yaml',
+      'npm-shrinkwrap.json',
+    ];
+    const present = lockfileCandidates.filter((name) =>
+      fs.existsSync(path.join(rootDir, name))
+    );
+    expect(present).toEqual(['package-lock.json']);
+  });
+
+  it('(b) CI workflow files use npm ci and do not use npm install', () => {
+    const rootDir = process.cwd();
+    const workflowsDir = path.join(rootDir, '.github', 'workflows');
+    const workflowFiles = collectFiles(
+      workflowsDir,
+      (filePath) => filePath.endsWith('.yml') || filePath.endsWith('.yaml')
+    );
+    expect(workflowFiles.length).toBeGreaterThan(0);
+
+    for (const filePath of workflowFiles) {
+      const content = fs.readFileSync(filePath, 'utf8');
+      expect(content).toContain('npm ci');
+      expect(content).not.toMatch(/\bnpm\s+install\b/i);
+    }
+  });
+
+  it('(c) About version (APP_VERSION) matches package.json version without hardcoding', async () => {
+    const rootDir = process.cwd();
+    const pkgJson = JSON.parse(
+      fs.readFileSync(path.join(rootDir, 'package.json'), 'utf8')
+    ) as { version: string };
+    const { APP_VERSION } = await import('../appConfig');
+
+    expect(APP_VERSION).toBe(pkgJson.version);
+
+    const appConfigSource = fs.readFileSync(
+      path.join(rootDir, 'src', 'lib', 'appConfig.ts'),
+      'utf8'
+    );
+    expect(appConfigSource).not.toContain(pkgJson.version);
+    expect(appConfigSource).toContain('__APP_VERSION__');
+
+    const settingsSource = fs.readFileSync(
+      path.join(rootDir, 'src', 'components', 'SettingsView.tsx'),
+      'utf8'
+    );
+    expect(settingsSource).toContain('v{APP_VERSION}');
+    expect(settingsSource).toContain('`${APP_NAME} v${APP_VERSION}`');
+    expect(settingsSource).not.toContain(pkgJson.version);
+  });
+});
