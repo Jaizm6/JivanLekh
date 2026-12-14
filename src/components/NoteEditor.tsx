@@ -5188,7 +5188,7 @@ export const NoteEditor = React.memo(function NoteEditor({
               onChange={(e) => setVaultPassword(e.target.value)}
               placeholder={
                 lockPromptMode === 'lock'
-                  ? 'Set AES-256-GCM passphrase to lock this note…'
+                  ? 'Set XChaCha20-Poly1305 passphrase to lock this note…'
                   : 'Enter passphrase to decrypt note…'
               }
               className="flex-1 h-8 px-2.5 rounded-lg border border-emerald-300 dark:border-emerald-800 bg-white dark:bg-slate-900 text-xs text-slate-900 dark:text-slate-100"
@@ -5421,7 +5421,7 @@ export const NoteEditor = React.memo(function NoteEditor({
               {note.title || 'Encrypted Vault Note'}
             </h3>
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              This note is encrypted at rest with AES-256-GCM. Enter your Vault passphrase to view or edit it.
+              This note is locked with XChaCha20-Poly1305 encryption (legacy AES-256-GCM locks are also supported). Enter your Vault passphrase to view or edit it.
             </p>
           </div>
           <button

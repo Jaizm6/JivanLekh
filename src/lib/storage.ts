@@ -36,6 +36,28 @@ const BACKUP_RULES_STORAGE_KEY = 'jivanlekh_backup_rules_v1';
 const PROVIDERS_STORAGE_KEY = 'jivanlekh_providers_v1';
 const LEGACY_READONLY_MIGRATION_KEY = 'jivanlekh_readonly_default_v1';
 
+export const LEGACY_SUBSCRIPTION_STORAGE_KEYS = [
+  'jivanlekh_cloud_meta_v1',
+  'jivanlekh_subscription_v1',
+  'jivanlekh_pro_receipt_v1',
+  'jivanlekh_trial_v1',
+  'jivanlekh_license_v1',
+] as const;
+
+/**
+ * Removes legacy subscription/Pro/payment metadata keys from localStorage at startup.
+ * Never reads or writes WORKSPACE_STORAGE_KEY or any user data key.
+ */
+export function cleanupLegacySubscriptionStorage(): void {
+  try {
+    for (const key of LEGACY_SUBSCRIPTION_STORAGE_KEYS) {
+      localStorage.removeItem(key);
+    }
+  } catch {
+    // Ignore storage cleanup errors
+  }
+}
+
 export const CURRENT_WORKSPACE_SCHEMA_VERSION = 2;
 export const ESTIMATED_LOCAL_STORAGE_LIMIT_BYTES = 5 * 1024 * 1024;
 export const STORAGE_WARNING_THRESHOLD_PERCENT = 70;
@@ -269,7 +291,7 @@ export function createInitialWorkspaceData(): JivanlekhWorkspaceData {
       {
         id: 'note_welcome_jivanlekh',
         title: 'Welcome to Jivanlekh',
-        content: `# Jivanlekh Workspace\n\nJivanlekh combines **end-to-end encrypted privacy** with **silent item-level auto-sync**.\n\n## Active Capabilities\n- [x] Silent item-level Last-Write-Wins (LWW) merge across PC & mobile (zero conflict popups)\n- [x] Multi-destination rotating backups (last 4 snapshots per provider) with AES-256-GCM encryption\n- [x] 30-day Trash / Bin recovery using \`deletedAt\` tombstones\n- [x] Direct Google Drive OAuth sync into your private Drive app folder\n- [ ] Connect your primary auto-sync drive in **Sync & Backup**`,
+        content: `# Jivanlekh Workspace\n\nJivanlekh combines **local-first storage with optional encrypted sync** and **silent item-level auto-sync**.\n\n## Active Capabilities\n- [x] Silent item-level Last-Write-Wins (LWW) merge across PC & mobile (zero conflict popups)\n- [x] Multi-destination rotating backups with optional XChaCha20-Poly1305 encryption\n- [x] 30-day Trash / Bin recovery using \`deletedAt\` tombstones\n- [x] Direct Google Drive OAuth sync into your Google Drive app folder\n- [ ] Connect your primary auto-sync drive in **Sync & Backup**`,
         notebookId: 'nb_journal',
         tags: ['privacy', 'sync'],
         pinned: true,

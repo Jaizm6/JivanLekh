@@ -1,8 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { persistScratchpadText } from '../../components/FloatingPopupNote';
-import { writeCloudMeta } from '../../hooks/useSubscription';
 import type {
-  JivanlekhCloudMeta,
   JivanlekhWorkspaceData,
   ProviderConnectionState,
 } from '../../types/jivanlekh';
@@ -59,23 +57,6 @@ function makeMinimalWorkspace(): JivanlekhWorkspaceData {
       updatedAt: now,
     },
     conflicts: [],
-  };
-}
-
-function makeCloudMeta(): JivanlekhCloudMeta {
-  return {
-    cloudOptInConnected: true,
-    trialExplicitlyActivated: false,
-    trialStartedAt: null,
-    trialExpiresAt: null,
-    localProReceipt: null,
-    ownerGateway: {
-      merchantUpiId: 'jivanlekh@upi',
-      merchantName: 'Jivanlekh Notes',
-      razorpayUrl: 'https://rzp.io/l/jivanlekh-pro',
-      stripeUrl: 'https://buy.stripe.com/jivanlekh-pro',
-      lemonSqueezyUrl: 'https://jivanlekh.lemonsqueezy.com/checkout',
-    },
   };
 }
 
@@ -155,18 +136,6 @@ describe('storage write failures report loudly via storageErrors', () => {
     expect(res.ok).toBe(false);
     expect(events).toHaveLength(1);
     expect(events[0].label).toBe('Popup scratchpad');
-    expect(events[0].quotaExceeded).toBe(true);
-  });
-
-  it('writeCloudMeta does not throw and reports failure under label "Subscription metadata"', () => {
-    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
-      throw makeQuotaError();
-    });
-
-    const res = writeCloudMeta(makeCloudMeta());
-    expect(res.ok).toBe(false);
-    expect(events).toHaveLength(1);
-    expect(events[0].label).toBe('Subscription metadata');
     expect(events[0].quotaExceeded).toBe(true);
   });
 

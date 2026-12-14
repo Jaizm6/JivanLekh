@@ -318,7 +318,7 @@ export function NotesImporterPanel({
                 Select a backup or notes app to import from
               </h2>
               <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                100% local &amp; private — files are read directly on your device.
+                Processed locally on your device — imported files are read directly in your browser and never uploaded by the importer.
               </p>
             </div>
 

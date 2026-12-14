@@ -1,8 +1,8 @@
 {
   "id": "/",
-  "name": "JivanLekh-Next — Encrypted Cross-Platform Note Workspace",
+  "name": "JivanLekh-Next — Local-First Cross-Platform Note Workspace",
   "short_name": "JivanLekh",
-  "description": "End-to-end encrypted, local-first cross-platform note-taking workspace for Android, Windows, Linux, macOS, and Web.",
+  "description": "Local-first cross-platform note-taking workspace with note locks and optional encrypted sync.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

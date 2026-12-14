@@ -387,7 +387,7 @@ export function BackupRulesModal({
             <div className="space-y-1.5">
               <label className="flex items-center gap-1.5 text-xs font-semibold text-slate-700 dark:text-slate-300">
                 <Lock className="w-3.5 h-3.5 text-emerald-600" />
-                AES-256-GCM Encryption
+                XChaCha20-Poly1305 Encryption
               </label>
               <label className="h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-700 flex items-center justify-between cursor-pointer">
                 <span className="text-xs text-slate-700 dark:text-slate-300">
@@ -412,7 +412,7 @@ export function BackupRulesModal({
             <div className="p-3 rounded-xl border border-emerald-200 dark:border-emerald-900/60 bg-emerald-50/40 dark:bg-emerald-950/20 space-y-2.5">
               <div className="space-y-1">
                 <label className="block text-xs font-semibold text-slate-800 dark:text-slate-200">
-                  AES-256-GCM Backup Password
+                  Backup Encryption Passphrase
                 </label>
                 <input
                   type="password"

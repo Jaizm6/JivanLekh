@@ -27,7 +27,6 @@ import {
 import type {
   BackupRulesConfig,
   ConcreteProviderId,
-  JivanlekhCloudMeta,
   JivanlekhWorkspaceData,
   ProviderConnectionState,
   SyncRulesConfig,
@@ -71,9 +70,15 @@ import {
   measureLocalStorageUsage,
 } from '../lib/storage';
 import { hashAppLockPin, normalizeBackupPassword } from '../lib/cryptoBackup';
+import {
+  APP_LICENSE,
+  APP_LICENSE_NOTICE,
+  APP_NAME,
+  APP_VERSION,
+} from '../lib/appConfig';
+import { THIRD_PARTY_NOTICES } from '../lib/thirdPartyNotices';
 
 export type SettingsSectionId =
-  | 'profile'
   | 'appearance'
   | 'editor'
   | 'behaviour'
@@ -82,7 +87,9 @@ export type SettingsSectionId =
   | 'importer'
   | 'security'
   | 'help_legal'
-  | 'about';
+  | 'about'
+  | 'about_privacy'
+  | 'about_notices';
 
 interface SettingsRowDef {
   id: SettingsSectionId;
@@ -101,17 +108,11 @@ interface Props {
   syncRules: SyncRulesConfig;
   backupRules: BackupRulesConfig;
   providers: Record<ConcreteProviderId, ProviderConnectionState>;
-  cloudMeta: JivanlekhCloudMeta;
-  planLabel: string;
   onUpdateSettings: (patch: Partial<WorkspaceSettings>) => void;
   onSelectThemePalette: (palette: ThemePalette) => void;
   onOpenSyncBackupHub: () => void;
   onOpenSyncRules: () => void;
   onOpenBackupRules: () => void;
-  onOpenPaymentModal: () => void;
-  onConnectGoogle: () => void;
-  onDisconnectGoogle: () => void;
-  onActivateTrial: () => void;
   onBackupLocalNow: () => void;
   onImportWorkspace: (
     data: JivanlekhWorkspaceData,
@@ -346,17 +347,11 @@ export function SettingsView({
   syncRules,
   backupRules,
   providers,
-  cloudMeta,
-  planLabel,
   onUpdateSettings,
   onSelectThemePalette,
   onOpenSyncBackupHub,
   onOpenSyncRules,
   onOpenBackupRules,
-  onOpenPaymentModal,
-  onConnectGoogle,
-  onDisconnectGoogle,
-  onActivateTrial,
   onBackupLocalNow,
   onImportWorkspace,
   onImportMarkdownFiles,
@@ -391,6 +386,8 @@ export function SettingsView({
     useState<PendingEncryptedBackupFile | null>(null);
   const [copiedVersion, setCopiedVersion] = useState(false);
   const [notifStatus, setNotifStatus] = useState<string | null>(null);
+  const [noticeSearch, setNoticeSearch] = useState('');
+  const [noticesDirectOnly, setNoticesDirectOnly] = useState(false);
 
   const jsonInputId = useId();
   const mdInputId = useId();
@@ -409,7 +406,6 @@ export function SettingsView({
 
   const activeNotes = workspace.notes.filter((n) => !n.deletedAt);
   const lockedNotesCount = activeNotes.filter((n) => n.locked).length;
-  const googleProvider = providers.gdrive;
   const connectedProviderCount = Object.values(providers).filter(
     (p) => p.connected
   ).length;
@@ -511,7 +507,7 @@ export function SettingsView({
             ? `${lockedNotesCount} vaulted`
             : 'Standard',
         keywords:
-          'lock pin passcode vault aes-256-gcm encryption hide title privacy blur telemetry security',
+          'lock pin passcode vault xchacha20-poly1305 aes-256-gcm encryption hide title privacy blur telemetry security',
         circleBg: 'bg-rose-500',
         icon: ShieldCheck,
       },
@@ -520,9 +516,9 @@ export function SettingsView({
         id: 'help_legal',
         group: 'advanced',
         title: 'Help, shortcuts & legal',
-        rightValue: 'GPLv3',
+        rightValue: APP_LICENSE,
         keywords:
-          'slash commands shortcuts keyboard gpl license open source help support',
+          'slash commands shortcuts keyboard license open source notices help support',
         circleBg: 'bg-slate-500',
         icon: HelpCircle,
       },
@@ -530,8 +526,9 @@ export function SettingsView({
         id: 'about',
         group: 'advanced',
         title: 'About Jivanlekh',
-        rightValue: 'v3.4.11',
-        keywords: 'about version info stats jivanlekh',
+        rightValue: `v${APP_VERSION}`,
+        keywords:
+          'about version info free no account stats jivanlekh privacy security open source notices license',
         circleBg: 'bg-emerald-600',
         icon: BookOpen,
       },
@@ -949,12 +946,7 @@ export function SettingsView({
     </div>
   );
 
-  const accountDisplayName = googleProvider.connected
-    ? googleProvider.accountLabel || 'Google Drive'
-    : 'Jivanlekh Account';
-
   const sectionTitles: Record<SettingsSectionId, string> = {
-    profile: 'Account & Plan',
     appearance: 'Display & appearance',
     editor: 'Editor & typography',
     behaviour: 'Behaviour & edit lock',
@@ -963,7 +955,9 @@ export function SettingsView({
     importer: 'Import from other apps',
     security: 'Security, vault & privacy',
     help_legal: 'Help, shortcuts & legal',
-    about: 'About Jivanlekh',
+    about: 'About',
+    about_privacy: 'Privacy & security',
+    about_notices: 'Open source notices',
   };
 
   return (
@@ -1005,24 +999,20 @@ export function SettingsView({
               )
             ) : (
               <div className="space-y-3 w-full min-w-0">
-                {/* Single Compact Account / Profile Card (Never duplicated below) */}
+                {/* Short About Summary Card */}
                 <button
                   type="button"
-                  onClick={() => setActiveSection('profile')}
+                  onClick={() => setActiveSection('about')}
                   className="w-full rounded-[22px] px-4 py-3.5 bg-white dark:bg-slate-900 jl-surface border border-slate-200/85 dark:border-slate-800 jl-border hover:bg-slate-50 dark:hover:bg-slate-800/60 active:bg-slate-100/80 transition flex items-center justify-between gap-3 text-left group shadow-2xs"
                 >
                   <div className="flex items-center gap-3 min-w-0 flex-1">
-                    <span className="w-11 h-11 rounded-full bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300 font-bold text-base flex items-center justify-center shrink-0 border border-emerald-200/80 dark:border-emerald-800/60">
-                      {accountDisplayName.charAt(0).toUpperCase()}
-                    </span>
+                    <JivanlekhLogo variant="tile" className="w-11 h-11 shrink-0" />
                     <div className="min-w-0 flex-1">
                       <div className="text-[15.5px] font-semibold text-slate-900 dark:text-white leading-tight truncate">
-                        {accountDisplayName}
+                        {APP_NAME} · v{APP_VERSION}
                       </div>
                       <p className="text-xs text-slate-500 dark:text-slate-400 truncate mt-0.5">
-                        {googleProvider.connected
-                          ? `${planLabel} · Google Drive connected`
-                          : `${planLabel} · 14-day trial & Pro plans`}
+                        Free. No account needed.
                       </p>
                     </div>
                   </div>
@@ -1070,7 +1060,14 @@ export function SettingsView({
           <div key={activeSection} className="space-y-4 w-full min-w-0 m3-page-enter">
             <SettingsSubpageHeader
               title={sectionTitles[activeSection]}
-              onBack={() => setActiveSection(null)}
+              onBack={() =>
+                setActiveSection(
+                  activeSection === 'about_privacy' ||
+                    activeSection === 'about_notices'
+                    ? 'about'
+                    : null
+                )
+              }
               actions={
                 activeSection === 'appearance' && hasUnsavedTheme ? (
                   <button
@@ -1092,65 +1089,6 @@ export function SettingsView({
               }
             />
 
-            {/* 1. PROFILE / ACCOUNT */}
-            {activeSection === 'profile' && (
-              <div className="space-y-4">
-                <SettingsCard caption="Jivanlekh Account">
-                  <CardRow
-                    title={accountDisplayName}
-                    description={
-                      googleProvider.connected
-                        ? `Google Drive connected · ${planLabel}`
-                        : 'Local-first notes work offline. Connect Google Drive or another drive in Sync & Backup if you want sync.'
-                    }
-                    control={
-                      googleProvider.connected ? (
-                        <button
-                          type="button"
-                          onClick={onDisconnectGoogle}
-                          className="h-8 px-3.5 rounded-full border border-rose-200 dark:border-rose-900 text-rose-600 dark:text-rose-400 text-xs font-semibold"
-                        >
-                          Disconnect
-                        </button>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={onConnectGoogle}
-                          className="h-8 px-3.5 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold inline-flex items-center gap-1.5"
-                        >
-                          <Cloud className="w-3.5 h-3.5" />
-                          Connect Google Drive
-                        </button>
-                      )
-                    }
-                  />
-                  <CardRow
-                    title="Subscription & Pro License"
-                    description={`Current plan: ${planLabel}. 14-day free trial only activates when you explicitly click it.`}
-                    control={
-                      <div className="flex items-center gap-2">
-                        {!cloudMeta.trialExplicitlyActivated && (
-                          <button
-                            type="button"
-                            onClick={onActivateTrial}
-                            className="h-8 px-3 rounded-full border border-emerald-300 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300 text-xs font-semibold whitespace-nowrap"
-                          >
-                            14-Day Trial
-                          </button>
-                        )}
-                        <button
-                          type="button"
-                          onClick={onOpenPaymentModal}
-                          className="h-8 px-3.5 rounded-full bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 text-xs font-semibold whitespace-nowrap"
-                        >
-                          Plans & Pay
-                        </button>
-                      </div>
-                    }
-                  />
-                </SettingsCard>
-              </div>
-            )}
 
             {/* 2. DISPLAY & APPEARANCE (JivanOS Visual Previews + JivanLekh-Next 10 Palettes) */}
             {activeSection === 'appearance' && (
@@ -2023,7 +1961,7 @@ export function SettingsView({
                         type="password"
                         value={importPass}
                         onChange={(e) => setImportPass(e.target.value)}
-                        placeholder="Passphrase for XChaCha20-Poly1305 / AES-256 backup…"
+                        placeholder="Passphrase for XChaCha20-Poly1305 encrypted backup…"
                         className="flex-1 h-9 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs"
                       />
                       <button
@@ -2206,7 +2144,7 @@ export function SettingsView({
                 <SettingsCard caption="Encrypted Vault & Privacy">
                   <CardRow
                     title="Encrypted Vault Notes"
-                    description={`${lockedNotesCount} note(s) currently encrypted at rest with AES-256-GCM + PBKDF2-SHA256.`}
+                    description={`${lockedNotesCount} note(s) locked with XChaCha20-Poly1305 + PBKDF2-SHA256 (legacy AES-256-GCM locks are also supported).`}
                     control={
                       <span className="text-xs font-semibold text-emerald-600 dark:text-emerald-400 tabular-nums">
                         {lockedNotesCount} locked
@@ -2277,22 +2215,37 @@ export function SettingsView({
 
                 <SettingsCard caption="License & Open Source">
                   <CardRow
-                    title="GNU General Public License v3.0"
-                    description="JivanLekh-Next is a local-first encrypted workspace with zero third-party ad tracking."
+                    title={APP_LICENSE_NOTICE}
+                    description="Check the repository LICENSE file for applicable licensing terms."
                     control={
                       <span className="text-xs font-mono text-slate-500">
-                        GPL-3.0
+                        {APP_LICENSE}
                       </span>
                     }
                   />
+                  <button
+                    type="button"
+                    onClick={() => setActiveSection('about_notices')}
+                    className="w-full px-4 py-3.5 min-h-[56px] flex items-center justify-between gap-3 text-left hover:bg-slate-50/90 dark:hover:bg-slate-800/50 transition"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <p className="text-[14px] font-medium text-slate-900 dark:text-slate-100 leading-snug">
+                        Open source notices
+                      </p>
+                      <p className="text-[12px] text-slate-500 dark:text-slate-400 mt-0.5">
+                        View third-party production dependencies, font licenses, and copyright holders.
+                      </p>
+                    </div>
+                    <ChevronRight className="w-4 h-4 text-slate-300 dark:text-slate-600 shrink-0" />
+                  </button>
                 </SettingsCard>
               </div>
             )}
 
-            {/* 11. ABOUT */}
+            {/* 10. ABOUT */}
             {activeSection === 'about' && (
               <div className="space-y-4">
-                <SettingsCard caption="Application Info">
+                <SettingsCard caption="About">
                   <div className="px-4 py-3.5 flex items-center justify-between gap-3">
                     <div className="flex items-center gap-3 min-w-0">
                       <JivanlekhLogo variant="tile" className="w-11 h-11" />
@@ -2302,15 +2255,20 @@ export function SettingsView({
                           <span style={{ color: activeLogo.accent }}>Lekh</span>
                           -Next
                         </div>
+                        <p className="text-xs font-medium text-emerald-700 dark:text-emerald-400 mt-0.5">
+                          Free. No account needed.
+                        </p>
                         <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                          Private local-first workspace with interactive Blocks, AES-256 Vault, Themes, and silent LWW sync.
+                          Local-first workspace with interactive Blocks, XChaCha20-Poly1305 note locks, optional AES-256-GCM sync encryption, Themes, and LWW sync.
                         </p>
                       </div>
                     </div>
                     <button
                       type="button"
                       onClick={() => {
-                        void navigator.clipboard.writeText('JivanLekh-Next v3.4.11');
+                        void navigator.clipboard.writeText(
+                          `${APP_NAME} v${APP_VERSION}`
+                        );
                         setCopiedVersion(true);
                         window.setTimeout(() => setCopiedVersion(false), 1500);
                       }}
@@ -2321,7 +2279,7 @@ export function SettingsView({
                       ) : (
                         <Copy className="w-3.5 h-3.5" />
                       )}
-                      v3.4.11
+                      v{APP_VERSION}
                     </button>
                   </div>
                   <div className="p-4 grid grid-cols-2 sm:grid-cols-4 gap-2 text-center">
@@ -2353,8 +2311,213 @@ export function SettingsView({
                     ))}
                   </div>
                 </SettingsCard>
+
+                <SettingsCard caption="Privacy, Security & Notices">
+                  <button
+                    type="button"
+                    onClick={() => setActiveSection('about_privacy')}
+                    className="w-full px-4 py-3.5 min-h-[56px] flex items-center justify-between gap-3 text-left hover:bg-slate-50/90 dark:hover:bg-slate-800/50 transition"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <p className="text-[14px] font-medium text-slate-900 dark:text-slate-100 leading-snug">
+                        Privacy &amp; security
+                      </p>
+                      <p className="text-[12px] text-slate-500 dark:text-slate-400 mt-0.5">
+                        How data is stored, what leaves this device, and exact encryption behavior.
+                      </p>
+                    </div>
+                    <ChevronRight className="w-4 h-4 text-slate-300 dark:text-slate-600 shrink-0" />
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setActiveSection('about_notices')}
+                    className="w-full px-4 py-3.5 min-h-[56px] flex items-center justify-between gap-3 text-left hover:bg-slate-50/90 dark:hover:bg-slate-800/50 transition"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <p className="text-[14px] font-medium text-slate-900 dark:text-slate-100 leading-snug">
+                        Open source notices
+                      </p>
+                      <p className="text-[12px] text-slate-500 dark:text-slate-400 mt-0.5">
+                        {THIRD_PARTY_NOTICES.length} production packages and self-hosted fonts.
+                      </p>
+                    </div>
+                    <ChevronRight className="w-4 h-4 text-slate-300 dark:text-slate-600 shrink-0" />
+                  </button>
+
+                  <CardRow
+                    title={APP_LICENSE_NOTICE}
+                    description={`Current license status: ${APP_LICENSE}.`}
+                    control={
+                      <span className="text-xs font-mono text-slate-500">
+                        {APP_LICENSE}
+                      </span>
+                    }
+                  />
+                </SettingsCard>
               </div>
             )}
+
+            {/* 10a. ABOUT -> PRIVACY & SECURITY */}
+            {activeSection === 'about_privacy' && (
+              <div className="space-y-4">
+                <button
+                  type="button"
+                  onClick={() => setActiveSection('about')}
+                  className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                  Back to About
+                </button>
+
+                <SettingsCard caption="How your data is handled">
+                  <div className="p-4 space-y-3 text-[13px] leading-relaxed text-slate-700 dark:text-slate-300">
+                    <div>
+                      <p className="font-semibold text-slate-900 dark:text-slate-100">
+                        No accounts, no analytics
+                      </p>
+                      <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
+                        JivanLekh-Next requires no account and sends no analytics, tracking, crash reports, or telemetry. Fonts are bundled locally with the app.
+                      </p>
+                    </div>
+                    <div>
+                      <p className="font-semibold text-slate-900 dark:text-slate-100">
+                        Notes stay on this device
+                      </p>
+                      <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
+                        Your notes, notebooks, tags, reminders, and settings are saved locally in browser/device storage.
+                      </p>
+                    </div>
+                    <div>
+                      <p className="font-semibold text-slate-900 dark:text-slate-100">
+                        Data leaves this device only to providers you connect
+                      </p>
+                      <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
+                        Nothing is uploaded anywhere unless you explicitly connect a sync or backup provider (such as Google Drive, Dropbox, WebDAV, or a local folder).
+                      </p>
+                    </div>
+                  </div>
+                </SettingsCard>
+
+                <SettingsCard caption="Encryption & limitations">
+                  <div className="p-4 space-y-3 text-[13px] leading-relaxed text-slate-700 dark:text-slate-300">
+                    <div>
+                      <p className="font-semibold text-slate-900 dark:text-slate-100">
+                        Note vault locks &amp; encrypted backups
+                      </p>
+                      <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
+                        Note vault locks and encrypted backups use XChaCha20-Poly1305 with PBKDF2-SHA256 (600,000 iterations) derived from your passphrase. Legacy AES-256-GCM locked notes and backups remain readable.
+                      </p>
+                    </div>
+                    <div>
+                      <p className="font-semibold text-slate-900 dark:text-slate-100">
+                        Optional sync encryption
+                      </p>
+                      <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
+                        When you turn on sync encryption, sync payloads are encrypted on this device with AES-256-GCM (PBKDF2-SHA256, 600,000 iterations) using your sync passphrase before upload.
+                      </p>
+                    </div>
+                    <div>
+                      <p className="font-semibold text-slate-900 dark:text-slate-100">
+                        Device key storage limitation
+                      </p>
+                      <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
+                        Unlocked notes are sealed in local storage using a device key stored on this device next to the data. That protects against casual reading of browser storage, but it does not protect against someone who has full access to this device or browser profile.
+                      </p>
+                    </div>
+                  </div>
+                </SettingsCard>
+              </div>
+            )}
+
+            {/* 10b. ABOUT -> OPEN SOURCE NOTICES */}
+            {activeSection === 'about_notices' && (() => {
+              const q = noticeSearch.trim().toLowerCase();
+              const visibleNotices = THIRD_PARTY_NOTICES.filter((entry) => {
+                if (noticesDirectOnly && !entry.direct) return false;
+                if (!q) return true;
+                return (
+                  entry.name.toLowerCase().includes(q) ||
+                  entry.license.toLowerCase().includes(q) ||
+                  entry.copyright.toLowerCase().includes(q)
+                );
+              });
+
+              return (
+                <div className="space-y-4">
+                  <button
+                    type="button"
+                    onClick={() => setActiveSection('about')}
+                    className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white"
+                  >
+                    <ArrowLeft className="w-3.5 h-3.5" />
+                    Back to About
+                  </button>
+
+                  <SettingsCard caption="Third-Party Production Dependencies">
+                    <div className="p-4 space-y-3">
+                      <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
+                        {APP_NAME} bundles open-source packages and OFL-1.1 self-hosted fonts. JSZip is dual-licensed (MIT OR GPL-3.0-or-later) and is used under the MIT option. Full license texts are included in <code className="font-mono">THIRD_PARTY_NOTICES.md</code> in the repository.
+                      </p>
+                      <div className="flex flex-col sm:flex-row gap-2">
+                        <div className="flex-1 h-9 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 flex items-center gap-2">
+                          <Search className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                          <input
+                            type="text"
+                            value={noticeSearch}
+                            onChange={(e) => setNoticeSearch(e.target.value)}
+                            placeholder="Filter packages, licenses, or copyright holders…"
+                            className="w-full bg-transparent text-xs text-slate-900 dark:text-slate-100 outline-none"
+                          />
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setNoticesDirectOnly((v) => !v)}
+                          className={`h-9 px-3 rounded-xl border text-xs font-semibold shrink-0 transition ${
+                            noticesDirectOnly
+                              ? 'border-emerald-500 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300'
+                              : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+                          }`}
+                        >
+                          {noticesDirectOnly
+                            ? 'Direct only'
+                            : `All (${THIRD_PARTY_NOTICES.length})`}
+                        </button>
+                      </div>
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                        Showing {visibleNotices.length} of {THIRD_PARTY_NOTICES.length} production dependencies
+                      </p>
+                    </div>
+
+                    <div className="max-h-[460px] overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800/80">
+                      {visibleNotices.map((entry) => (
+                        <div
+                          key={`${entry.name}@${entry.version}`}
+                          className="px-4 py-2.5 space-y-0.5"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-xs font-semibold font-mono text-slate-900 dark:text-slate-100 break-all">
+                              {entry.name}@{entry.version}
+                            </span>
+                            <span className="text-[11px] font-mono px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 shrink-0">
+                              {entry.license}
+                            </span>
+                          </div>
+                          <p className="text-[11px] text-slate-500 dark:text-slate-400 break-words">
+                            {entry.copyright}
+                          </p>
+                          {entry.note && (
+                            <p className="text-[11px] text-emerald-700 dark:text-emerald-400">
+                              {entry.note}
+                            </p>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  </SettingsCard>
+                </div>
+              );
+            })()}
           </div>
         )}
       </div>

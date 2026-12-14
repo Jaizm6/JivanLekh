@@ -51,6 +51,7 @@ import {
   CURRENT_WORKSPACE_SCHEMA_VERSION,
   DEFAULT_WORKSPACE_ID,
   WORKSPACE_STORAGE_KEY,
+  cleanupLegacySubscriptionStorage,
   computeNextBackupAt,
   createDefaultGeneralNotebook,
   ensureWorkspaceDefaultNotebooks,
@@ -111,7 +112,6 @@ import {
   unlockSyncAesKey,
   verifyAppLockPin,
 } from './lib/cryptoBackup';
-import { useSubscription } from './hooks/useSubscription';
 import { useDrawerSwipe } from './hooks/useDrawerSwipe';
 import { UnifiedSyncBackupCoordinator } from './components/UnifiedSyncBackupCoordinator';
 import { NOTE_COLORS, Sidebar } from './components/Sidebar';
@@ -145,9 +145,6 @@ const ProviderConnectModal = lazy(() =>
 );
 const RestoreSnapshotModal = lazy(() =>
   import('./components/RestoreSnapshotModal').then((m) => ({ default: m.RestoreSnapshotModal }))
-);
-const JivanlekhPaymentModal = lazy(() =>
-  import('./components/JivanlekhPaymentModal').then((m) => ({ default: m.JivanlekhPaymentModal }))
 );
 const ThemePickerModal = lazy(() =>
   import('./components/ThemePickerModal').then((m) => ({ default: m.ThemePickerModal }))
@@ -632,6 +629,7 @@ function AppWorkspace({
     } catch {
       // Ignore storage access issues
     }
+    cleanupLegacySubscriptionStorage();
     let mounted = true;
     let settled = false;
     let delayTimer: number | null = null;
@@ -787,7 +785,6 @@ function AppWorkspace({
     useState<ConcreteProviderId | null>(null);
   const [restoreDestId, setRestoreDestId] =
     useState<BackupDestinationId | null>(null);
-  const [paymentModalOpen, setPaymentModalOpen] = useState(false);
   const [themePickerOpen, setThemePickerOpen] = useState(false);
   const [deleteWorkspaceTarget, setDeleteWorkspaceTarget] =
     useState<WorkspaceSpaceItem | null>(null);
@@ -803,14 +800,11 @@ function AppWorkspace({
     'calendar' | 'tags' | 'notebooks' | 'pinned' | null
   >(null);
 
-  const subscription = useSubscription();
-
   const anyModalOpen = Boolean(
     syncRulesOpen ||
       backupRulesOpen ||
       connectingProvider ||
       restoreDestId ||
-      paymentModalOpen ||
       themePickerOpen ||
       deleteWorkspaceTarget ||
       pendingDeleteNoteIds
@@ -941,7 +935,14 @@ function AppWorkspace({
   const handleNavigateBack = useCallback(() => {
     discardDraftIfActive();
     if (activeSection === 'settings' && settingsSubSection !== null) {
-      setSettingsSubSection(null);
+      if (
+        settingsSubSection === 'about_privacy' ||
+        settingsSubSection === 'about_notices'
+      ) {
+        setSettingsSubSection('about');
+      } else {
+        setSettingsSubSection(null);
+      }
       return;
     }
     const current: NavSnapshot = {
@@ -3692,6 +3693,12 @@ function AppWorkspace({
   const prevNavTarget = navHistory[navHistory.length - 1] ?? null;
   const backTooltip = (() => {
     if (activeSection === 'settings' && settingsSubSection !== null) {
+      if (
+        settingsSubSection === 'about_privacy' ||
+        settingsSubSection === 'about_notices'
+      ) {
+        return 'Back to About';
+      }
       return 'Back to Settings';
     }
     if (!prevNavTarget) return 'Back to All Notes';
@@ -4379,19 +4386,11 @@ function AppWorkspace({
               syncRules={syncRules}
               backupRules={backupRules}
               providers={providers}
-              cloudMeta={subscription.meta}
-              planLabel={subscription.planLabel}
               onUpdateSettings={handleUpdateSettings}
               onSelectThemePalette={handleSelectThemePalette}
               onOpenSyncBackupHub={() => navigateTo({ activeSection: 'sync_backup' })}
               onOpenSyncRules={() => setSyncRulesOpen(true)}
               onOpenBackupRules={() => setBackupRulesOpen(true)}
-              onOpenPaymentModal={() => setPaymentModalOpen(true)}
-              onConnectGoogle={() => void handleConnectProvider('gdrive')}
-              onDisconnectGoogle={() =>
-                void handleDisconnectProvider('gdrive')
-              }
-              onActivateTrial={() => void subscription.activateTrial()}
               onBackupLocalNow={() => void handleBackupDestination('local_device')}
               onImportWorkspace={handleRestoreWorkspace}
               onImportMarkdownFiles={handleImportMarkdownFiles}
@@ -5697,20 +5696,6 @@ function AppWorkspace({
                 await performProviderSync(dest, true);
               }
             }}
-          />
-        )}
-
-        {paymentModalOpen && (
-          <JivanlekhPaymentModal
-            open={paymentModalOpen}
-            meta={subscription.meta}
-            planLabel={subscription.planLabel}
-            isTrialActive={subscription.isTrialActive}
-            isProPaidActive={subscription.isProPaidActive}
-            onClose={() => setPaymentModalOpen(false)}
-            onActivateTrial={subscription.activateTrial}
-            onActivateReceipt={subscription.activatePaymentReceipt}
-            onUpdateOwnerGateway={subscription.updateOwnerGateway}
           />
         )}
 

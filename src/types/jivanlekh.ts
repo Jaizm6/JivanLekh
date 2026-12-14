@@ -334,31 +334,6 @@ export interface BackupSnapshotResult {
   snapshotStorageWarning?: string;
 }
 
-export interface LocalProReceipt {
-  plan: 'monthly' | 'yearly';
-  method: 'upi' | 'card' | 'license';
-  referenceId: string;
-  activatedAt: string;
-  expiresAt: string;
-}
-
-export interface OwnerGatewayConfig {
-  merchantUpiId: string;
-  merchantName: string;
-  razorpayUrl: string;
-  stripeUrl: string;
-  lemonSqueezyUrl: string;
-}
-
-export interface JivanlekhCloudMeta {
-  cloudOptInConnected: boolean;
-  trialExplicitlyActivated: boolean;
-  trialStartedAt?: string | null;
-  trialExpiresAt?: string | null;
-  localProReceipt: LocalProReceipt | null;
-  ownerGateway: OwnerGatewayConfig;
-}
-
 export type ActiveNavSection =
   | 'all_notes'
   | 'favorites'

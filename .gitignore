@@ -6,6 +6,8 @@ dist
 nx-cloud.env
 .idea
 .eslintcache
+.env
+*.local
 .env.local
 .nyc_output
 site

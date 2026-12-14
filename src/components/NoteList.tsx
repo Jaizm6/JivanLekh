@@ -107,7 +107,7 @@ function getNoteCardDerived(note: NoteItem): NoteCardDerived {
     : note.locked
       ? {
           progress: {},
-          preview: 'AES-256-GCM Encrypted Vault Note',
+          preview: 'Encrypted Vault Note',
         }
       : {
           progress: extractNoteProgress(note.content),
