@@ -1,0 +1,193 @@
+import type { JivanlekhWorkspaceData } from '../types/jivanlekh';
+import type { StorageWriteResult } from './storageErrors';
+
+export const AUTOSAVE_QUIET_MS = 600;
+export const AUTOSAVE_MAX_WAIT_MS = 3000;
+
+export interface WorkspaceAutosaveOptions {
+  debounceMs?: number;
+  maxWaitMs?: number;
+  saveFn: (data: JivanlekhWorkspaceData) => StorageWriteResult;
+  onResult?: (res: StorageWriteResult) => void;
+}
+
+export interface WorkspaceAutosaveController {
+  schedule: (data: JivanlekhWorkspaceData) => void;
+  flush: () => StorageWriteResult | null;
+  hasPending: () => boolean;
+  dispose: () => void;
+}
+
+/**
+ * Coalesces workspace saves to at most once per `debounceMs` of quiet (default 600 ms),
+ * bounded by `maxWaitMs` (default 3 s) during continuous typing.
+ * Never drops a pending save: calling `flush()` synchronously persists the latest
+ * queued workspace state and clears all pending timers.
+ */
+export function createWorkspaceAutosaveController(
+  options: WorkspaceAutosaveOptions
+): WorkspaceAutosaveController {
+  const debounceMs = options.debounceMs ?? AUTOSAVE_QUIET_MS;
+  const maxWaitMs = options.maxWaitMs ?? AUTOSAVE_MAX_WAIT_MS;
+  const { saveFn, onResult } = options;
+
+  let pendingData: JivanlekhWorkspaceData | null = null;
+  let debounceTimer: ReturnType<typeof setTimeout> | null = null;
+  let maxWaitTimer: ReturnType<typeof setTimeout> | null = null;
+
+  const clearTimers = () => {
+    if (debounceTimer !== null) {
+      clearTimeout(debounceTimer);
+      debounceTimer = null;
+    }
+    if (maxWaitTimer !== null) {
+      clearTimeout(maxWaitTimer);
+      maxWaitTimer = null;
+    }
+  };
+
+  const flush = (): StorageWriteResult | null => {
+    clearTimers();
+    if (!pendingData) {
+      return null;
+    }
+    const dataToSave = pendingData;
+    pendingData = null;
+    const res = saveFn(dataToSave);
+    onResult?.(res);
+    return res;
+  };
+
+  const schedule = (data: JivanlekhWorkspaceData) => {
+    pendingData = data;
+    if (debounceTimer !== null) {
+      clearTimeout(debounceTimer);
+    }
+    debounceTimer = setTimeout(() => {
+      flush();
+    }, debounceMs);
+
+    if (maxWaitTimer === null) {
+      maxWaitTimer = setTimeout(() => {
+        flush();
+      }, maxWaitMs);
+    }
+  };
+
+  const hasPending = () => pendingData !== null;
+
+  const dispose = () => {
+    flush();
+  };
+
+  return {
+    schedule,
+    flush,
+    hasPending,
+    dispose,
+  };
+}
+
+interface CapacitorAppPluginLike {
+  addListener?: (
+    eventName: string,
+    cb: (state: { isActive?: boolean }) => void
+  ) => Promise<{ remove: () => void }> | { remove: () => void };
+}
+
+interface NativeQuitBridgeLike {
+  onBeforeQuit?: (cb: () => void) => () => void;
+}
+
+/**
+ * Wires immediate flush listeners for browser, Capacitor mobile, and Electron desktop
+ * lifecycle events: visibilitychange -> hidden, pagehide, beforeunload, Capacitor pause /
+ * appStateChange(inactive), and Electron before-quit.
+ */
+export function attachAutosaveLifecycleListeners(
+  controller: WorkspaceAutosaveController,
+  win: Window = window,
+  doc: Document = document
+): () => void {
+  const onFlush = () => {
+    controller.flush();
+  };
+
+  const onVisibilityChange = () => {
+    if (doc.visibilityState === 'hidden') {
+      controller.flush();
+    }
+  };
+
+  win.addEventListener('pagehide', onFlush);
+  win.addEventListener('beforeunload', onFlush);
+  doc.addEventListener('visibilitychange', onVisibilityChange);
+  // Cordova / Capacitor WebView pause event
+  doc.addEventListener('pause', onFlush);
+
+  // Capacitor @capacitor/app plugin (if present in native WebView)
+  let capRemove: (() => void) | null = null;
+  let disposed = false;
+  try {
+    const capApp = (
+      win as unknown as {
+        Capacitor?: { Plugins?: { App?: CapacitorAppPluginLike } };
+      }
+    ).Capacitor?.Plugins?.App;
+    if (capApp && typeof capApp.addListener === 'function') {
+      const handleOrPromise = capApp.addListener('appStateChange', (state) => {
+        if (state && state.isActive === false) {
+          controller.flush();
+        }
+      });
+      if (handleOrPromise && typeof (handleOrPromise as Promise<{ remove: () => void }>).then === 'function') {
+        void (handleOrPromise as Promise<{ remove: () => void }>).then((h) => {
+          if (disposed) {
+            h?.remove?.();
+          } else {
+            capRemove = () => h?.remove?.();
+          }
+        });
+      } else if (handleOrPromise && typeof (handleOrPromise as { remove: () => void }).remove === 'function') {
+        capRemove = () => (handleOrPromise as { remove: () => void }).remove();
+      }
+    }
+  } catch {
+    // Ignore when Capacitor App plugin is absent
+  }
+
+  // Electron preload before-quit IPC signal
+  let offElectronQuit: (() => void) | null = null;
+  try {
+    const bridge = (win as unknown as { JivanOSBridge?: NativeQuitBridgeLike })
+      .JivanOSBridge;
+    if (bridge && typeof bridge.onBeforeQuit === 'function') {
+      offElectronQuit = bridge.onBeforeQuit(onFlush);
+    }
+  } catch {
+    // Ignore when Electron preload bridge is absent
+  }
+
+  return () => {
+    disposed = true;
+    controller.flush();
+    win.removeEventListener('pagehide', onFlush);
+    win.removeEventListener('beforeunload', onFlush);
+    doc.removeEventListener('visibilitychange', onVisibilityChange);
+    doc.removeEventListener('pause', onFlush);
+    if (capRemove) {
+      try {
+        capRemove();
+      } catch {
+        // Ignore cleanup errors
+      }
+    }
+    if (offElectronQuit) {
+      try {
+        offElectronQuit();
+      } catch {
+        // Ignore cleanup errors
+      }
+    }
+  };
+}

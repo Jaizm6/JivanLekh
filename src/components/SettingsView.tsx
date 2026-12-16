@@ -78,6 +78,14 @@ import {
 } from '../lib/appConfig';
 import { THIRD_PARTY_NOTICES } from '../lib/thirdPartyNotices';
 import { CHANGELOG_RELEASES } from '../lib/changelog';
+import {
+  clearPerfDiagnostics,
+  formatPerfDiagnosticsReport,
+  getPerfDiagnosticsSnapshot,
+  setPerfEnabled,
+  subscribePerfDiagnostics,
+  type PerfDiagnosticsSnapshot,
+} from '../lib/perf';
 
 export type SettingsSectionId =
   | 'appearance'
@@ -91,7 +99,8 @@ export type SettingsSectionId =
   | 'about'
   | 'about_privacy'
   | 'about_notices'
-  | 'about_changelog';
+  | 'about_changelog'
+  | 'about_perf';
 
 interface SettingsRowDef {
   id: SettingsSectionId;
@@ -131,6 +140,7 @@ interface Props {
     }
   ) => void;
   onLockAppNow: () => void;
+  onFlushWorkspaceSave?: () => void;
   activeSubSection?: SettingsSectionId | null;
   onChangeSubSection?: (section: SettingsSectionId | null) => void;
 }
@@ -359,6 +369,7 @@ export function SettingsView({
   onImportMarkdownFiles,
   onImportParsedNotes,
   onLockAppNow,
+  onFlushWorkspaceSave,
   activeSubSection,
   onChangeSubSection,
 }: Props) {
@@ -390,6 +401,18 @@ export function SettingsView({
   const [notifStatus, setNotifStatus] = useState<string | null>(null);
   const [noticeSearch, setNoticeSearch] = useState('');
   const [noticesDirectOnly, setNoticesDirectOnly] = useState(false);
+  const [perfSnap, setPerfSnap] = useState<PerfDiagnosticsSnapshot>(() =>
+    getPerfDiagnosticsSnapshot()
+  );
+  const [copiedPerf, setCopiedPerf] = useState(false);
+
+  useEffect(() => {
+    if (activeSection !== 'about_perf' && activeSection !== 'about') return;
+    setPerfSnap(getPerfDiagnosticsSnapshot());
+    return subscribePerfDiagnostics(() => {
+      setPerfSnap(getPerfDiagnosticsSnapshot());
+    });
+  }, [activeSection]);
 
   const jsonInputId = useId();
   const mdInputId = useId();
@@ -669,10 +692,12 @@ export function SettingsView({
         : BUILT_IN_DARK_THEMES[1];
 
   const handleExportAllJson = () => {
+    onFlushWorkspaceSave?.();
     exportWorkspaceAsJsonFile(workspace);
   };
 
   const handleExportEncryptedBackup = async () => {
+    onFlushWorkspaceSave?.();
     setImportStatus(null);
     try {
       const filename = await exportWorkspaceAsEncryptedFile(workspace, importPass);
@@ -690,10 +715,12 @@ export function SettingsView({
   };
 
   const handleExportAllMarkdown = () => {
+    onFlushWorkspaceSave?.();
     exportNotesAsMarkdownBundleFile(activeNotes);
   };
 
   const handleExportMarkdownZip = async () => {
+    onFlushWorkspaceSave?.();
     setImportStatus(null);
     try {
       const filename = await exportWorkspaceAsMarkdownZipFile(workspace);
@@ -961,6 +988,7 @@ export function SettingsView({
     about_privacy: 'Privacy & security',
     about_notices: 'Open source notices',
     about_changelog: 'Changelog',
+    about_perf: 'Performance diagnostics',
   };
 
   return (
@@ -1066,7 +1094,9 @@ export function SettingsView({
               onBack={() =>
                 setActiveSection(
                   activeSection === 'about_privacy' ||
-                    activeSection === 'about_notices'
+                    activeSection === 'about_notices' ||
+                    activeSection === 'about_changelog' ||
+                    activeSection === 'about_perf'
                     ? 'about'
                     : null
                 )
@@ -2364,6 +2394,24 @@ export function SettingsView({
                     <ChevronRight className="w-4 h-4 text-slate-300 dark:text-slate-600 shrink-0" />
                   </button>
 
+                  <button
+                    type="button"
+                    onClick={() => setActiveSection('about_perf')}
+                    className="w-full px-4 py-3.5 min-h-[56px] flex items-center justify-between gap-3 text-left hover:bg-slate-50/90 dark:hover:bg-slate-800/50 transition"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <p className="text-[14px] font-medium text-slate-900 dark:text-slate-100 leading-snug">
+                        Performance diagnostics
+                      </p>
+                      <p className="text-[12px] text-slate-500 dark:text-slate-400 mt-0.5">
+                        {perfSnap.enabled
+                          ? `Recording on (${perfSnap.totalRecordedTimings} timings, ${perfSnap.longTasks.length} long tasks)`
+                          : 'Off by default. Measure save, list, and editor timings locally.'}
+                      </p>
+                    </div>
+                    <ChevronRight className="w-4 h-4 text-slate-300 dark:text-slate-600 shrink-0" />
+                  </button>
+
                   <CardRow
                     title={APP_LICENSE_NOTICE}
                     description="Released under the MIT License."
@@ -2577,6 +2625,149 @@ export function SettingsView({
                     </div>
                   </SettingsCard>
                 ))}
+              </div>
+            )}
+            {/* 10d. ABOUT -> PERFORMANCE DIAGNOSTICS */}
+            {activeSection === 'about_perf' && (
+              <div className="space-y-4">
+                <button
+                  type="button"
+                  onClick={() => setActiveSection('about')}
+                  className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                  Back to About
+                </button>
+
+                <SettingsCard caption="Local performance recorder">
+                  <CardRow
+                    title="Enable performance diagnostics"
+                    description="Off by default (sets localStorage.jl_perf = '1'). Records timings and long tasks only in memory on this device; nothing is sent anywhere."
+                    control={
+                      <M3Switch
+                        checked={perfSnap.enabled}
+                        label="Enable performance diagnostics"
+                        onChange={(next) => {
+                          setPerfEnabled(next);
+                          setPerfSnap(getPerfDiagnosticsSnapshot());
+                        }}
+                      />
+                    }
+                  />
+                  <div className="px-4 py-3 flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const report = formatPerfDiagnosticsReport();
+                        if (navigator.clipboard?.writeText) {
+                          void navigator.clipboard.writeText(report);
+                        }
+                        setCopiedPerf(true);
+                        window.setTimeout(() => setCopiedPerf(false), 1800);
+                      }}
+                      className="h-8 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 transition"
+                    >
+                      {copiedPerf ? (
+                        <>
+                          <Check className="w-3.5 h-3.5" />
+                          Copied report
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="w-3.5 h-3.5" />
+                          Copy report
+                        </>
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPerfSnap(getPerfDiagnosticsSnapshot())}
+                      className="h-8 px-3 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-1.5 transition"
+                    >
+                      <RefreshCw className="w-3.5 h-3.5" />
+                      Refresh
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        clearPerfDiagnostics();
+                        setPerfSnap(getPerfDiagnosticsSnapshot());
+                      }}
+                      className="h-8 px-3 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition"
+                    >
+                      Clear
+                    </button>
+                  </div>
+                </SettingsCard>
+
+                <SettingsCard caption="Slowest recent timings">
+                  {perfSnap.slowestTimings.length === 0 ? (
+                    <div className="p-4 text-xs text-slate-500 dark:text-slate-400">
+                      {perfSnap.enabled
+                        ? 'No timings captured yet. Type in a note, scroll the list, or trigger a save, then return here.'
+                        : 'Turn on diagnostics above, reproduce any lag, then return here to copy the report.'}
+                    </div>
+                  ) : (
+                    <div className="divide-y divide-slate-100 dark:divide-slate-800/80 max-h-72 overflow-y-auto">
+                      {perfSnap.slowestTimings.slice(0, 20).map((entry) => (
+                        <div
+                          key={entry.id}
+                          className="px-4 py-2 flex items-center justify-between gap-2 text-xs"
+                        >
+                          <div className="min-w-0 flex-1">
+                            <p className="font-mono text-slate-800 dark:text-slate-100 truncate">
+                              {entry.label}
+                            </p>
+                            {entry.detail && (
+                              <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                                {entry.detail}
+                              </p>
+                            )}
+                          </div>
+                          <span
+                            className={`font-mono font-semibold tabular-nums shrink-0 ${
+                              entry.durationMs >= 50
+                                ? 'text-rose-600 dark:text-rose-400'
+                                : entry.durationMs >= 16
+                                  ? 'text-amber-600 dark:text-amber-400'
+                                  : 'text-emerald-700 dark:text-emerald-400'
+                            }`}
+                          >
+                            {entry.durationMs.toFixed(2)} ms
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </SettingsCard>
+
+                <SettingsCard caption="Long tasks (>50ms, PerformanceObserver)">
+                  {!perfSnap.longTaskSupported ? (
+                    <div className="p-4 text-xs text-slate-500 dark:text-slate-400">
+                      This browser does not expose <code className="font-mono">longtask</code> entries via PerformanceObserver.
+                    </div>
+                  ) : perfSnap.longTasks.length === 0 ? (
+                    <div className="p-4 text-xs text-slate-500 dark:text-slate-400">
+                      No long tasks recorded yet.
+                    </div>
+                  ) : (
+                    <div className="divide-y divide-slate-100 dark:divide-slate-800/80 max-h-60 overflow-y-auto">
+                      {perfSnap.longTasks.slice(0, 20).map((lt) => (
+                        <div
+                          key={lt.id}
+                          className="px-4 py-2 flex items-center justify-between gap-2 text-xs"
+                        >
+                          <span className="font-mono text-slate-700 dark:text-slate-200 truncate">
+                            {lt.name} @ +{lt.startTime.toFixed(0)}ms
+                          </span>
+                          <span className="font-mono font-semibold text-rose-600 dark:text-rose-400 tabular-nums shrink-0">
+                            {lt.durationMs.toFixed(2)} ms
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </SettingsCard>
               </div>
             )}
           </div>

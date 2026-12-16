@@ -26,6 +26,7 @@ import {
   type StorageWriteResult,
   writeLocalStorageVerified,
 } from './storageErrors';
+import { measure } from './perf';
 
 export type { StorageWriteResult } from './storageErrors';
 
@@ -803,45 +804,95 @@ export function startFreshWorkspace(): {
   return { data: initial, saveResult };
 }
 
+const sealedNoteJsonCache = new WeakMap<NoteItem, string>();
+
+function getCachedSealedNoteJson(sealedNote: NoteItem): string {
+  const cached = sealedNoteJsonCache.get(sealedNote);
+  if (cached !== undefined) {
+    return cached;
+  }
+  const serialized = JSON.stringify(sealedNote);
+  sealedNoteJsonCache.set(sealedNote, serialized);
+  return serialized;
+}
+
+/**
+ * Incrementally serializes a sealed workspace payload using cached per-note JSON strings
+ * keyed by sealed NoteItem object identity. Produces output byte-identical to JSON.stringify(payload).
+ */
+export function serializeSealedWorkspacePayload(
+  payload: JivanlekhWorkspaceData
+): string {
+  const keys = Object.keys(payload);
+  const parts: string[] = [];
+  const record = payload as unknown as Record<string, unknown>;
+
+  for (let i = 0; i < keys.length; i++) {
+    const key = keys[i];
+    if (key === 'notes') {
+      const notes = payload.notes;
+      const noteStrings = new Array<string>(notes.length);
+      for (let j = 0; j < notes.length; j++) {
+        noteStrings[j] = getCachedSealedNoteJson(notes[j]);
+      }
+      parts.push(`"notes":[${noteStrings.join(',')}]`);
+    } else {
+      const encoded = JSON.stringify(record[key]);
+      if (encoded !== undefined) {
+        parts.push(`${JSON.stringify(key)}:${encoded}`);
+      }
+    }
+  }
+  return `{${parts.join(',')}}`;
+}
+
 export function saveWorkspaceData(
   data: JivanlekhWorkspaceData
 ): StorageWriteResult {
-  try {
-    const masterKey = getOrCreateSessionMasterKey();
-    const sealedPayload: JivanlekhWorkspaceData = {
-      ...data,
-      schemaVersion: CURRENT_WORKSPACE_SCHEMA_VERSION,
-      notes: data.notes.map((n) =>
-        stripUnreadableNoteFields(sealNoteForStorage(n, masterKey))
-      ),
-    };
-    const serialized = JSON.stringify(sealedPayload);
-    const res = writeLocalStorageVerified(WORKSPACE_STORAGE_KEY, serialized);
-    if (!res.ok) {
-      reportStorageFailure(
-        'workspace',
-        res.error || 'Failed to save workspace notes.',
-        { quotaExceeded: res.quotaExceeded }
+  return measure('save:total', () => {
+    try {
+      const sealedPayload: JivanlekhWorkspaceData = measure('save:seal', () => {
+        const masterKey = getOrCreateSessionMasterKey();
+        return {
+          ...data,
+          schemaVersion: CURRENT_WORKSPACE_SCHEMA_VERSION,
+          notes: data.notes.map((n) =>
+            stripUnreadableNoteFields(sealNoteForStorage(n, masterKey))
+          ),
+        };
+      });
+      const serialized = measure('save:stringify', () =>
+        serializeSealedWorkspacePayload(sealedPayload)
       );
-    } else {
-      clearStorageFailure('workspace');
-      clearStorageFailure('Device encryption key');
+      const res = measure('save:write_verify', () =>
+        writeLocalStorageVerified(WORKSPACE_STORAGE_KEY, serialized)
+      );
+      if (!res.ok) {
+        reportStorageFailure(
+          'workspace',
+          res.error || 'Failed to save workspace notes.',
+          { quotaExceeded: res.quotaExceeded }
+        );
+      } else {
+        clearStorageFailure('workspace');
+        clearStorageFailure('Device encryption key');
+      }
+      return res;
+    } catch (err) {
+      const quotaExceeded = isQuotaExceededError(err);
+      const error =
+        err instanceof Error
+          ? err.message
+          : 'Failed to encrypt or serialize workspace data.';
+      reportStorageFailure('workspace', error, { quotaExceeded });
+      return {
+        ok: false,
+        quotaExceeded,
+        error,
+        bytesWritten: 0,
+      };
     }
-    return res;
-  } catch (err) {
-    const quotaExceeded = isQuotaExceededError(err);
-    const error =
-      err instanceof Error
-        ? err.message
-        : 'Failed to encrypt or serialize workspace data.';
-    reportStorageFailure('workspace', error, { quotaExceeded });
-    return {
-      ok: false,
-      quotaExceeded,
-      error,
-      bytesWritten: 0,
-    };
-  }
+  });
 }
 
 export const DEFAULT_SYNC_RULES: SyncRulesConfig = {

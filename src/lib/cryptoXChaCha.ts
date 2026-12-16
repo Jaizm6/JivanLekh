@@ -264,6 +264,9 @@ export async function decryptPayloadXChaCha(
 }
 
 export function stripUnreadableNoteFields(note: NoteItem): NoteItem {
+  if (!('unreadable' in note) && !('unreadableError' in note)) {
+    return note;
+  }
   const { unreadable, unreadableError, ...clean } = note;
   if (unreadable) {
     return {

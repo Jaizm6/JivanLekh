@@ -194,6 +194,16 @@ app.whenReady().then(() => {
   });
 });
 
+app.on('before-quit', () => {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    try {
+      mainWindow.webContents.send('jivanos:before-quit');
+    } catch {
+      // Ignore if webContents is already torn down
+    }
+  }
+});
+
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') {
     app.quit();

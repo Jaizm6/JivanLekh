@@ -42,6 +42,7 @@ import {
   readFileFromDirectoryHandle,
   writeFileToDirectoryHandle,
 } from './localFolderStore';
+import { measure, measureAsync } from './perf';
 import {
   getSnapshotStore,
   type SnapshotContentPayload,
@@ -1037,20 +1038,122 @@ export async function pushWorkspaceToProvider(
   throw new Error(`${getProviderName(provider.id)} push is not supported.`);
 }
 
-export async function computeWorkspaceHash(
+const workspaceHashCache = new WeakMap<JivanlekhWorkspaceData, Promise<string>>();
+
+function fnv1aPair(input: string): string {
+  let h1 = 0x811c9dc5;
+  let h2 = 0x01000193;
+  for (let i = 0; i < input.length; i++) {
+    const ch = input.charCodeAt(i);
+    h1 ^= ch;
+    h1 = Math.imul(h1, 0x01000193);
+    h2 ^= ch + (i & 0xff);
+    h2 = Math.imul(h2, 0x85ebca6b);
+  }
+  return `${(h1 >>> 0).toString(16).padStart(8, '0')}${(h2 >>> 0).toString(16).padStart(8, '0')}`;
+}
+
+/**
+ * Fast, synchronous workspace change signature for "did anything change?" checks
+ * (scheduled backups, sync skip). Scans each entity's id, updatedAt, deletedAt,
+ * content length, and sanitized settings without serializing full note bodies or running SHA-256.
+ */
+export function computeWorkspaceChangeSignature(
+  data: JivanlekhWorkspaceData
+): string {
+  return measure('hash:changeSignature', () => {
+    const parts: string[] = [];
+
+    const notes = data.notes;
+    parts.push(`N:${notes.length}`);
+    for (let i = 0; i < notes.length; i++) {
+      const n = notes[i];
+      const contentLen = n.content ? n.content.length : 0;
+      const titleLen = n.title ? n.title.length : 0;
+      const sample =
+        contentLen > 0
+          ? `${n.content.charCodeAt(0)},${n.content.charCodeAt(contentLen >> 1)},${n.content.charCodeAt(contentLen - 1)}`
+          : '0';
+      parts.push(
+        `${n.id}|${n.updatedAt}|${n.deletedAt ?? ''}|${contentLen}|${titleLen}|${sample}|${n.notebookId ?? ''}|${n.pinned ? 1 : 0}|${n.favorite ? 1 : 0}|${n.locked ? 1 : 0}|${n.color ?? ''}|${n.tags.length}:${n.tags.join(',')}`
+      );
+    }
+
+    const notebooks = data.notebooks;
+    parts.push(`B:${notebooks.length}`);
+    for (let i = 0; i < notebooks.length; i++) {
+      const nb = notebooks[i];
+      parts.push(
+        `${nb.id}|${nb.updatedAt}|${nb.deletedAt ?? ''}|${nb.name.length}|${nb.workspaceId ?? ''}`
+      );
+    }
+
+    const workspaces = data.workspaces ?? [];
+    parts.push(`W:${workspaces.length}`);
+    for (let i = 0; i < workspaces.length; i++) {
+      const ws = workspaces[i];
+      parts.push(`${ws.id}|${ws.updatedAt}|${ws.deletedAt ?? ''}|${ws.name.length}`);
+    }
+
+    const tags = data.tags;
+    parts.push(`T:${tags.length}`);
+    for (let i = 0; i < tags.length; i++) {
+      const t = tags[i];
+      parts.push(`${t.id}|${t.updatedAt}|${t.deletedAt ?? ''}|${t.name}`);
+    }
+
+    const shortcuts = data.shortcuts;
+    parts.push(`S:${shortcuts.length}`);
+    for (let i = 0; i < shortcuts.length; i++) {
+      const s = shortcuts[i];
+      parts.push(`${s.id}|${s.updatedAt}|${s.deletedAt ?? ''}|${s.targetId}`);
+    }
+
+    const attachments = data.attachments;
+    parts.push(`A:${attachments.length}`);
+    for (let i = 0; i < attachments.length; i++) {
+      const a = attachments[i];
+      parts.push(`${a.id}|${a.updatedAt}|${a.deletedAt ?? ''}|${a.size ?? 0}`);
+    }
+
+    const reminders = data.reminders ?? [];
+    parts.push(`R:${reminders.length}`);
+    for (let i = 0; i < reminders.length; i++) {
+      const r = reminders[i];
+      parts.push(
+        `${r.id}|${r.updatedAt}|${r.deletedAt ?? ''}|${r.title.length}|${r.dueAt}|${r.completed ? 1 : 0}`
+      );
+    }
+
+    parts.push(`CFG:${JSON.stringify(stripDeviceOnlySettings(data.settings))}`);
+
+    const joined = parts.join('\n');
+    return `sig1:${joined.length}:${fnv1aPair(joined)}`;
+  });
+}
+
+export function computeWorkspaceHash(
   data: JivanlekhWorkspaceData
 ): Promise<string> {
-  const canonical = JSON.stringify({
-    notes: data.notes,
-    notebooks: data.notebooks,
-    workspaces: data.workspaces ?? [],
-    tags: data.tags,
-    shortcuts: data.shortcuts,
-    attachments: data.attachments,
-    reminders: data.reminders ?? [],
-    settings: stripDeviceOnlySettings(data.settings),
+  const cached = workspaceHashCache.get(data);
+  if (cached) {
+    return cached;
+  }
+  const promise = measureAsync('hash:computeWorkspaceHash', async () => {
+    const canonical = JSON.stringify({
+      notes: data.notes,
+      notebooks: data.notebooks,
+      workspaces: data.workspaces ?? [],
+      tags: data.tags,
+      shortcuts: data.shortcuts,
+      attachments: data.attachments,
+      reminders: data.reminders ?? [],
+      settings: stripDeviceOnlySettings(data.settings),
+    });
+    return sha256Hex(canonical);
   });
-  return sha256Hex(canonical);
+  workspaceHashCache.set(data, promise);
+  return promise;
 }
 
 export async function createBackupSnapshotForDestination(

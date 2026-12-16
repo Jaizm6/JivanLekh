@@ -209,8 +209,25 @@ export interface NoteProgressSummary {
   };
 }
 
+export const LARGE_NOTE_PROGRESS_THRESHOLD = 200 * 1024;
+const MAX_PROGRESS_CACHE_ENTRIES = 1000;
+
 export function extractNoteProgress(markdown: string): NoteProgressSummary {
-  const lines = (markdown || '').replace(/\r\n/g, '\n').split('\n');
+  if (!markdown) return {};
+
+  // Fast marker pre-check: both checklists and expense rows require [ ] / [x] / [X].
+  const hasChecklistMarker =
+    markdown.indexOf('[ ]') !== -1 ||
+    markdown.indexOf('[x]') !== -1 ||
+    markdown.indexOf('[X]') !== -1;
+  if (!hasChecklistMarker) {
+    return {};
+  }
+
+  const hasExpenseFence =
+    markdown.indexOf(':::') !== -1 && /:::expense\b/i.test(markdown);
+
+  const lines = markdown.split(/\r?\n/);
   let checkTotal = 0;
   let checkDone = 0;
 
@@ -221,25 +238,32 @@ export function extractNoteProgress(markdown: string): NoteProgressSummary {
   let expCurrency = '₹';
   let inExpenseBlock = false;
 
-  for (const raw of lines) {
-    const line = raw.trim();
-    if (/^:::expense\b/i.test(line)) {
-      inExpenseBlock = true;
-      const curMatch = /^:::expense\s+([^\s]+)/i.exec(line);
-      if (curMatch) expCurrency = detectCurrencySymbol(curMatch[1], '₹');
-      continue;
-    }
-    if (inExpenseBlock && line === ':::') {
-      inExpenseBlock = false;
-      continue;
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i].trim();
+    if (!line) continue;
+
+    if (hasExpenseFence) {
+      if (line.charCodeAt(0) === 58 /* ':' */) {
+        if (/^:::expense\b/i.test(line)) {
+          inExpenseBlock = true;
+          const curMatch = /^:::expense\s+([^\s]+)/i.exec(line);
+          if (curMatch) expCurrency = detectCurrencySymbol(curMatch[1], '₹');
+          continue;
+        }
+        if (inExpenseBlock && line === ':::') {
+          inExpenseBlock = false;
+          continue;
+        }
+      }
     }
 
+    if (line.charCodeAt(0) !== 45 /* '-' */) continue;
     const todoMatch = /^-\s+\[( |x|X)\]\s*(.*)$/.exec(line);
     if (!todoMatch) continue;
     const checked = todoMatch[1].toLowerCase() === 'x';
-    const text = (todoMatch[2] || '').replace(/<[^>]+>/g, '');
 
     if (inExpenseBlock) {
+      const text = (todoMatch[2] || '').replace(/<[^>]+>/g, '');
       expCount += 1;
       if (checked) expDone += 1;
       const amt = parseExpenseAmount(text);
@@ -267,4 +291,89 @@ export function extractNoteProgress(markdown: string): NoteProgressSummary {
     };
   }
   return out;
+}
+
+const noteProgressByKeyCache = new Map<string, NoteProgressSummary>();
+const pendingIdleCallbacks = new Map<string, Set<() => void>>();
+
+function cacheProgressResult(key: string, summary: NoteProgressSummary): void {
+  if (noteProgressByKeyCache.size >= MAX_PROGRESS_CACHE_ENTRIES) {
+    const oldestKey = noteProgressByKeyCache.keys().next().value;
+    if (oldestKey !== undefined) {
+      noteProgressByKeyCache.delete(oldestKey);
+    }
+  }
+  noteProgressByKeyCache.set(key, summary);
+}
+
+function scheduleIdleWork(fn: () => void): void {
+  const g = globalThis as unknown as {
+    requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+  };
+  if (typeof g.requestIdleCallback === 'function') {
+    g.requestIdleCallback(fn, { timeout: 1000 });
+  } else {
+    setTimeout(fn, 16);
+  }
+}
+
+/**
+ * Returns note progress for list rendering, cached by (id, updatedAt).
+ * Notes larger than 200 KB are computed lazily on idle so list renders never stall.
+ */
+export function getNoteProgressForList(
+  note: { id: string; updatedAt: string; content: string },
+  onReady?: () => void
+): NoteProgressSummary {
+  const key = `${note.id}\0${note.updatedAt}`;
+  const cached = noteProgressByKeyCache.get(key);
+  if (cached !== undefined) {
+    return cached;
+  }
+
+  const content = note.content || '';
+  if (!content) {
+    const empty: NoteProgressSummary = {};
+    cacheProgressResult(key, empty);
+    return empty;
+  }
+
+  if (content.length > LARGE_NOTE_PROGRESS_THRESHOLD) {
+    let waiters = pendingIdleCallbacks.get(key);
+    const alreadyScheduled = Boolean(waiters);
+    if (!waiters) {
+      waiters = new Set();
+      pendingIdleCallbacks.set(key, waiters);
+    }
+    if (onReady) {
+      waiters.add(onReady);
+    }
+    if (!alreadyScheduled) {
+      scheduleIdleWork(() => {
+        const computed = extractNoteProgress(content);
+        cacheProgressResult(key, computed);
+        const callbacks = pendingIdleCallbacks.get(key);
+        pendingIdleCallbacks.delete(key);
+        if (callbacks && (computed.checklist || computed.expense)) {
+          callbacks.forEach((cb) => {
+            try {
+              cb();
+            } catch {
+              // Ignore listener errors
+            }
+          });
+        }
+      });
+    }
+    return {};
+  }
+
+  const computed = extractNoteProgress(content);
+  cacheProgressResult(key, computed);
+  return computed;
+}
+
+export function clearNoteProgressIdleCacheForTests(): void {
+  noteProgressByKeyCache.clear();
+  pendingIdleCallbacks.clear();
 }

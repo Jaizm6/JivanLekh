@@ -1,4 +1,4 @@
-import React, { Suspense, lazy, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Profiler, Suspense, lazy, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -68,6 +68,12 @@ import {
   type StorageWriteResult,
   type WorkspaceLoadResult,
 } from './lib/storage';
+import {
+  attachAutosaveLifecycleListeners,
+  createWorkspaceAutosaveController,
+  type WorkspaceAutosaveController,
+} from './lib/workspaceAutosave';
+import { recordPerfTiming } from './lib/perf';
 import {
   clearStorageErrorEntry,
   setStorageErrorEntry,
@@ -938,7 +944,8 @@ function AppWorkspace({
       if (
         settingsSubSection === 'about_privacy' ||
         settingsSubSection === 'about_notices' ||
-        settingsSubSection === 'about_changelog'
+        settingsSubSection === 'about_changelog' ||
+        settingsSubSection === 'about_perf'
       ) {
         setSettingsSubSection('about');
       } else {
@@ -990,48 +997,57 @@ function AppWorkspace({
     discardDraftIfActive,
   ]);
 
-  // Persist workspace (debounced to prevent synchronous JSON.stringify blocking keystrokes) & flush on background/unload
+  // Persist workspace (debounced 600 ms quiet / 3 s max wait) & flush on background/unload/pause/before-quit
   const hasMountedWorkspacePersistRef = useRef(false);
+  const flushNextSaveImmediatelyRef = useRef(false);
+  const autosaveControllerRef = useRef<WorkspaceAutosaveController | null>(null);
+  if (!autosaveControllerRef.current) {
+    autosaveControllerRef.current = createWorkspaceAutosaveController({
+      saveFn: saveWorkspaceData,
+      onResult: (res) => {
+        if (!res.ok) {
+          setStorageErrorForLabel('workspace', res);
+        } else {
+          clearStorageErrorForLabel('workspace');
+        }
+      },
+    });
+  }
+
+  const flushPendingWorkspaceSave = useCallback(() => {
+    autosaveControllerRef.current?.flush();
+  }, []);
+
+  const handleNoteListProfilerRender = useCallback(
+    (
+      _id: string,
+      phase: 'mount' | 'update' | 'nested-update',
+      actualDuration: number
+    ) => {
+      recordPerfTiming('render:NoteList', actualDuration, phase);
+    },
+    []
+  );
+
   useEffect(() => {
     if (!hasMountedWorkspacePersistRef.current) {
       hasMountedWorkspacePersistRef.current = true;
       return;
     }
-    const timer = window.setTimeout(() => {
-      const res = saveWorkspaceData(workspaceRef.current);
-      if (!res.ok) {
-        setStorageErrorForLabel('workspace', res);
-      } else {
-        clearStorageErrorForLabel('workspace');
-      }
-    }, 240);
-    return () => window.clearTimeout(timer);
-  }, [workspace, setStorageErrorForLabel, clearStorageErrorForLabel]);
+    const ctrl = autosaveControllerRef.current;
+    if (!ctrl) return;
+    ctrl.schedule(workspace);
+    if (flushNextSaveImmediatelyRef.current) {
+      flushNextSaveImmediatelyRef.current = false;
+      ctrl.flush();
+    }
+  }, [workspace]);
 
   useEffect(() => {
-    const flushWorkspace = () => {
-      const res = saveWorkspaceData(workspaceRef.current);
-      if (!res.ok) {
-        setStorageErrorForLabel('workspace', res);
-      } else {
-        clearStorageErrorForLabel('workspace');
-      }
-    };
-    const onVisibilityChange = () => {
-      if (document.visibilityState === 'hidden') {
-        flushWorkspace();
-      }
-    };
-    window.addEventListener('pagehide', flushWorkspace);
-    window.addEventListener('beforeunload', flushWorkspace);
-    document.addEventListener('visibilitychange', onVisibilityChange);
-    return () => {
-      flushWorkspace();
-      window.removeEventListener('pagehide', flushWorkspace);
-      window.removeEventListener('beforeunload', flushWorkspace);
-      document.removeEventListener('visibilitychange', onVisibilityChange);
-    };
-  }, [setStorageErrorForLabel, clearStorageErrorForLabel]);
+    const ctrl = autosaveControllerRef.current;
+    if (!ctrl) return;
+    return attachAutosaveLifecycleListeners(ctrl);
+  }, []);
 
   useEffect(() => {
     const res = saveSyncRules(syncRules);
@@ -1147,6 +1163,7 @@ function AppWorkspace({
         }
       }
 
+      flushPendingWorkspaceSave();
       syncLockRef.current = true;
       setRuntimeStatus('syncing');
       setSyncingProviderId(providerId);
@@ -1155,7 +1172,7 @@ function AppWorkspace({
       try {
         const [
           {
-            computeWorkspaceHash,
+            computeWorkspaceChangeSignature,
             pullWorkspaceFromProvider,
             pushWorkspaceToProvider,
           },
@@ -1215,7 +1232,7 @@ function AppWorkspace({
 
         const runSyncAttempt = async (providerArg: ProviderConnectionState) => {
           const currentLocal = workspaceRef.current;
-          const localHash = await computeWorkspaceHash(currentLocal);
+          const localHash = computeWorkspaceChangeSignature(currentLocal);
 
           // STEP 1 & 2: PULL & DECRYPT
           let pullResult;
@@ -1266,16 +1283,16 @@ function AppWorkspace({
           let remoteChanged = true;
 
           if (remote) {
-            remoteHash = await computeWorkspaceHash(remote);
+            remoteHash = computeWorkspaceChangeSignature(remote);
             merged = mergeJivanlekhData(currentLocal, remote);
-            const mergedHash = await computeWorkspaceHash(merged);
+            const mergedHash = computeWorkspaceChangeSignature(merged);
             if (mergedHash !== localHash) {
               setWorkspace(recheckUnreadableNotesInMemory(merged));
             }
             remoteChanged = mergedHash !== remoteHash;
           }
 
-          const finalHash = await computeWorkspaceHash(merged);
+          const finalHash = computeWorkspaceChangeSignature(merged);
           const alreadySyncedLocally =
             lastSyncedHashByProviderRef.current[providerId] === finalHash;
 
@@ -1450,6 +1467,7 @@ function AppWorkspace({
   // Manual One-Tap Backup for Individual Destination
   const handleBackupDestination = useCallback(
     async (destinationId: BackupDestinationId) => {
+      flushPendingWorkspaceSave();
       setBackingUpDestId(destinationId);
       setBackupFeedback(null);
 
@@ -1485,7 +1503,10 @@ function AppWorkspace({
         }
 
         const [
-          { createBackupSnapshotForDestination },
+          {
+            computeWorkspaceChangeSignature,
+            createBackupSnapshotForDestination,
+          },
           { ensureGoogleAccessToken, connectGoogleAccount },
         ] = await Promise.all([
           import('./lib/providers'),
@@ -1567,10 +1588,11 @@ function AppWorkspace({
         const timeStr = formatHHmm(nowIso);
         const successMessage = `Backed up at ${timeStr} to ${destName} (${snap.filename})`;
 
+        const currentSig = computeWorkspaceChangeSignature(workspaceRef.current);
         setBackupRules((prev) => ({
           ...prev,
           lastBackupAt: nowIso,
-          lastContentHash: snap.contentHash,
+          lastContentHash: currentSig,
         }));
 
         if (destinationId !== 'local_device') {
@@ -1699,15 +1721,19 @@ function AppWorkspace({
 
       setScheduledBackupConditionStatus(null);
 
+      flushPendingWorkspaceSave();
       const [
-        { computeWorkspaceHash, createBackupSnapshotForDestination },
+        {
+          computeWorkspaceChangeSignature,
+          createBackupSnapshotForDestination,
+        },
         { getGoogleAccessToken },
       ] = await Promise.all([
         import('./lib/providers'),
         import('./lib/googleAuth'),
       ]);
 
-      const currentHash = await computeWorkspaceHash(workspaceRef.current);
+      const currentHash = computeWorkspaceChangeSignature(workspaceRef.current);
       if (rules.onlyIfChanged && rules.lastContentHash === currentHash) {
         scheduledBackupFailuresRef.current = 0;
         setScheduledBackupFailureBanner(null);
@@ -2579,6 +2605,9 @@ function AppWorkspace({
   };
 
   const handleUpdateNote = useCallback((id: string, patch: Partial<NoteItem>) => {
+    if (patch.locked !== undefined) {
+      flushNextSaveImmediatelyRef.current = true;
+    }
     const nowIso = new Date().toISOString();
     const activeDraft = draftNoteRef.current;
 
@@ -3697,7 +3726,8 @@ function AppWorkspace({
       if (
         settingsSubSection === 'about_privacy' ||
         settingsSubSection === 'about_notices' ||
-        settingsSubSection === 'about_changelog'
+        settingsSubSection === 'about_changelog' ||
+        settingsSubSection === 'about_perf'
       ) {
         return 'Back to About';
       }
@@ -3779,7 +3809,10 @@ function AppWorkspace({
             </div>
             <button
               type="button"
-              onClick={() => exportWorkspaceAsJsonFile(workspaceRef.current)}
+              onClick={() => {
+                flushPendingWorkspaceSave();
+                exportWorkspaceAsJsonFile(workspaceRef.current);
+              }}
               className="h-7 px-3 rounded-lg bg-white text-rose-700 hover:bg-rose-50 text-xs font-bold inline-flex items-center gap-1.5 shrink-0 shadow-xs transition-colors"
             >
               <Download className="w-3.5 h-3.5" />
@@ -3803,7 +3836,10 @@ function AppWorkspace({
           <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
-              onClick={() => exportWorkspaceAsJsonFile(workspaceRef.current)}
+              onClick={() => {
+                flushPendingWorkspaceSave();
+                exportWorkspaceAsJsonFile(workspaceRef.current);
+              }}
               className="h-7 px-2.5 rounded-lg bg-white text-slate-900 hover:bg-amber-50 text-xs font-bold inline-flex items-center gap-1"
             >
               <Download className="w-3.5 h-3.5" />
@@ -3957,7 +3993,7 @@ function AppWorkspace({
 
       {/* Unified Compact Top Navbar (mobile & desktop; hidden in Focus Mode) */}
       {!focusMode && (
-        <header className="sticky top-0 z-40 w-full max-w-full border-b border-slate-200/75 dark:border-zinc-800/85 jl-border bg-[#eef3fb]/92 dark:bg-[#0b0e14]/92 jl-surface-secondary backdrop-blur-md transition-colors shrink-0">
+        <header className="sticky top-0 z-40 w-full max-w-full border-b border-slate-200/75 dark:border-zinc-800/85 jl-border bg-[#eef3fb] dark:bg-[#0b0e14] jl-surface-secondary transition-colors shrink-0">
           <div
             className={`min-h-12 flex items-center justify-between min-w-0 ${
               isNotesView ? 'px-2.5 md:px-0 py-1.5 md:py-0' : 'px-2.5 sm:px-4 py-1.5 gap-2'
@@ -4397,7 +4433,11 @@ function AppWorkspace({
               onImportWorkspace={handleRestoreWorkspace}
               onImportMarkdownFiles={handleImportMarkdownFiles}
               onImportParsedNotes={handleImportAppNotes}
-              onLockAppNow={() => setAppLocked(true)}
+              onLockAppNow={() => {
+                flushPendingWorkspaceSave();
+                setAppLocked(true);
+              }}
+              onFlushWorkspaceSave={flushPendingWorkspaceSave}
               activeSubSection={settingsSubSection}
               onChangeSubSection={setSettingsSubSection}
             />
@@ -4501,6 +4541,7 @@ function AppWorkspace({
                   mobileShowEditor ? 'hidden md:flex' : 'flex'
                 } w-full md:w-auto h-full`}
               >
+                <Profiler id="NoteList" onRender={handleNoteListProfilerRender}>
                 <NoteList
                   heading={listHeading}
                   contextKind={
@@ -4641,6 +4682,7 @@ function AppWorkspace({
                     navigateTo({ activeSection: 'settings' })
                   }
                 />
+                </Profiler>
               </div>
             )}
 
@@ -4877,13 +4919,14 @@ function AppWorkspace({
                       'A sync is currently in progress. Please wait a moment and try again.',
                   };
                 }
+                flushPendingWorkspaceSave();
                 syncLockRef.current = true;
                 try {
                   let workspaceToPush = workspaceRef.current;
                   let providerSnapshot: ProviderConnectionState | null = null;
                   if (activeProviderId) {
                     const {
-                      computeWorkspaceHash,
+                      computeWorkspaceChangeSignature,
                       pullWorkspaceFromProvider,
                       pushWorkspaceToProvider,
                     } = await import('./lib/providers');
@@ -4901,10 +4944,10 @@ function AppWorkspace({
                             pullResult.workspace
                           );
                           workspaceToPush = merged;
-                          const localHash = await computeWorkspaceHash(
+                          const localHash = computeWorkspaceChangeSignature(
                             workspaceRef.current
                           );
-                          const mergedHash = await computeWorkspaceHash(merged);
+                          const mergedHash = computeWorkspaceChangeSignature(merged);
                           if (mergedHash !== localHash) {
                             setWorkspace(recheckUnreadableNotesInMemory(merged));
                           }
@@ -4928,7 +4971,7 @@ function AppWorkspace({
                         workspaceToPush,
                         { encryptionEnabled: false }
                       );
-                      const finalHash = await computeWorkspaceHash(
+                      const finalHash = computeWorkspaceChangeSignature(
                         workspaceToPush
                       );
                       lastSyncedHashByProviderRef.current[activeProviderId] =
@@ -5018,13 +5061,14 @@ function AppWorkspace({
                       'A sync is currently in progress. Please wait a moment and try again.',
                   };
                 }
+                flushPendingWorkspaceSave();
                 syncLockRef.current = true;
                 try {
                   const localSnapshot = workspaceRef.current;
                   let archivedName: string | null = null;
                   let providerSnapshot: ProviderConnectionState | null = null;
-                  let computeWorkspaceHashFn:
-                    | ((data: JivanlekhWorkspaceData) => Promise<string>)
+                  let computeWorkspaceSigFn:
+                    | ((data: JivanlekhWorkspaceData) => string)
                     | null = null;
                   let pushWorkspaceToProviderFn:
                     | typeof import('./lib/providers').pushWorkspaceToProvider
@@ -5033,10 +5077,10 @@ function AppWorkspace({
                   if (activeProviderId) {
                     const {
                       archiveRemoteSyncFileIfExists,
-                      computeWorkspaceHash,
+                      computeWorkspaceChangeSignature,
                       pushWorkspaceToProvider,
                     } = await import('./lib/providers');
-                    computeWorkspaceHashFn = computeWorkspaceHash;
+                    computeWorkspaceSigFn = computeWorkspaceChangeSignature;
                     pushWorkspaceToProviderFn = pushWorkspaceToProvider;
                     providerSnapshot = await resolveActiveProviderSnapshot();
                     if (providerSnapshot) {
@@ -5062,7 +5106,7 @@ function AppWorkspace({
                       activeProviderId &&
                       providerSnapshot &&
                       pushWorkspaceToProviderFn &&
-                      computeWorkspaceHashFn
+                      computeWorkspaceSigFn
                     ) {
                       try {
                         assertSyncKeyVerifiedForPush(nextSalt);
@@ -5080,8 +5124,7 @@ function AppWorkspace({
                         clearSyncKeyCache();
                         throw pushErr;
                       }
-                      const finalHash =
-                        await computeWorkspaceHashFn(localSnapshot);
+                      const finalHash = computeWorkspaceSigFn(localSnapshot);
                       lastSyncedHashByProviderRef.current[activeProviderId] =
                         finalHash;
                       const syncedAt = new Date().toISOString();
@@ -5121,15 +5164,14 @@ function AppWorkspace({
                     activeProviderId &&
                     providerSnapshot &&
                     pushWorkspaceToProviderFn &&
-                    computeWorkspaceHashFn
+                    computeWorkspaceSigFn
                   ) {
                     await pushWorkspaceToProviderFn(
                       providerSnapshot,
                       localSnapshot,
                       { encryptionEnabled: false }
                     );
-                    const finalHash =
-                      await computeWorkspaceHashFn(localSnapshot);
+                    const finalHash = computeWorkspaceSigFn(localSnapshot);
                     lastSyncedHashByProviderRef.current[activeProviderId] =
                       finalHash;
                     const syncedAt = new Date().toISOString();
@@ -5221,10 +5263,11 @@ function AppWorkspace({
                         'A sync is currently in progress. Please wait a moment and try again.',
                     };
                   }
+                  flushPendingWorkspaceSave();
                   syncLockRef.current = true;
                   try {
                     const {
-                      computeWorkspaceHash,
+                      computeWorkspaceChangeSignature,
                       pullWorkspaceFromProvider,
                     } = await import('./lib/providers');
                     const providerSnapshot =
@@ -5259,10 +5302,10 @@ function AppWorkspace({
                           workspaceRef.current,
                           pullResult.workspace
                         );
-                        const localHash = await computeWorkspaceHash(
+                        const localHash = computeWorkspaceChangeSignature(
                           workspaceRef.current
                         );
-                        const mergedHash = await computeWorkspaceHash(merged);
+                        const mergedHash = computeWorkspaceChangeSignature(merged);
                         if (mergedHash !== localHash) {
                           setWorkspace(recheckUnreadableNotesInMemory(merged));
                         }
@@ -5390,6 +5433,7 @@ function AppWorkspace({
                 };
               }
 
+              flushPendingWorkspaceSave();
               syncLockRef.current = true;
               try {
                 let workspaceToPush = workspaceRef.current;
@@ -5402,7 +5446,7 @@ function AppWorkspace({
 
                 if (activeProviderId) {
                   const {
-                    computeWorkspaceHash,
+                    computeWorkspaceChangeSignature,
                     pullWorkspaceFromProvider,
                     pushWorkspaceToProvider,
                   } = await import('./lib/providers');
@@ -5478,7 +5522,7 @@ function AppWorkspace({
                     }
 
                     if (pullResult?.workspace) {
-                      caughtUpRemoteHash = await computeWorkspaceHash(
+                      caughtUpRemoteHash = computeWorkspaceChangeSignature(
                         pullResult.workspace
                       );
                       const merged = mergeJivanlekhData(
@@ -5486,10 +5530,10 @@ function AppWorkspace({
                         pullResult.workspace
                       );
                       workspaceToPush = merged;
-                      const localHash = await computeWorkspaceHash(
+                      const localHash = computeWorkspaceChangeSignature(
                         workspaceRef.current
                       );
-                      const mergedHash = await computeWorkspaceHash(merged);
+                      const mergedHash = computeWorkspaceChangeSignature(merged);
                       if (mergedHash !== localHash) {
                         setWorkspace(recheckUnreadableNotesInMemory(merged));
                       }
@@ -5498,7 +5542,7 @@ function AppWorkspace({
                     // If catch-up succeeded with the new passphrase: adopt remote syncSalt, keep it,
                     // do NOT re-encrypt with a new salt, and only push a normal merged sync if needed.
                     if (caughtUpWithRemote && caughtUpRemoteSalt) {
-                      const mergedHash = await computeWorkspaceHash(
+                      const mergedHash = computeWorkspaceChangeSignature(
                         workspaceToPush
                       );
                       if (
@@ -5570,7 +5614,7 @@ function AppWorkspace({
                       throw pushErr;
                     }
 
-                    const finalHash = await computeWorkspaceHash(
+                    const finalHash = computeWorkspaceChangeSignature(
                       workspaceToPush
                     );
                     lastSyncedHashByProviderRef.current[activeProviderId] =

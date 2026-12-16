@@ -10,4 +10,12 @@ contextBridge.exposeInMainWorld('JivanOSBridge', {
   unpinNoteNotification: (noteId) => ipcRenderer.invoke('jivanos:unpin-note', noteId),
   openExternalPdf: (payload) => ipcRenderer.invoke('jivanos:open-external-pdf', payload),
   getPlatformInfo: () => ipcRenderer.invoke('jivanos:get-platform-info'),
+  onBeforeQuit: (callback) => {
+    if (typeof callback !== 'function') return () => {};
+    const handler = () => callback();
+    ipcRenderer.on('jivanos:before-quit', handler);
+    return () => {
+      ipcRenderer.removeListener('jivanos:before-quit', handler);
+    };
+  },
 });

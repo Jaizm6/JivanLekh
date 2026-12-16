@@ -109,6 +109,7 @@ import type { TableColAlign, TableSheetMeta } from './blocks/TableSheetBlock';
 import { BlockActionMenu } from './blocks/BlockActionMenu';
 import { BlockErrorBoundary } from './ErrorBoundary';
 import type { ExpenseChecklistRow } from '../lib/expenseParser';
+import { measure } from '../lib/perf';
 
 const CodeBlock = lazy(() =>
   import('./blocks/CodeBlock').then((m) => ({ default: m.CodeBlock }))
@@ -764,6 +765,7 @@ function htmlHasSemanticRichStructure(html: string): boolean {
 }
 
 export function parseMarkdownToBlocks(markdown: string): EditorBlock[] {
+  return measure('editor:parseMarkdownToBlocks', () => {
   const lines = (markdown || '').replace(/\r\n/g, '\n').split('\n');
   const blocks: EditorBlock[] = [];
   let i = 0;
@@ -1354,9 +1356,11 @@ export function parseMarkdownToBlocks(markdown: string): EditorBlock[] {
     blocks.push({ id: makeId(), type: 'paragraph', text: '' });
   }
   return blocks;
+  });
 }
 
 export function serializeBlocksToMarkdown(blocks: EditorBlock[]): string {
+  return measure('editor:serializeBlocksToMarkdown', () => {
   let numCounter = 0;
   let prevNumStyle: NumberedListStyle | null = null;
   let prevBulletStyle: BulletListStyle | null = null;
@@ -1529,6 +1533,7 @@ export function serializeBlocksToMarkdown(blocks: EditorBlock[]): string {
         : bodyStr;
     })
     .join('\n\n');
+  });
 }
 
 interface InternalRichClipboardEntry {
@@ -1744,6 +1749,7 @@ function RichTextBlock({
       }}
       onInput={(e) => {
         if (readOnly) return;
+        measure('editor:input', () => {
         const el = e.currentTarget;
         const sel = window.getSelection();
 
@@ -2018,6 +2024,7 @@ function RichTextBlock({
         lastEmittedRef.current = nextVal;
         onChangeValue(nextVal);
         onSelectionActivity?.(el);
+        });
       }}
       onKeyUp={(e) => onSelectionActivity?.(e.currentTarget)}
       onMouseUp={(e) => onSelectionActivity?.(e.currentTarget)}
@@ -2236,6 +2243,7 @@ function RichTextBlock({
       }}
       onPaste={(e) => {
         if (readOnly) return;
+        measure('editor:paste', () => {
         e.preventDefault();
         const el = e.currentTarget;
         const sel = window.getSelection();
@@ -2383,6 +2391,7 @@ function RichTextBlock({
         lastEmittedRef.current = nextVal;
         onChangeValue(nextVal);
         onSelectionActivity?.(el);
+        });
       }}
       className={`outline-none select-text ${className ?? ''}`}
     />
@@ -7364,6 +7373,7 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
           return;
         }
         if (readOnly || selectedBlockIds.length === 0) return;
+        measure('editor:pasteBlocks', () => {
         e.preventDefault();
         const set = new Set(selectedBlockIds);
         const firstIdx = Math.max(
@@ -7425,6 +7435,7 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
             return;
           }
         }
+        });
       }}
       onKeyDown={(e) => {
         if (

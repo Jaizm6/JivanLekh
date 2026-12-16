@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   ArrowDown,
@@ -48,8 +48,9 @@ import type {
   WorkspaceSpaceItem,
 } from '../types/jivanlekh';
 import {
-  extractNoteProgress,
   formatExpenseAmount,
+  getNoteProgressForList,
+  type NoteProgressSummary,
 } from '../lib/expenseParser';
 import {
   resolveNotebookColorPreset,
@@ -61,18 +62,19 @@ import { stripInlineFormatting } from '../lib/inlineRichText';
 import { M3Shape } from './M3Shape';
 import { NOTE_COLORS } from './Sidebar';
 
-interface NoteCardDerived {
-  progress: ReturnType<typeof extractNoteProgress>;
-  preview: string;
-}
+const NOTE_PREVIEW_CACHE = new WeakMap<NoteItem, string>();
 
-const NOTE_CARD_DERIVED_CACHE = new WeakMap<NoteItem, NoteCardDerived>();
-
-function buildNotePreviewSnippet(content: string): string {
+export function buildNotePreviewSnippet(content: string): string {
   if (!content) return '';
-  // Bound regex scanning to the leading 3,200 chars so huge sheets/sketches never stall NoteList rendering.
-  const slice = content.length > 3200 ? content.slice(0, 3200) : content;
-  const cleanedFences = slice.includes(':::')
+  // Bound scanning: only expand to 3,200 chars when a custom ::: fence starts near the top.
+  const firstFenceIdx = content.indexOf(':::');
+  const sliceLimit =
+    firstFenceIdx !== -1 && firstFenceIdx < 600 ? 3200 : 600;
+  const slice =
+    content.length > sliceLimit ? content.slice(0, sliceLimit) : content;
+
+  const hasFence = firstFenceIdx !== -1 && firstFenceIdx < sliceLimit;
+  const cleanedFences = hasFence
     ? slice
         .replace(/:::sketch\b[\s\S]*?:::/gi, ' [Sketch] ')
         .replace(/:::voice\b[\s\S]*?:::/gi, ' [Voice Memo] ')
@@ -87,34 +89,55 @@ function buildNotePreviewSnippet(content: string): string {
         .replace(/:::canvas\b[\s\S]*?:::/gi, ' [Canvas] ')
         .replace(/:::network\b[\s\S]*?:::/gi, ' [Network Lab] ')
     : slice;
-  return stripInlineFormatting(cleanedFences)
-    .replace(/<!--[\s\S]*?-->/g, ' ')
-    .replace(/:::[\w-]+[^\n]*|:::|```[\w-]*|\$\$/g, ' ')
+
+  // Fast path when no inline formatting markers, HTML comments, or code fences exist.
+  const needsRichStrip =
+    cleanedFences.indexOf('<') !== -1 ||
+    cleanedFences.indexOf('*') !== -1 ||
+    cleanedFences.indexOf('_') !== -1 ||
+    cleanedFences.indexOf('~') !== -1 ||
+    cleanedFences.indexOf('=') !== -1 ||
+    cleanedFences.indexOf('[') !== -1 ||
+    cleanedFences.indexOf('`') !== -1 ||
+    cleanedFences.indexOf('$') !== -1;
+
+  const baseText = needsRichStrip
+    ? stripInlineFormatting(cleanedFences)
+        .replace(/<!--[\s\S]*?-->/g, ' ')
+        .replace(/:::[\w-]+[^\n]*|:::|```[\w-]*|\$\$/g, ' ')
+    : hasFence
+      ? cleanedFences.replace(/:::[\w-]+[^\n]*|:::/g, ' ')
+      : cleanedFences;
+
+  return baseText
     .replace(/[#>*`[\]]/g, '')
     .replace(/\s+/g, ' ')
     .trim()
     .slice(0, 200);
 }
 
-function getNoteCardDerived(note: NoteItem): NoteCardDerived {
-  const cached = NOTE_CARD_DERIVED_CACHE.get(note);
-  if (cached) return cached;
-  const computed: NoteCardDerived = note.unreadable
-    ? {
-        progress: {},
-        preview: 'Encrypted note could not be decrypted (kept untouched)',
-      }
+function getNoteCardPreview(note: NoteItem): string {
+  const cached = NOTE_PREVIEW_CACHE.get(note);
+  if (cached !== undefined) return cached;
+  const preview = note.unreadable
+    ? 'Encrypted note could not be decrypted (kept untouched)'
     : note.locked
-      ? {
-          progress: {},
-          preview: 'Encrypted Vault Note',
-        }
-      : {
-          progress: extractNoteProgress(note.content),
-          preview: buildNotePreviewSnippet(note.content || ''),
-        };
-  NOTE_CARD_DERIVED_CACHE.set(note, computed);
-  return computed;
+      ? 'Encrypted Vault Note'
+      : buildNotePreviewSnippet(note.content || '');
+  NOTE_PREVIEW_CACHE.set(note, preview);
+  return preview;
+}
+
+function getNoteCardDerived(
+  note: NoteItem,
+  onProgressReady?: () => void
+): { progress: NoteProgressSummary; preview: string } {
+  const preview = getNoteCardPreview(note);
+  if (note.unreadable || note.locked) {
+    return { progress: {}, preview };
+  }
+  const progress = getNoteProgressForList(note, onProgressReady);
+  return { progress, preview };
 }
 
 export type NoteSortOrder = 'updated' | 'created' | 'title';
@@ -303,191 +326,65 @@ const ProgressPill = React.memo(function ProgressPill({
   const clampedPct = Math.min(100, Math.max(0, percent));
   const isExpense = variant === 'expense';
   const label = `${checked}/${total}`;
-  const cssH = 20;
-  const cssW = Math.max(compact ? 38 : 42, 20 + label.length * 6);
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
-
-  useEffect(() => {
-    const draw = () => {
-      const canvas = canvasRef.current;
-      if (!canvas) return;
-      const ctx = canvas.getContext('2d');
-      if (!ctx) return;
-
-      const rawDpr = window.devicePixelRatio || 1;
-      const physW = Math.max(1, Math.round(cssW * rawDpr));
-      const physH = Math.max(1, Math.round(cssH * rawDpr));
-
-      if (canvas.width !== physW) canvas.width = physW;
-      if (canvas.height !== physH) canvas.height = physH;
-
-      const isDark = document.documentElement.classList.contains('dark');
-      const bgColor = isExpense
-        ? isDark
-          ? 'rgba(67, 20, 7, 0.65)'
-          : '#FDF3E7'
-        : isDark
-          ? 'rgba(2, 44, 34, 0.65)'
-          : '#E9F7EF';
-      const fgColor = isExpense
-        ? isDark
-          ? '#FCD34D'
-          : '#B45309'
-        : isDark
-          ? '#6EE7B7'
-          : '#047857';
-      const barColor = isExpense
-        ? isDark
-          ? '#FBBF24'
-          : '#B45309'
-        : isDark
-          ? '#34D399'
-          : '#047857';
-      const trackColor = isDark ? '#64748B' : '#94A3B8';
-
-      ctx.clearRect(0, 0, physW, physH);
-
-      // 1. Rounded pill background
-      const radius = Math.max(3, Math.round(6 * rawDpr));
-      ctx.beginPath();
-      ctx.roundRect(0, 0, physW, physH, radius);
-      ctx.fillStyle = bgColor;
-      ctx.fill();
-
-      // 2. Integer physical-pixel vertical metrics (identical across every pill & row)
-      const padX = Math.max(4, Math.round((compact ? 5 : 6) * rawDpr));
-      const topPad = Math.max(2, Math.round(2.3 * rawDpr));
-      const barH = Math.max(2, Math.round(2.85 * rawDpr));
-      const gapH = Math.max(3, Math.round(3.35 * rawDpr));
-      const barY = topPad;
-      const barW = Math.max(4, physW - padX * 2);
-
-      // 3. Crisp 3px progress bar + unfilled grey track
-      if (clampedPct >= 100) {
-        ctx.fillStyle = barColor;
-        ctx.fillRect(padX, barY, barW, barH);
-      } else if (clampedPct <= 0) {
-        ctx.fillStyle = trackColor;
-        ctx.fillRect(padX, barY, barW, barH);
-      } else {
-        const fillW = Math.max(
-          1,
-          Math.min(barW - 1, Math.round((barW * clampedPct) / 100))
-        );
-        ctx.fillStyle = barColor;
-        ctx.fillRect(padX, barY, fillW, barH);
-        ctx.fillStyle = trackColor;
-        ctx.fillRect(padX + fillW, barY, barW - fillW, barH);
-      }
-
-      // 4. Icon + checked/total digits at fixed integer row below gapH
-      const contentTopY = barY + barH + gapH;
-      const fontPx = Math.max(8, Math.round(9.8 * rawDpr));
-      ctx.font = `700 ${fontPx}px Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif`;
-      ctx.textBaseline = 'alphabetic';
-
-      const refMetrics = ctx.measureText('0123456789/');
-      const digitAscent = Math.max(
-        6,
-        Math.round(refMetrics.actualBoundingBoxAscent || fontPx * 0.74)
-      );
-      const glyphH = digitAscent;
-      const labelW = Math.ceil(ctx.measureText(label).width);
-      const iconW = Math.max(6, Math.round(8.5 * rawDpr));
-      const iconGap = Math.max(2, Math.round(2.5 * rawDpr));
-      const totalContentW = iconW + iconGap + labelW;
-      const startX = Math.max(
-        padX,
-        Math.round((physW - totalContentW) / 2)
-      );
-
-      // Draw icon (₹ or ✓) aligned to [contentTopY, contentTopY + glyphH]
-      ctx.strokeStyle = fgColor;
-      ctx.fillStyle = fgColor;
-      ctx.lineCap = 'round';
-      ctx.lineJoin = 'round';
-
-      if (isExpense) {
-        if (currency === '₹') {
-          ctx.lineWidth = Math.max(1.2, 1.45 * rawDpr);
-          const ix = startX;
-          const iy = contentTopY;
-          const iw = iconW;
-          const ih = glyphH;
-          ctx.beginPath();
-          // Top horizontal bar
-          ctx.moveTo(ix + iw * 0.12, iy + ih * 0.12);
-          ctx.lineTo(ix + iw * 0.88, iy + ih * 0.12);
-          // Middle horizontal bar
-          ctx.moveTo(ix + iw * 0.12, iy + ih * 0.38);
-          ctx.lineTo(ix + iw * 0.88, iy + ih * 0.38);
-          // Curved loop + diagonal leg
-          ctx.moveTo(ix + iw * 0.32, iy + ih * 0.12);
-          ctx.bezierCurveTo(
-            ix + iw * 0.78,
-            iy + ih * 0.12,
-            ix + iw * 0.78,
-            iy + ih * 0.64,
-            ix + iw * 0.22,
-            iy + ih * 0.64
-          );
-          ctx.lineTo(ix + iw * 0.78, iy + ih * 0.96);
-          ctx.stroke();
-        } else {
-          ctx.fillText(currency, startX, contentTopY + digitAscent);
-        }
-      } else {
-        ctx.lineWidth = Math.max(1.35, 1.65 * rawDpr);
-        const ix = startX;
-        const iy = contentTopY;
-        const iw = iconW;
-        const ih = glyphH;
-        ctx.beginPath();
-        ctx.moveTo(ix + iw * 0.12, iy + ih * 0.55);
-        ctx.lineTo(ix + iw * 0.4, iy + ih * 0.86);
-        ctx.lineTo(ix + iw * 0.92, iy + ih * 0.18);
-        ctx.stroke();
-      }
-
-      // Draw checked/total numbers
-      const textX = startX + iconW + iconGap;
-      const baselineY = contentTopY + digitAscent;
-      ctx.fillStyle = fgColor;
-      ctx.fillText(label, textX, baselineY);
-
-      // Guarantee invariant gapH rows between bar and numbers (clears any subpixel font anti-aliasing fringe)
-      ctx.fillStyle = bgColor;
-      ctx.fillRect(padX, barY + barH, barW, gapH);
-    };
-
-    draw();
-
-    const onResize = () => draw();
-    window.addEventListener('resize', onResize);
-
-    const observer = new MutationObserver(() => draw());
-    observer.observe(document.documentElement, {
-      attributes: true,
-      attributeFilter: ['class'],
-    });
-
-    return () => {
-      window.removeEventListener('resize', onResize);
-      observer.disconnect();
-    };
-  }, [clampedPct, compact, currency, isExpense, label, cssW, cssH]);
+  const minW = Math.max(compact ? 38 : 42, 20 + label.length * 6);
 
   return (
     <div
       title={title}
-      style={{ width: `${cssW}px`, height: `${cssH}px` }}
-      className="inline-flex items-center justify-center shrink-0 select-none rounded-[6px] overflow-hidden"
+      aria-label={title}
+      style={{ minWidth: `${minW}px` }}
+      className={`h-[20px] ${compact ? 'px-[5px]' : 'px-[6px]'} rounded-[6px] inline-flex flex-col items-stretch justify-center gap-[2.5px] shrink-0 select-none overflow-hidden ${
+        isExpense
+          ? 'bg-[#FDF3E7] dark:bg-[#431407]/65 text-[#B45309] dark:text-[#FCD34D]'
+          : 'bg-[#E9F7EF] dark:bg-[#022C22]/65 text-[#047857] dark:text-[#6EE7B7]'
+      }`}
     >
-      <canvas
-        ref={canvasRef}
-        aria-label={title}
-        style={{ width: `${cssW}px`, height: `${cssH}px`, display: 'block' }}
-      />
+      <div className="w-full h-[3px] rounded-[1px] overflow-hidden bg-[#94A3B8] dark:bg-[#64748B]">
+        {clampedPct > 0 && (
+          <div
+            style={{ width: `${clampedPct}%` }}
+            className={`h-full ${
+              isExpense
+                ? 'bg-[#B45309] dark:bg-[#FBBF24]'
+                : 'bg-[#047857] dark:bg-[#34D399]'
+            }`}
+          />
+        )}
+      </div>
+      <div className="flex items-center justify-center gap-[2.5px] text-[9.5px] font-bold leading-none tabular-nums">
+        {isExpense ? (
+          currency === '₹' ? (
+            <svg
+              aria-hidden="true"
+              viewBox="0 0 10 10"
+              className="w-[8px] h-[8px] shrink-0"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.45"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              <path d="M1.2 1.2H8.8M1.2 3.8H8.8M3.2 1.2C7.8 1.2 7.8 6.4 2.2 6.4L7.8 9.4" />
+            </svg>
+          ) : (
+            <span className="leading-none">{currency}</span>
+          )
+        ) : (
+          <svg
+            aria-hidden="true"
+            viewBox="0 0 10 10"
+            className="w-[8.5px] h-[8.5px] shrink-0"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.65"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          >
+            <path d="M1.2 5.5L4 8.6L9.2 1.8" />
+          </svg>
+        )}
+        <span>{label}</span>
+      </div>
     </div>
   );
 });
@@ -955,6 +852,521 @@ function NoteRippleRow({
   );
 }
 
+interface FloatingRowMenuPos {
+  left: number;
+  top?: number;
+  bottom?: number;
+}
+
+interface NoteCardProps {
+  variant: 'list' | 'dock';
+  note: NoteItem;
+  selected: boolean;
+  compact: boolean;
+  swipedOpen: boolean;
+  selectMode: boolean;
+  isChecked: boolean;
+  hideNoteTitle: boolean;
+  privacyMode: boolean;
+  showUnpinButton?: boolean;
+  showNotebookChip: boolean;
+  notebook: NotebookItem | null;
+  tagMap: Map<string, TagItem>;
+  isFirstInGroup: boolean;
+  isLastInGroup: boolean;
+  groupLength: number;
+  openRowMenu: FloatingRowMenuPos | null;
+  lazyProgressTick: number;
+  rowMenuRef?: React.RefObject<HTMLDivElement | null>;
+  onCardClick: (noteId: string, variant: 'list' | 'dock', allowSelect: boolean) => void;
+  onTogglePinNote?: (noteId: string) => void;
+  onOpenActionsMenu?: (noteId: string, clientX: number, clientY: number) => void;
+  onSwipeOpenChange?: (noteId: string, open: boolean) => void;
+  onMoveNotePosition?: (
+    noteId: string,
+    direction: 'up' | 'down' | 'top' | 'bottom'
+  ) => void;
+  onDuplicateNote?: (noteId: string) => void;
+  onSoftDeleteNote?: (noteId: string) => void;
+  onCloseRowMenu?: () => void;
+  onNotifyLazyProgressReady: (noteId: string) => void;
+}
+
+const NoteCard = React.memo(function NoteCard({
+  variant,
+  note,
+  selected,
+  compact,
+  swipedOpen,
+  selectMode,
+  isChecked,
+  hideNoteTitle,
+  privacyMode,
+  showUnpinButton = false,
+  showNotebookChip,
+  notebook,
+  tagMap,
+  isFirstInGroup,
+  isLastInGroup,
+  groupLength,
+  openRowMenu,
+  lazyProgressTick: _lazyProgressTick,
+  rowMenuRef,
+  onCardClick,
+  onTogglePinNote,
+  onOpenActionsMenu,
+  onSwipeOpenChange,
+  onMoveNotePosition,
+  onDuplicateNote,
+  onSoftDeleteNote,
+  onCloseRowMenu,
+  onNotifyLazyProgressReady,
+}: NoteCardProps) {
+  const noteNbColor = notebook ? resolveNotebookColorPreset(notebook) : null;
+  const colorDot = getColorDot(note.color);
+  const { progress, preview } = getNoteCardDerived(note, () =>
+    onNotifyLazyProgressReady(note.id)
+  );
+  const checkPct = progress.checklist
+    ? Math.round((progress.checklist.checked / progress.checklist.total) * 100)
+    : 0;
+  const expPct = progress.expense
+    ? progress.expense.totalAmount > 0
+      ? Math.round(
+          (progress.expense.settledAmount / progress.expense.totalAmount) * 100
+        )
+      : Math.round((progress.expense.checked / progress.expense.total) * 100)
+    : 0;
+
+  const isDock = variant === 'dock';
+  const showPreview = !compact && Boolean(preview);
+  const rowHeightPx = compact ? 46 : showPreview ? 66 : 50;
+
+  const cardInner = (
+    <>
+      {/* Small start-edge vertical color accent line */}
+      <span
+        aria-hidden="true"
+        className={`pointer-events-none absolute left-0 top-1/2 -translate-y-1/2 w-[3.5px] rounded-r-full ${
+          showPreview ? 'h-[20px]' : 'h-[16px]'
+        } ${colorDot ?? 'bg-slate-400/75 dark:bg-slate-500/75'}`}
+      />
+      <div className="h-full pl-[10px] pr-[6px] flex items-center justify-between gap-[6px] min-w-0">
+        <div className="flex flex-col justify-center gap-[2px] min-w-0 flex-1">
+          {/* Line 1: title + star/lock shifted flush left */}
+          <div className="h-[18px] flex items-center gap-[4px] min-w-0">
+            {selectMode && (
+              <span className="text-emerald-600 dark:text-emerald-400 shrink-0">
+                {isChecked ? (
+                  <CheckSquare className="w-3.5 h-3.5" />
+                ) : (
+                  <Square className="w-3.5 h-3.5 text-slate-400" />
+                )}
+              </span>
+            )}
+            <h3 className="font-display text-[12.5px] font-bold tracking-[-0.012em] text-slate-900 dark:text-zinc-50 truncate leading-[18px]">
+              {hideNoteTitle
+                ? '••••••••'
+                : note.unreadable
+                  ? note.title || 'Unreadable Encrypted Note'
+                  : note.title || 'Untitled Note'}
+            </h3>
+            {note.favorite && (
+              <Star className="w-3 h-3 text-amber-500 fill-amber-500 shrink-0" />
+            )}
+            {(note.locked || note.unreadable) && (
+              <Lock
+                className={`w-3 h-3 shrink-0 ${
+                  note.unreadable
+                    ? 'text-amber-500'
+                    : 'text-slate-500 dark:text-zinc-400'
+                }`}
+              />
+            )}
+          </div>
+
+          {/* Line 2: 1-line preview aligned flush beneath title */}
+          {showPreview && (
+            <div className="flex items-center gap-[4px] min-w-0">
+              {selectMode && (
+                <span aria-hidden="true" className="w-3.5 h-3.5 shrink-0" />
+              )}
+              <p
+                className={`text-[11px] text-slate-500 dark:text-zinc-400 truncate leading-[16px] min-w-0 flex-1 transition-all ${
+                  privacyMode ? 'blur-xs group-hover:blur-none select-none' : ''
+                }`}
+              >
+                {preview}
+              </p>
+            </div>
+          )}
+
+          {/* Line 3: pin + date pill + notebook chip + borderless colored tags */}
+          <div className="h-[16px] flex items-center gap-[4px] min-w-0 overflow-hidden">
+            {selectMode && (
+              <span aria-hidden="true" className="w-3.5 h-3.5 shrink-0" />
+            )}
+            {showUnpinButton && !selectMode && onTogglePinNote && note.pinned ? (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onTogglePinNote(note.id);
+                }}
+                title="Unpin note"
+                aria-label={`Unpin ${note.title || 'Untitled Note'}`}
+                className="w-[12px] h-[16px] flex items-center justify-center shrink-0 text-emerald-600 dark:text-emerald-400 hover:text-rose-500 dark:hover:text-rose-400 transition-colors"
+              >
+                <Pin className="w-[11px] h-[11px] fill-current" />
+              </button>
+            ) : note.pinned ? (
+              <span
+                aria-hidden="true"
+                className="w-[12px] h-[16px] flex items-center justify-center shrink-0 text-emerald-600 dark:text-emerald-400"
+              >
+                <Pin className="w-[11px] h-[11px] fill-current" />
+              </span>
+            ) : null}
+            <span className="px-1.5 py-[1px] rounded-full bg-slate-100/95 dark:bg-zinc-800/90 text-[9.5px] font-semibold leading-none text-slate-600 dark:text-zinc-400 shrink-0 tabular-nums">
+              {formatDateCompact(note.updatedAt)}
+            </span>
+            {notebook && noteNbColor && showNotebookChip && (
+              <span
+                className="h-[16px] px-[5px] rounded-[5px] text-[10px] font-semibold leading-none inline-flex items-center shrink-0"
+                style={{
+                  backgroundColor: `${noteNbColor.hex}18`,
+                  color: noteNbColor.hex,
+                  boxShadow: `inset 0 0 0 1px ${noteNbColor.hex}35`,
+                }}
+              >
+                {notebook.name}
+              </span>
+            )}
+            {note.tags.map((tag) => {
+              const tagItem = tagMap.get(tag.toLowerCase());
+              const tColor = resolveTagColorPreset(tagItem, tag);
+              return (
+                <span
+                  key={tag}
+                  className="h-[16px] text-[10px] font-semibold leading-none inline-flex items-center gap-0.5 shrink-0"
+                  style={{ color: tColor.hex }}
+                >
+                  <TagIconBadge
+                    iconId={tagItem?.iconId}
+                    colorId={tagItem?.color}
+                    name={tag}
+                    size="xs"
+                    className="[&_svg]:w-2.5 [&_svg]:h-2.5"
+                  />
+                  <span>{tag}</span>
+                </span>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Right side: vertically stacked progress badges flush right */}
+        {(progress.expense || progress.checklist) && (
+          <div className="flex flex-col items-stretch justify-center gap-[2px] shrink-0">
+            {progress.expense && (
+              <ProgressPill
+                variant="expense"
+                compact
+                percent={expPct}
+                currency={progress.expense.currency}
+                checked={progress.expense.checked}
+                total={progress.expense.total}
+                title={`Expense (${progress.expense.checked}/${progress.expense.total}): ${formatExpenseAmount(
+                  progress.expense.settledAmount,
+                  progress.expense.currency
+                )} / ${formatExpenseAmount(
+                  progress.expense.totalAmount,
+                  progress.expense.currency
+                )}`}
+              />
+            )}
+            {progress.checklist && (
+              <ProgressPill
+                variant="checklist"
+                compact
+                percent={checkPct}
+                checked={progress.checklist.checked}
+                total={progress.checklist.total}
+                title={`Checklist: ${progress.checklist.checked}/${progress.checklist.total} (${checkPct}%)`}
+              />
+            )}
+          </div>
+        )}
+      </div>
+    </>
+  );
+
+  if (isDock) {
+    return (
+      <div
+        style={{
+          contentVisibility: 'auto',
+          containIntrinsicSize: `auto ${rowHeightPx}px`,
+        }}
+        className={`relative mx-1.5 mb-1.5 box-border rounded-[16px] border overflow-hidden m3-spring ${
+          compact ? 'h-[46px] rounded-[14px] mb-1' : preview ? 'h-[66px]' : 'h-[50px]'
+        } ${
+          isChecked
+            ? 'border-emerald-400/80 dark:border-emerald-600/80 shadow-xs'
+            : selected
+              ? 'border-emerald-400/75 dark:border-emerald-700/75 shadow-xs'
+              : 'border-slate-200/85 dark:border-zinc-800/90 jl-border shadow-[0_1px_3px_rgba(15,23,42,0.04)] hover:border-emerald-300/80 dark:hover:border-zinc-700 hover:shadow-xs'
+        }`}
+      >
+        <div
+          role="button"
+          tabIndex={0}
+          onClick={() => onCardClick(note.id, 'dock', selectMode)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              onCardClick(note.id, 'dock', selectMode);
+            }
+          }}
+          className={`relative group h-full py-0 cursor-pointer transition-colors active:scale-[0.988] ${
+            isChecked
+              ? 'bg-emerald-50/95 dark:bg-emerald-950/50'
+              : selected
+                ? 'bg-emerald-50/85 dark:bg-emerald-950/42'
+                : 'bg-white dark:bg-zinc-900/95 jl-surface hover:bg-slate-50/70 dark:hover:bg-zinc-900'
+          }`}
+        >
+          {cardInner}
+        </div>
+      </div>
+    );
+  }
+
+  const swipeTray = !selectMode ? (
+    <div className="w-full h-full flex items-stretch bg-slate-100 dark:bg-slate-800 border-l border-slate-200/80 dark:border-slate-700">
+      {onMoveNotePosition && (
+        <>
+          <button
+            type="button"
+            disabled={isFirstInGroup}
+            aria-label="Move note up"
+            title="Move Up"
+            onClick={(e) => {
+              e.stopPropagation();
+              onMoveNotePosition(note.id, 'up');
+            }}
+            className="flex-1 flex flex-col items-center justify-center gap-0.5 bg-slate-200/80 dark:bg-slate-800 hover:bg-slate-300/80 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 disabled:opacity-35 disabled:pointer-events-none transition-colors"
+          >
+            <ArrowUp className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            disabled={isLastInGroup}
+            aria-label="Move note down"
+            title="Move Down"
+            onClick={(e) => {
+              e.stopPropagation();
+              onMoveNotePosition(note.id, 'down');
+            }}
+            className="flex-1 flex flex-col items-center justify-center gap-0.5 bg-slate-200/80 dark:bg-slate-800 hover:bg-slate-300/80 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border-l border-slate-300/60 dark:border-slate-700 disabled:opacity-35 disabled:pointer-events-none transition-colors"
+          >
+            <ArrowDown className="w-3.5 h-3.5" />
+          </button>
+        </>
+      )}
+      {onDuplicateNote && (
+        <button
+          type="button"
+          aria-label="Duplicate note"
+          title="Duplicate Note"
+          onClick={(e) => {
+            e.stopPropagation();
+            onDuplicateNote(note.id);
+            onSwipeOpenChange?.(note.id, false);
+          }}
+          className="flex-1 flex flex-col items-center justify-center gap-0.5 bg-emerald-600 hover:bg-emerald-700 text-white transition-colors"
+        >
+          <Copy className="w-3.5 h-3.5" />
+        </button>
+      )}
+      {onSoftDeleteNote && (
+        <button
+          type="button"
+          aria-label="Delete note"
+          title="Delete Note"
+          onClick={(e) => {
+            e.stopPropagation();
+            onSoftDeleteNote(note.id);
+            onSwipeOpenChange?.(note.id, false);
+          }}
+          className="flex-1 flex flex-col items-center justify-center gap-0.5 bg-rose-600 hover:bg-rose-700 text-white transition-colors"
+        >
+          <Trash2 className="w-3.5 h-3.5" />
+        </button>
+      )}
+    </div>
+  ) : null;
+
+  return (
+    <div
+      style={{
+        contentVisibility: openRowMenu ? 'visible' : 'auto',
+        containIntrinsicSize: `auto ${rowHeightPx}px`,
+      }}
+      className={`relative mx-1.5 box-border ${
+        compact ? 'mb-1 h-[46px]' : preview ? 'mb-1.5 h-[66px]' : 'mb-1.5 h-[50px]'
+      }`}
+    >
+      <NoteRippleRow
+        onClick={() => onCardClick(note.id, 'list', selectMode)}
+        onOpenActionsMenu={
+          onOpenActionsMenu
+            ? (cx, cy) => onOpenActionsMenu(note.id, cx, cy)
+            : undefined
+        }
+        swipedOpen={swipedOpen}
+        onSwipeOpenChange={(open) => onSwipeOpenChange?.(note.id, open)}
+        swipeTray={swipeTray}
+        swipeWidthPx={140}
+        outerClassName={`${compact ? 'rounded-[14px]' : 'rounded-[16px]'} border m3-spring ${
+          selectMode && isChecked
+            ? 'border-emerald-400/80 dark:border-emerald-600/80 shadow-xs'
+            : selected
+              ? 'border-emerald-400/75 dark:border-emerald-700/75 shadow-xs'
+              : compact
+                ? 'border-slate-200/85 dark:border-zinc-800/90 jl-border shadow-[0_1px_3px_rgba(15,23,42,0.04)] hover:border-emerald-300/80 dark:hover:border-zinc-700 hover:shadow-xs'
+                : 'border-slate-200/85 dark:border-zinc-800/90 jl-border shadow-[0_1px_4px_rgba(15,23,42,0.04)] hover:border-emerald-300/80 dark:hover:border-zinc-700 hover:shadow-xs'
+        }`}
+        className={`group p-0 cursor-pointer active:scale-[0.988] ${
+          selectMode && isChecked
+            ? 'bg-emerald-50/95 dark:bg-emerald-950/50'
+            : selected
+              ? 'bg-emerald-50/85 dark:bg-emerald-950/42'
+              : 'bg-white dark:bg-zinc-900/95 jl-surface'
+        }`}
+      >
+        {cardInner}
+      </NoteRippleRow>
+
+      {openRowMenu && !selectMode && (
+        <div
+          ref={rowMenuRef}
+          onClick={(e) => e.stopPropagation()}
+          style={{
+            left: `${openRowMenu.left}px`,
+            ...(typeof openRowMenu.top === 'number'
+              ? { top: `${openRowMenu.top}px` }
+              : { bottom: `${openRowMenu.bottom}px` }),
+          }}
+          className="fixed w-[172px] rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-2xl py-1 z-[80]"
+        >
+          {onMoveNotePosition && (
+            <>
+              <div className="px-2.5 py-0.5 text-[9.5px] font-bold uppercase tracking-wider text-slate-400">
+                Change Position
+              </div>
+              <button
+                type="button"
+                disabled={isFirstInGroup}
+                onClick={() => {
+                  onMoveNotePosition(note.id, 'up');
+                  onCloseRowMenu?.();
+                }}
+                className="w-full px-2.5 py-1.5 text-left text-xs flex items-center gap-2 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-35 disabled:pointer-events-none"
+              >
+                <ArrowUp className="w-3.5 h-3.5 text-slate-500" />
+                <span>Move Up</span>
+              </button>
+              <button
+                type="button"
+                disabled={isLastInGroup}
+                onClick={() => {
+                  onMoveNotePosition(note.id, 'down');
+                  onCloseRowMenu?.();
+                }}
+                className="w-full px-2.5 py-1.5 text-left text-xs flex items-center gap-2 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-35 disabled:pointer-events-none"
+              >
+                <ArrowDown className="w-3.5 h-3.5 text-slate-500" />
+                <span>Move Down</span>
+              </button>
+              {groupLength > 2 && (
+                <div className="flex items-center gap-1 px-2 py-1 border-b border-slate-100 dark:border-slate-800">
+                  <button
+                    type="button"
+                    disabled={isFirstInGroup}
+                    onClick={() => {
+                      onMoveNotePosition(note.id, 'top');
+                      onCloseRowMenu?.();
+                    }}
+                    className="flex-1 h-6 px-1.5 rounded bg-slate-50 dark:bg-slate-800/80 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 text-[10.5px] font-medium text-slate-600 dark:text-slate-300 inline-flex items-center justify-center gap-1 disabled:opacity-35 disabled:pointer-events-none"
+                  >
+                    <ChevronsUp className="w-3 h-3" />
+                    <span>Top</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isLastInGroup}
+                    onClick={() => {
+                      onMoveNotePosition(note.id, 'bottom');
+                      onCloseRowMenu?.();
+                    }}
+                    className="flex-1 h-6 px-1.5 rounded bg-slate-50 dark:bg-slate-800/80 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 text-[10.5px] font-medium text-slate-600 dark:text-slate-300 inline-flex items-center justify-center gap-1 disabled:opacity-35 disabled:pointer-events-none"
+                  >
+                    <ChevronsDown className="w-3 h-3" />
+                    <span>Bottom</span>
+                  </button>
+                </div>
+              )}
+            </>
+          )}
+
+          {onTogglePinNote && (
+            <button
+              type="button"
+              onClick={() => {
+                onTogglePinNote(note.id);
+                onCloseRowMenu?.();
+              }}
+              className="w-full px-2.5 py-1.5 text-left text-xs flex items-center gap-2 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
+            >
+              <Pin className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+              <span>{note.pinned ? 'Unpin Note' : 'Pin Note'}</span>
+            </button>
+          )}
+
+          {onDuplicateNote && (
+            <button
+              type="button"
+              onClick={() => {
+                onDuplicateNote(note.id);
+                onCloseRowMenu?.();
+              }}
+              className="w-full px-2.5 py-1.5 text-left text-xs flex items-center gap-2 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
+            >
+              <Copy className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+              <span>Duplicate Note</span>
+            </button>
+          )}
+
+          {onSoftDeleteNote && (
+            <button
+              type="button"
+              onClick={() => {
+                onSoftDeleteNote(note.id);
+                onCloseRowMenu?.();
+              }}
+              className="w-full px-2.5 py-1.5 text-left text-xs flex items-center gap-2 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              <span>Delete Note</span>
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  );
+});
+
 export const NoteList = React.memo(function NoteList({
   heading,
   contextKind = 'all_notes',
@@ -1269,6 +1681,103 @@ export const NoteList = React.memo(function NoteList({
   };
 
   const selectedIdSet = useMemo(() => new Set(selectedIds), [selectedIds]);
+  const [lazyProgressTicks, setLazyProgressTicks] = useState<
+    Record<string, number>
+  >({});
+  const handleNotifyLazyProgressReady = useCallback((noteId: string) => {
+    setLazyProgressTicks((prev) => ({
+      ...prev,
+      [noteId]: (prev[noteId] ?? 0) + 1,
+    }));
+  }, []);
+
+  const onSelectNoteRef = useRef(onSelectNote);
+  onSelectNoteRef.current = onSelectNote;
+  const setDockPageRef = useRef(setDockPage);
+  setDockPageRef.current = setDockPage;
+  const selectModeRef = useRef(selectMode);
+  selectModeRef.current = selectMode;
+  const onTogglePinNoteRef = useRef(onTogglePinNote);
+  onTogglePinNoteRef.current = onTogglePinNote;
+  const onMoveNotePositionRef = useRef(onMoveNotePosition);
+  onMoveNotePositionRef.current = onMoveNotePosition;
+  const onDuplicateNoteRef = useRef(onDuplicateNote);
+  onDuplicateNoteRef.current = onDuplicateNote;
+  const onSoftDeleteNoteRef = useRef(onSoftDeleteNote);
+  onSoftDeleteNoteRef.current = onSoftDeleteNote;
+
+  const handleCardClick = useCallback(
+    (noteId: string, variant: 'list' | 'dock', allowSelect: boolean) => {
+      if (allowSelect && selectModeRef.current) {
+        setSelectedIds((prev) =>
+          prev.includes(noteId)
+            ? prev.filter((item) => item !== noteId)
+            : [...prev, noteId]
+        );
+        return;
+      }
+      onSelectNoteRef.current(noteId);
+      if (variant === 'dock') {
+        setDockPageRef.current(null);
+      }
+    },
+    []
+  );
+
+  const handleCardOpenActionsMenu = useCallback(
+    (noteId: string, clientX: number, clientY: number) => {
+      if (selectModeRef.current) return;
+      setSwipedNoteId(null);
+      const menuWidth = 172;
+      const estimatedHeight = 230;
+      const spaceBelow = window.innerHeight - clientY;
+      const openUpward =
+        spaceBelow < estimatedHeight && clientY > estimatedHeight;
+      const left = Math.max(
+        8,
+        Math.min(clientX - menuWidth / 2, window.innerWidth - menuWidth - 8)
+      );
+      setOpenRowMenu({
+        noteId,
+        left,
+        ...(openUpward
+          ? { bottom: window.innerHeight - clientY + 6 }
+          : { top: clientY + 6 }),
+      });
+    },
+    []
+  );
+
+  const handleCardSwipeOpenChange = useCallback(
+    (noteId: string, open: boolean) => {
+      setSwipedNoteId(open ? noteId : null);
+    },
+    []
+  );
+
+  const handleCardTogglePin = useCallback((noteId: string) => {
+    onTogglePinNoteRef.current?.(noteId);
+  }, []);
+
+  const handleCardMovePosition = useCallback(
+    (noteId: string, direction: 'up' | 'down' | 'top' | 'bottom') => {
+      onMoveNotePositionRef.current?.(noteId, direction);
+    },
+    []
+  );
+
+  const handleCardDuplicate = useCallback((noteId: string) => {
+    onDuplicateNoteRef.current?.(noteId);
+  }, []);
+
+  const handleCardSoftDelete = useCallback((noteId: string) => {
+    onSoftDeleteNoteRef.current(noteId);
+  }, []);
+
+  const handleCloseRowMenu = useCallback(() => {
+    setOpenRowMenu(null);
+  }, []);
+
   const activeSelectedNote =
     notes.find((n) => n.id === selectedNoteId) ??
     dockPinnedList.find((n) => n.id === selectedNoteId) ??
@@ -1278,230 +1787,35 @@ export const NoteList = React.memo(function NoteList({
     item: NoteItem,
     options?: { showUnpinButton?: boolean; allowSelect?: boolean }
   ) => {
-    const active = item.id === selectedNoteId;
     const isSelectable = Boolean(options?.allowSelect && selectMode);
-    const isChecked = isSelectable && selectedIdSet.has(item.id);
     const noteNotebook = item.notebookId
       ? (notebookMap.get(item.notebookId) ?? null)
       : null;
-    const noteNbColor = noteNotebook
-      ? resolveNotebookColorPreset(noteNotebook)
-      : null;
-    const colorDot = getColorDot(item.color);
-    const { progress, preview } = getNoteCardDerived(item);
-    const checkPct = progress.checklist
-      ? Math.round((progress.checklist.checked / progress.checklist.total) * 100)
-      : 0;
-    const expPct = progress.expense
-      ? progress.expense.totalAmount > 0
-        ? Math.round(
-            (progress.expense.settledAmount / progress.expense.totalAmount) * 100
-          )
-        : Math.round(
-            (progress.expense.checked / progress.expense.total) * 100
-          )
-      : 0;
-
     return (
-      <div
+      <NoteCard
         key={item.id}
-        className={`relative mx-1.5 mb-1.5 box-border rounded-[16px] border overflow-hidden m3-spring ${
-          compact ? 'h-[46px] rounded-[14px] mb-1' : preview ? 'h-[66px]' : 'h-[50px]'
-        } ${
-          isChecked
-            ? 'border-emerald-400/80 dark:border-emerald-600/80 shadow-xs'
-            : active
-              ? 'border-emerald-400/75 dark:border-emerald-700/75 shadow-xs'
-              : 'border-slate-200/85 dark:border-zinc-800/90 jl-border shadow-[0_1px_3px_rgba(15,23,42,0.04)] hover:border-emerald-300/80 dark:hover:border-zinc-700 hover:shadow-xs'
-        }`}
-      >
-        <div
-          role="button"
-          tabIndex={0}
-          onClick={() => {
-            if (isSelectable) {
-              toggleSelectNoteId(item.id);
-              return;
-            }
-            onSelectNote(item.id);
-            setDockPage(null);
-          }}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' || e.key === ' ') {
-              e.preventDefault();
-              if (isSelectable) {
-                toggleSelectNoteId(item.id);
-                return;
-              }
-              onSelectNote(item.id);
-              setDockPage(null);
-            }
-          }}
-          className={`relative group h-full pl-[10px] pr-[6px] py-0 cursor-pointer transition-colors active:scale-[0.988] ${
-            isChecked
-              ? 'bg-emerald-50/95 dark:bg-emerald-950/50'
-              : active
-                ? 'bg-emerald-50/85 dark:bg-emerald-950/42'
-                : 'bg-white dark:bg-zinc-900/95 jl-surface hover:bg-slate-50/70 dark:hover:bg-zinc-900'
-          }`}
-        >
-          {/* Small start-edge vertical color accent line */}
-          <span
-            aria-hidden="true"
-            className={`pointer-events-none absolute left-0 top-1/2 -translate-y-1/2 w-[3.5px] rounded-r-full ${
-              compact ? 'h-[16px]' : preview ? 'h-[20px]' : 'h-[16px]'
-            } ${colorDot ?? 'bg-slate-400/75 dark:bg-slate-500/75'}`}
-          />
-          <div className="h-full flex items-center justify-between gap-[6px]">
-            <div className="flex flex-col justify-center gap-[2px] min-w-0 flex-1">
-              {/* Line 1: title + star/lock shifted flush left */}
-              <div className="h-[18px] flex items-center gap-[4px] min-w-0">
-                {isSelectable && (
-                  <span className="text-emerald-600 dark:text-emerald-400 shrink-0">
-                    {isChecked ? (
-                      <CheckSquare className="w-3.5 h-3.5" />
-                    ) : (
-                      <Square className="w-3.5 h-3.5 text-slate-400" />
-                    )}
-                  </span>
-                )}
-                <h3 className="font-display text-[12.5px] font-bold tracking-[-0.012em] text-slate-900 dark:text-zinc-50 truncate leading-[18px]">
-                  {hideNoteTitle ? '••••••••' : item.title || 'Untitled Note'}
-                </h3>
-                {item.favorite && (
-                  <Star className="w-3 h-3 text-amber-500 fill-amber-500 shrink-0" />
-                )}
-                {item.locked && (
-                  <Lock className="w-3 h-3 text-slate-500 dark:text-slate-400 shrink-0" />
-                )}
-              </div>
-
-              {/* Line 2: 1-line preview shifted flush left */}
-              {!compact && preview && (
-                <div className="flex items-center gap-[4px] min-w-0">
-                  {isSelectable && (
-                    <span
-                      aria-hidden="true"
-                      className="w-3.5 h-3.5 shrink-0"
-                    />
-                  )}
-                  <p
-                    className={`text-[11px] text-slate-500 dark:text-zinc-400 truncate leading-[16px] min-w-0 flex-1 transition-all ${
-                      privacyMode
-                        ? 'blur-xs group-hover:blur-none select-none'
-                        : ''
-                    }`}
-                  >
-                    {preview}
-                  </p>
-                </div>
-              )}
-
-              {/* Line 3: pin (when pinned) + date pill + notebook chip + borderless colored tags */}
-              <div className="h-[16px] flex items-center gap-[4px] min-w-0 overflow-hidden">
-                {isSelectable && (
-                  <span
-                    aria-hidden="true"
-                    className="w-3.5 h-3.5 shrink-0"
-                  />
-                )}
-                {options?.showUnpinButton &&
-                !isSelectable &&
-                onTogglePinNote &&
-                item.pinned ? (
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onTogglePinNote(item.id);
-                    }}
-                    title="Unpin note"
-                    aria-label={`Unpin ${item.title || 'Untitled Note'}`}
-                    className="w-[12px] h-[16px] flex items-center justify-center shrink-0 text-emerald-600 dark:text-emerald-400 hover:text-rose-500 dark:hover:text-rose-400 transition-colors"
-                  >
-                    <Pin className="w-[11px] h-[11px] fill-current" />
-                  </button>
-                ) : item.pinned ? (
-                  <span
-                    aria-hidden="true"
-                    className="w-[12px] h-[16px] flex items-center justify-center shrink-0 text-emerald-600 dark:text-emerald-400"
-                  >
-                    <Pin className="w-[11px] h-[11px] fill-current" />
-                  </span>
-                ) : null}
-                <span className="px-1.5 py-[1px] rounded-full bg-slate-100/95 dark:bg-zinc-800/90 text-[9.5px] font-semibold leading-none text-slate-600 dark:text-zinc-400 shrink-0 tabular-nums">
-                  {formatDateCompact(item.updatedAt)}
-                </span>
-                {noteNotebook && noteNbColor && (
-                  <span
-                    className="h-[16px] px-[5px] rounded-[5px] text-[10px] font-semibold leading-none inline-flex items-center shrink-0"
-                    style={{
-                      backgroundColor: `${noteNbColor.hex}18`,
-                      color: noteNbColor.hex,
-                      boxShadow: `inset 0 0 0 1px ${noteNbColor.hex}35`,
-                    }}
-                  >
-                    {noteNotebook.name}
-                  </span>
-                )}
-                {item.tags.map((tag) => {
-                  const tagItem = tagMap.get(tag.toLowerCase());
-                  const tColor = resolveTagColorPreset(tagItem, tag);
-                  return (
-                    <span
-                      key={tag}
-                      className="h-[16px] text-[10px] font-semibold leading-none inline-flex items-center gap-0.5 shrink-0"
-                      style={{ color: tColor.hex }}
-                    >
-                      <TagIconBadge
-                        iconId={tagItem?.iconId}
-                        colorId={tagItem?.color}
-                        name={tag}
-                        size="xs"
-                        className="[&_svg]:w-2.5 [&_svg]:h-2.5"
-                      />
-                      <span>{tag}</span>
-                    </span>
-                  );
-                })}
-              </div>
-            </div>
-
-            {/* Right side: vertically stacked progress badges flush right */}
-            {(progress.expense || progress.checklist) && (
-              <div className="flex flex-col items-stretch justify-center gap-[2px] shrink-0">
-                {progress.expense && (
-                  <ProgressPill
-                    variant="expense"
-                    compact
-                    percent={expPct}
-                    currency={progress.expense.currency}
-                    checked={progress.expense.checked}
-                    total={progress.expense.total}
-                    title={`Expense (${progress.expense.checked}/${progress.expense.total}): ${formatExpenseAmount(
-                      progress.expense.settledAmount,
-                      progress.expense.currency
-                    )} / ${formatExpenseAmount(
-                      progress.expense.totalAmount,
-                      progress.expense.currency
-                    )}`}
-                  />
-                )}
-                {progress.checklist && (
-                  <ProgressPill
-                    variant="checklist"
-                    compact
-                    percent={checkPct}
-                    checked={progress.checklist.checked}
-                    total={progress.checklist.total}
-                    title={`Checklist: ${progress.checklist.checked}/${progress.checklist.total} (${checkPct}%)`}
-                  />
-                )}
-              </div>
-            )}
-          </div>
-        </div>
-      </div>
+        variant="dock"
+        note={item}
+        selected={item.id === selectedNoteId}
+        compact={compact}
+        swipedOpen={false}
+        selectMode={isSelectable}
+        isChecked={isSelectable && selectedIdSet.has(item.id)}
+        hideNoteTitle={hideNoteTitle}
+        privacyMode={privacyMode}
+        showUnpinButton={Boolean(options?.showUnpinButton)}
+        showNotebookChip
+        notebook={noteNotebook}
+        tagMap={tagMap}
+        isFirstInGroup
+        isLastInGroup
+        groupLength={1}
+        openRowMenu={null}
+        lazyProgressTick={lazyProgressTicks[item.id] ?? 0}
+        onCardClick={handleCardClick}
+        onTogglePinNote={onTogglePinNote ? handleCardTogglePin : undefined}
+        onNotifyLazyProgressReady={handleNotifyLazyProgressReady}
+      />
     );
   };
 
@@ -2020,7 +2334,7 @@ export const NoteList = React.memo(function NoteList({
                                   size="card"
                                   className="rounded-[12px] shadow-xs group-hover:scale-[1.02] m3-spring"
                                 />
-                                <span className="absolute bottom-1 right-1 min-w-[18px] h-4.5 px-1 rounded-full text-[9.5px] font-extrabold tabular-nums inline-flex items-center justify-center bg-black/55 text-white backdrop-blur-xs">
+                                <span className="absolute bottom-1 right-1 min-w-[18px] h-4.5 px-1 rounded-full text-[9.5px] font-extrabold tabular-nums inline-flex items-center justify-center bg-zinc-900/90 text-white">
                                   {count}
                                 </span>
                               </div>
@@ -2841,31 +3155,9 @@ export const NoteList = React.memo(function NoteList({
           </>
         ) : (
           displayedNotes.map((note, idx) => {
-            const active = selectedNoteId === note.id;
             const noteNotebook = note.notebookId
               ? (notebookMap.get(note.notebookId) ?? null)
               : null;
-            const noteNbColor = noteNotebook
-              ? resolveNotebookColorPreset(noteNotebook)
-              : null;
-            const colorDot = getColorDot(note.color);
-            const { progress, preview } = getNoteCardDerived(note);
-            const checkPct = progress.checklist
-              ? Math.round(
-                  (progress.checklist.checked / progress.checklist.total) * 100
-                )
-              : 0;
-            const expPct = progress.expense
-              ? progress.expense.totalAmount > 0
-                ? Math.round(
-                    (progress.expense.settledAmount /
-                      progress.expense.totalAmount) *
-                      100
-                  )
-                : Math.round(
-                    (progress.expense.checked / progress.expense.total) * 100
-                  )
-              : 0;
 
             const isFirstPinned = pinnedNotes.length > 0 && idx === 0;
             const isFirstAll =
@@ -2874,7 +3166,7 @@ export const NoteList = React.memo(function NoteList({
 
             const sectionHeader = isFirstPinned ? (
               <div
-                className={`sticky top-0 px-1.5 pt-1.5 pb-1 bg-[#eff3fa]/92 dark:bg-[#0b0e14]/92 jl-surface-secondary backdrop-blur-md ${
+                className={`sticky top-0 px-1.5 pt-1.5 pb-1 bg-[#eff3fa] dark:bg-[#0b0e14] jl-surface-secondary ${
                   sortMenuOpen ? 'z-30' : 'z-20'
                 }`}
               >
@@ -2888,7 +3180,7 @@ export const NoteList = React.memo(function NoteList({
               </div>
             ) : isFirstAll ? (
               <div
-                className={`sticky top-0 px-1.5 pt-1.5 pb-1 bg-[#eff3fa]/92 dark:bg-[#0b0e14]/92 jl-surface-secondary backdrop-blur-md ${
+                className={`sticky top-0 px-1.5 pt-1.5 pb-1 bg-[#eff3fa] dark:bg-[#0b0e14] jl-surface-secondary ${
                   pinnedNotes.length === 0 && sortMenuOpen ? 'z-30' : 'z-10'
                 }`}
               >
@@ -2907,585 +3199,54 @@ export const NoteList = React.memo(function NoteList({
               </div>
             ) : null;
 
-            const isChecked = selectedIdSet.has(note.id);
             const groupList = note.pinned ? pinnedNotes : regularNotes;
             const groupIdx = groupIndexMap.get(note.id) ?? -1;
             const isFirstInGroup = groupIdx <= 0;
             const isLastInGroup =
               groupIdx === -1 || groupIdx >= groupList.length - 1;
-            const isMenuOpen = openRowMenu?.noteId === note.id;
-            const isSwipedOpen = swipedNoteId === note.id;
-
-            const handleOpenNoteContextMenu = (
-              clientX: number,
-              clientY: number
-            ) => {
-              if (selectMode) return;
-              setSwipedNoteId(null);
-              const menuWidth = 172;
-              const estimatedHeight = 230;
-              const spaceBelow = window.innerHeight - clientY;
-              const openUpward =
-                spaceBelow < estimatedHeight && clientY > estimatedHeight;
-              const left = Math.max(
-                8,
-                Math.min(
-                  clientX - menuWidth / 2,
-                  window.innerWidth - menuWidth - 8
-                )
-              );
-              setOpenRowMenu({
-                noteId: note.id,
-                left,
-                ...(openUpward
-                  ? { bottom: window.innerHeight - clientY + 6 }
-                  : { top: clientY + 6 }),
-              });
-            };
-
-            const renderSwipeActionTray = () => {
-              if (selectMode) return null;
-              return (
-                <div className="w-full h-full flex items-stretch bg-slate-100 dark:bg-slate-800 border-l border-slate-200/80 dark:border-slate-700">
-                  {onMoveNotePosition && (
-                    <>
-                      <button
-                        type="button"
-                        disabled={isFirstInGroup}
-                        aria-label="Move note up"
-                        title="Move Up"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onMoveNotePosition(note.id, 'up');
-                        }}
-                        className="flex-1 flex flex-col items-center justify-center gap-0.5 bg-slate-200/80 dark:bg-slate-800 hover:bg-slate-300/80 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 disabled:opacity-35 disabled:pointer-events-none transition-colors"
-                      >
-                        <ArrowUp className="w-3.5 h-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        disabled={isLastInGroup}
-                        aria-label="Move note down"
-                        title="Move Down"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onMoveNotePosition(note.id, 'down');
-                        }}
-                        className="flex-1 flex flex-col items-center justify-center gap-0.5 bg-slate-200/80 dark:bg-slate-800 hover:bg-slate-300/80 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border-l border-slate-300/60 dark:border-slate-700 disabled:opacity-35 disabled:pointer-events-none transition-colors"
-                      >
-                        <ArrowDown className="w-3.5 h-3.5" />
-                      </button>
-                    </>
-                  )}
-                  {onDuplicateNote && (
-                    <button
-                      type="button"
-                      aria-label="Duplicate note"
-                      title="Duplicate Note"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onDuplicateNote(note.id);
-                        setSwipedNoteId(null);
-                      }}
-                      className="flex-1 flex flex-col items-center justify-center gap-0.5 bg-emerald-600 hover:bg-emerald-700 text-white transition-colors"
-                    >
-                      <Copy className="w-3.5 h-3.5" />
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    aria-label="Delete note"
-                    title="Delete Note"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onSoftDeleteNote(note.id);
-                      setSwipedNoteId(null);
-                    }}
-                    className="flex-1 flex flex-col items-center justify-center gap-0.5 bg-rose-600 hover:bg-rose-700 text-white transition-colors"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              );
-            };
-
-            const renderFloatingNoteActionsMenu = () => {
-              if (!isMenuOpen || !openRowMenu || selectMode) return null;
-              return (
-                <div
-                  ref={rowMenuRef}
-                  onClick={(e) => e.stopPropagation()}
-                  style={{
-                    left: `${openRowMenu.left}px`,
-                    ...(typeof openRowMenu.top === 'number'
-                      ? { top: `${openRowMenu.top}px` }
-                      : { bottom: `${openRowMenu.bottom}px` }),
-                  }}
-                  className="fixed w-[172px] rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-2xl py-1 z-[80]"
-                >
-                  {onMoveNotePosition && (
-                    <>
-                      <div className="px-2.5 py-0.5 text-[9.5px] font-bold uppercase tracking-wider text-slate-400">
-                        Change Position
-                      </div>
-                      <button
-                        type="button"
-                        disabled={isFirstInGroup}
-                        onClick={() => {
-                          onMoveNotePosition(note.id, 'up');
-                          setOpenRowMenu(null);
-                        }}
-                        className="w-full px-2.5 py-1.5 text-left text-xs flex items-center gap-2 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-35 disabled:pointer-events-none"
-                      >
-                        <ArrowUp className="w-3.5 h-3.5 text-slate-500" />
-                        <span>Move Up</span>
-                      </button>
-                      <button
-                        type="button"
-                        disabled={isLastInGroup}
-                        onClick={() => {
-                          onMoveNotePosition(note.id, 'down');
-                          setOpenRowMenu(null);
-                        }}
-                        className="w-full px-2.5 py-1.5 text-left text-xs flex items-center gap-2 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-35 disabled:pointer-events-none"
-                      >
-                        <ArrowDown className="w-3.5 h-3.5 text-slate-500" />
-                        <span>Move Down</span>
-                      </button>
-                      {groupList.length > 2 && (
-                        <div className="flex items-center gap-1 px-2 py-1 border-b border-slate-100 dark:border-slate-800">
-                          <button
-                            type="button"
-                            disabled={isFirstInGroup}
-                            onClick={() => {
-                              onMoveNotePosition(note.id, 'top');
-                              setOpenRowMenu(null);
-                            }}
-                            className="flex-1 h-6 px-1.5 rounded bg-slate-50 dark:bg-slate-800/80 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 text-[10.5px] font-medium text-slate-600 dark:text-slate-300 inline-flex items-center justify-center gap-1 disabled:opacity-35 disabled:pointer-events-none"
-                          >
-                            <ChevronsUp className="w-3 h-3" />
-                            <span>Top</span>
-                          </button>
-                          <button
-                            type="button"
-                            disabled={isLastInGroup}
-                            onClick={() => {
-                              onMoveNotePosition(note.id, 'bottom');
-                              setOpenRowMenu(null);
-                            }}
-                            className="flex-1 h-6 px-1.5 rounded bg-slate-50 dark:bg-slate-800/80 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 text-[10.5px] font-medium text-slate-600 dark:text-slate-300 inline-flex items-center justify-center gap-1 disabled:opacity-35 disabled:pointer-events-none"
-                          >
-                            <ChevronsDown className="w-3 h-3" />
-                            <span>Bottom</span>
-                          </button>
-                        </div>
-                      )}
-                    </>
-                  )}
-
-                  {onTogglePinNote && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onTogglePinNote(note.id);
-                        setOpenRowMenu(null);
-                      }}
-                      className="w-full px-2.5 py-1.5 text-left text-xs flex items-center gap-2 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
-                    >
-                      <Pin className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
-                      <span>{note.pinned ? 'Unpin Note' : 'Pin Note'}</span>
-                    </button>
-                  )}
-
-                  {onDuplicateNote && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onDuplicateNote(note.id);
-                        setOpenRowMenu(null);
-                      }}
-                      className="w-full px-2.5 py-1.5 text-left text-xs flex items-center gap-2 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
-                    >
-                      <Copy className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
-                      <span>Duplicate Note</span>
-                    </button>
-                  )}
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onSoftDeleteNote(note.id);
-                      setOpenRowMenu(null);
-                    }}
-                    className="w-full px-2.5 py-1.5 text-left text-xs flex items-center gap-2 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                    <span>Delete Note</span>
-                  </button>
-                </div>
-              );
-            };
-
-            if (compact) {
-              return (
-                <React.Fragment key={note.id}>
-                  {sectionHeader}
-                  <div className="relative mx-1.5 mb-1 h-[46px] box-border">
-                    <NoteRippleRow
-                      onClick={() => {
-                        if (selectMode) {
-                          toggleSelectNoteId(note.id);
-                        } else {
-                          onSelectNote(note.id);
-                        }
-                      }}
-                      onOpenActionsMenu={handleOpenNoteContextMenu}
-                      swipedOpen={isSwipedOpen}
-                      onSwipeOpenChange={(open) =>
-                        setSwipedNoteId(open ? note.id : null)
-                      }
-                      swipeTray={renderSwipeActionTray()}
-                      swipeWidthPx={140}
-                      outerClassName={`rounded-[14px] border m3-spring ${
-                        selectMode && isChecked
-                          ? 'border-emerald-400/80 dark:border-emerald-600/80 shadow-xs'
-                          : active
-                            ? 'border-emerald-400/75 dark:border-emerald-700/75 shadow-xs'
-                            : 'border-slate-200/85 dark:border-zinc-800/90 jl-border shadow-[0_1px_3px_rgba(15,23,42,0.04)] hover:border-emerald-300/80 dark:hover:border-zinc-700 hover:shadow-xs'
-                      }`}
-                      className={`group p-0 cursor-pointer active:scale-[0.988] ${
-                        selectMode && isChecked
-                          ? 'bg-emerald-50/95 dark:bg-emerald-950/50'
-                          : active
-                            ? 'bg-emerald-50/85 dark:bg-emerald-950/42'
-                            : 'bg-white dark:bg-zinc-900/95 jl-surface'
-                      }`}
-                    >
-                      {/* Small start-edge vertical color accent line flush at card left edge */}
-                      <span
-                        aria-hidden="true"
-                        className={`pointer-events-none absolute left-0 top-1/2 -translate-y-1/2 w-[3.5px] h-[16px] rounded-r-full ${
-                          colorDot ?? 'bg-slate-400/75 dark:bg-slate-500/75'
-                        }`}
-                      />
-                      <div className="h-full pl-[10px] pr-[6px] flex items-center justify-between gap-[6px] min-w-0">
-                        {/* Left & Center: Compact 2-line left-shifted layout */}
-                        <div className="flex flex-col justify-center gap-[2px] min-w-0 flex-1">
-                          <div className="h-[18px] flex items-center gap-[4px] min-w-0">
-                            {selectMode && (
-                              <span className="text-emerald-600 dark:text-emerald-400 shrink-0">
-                                {isChecked ? (
-                                  <CheckSquare className="w-3.5 h-3.5" />
-                                ) : (
-                                  <Square className="w-3.5 h-3.5 text-slate-400" />
-                                )}
-                              </span>
-                            )}
-                            <h3 className="font-display text-[12.5px] font-bold tracking-[-0.012em] text-slate-900 dark:text-zinc-50 truncate leading-[18px]">
-                              {hideNoteTitle
-                                ? '••••••••'
-                                : note.unreadable
-                                  ? note.title || 'Unreadable Encrypted Note'
-                                  : note.title || 'Untitled Note'}
-                            </h3>
-                            {note.favorite && (
-                              <Star className="w-3 h-3 text-amber-500 fill-amber-500 shrink-0" />
-                            )}
-                            {(note.locked || note.unreadable) && (
-                              <Lock
-                                className={`w-3 h-3 shrink-0 ${
-                                  note.unreadable
-                                    ? 'text-amber-500'
-                                    : 'text-slate-500 dark:text-zinc-400'
-                                }`}
-                              />
-                            )}
-                          </div>
-
-                          <div className="h-[16px] flex items-center gap-[4px] min-w-0 overflow-hidden">
-                            {selectMode && (
-                              <span
-                                aria-hidden="true"
-                                className="w-3.5 h-3.5 shrink-0"
-                              />
-                            )}
-                            {note.pinned && (
-                              <span
-                                aria-hidden="true"
-                                className="w-[12px] h-[16px] flex items-center justify-center shrink-0 text-emerald-600 dark:text-emerald-400"
-                              >
-                                <Pin className="w-[11px] h-[11px] fill-current" />
-                              </span>
-                            )}
-                            <span className="px-1.5 py-[1px] rounded-full bg-slate-100/95 dark:bg-zinc-800/90 text-[9.5px] font-semibold leading-none text-slate-600 dark:text-zinc-400 shrink-0 tabular-nums">
-                              {formatDateCompact(note.updatedAt)}
-                            </span>
-                            {noteNotebook && noteNbColor && contextKind !== 'notebook' && (
-                              <span
-                                className="h-[16px] px-[5px] rounded-[5px] text-[10px] font-semibold leading-none inline-flex items-center shrink-0"
-                                style={{
-                                  backgroundColor: `${noteNbColor.hex}18`,
-                                  color: noteNbColor.hex,
-                                  boxShadow: `inset 0 0 0 1px ${noteNbColor.hex}35`,
-                                }}
-                              >
-                                {noteNotebook.name}
-                              </span>
-                            )}
-                            {note.tags.map((tag) => {
-                              const tagItem = tagMap.get(tag.toLowerCase());
-                              const tColor = resolveTagColorPreset(tagItem, tag);
-                              return (
-                                <span
-                                  key={tag}
-                                  className="h-[16px] text-[10px] font-semibold leading-none inline-flex items-center gap-0.5 shrink-0"
-                                  style={{ color: tColor.hex }}
-                                >
-                                  <TagIconBadge
-                                    iconId={tagItem?.iconId}
-                                    colorId={tagItem?.color}
-                                    name={tag}
-                                    size="xs"
-                                    className="[&_svg]:w-2.5 [&_svg]:h-2.5"
-                                  />
-                                  <span>{tag}</span>
-                                </span>
-                              );
-                            })}
-                          </div>
-                        </div>
-
-                        {/* Right side: vertically stacked progress badges flush right */}
-                        {(progress.expense || progress.checklist) && (
-                          <div className="flex flex-col items-stretch justify-center gap-[2px] shrink-0">
-                            {progress.expense && (
-                              <ProgressPill
-                                variant="expense"
-                                compact
-                                percent={expPct}
-                                currency={progress.expense.currency}
-                                checked={progress.expense.checked}
-                                total={progress.expense.total}
-                                title={`Expense (${progress.expense.checked}/${progress.expense.total}): ${formatExpenseAmount(
-                                  progress.expense.settledAmount,
-                                  progress.expense.currency
-                                )} / ${formatExpenseAmount(
-                                  progress.expense.totalAmount,
-                                  progress.expense.currency
-                                )}`}
-                              />
-                            )}
-                            {progress.checklist && (
-                              <ProgressPill
-                                variant="checklist"
-                                compact
-                                percent={checkPct}
-                                checked={progress.checklist.checked}
-                                total={progress.checklist.total}
-                                title={`Checklist: ${progress.checklist.checked}/${progress.checklist.total} (${checkPct}%)`}
-                              />
-                            )}
-                          </div>
-                        )}
-                      </div>
-                    </NoteRippleRow>
-                    {renderFloatingNoteActionsMenu()}
-                  </div>
-                </React.Fragment>
-              );
-            }
+            const rowMenuPos =
+              openRowMenu && openRowMenu.noteId === note.id
+                ? {
+                    left: openRowMenu.left,
+                    top: openRowMenu.top,
+                    bottom: openRowMenu.bottom,
+                  }
+                : null;
 
             return (
               <React.Fragment key={note.id}>
                 {sectionHeader}
-                <div
-                  className={`relative mx-1.5 mb-1.5 box-border ${
-                    preview ? 'h-[66px]' : 'h-[50px]'
-                  }`}
-                >
-                  <NoteRippleRow
-                    onClick={() => {
-                      if (selectMode) {
-                        toggleSelectNoteId(note.id);
-                      } else {
-                        onSelectNote(note.id);
-                      }
-                    }}
-                    onOpenActionsMenu={handleOpenNoteContextMenu}
-                    swipedOpen={isSwipedOpen}
-                    onSwipeOpenChange={(open) =>
-                      setSwipedNoteId(open ? note.id : null)
-                    }
-                    swipeTray={renderSwipeActionTray()}
-                    swipeWidthPx={140}
-                    outerClassName={`rounded-[16px] border m3-spring ${
-                      selectMode && isChecked
-                        ? 'border-emerald-400/80 dark:border-emerald-600/80 shadow-xs'
-                        : active
-                          ? 'border-emerald-400/75 dark:border-emerald-700/75 shadow-xs'
-                          : 'border-slate-200/85 dark:border-zinc-800/90 jl-border shadow-[0_1px_4px_rgba(15,23,42,0.04)] hover:border-emerald-300/80 dark:hover:border-zinc-700 hover:shadow-xs'
-                    }`}
-                    className={`group p-0 cursor-pointer active:scale-[0.988] ${
-                      selectMode && isChecked
-                        ? 'bg-emerald-50/95 dark:bg-emerald-950/50'
-                        : active
-                          ? 'bg-emerald-50/85 dark:bg-emerald-950/42'
-                          : 'bg-white dark:bg-zinc-900/95 jl-surface'
-                    }`}
-                  >
-                    {/* Small start-edge vertical color accent line flush at card left edge */}
-                    <span
-                      aria-hidden="true"
-                      className={`pointer-events-none absolute left-0 top-1/2 -translate-y-1/2 w-[3.5px] rounded-r-full ${
-                        preview ? 'h-[20px]' : 'h-[16px]'
-                      } ${colorDot ?? 'bg-slate-400/75 dark:bg-slate-500/75'}`}
-                    />
-                    <div className="h-full pl-[10px] pr-[6px] flex items-center justify-between gap-[6px] min-w-0">
-                      {/* Left & Center: Left-shifted 3-line layout with start-edge color accent */}
-                      <div className="flex flex-col justify-center gap-[2px] min-w-0 flex-1">
-                        {/* Line 1: Title + star/lock shifted flush left */}
-                        <div className="h-[18px] flex items-center gap-[4px] min-w-0">
-                          {selectMode && (
-                            <span className="text-emerald-600 dark:text-emerald-400 shrink-0">
-                              {isChecked ? (
-                                <CheckSquare className="w-3.5 h-3.5" />
-                              ) : (
-                                <Square className="w-3.5 h-3.5 text-slate-400" />
-                              )}
-                            </span>
-                          )}
-                          <h3 className="font-display text-[12.5px] font-bold tracking-[-0.012em] text-slate-900 dark:text-zinc-50 truncate leading-[18px]">
-                            {hideNoteTitle
-                              ? '••••••••'
-                              : note.unreadable
-                                ? note.title || 'Unreadable Encrypted Note'
-                                : note.title || 'Untitled Note'}
-                          </h3>
-                          {note.favorite && (
-                            <Star className="w-3 h-3 text-amber-500 fill-amber-500 shrink-0" />
-                          )}
-                          {(note.locked || note.unreadable) && (
-                            <Lock
-                              className={`w-3 h-3 shrink-0 ${
-                                note.unreadable
-                                  ? 'text-amber-500'
-                                  : 'text-slate-500 dark:text-zinc-400'
-                              }`}
-                            />
-                          )}
-                        </div>
-
-                        {/* Line 2: 1-line preview aligned flush beneath title */}
-                        {preview && (
-                          <div className="flex items-center gap-[4px] min-w-0">
-                            {selectMode && (
-                              <span
-                                aria-hidden="true"
-                                className="w-3.5 h-3.5 shrink-0"
-                              />
-                            )}
-                            <p
-                              className={`text-[11px] text-slate-500 dark:text-zinc-400 truncate leading-[16px] min-w-0 flex-1 transition-all ${
-                                privacyMode
-                                  ? 'blur-xs group-hover:blur-none select-none'
-                                  : ''
-                              }`}
-                            >
-                              {preview}
-                            </p>
-                          </div>
-                        )}
-
-                        {/* Line 3: Pin icon (when pinned) + date pill + current Notebook & Tag badges */}
-                        <div className="h-[16px] flex items-center gap-[4px] min-w-0 overflow-hidden">
-                          {selectMode && (
-                            <span
-                              aria-hidden="true"
-                              className="w-3.5 h-3.5 shrink-0"
-                            />
-                          )}
-                          {note.pinned && (
-                            <span
-                              aria-hidden="true"
-                              className="w-[12px] h-[16px] flex items-center justify-center shrink-0 text-emerald-600 dark:text-emerald-400"
-                            >
-                              <Pin className="w-[11px] h-[11px] fill-current" />
-                            </span>
-                          )}
-                          <span className="px-1.5 py-[1px] rounded-full bg-slate-100/95 dark:bg-zinc-800/90 text-[9.5px] font-semibold leading-none text-slate-600 dark:text-zinc-400 shrink-0 tabular-nums">
-                            {formatDateCompact(note.updatedAt)}
-                          </span>
-                          {noteNotebook && noteNbColor && contextKind !== 'notebook' && (
-                            <span
-                              className="h-[16px] px-[5px] rounded-[5px] text-[10px] font-semibold leading-none inline-flex items-center shrink-0"
-                              style={{
-                                backgroundColor: `${noteNbColor.hex}18`,
-                                color: noteNbColor.hex,
-                                boxShadow: `inset 0 0 0 1px ${noteNbColor.hex}35`,
-                              }}
-                            >
-                              {noteNotebook.name}
-                            </span>
-                          )}
-                          {note.tags.map((tag) => {
-                            const tagItem = tagMap.get(tag.toLowerCase());
-                            const tColor = resolveTagColorPreset(tagItem, tag);
-                            return (
-                              <span
-                                key={tag}
-                                className="h-[16px] text-[10px] font-semibold leading-none inline-flex items-center gap-0.5 shrink-0"
-                                style={{ color: tColor.hex }}
-                              >
-                                <TagIconBadge
-                                  iconId={tagItem?.iconId}
-                                  colorId={tagItem?.color}
-                                  name={tag}
-                                  size="xs"
-                                  className="[&_svg]:w-2.5 [&_svg]:h-2.5"
-                                />
-                                <span>{tag}</span>
-                              </span>
-                            );
-                          })}
-                        </div>
-                      </div>
-
-                      {/* Right side: vertically stacked progress badges flush right */}
-                      {(progress.expense || progress.checklist) && (
-                        <div className="flex flex-col items-stretch justify-center gap-[2px] shrink-0">
-                          {progress.expense && (
-                            <ProgressPill
-                              variant="expense"
-                              compact
-                              percent={expPct}
-                              currency={progress.expense.currency}
-                              checked={progress.expense.checked}
-                              total={progress.expense.total}
-                              title={`Expense (${progress.expense.checked}/${progress.expense.total}): ${formatExpenseAmount(
-                                progress.expense.settledAmount,
-                                progress.expense.currency
-                              )} / ${formatExpenseAmount(
-                                progress.expense.totalAmount,
-                                progress.expense.currency
-                              )}`}
-                            />
-                          )}
-                          {progress.checklist && (
-                            <ProgressPill
-                              variant="checklist"
-                              compact
-                              percent={checkPct}
-                              checked={progress.checklist.checked}
-                              total={progress.checklist.total}
-                              title={`Checklist: ${progress.checklist.checked}/${progress.checklist.total} (${checkPct}%)`}
-                            />
-                          )}
-                        </div>
-                      )}
-                    </div>
-                  </NoteRippleRow>
-                  {renderFloatingNoteActionsMenu()}
-                </div>
+                <NoteCard
+                  variant="list"
+                  note={note}
+                  selected={selectedNoteId === note.id}
+                  compact={compact}
+                  swipedOpen={swipedNoteId === note.id}
+                  selectMode={selectMode}
+                  isChecked={selectedIdSet.has(note.id)}
+                  hideNoteTitle={hideNoteTitle}
+                  privacyMode={privacyMode}
+                  showNotebookChip={contextKind !== 'notebook'}
+                  notebook={noteNotebook}
+                  tagMap={tagMap}
+                  isFirstInGroup={isFirstInGroup}
+                  isLastInGroup={isLastInGroup}
+                  groupLength={groupList.length}
+                  openRowMenu={rowMenuPos}
+                  lazyProgressTick={lazyProgressTicks[note.id] ?? 0}
+                  rowMenuRef={rowMenuRef}
+                  onCardClick={handleCardClick}
+                  onTogglePinNote={onTogglePinNote ? handleCardTogglePin : undefined}
+                  onOpenActionsMenu={handleCardOpenActionsMenu}
+                  onSwipeOpenChange={handleCardSwipeOpenChange}
+                  onMoveNotePosition={
+                    onMoveNotePosition ? handleCardMovePosition : undefined
+                  }
+                  onDuplicateNote={onDuplicateNote ? handleCardDuplicate : undefined}
+                  onSoftDeleteNote={handleCardSoftDelete}
+                  onCloseRowMenu={handleCloseRowMenu}
+                  onNotifyLazyProgressReady={handleNotifyLazyProgressReady}
+                />
               </React.Fragment>
             );
           })
@@ -3526,7 +3287,7 @@ export const NoteList = React.memo(function NoteList({
             className="relative shrink-0 bg-gradient-to-t from-[#eff3fa] via-[#eff3fa]/95 to-transparent dark:from-[#0b0e14] dark:via-[#0b0e14]/95 px-2.5 pt-1.5 pb-[max(0.55rem,env(safe-area-inset-bottom))] select-none z-30"
           >
             {/* M3 Expressive Floating Stadium 6-Icon Dock: All Notes | Notebooks | Tags | Calendar | Pinned | Favorites */}
-            <div className="relative h-[52px] rounded-full bg-white/94 dark:bg-zinc-900/94 jl-surface backdrop-blur-xl border border-slate-200/90 dark:border-zinc-700/85 jl-border shadow-[0_8px_22px_-6px_rgba(15,23,42,0.16)] grid grid-cols-6 items-center px-1.5 overflow-hidden">
+            <div className="relative h-[52px] rounded-full bg-white dark:bg-zinc-900 jl-surface border border-slate-200/90 dark:border-zinc-700/85 jl-border shadow-[0_8px_22px_-6px_rgba(15,23,42,0.16)] grid grid-cols-6 items-center px-1.5 overflow-hidden">
               {activeDockIndex >= 0 && (
                 <div
                   aria-hidden="true"

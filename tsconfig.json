@@ -24,5 +24,5 @@
     "allowImportingTsExtensions": true,
     "noEmit": true
   },
-  "exclude": ["dist", ".pre-m3-backup"]
+  "exclude": ["dist", ".pre-m3-backup", "android", "release", "src/lib/firebase.ts"]
 }
