@@ -5,6 +5,8 @@
  * - Stores OAuth access tokens strictly in memory (never localStorage/sessionStorage).
  */
 
+import type { JivanOSNativeBridge } from './nativeBridge';
+
 export const GOOGLE_DRIVE_SCOPES = [
   'openid',
   'email',
@@ -82,6 +84,8 @@ declare global {
   }
 }
 
+export type { JivanOSNativeBridge };
+
 export function getGoogleWebClientId(): string {
   return (import.meta.env.VITE_GOOGLE_WEB_CLIENT_ID || '').trim();
 }
@@ -123,6 +127,14 @@ function isCapacitorAndroidNative(): boolean {
     return cap.isNativePlatform();
   }
   return cap.getPlatform?.() === 'android';
+}
+
+function isElectronDesktopNative(): boolean {
+  if (typeof window === 'undefined') return false;
+  return Boolean(
+    window.JivanOSBridge?.isNativeDesktop &&
+      typeof window.JivanOSBridge.startGoogleOAuth === 'function'
+  );
 }
 
 async function loadGoogleIdentityServicesScript(): Promise<void> {
@@ -252,6 +264,40 @@ async function connectViaCapacitorNative(
   return session;
 }
 
+async function connectViaElectronDesktop(
+  loginHint?: string
+): Promise<GoogleAccountSession> {
+  const startOAuth = window.JivanOSBridge?.startGoogleOAuth;
+  if (!startOAuth) {
+    throw new Error('Desktop Google OAuth bridge is unavailable.');
+  }
+  const webClientId = getGoogleWebClientId();
+  if (!webClientId) {
+    throw new Error(
+      'Missing VITE_GOOGLE_WEB_CLIENT_ID in environment configuration.'
+    );
+  }
+  const res = await startOAuth({
+    clientId: webClientId,
+    scopes: [...GOOGLE_DRIVE_SCOPES],
+    loginHint,
+  });
+  const accessToken = res?.accessToken;
+  if (!accessToken) {
+    throw new Error('Google Sign-In did not return an access token.');
+  }
+  const expiresInSec = Number(res.expiresInSec) || 3500;
+  const info = await fetchGoogleUserInfo(accessToken);
+  const session: GoogleAccountSession = {
+    email: info.email,
+    displayName: info.displayName,
+    accessToken,
+    expiresAtMs: Date.now() + expiresInSec * 1000,
+  };
+  cachedSession = session;
+  return session;
+}
+
 async function connectViaGoogleIdentityServices(
   interactive: boolean,
   loginHint?: string
@@ -341,6 +387,9 @@ export async function connectGoogleAccount(
   if (isCapacitorAndroidNative()) {
     return connectViaCapacitorNative(true);
   }
+  if (isElectronDesktopNative()) {
+    return connectViaElectronDesktop(loginHint);
+  }
   return connectViaGoogleIdentityServices(true, loginHint);
 }
 
@@ -357,6 +406,11 @@ export async function ensureGoogleAccessToken(
 
   if (isCapacitorAndroidNative()) {
     const session = await connectViaCapacitorNative(true);
+    return session.accessToken;
+  }
+
+  if (isElectronDesktopNative()) {
+    const session = await connectViaElectronDesktop(loginHint);
     return session.accessToken;
   }
 

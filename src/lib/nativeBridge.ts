@@ -6,6 +6,8 @@
  */
 
 export interface JivanOSNativeBridge {
+  isNativeDesktop?: boolean;
+  platform?: string;
   pinNoteNotification?: (payload: {
     noteId: string;
     title: string;
@@ -19,6 +21,18 @@ export interface JivanOSNativeBridge {
     mimeType?: string;
     mode?: string;
   }) => Promise<boolean> | boolean;
+  getPlatformInfo?: () => Promise<{
+    shell: string;
+    platform: string;
+    arch: string;
+    version: string;
+  }>;
+  startGoogleOAuth?: (payload: {
+    clientId: string;
+    scopes: string[];
+    loginHint?: string;
+  }) => Promise<{ accessToken: string; expiresInSec?: number }>;
+  onBeforeQuit?: (cb: () => void) => () => void;
 }
 
 declare global {

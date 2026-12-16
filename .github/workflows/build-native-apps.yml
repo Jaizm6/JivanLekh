@@ -58,10 +58,12 @@ jobs:
       - name: Install Dependencies, Verify & Build Web Bundle
         env:
           VITE_BASE_PATH: "./"
-          VITE_GOOGLE_WEB_CLIENT_ID: ${{ vars.VITE_GOOGLE_WEB_CLIENT_ID || '' }}
-          VITE_GOOGLE_ANDROID_CLIENT_ID: ${{ vars.VITE_GOOGLE_ANDROID_CLIENT_ID || '' }}
+          CAP_WEB_CLIENT_ID: ${{ secrets.VITE_GOOGLE_WEB_CLIENT_ID || vars.VITE_GOOGLE_WEB_CLIENT_ID || '' }}
+          CAP_ANDROID_CLIENT_ID: ${{ secrets.VITE_GOOGLE_ANDROID_CLIENT_ID || vars.VITE_GOOGLE_ANDROID_CLIENT_ID || '' }}
         run: |
           npm ci
+          export VITE_GOOGLE_WEB_CLIENT_ID="${CAP_WEB_CLIENT_ID:-$(node -p "require('./capacitor.config.json').plugins?.GoogleAuth?.serverClientId || ''")}"
+          export VITE_GOOGLE_ANDROID_CLIENT_ID="${CAP_ANDROID_CLIENT_ID:-$(node -p "require('./capacitor.config.json').plugins?.GoogleAuth?.androidClientId || ''")}"
           npm test
           npm run lint
           npm run build
@@ -218,10 +220,12 @@ jobs:
         shell: bash
         env:
           VITE_BASE_PATH: "./"
-          VITE_GOOGLE_WEB_CLIENT_ID: ${{ vars.VITE_GOOGLE_WEB_CLIENT_ID || '' }}
-          VITE_GOOGLE_ANDROID_CLIENT_ID: ${{ vars.VITE_GOOGLE_ANDROID_CLIENT_ID || '' }}
+          CAP_WEB_CLIENT_ID: ${{ secrets.VITE_GOOGLE_WEB_CLIENT_ID || vars.VITE_GOOGLE_WEB_CLIENT_ID || '' }}
+          CAP_ANDROID_CLIENT_ID: ${{ secrets.VITE_GOOGLE_ANDROID_CLIENT_ID || vars.VITE_GOOGLE_ANDROID_CLIENT_ID || '' }}
         run: |
           npm ci
+          export VITE_GOOGLE_WEB_CLIENT_ID="${CAP_WEB_CLIENT_ID:-$(node -p "require('./capacitor.config.json').plugins?.GoogleAuth?.serverClientId || ''")}"
+          export VITE_GOOGLE_ANDROID_CLIENT_ID="${CAP_ANDROID_CLIENT_ID:-$(node -p "require('./capacitor.config.json').plugins?.GoogleAuth?.androidClientId || ''")}"
           npm test
           npm run lint
           npm run build

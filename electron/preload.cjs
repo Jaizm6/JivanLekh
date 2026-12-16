@@ -10,6 +10,7 @@ contextBridge.exposeInMainWorld('JivanOSBridge', {
   unpinNoteNotification: (noteId) => ipcRenderer.invoke('jivanos:unpin-note', noteId),
   openExternalPdf: (payload) => ipcRenderer.invoke('jivanos:open-external-pdf', payload),
   getPlatformInfo: () => ipcRenderer.invoke('jivanos:get-platform-info'),
+  startGoogleOAuth: (payload) => ipcRenderer.invoke('jivanos:google-oauth', payload),
   onBeforeQuit: (callback) => {
     if (typeof callback !== 'function') return () => {};
     const handler = () => callback();
