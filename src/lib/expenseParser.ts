@@ -373,7 +373,11 @@ export function getNoteProgressForList(
   return computed;
 }
 
-export function clearNoteProgressIdleCacheForTests(): void {
+export function clearNoteProgressCache(): void {
   noteProgressByKeyCache.clear();
   pendingIdleCallbacks.clear();
+}
+
+export function clearNoteProgressIdleCacheForTests(): void {
+  clearNoteProgressCache();
 }

@@ -112,6 +112,58 @@ import { BlockActionMenu } from './blocks/BlockActionMenu';
 import { BlockErrorBoundary } from './ErrorBoundary';
 import type { ExpenseChecklistRow } from '../lib/expenseParser';
 import { measure, notifyPerfRender } from '../lib/perf';
+import { HEAVY_BLOCK_TYPES } from '../lib/selfHeal';
+
+function getBlockRawTextForFallback(
+  b: Pick<EditorBlock, 'type' | 'text' | 'rows' | 'expenseRows' | 'strokes'>
+): string {
+  if (b.text && b.text.length > 0) return b.text;
+  if (b.type === 'table' && b.rows) {
+    try {
+      return JSON.stringify(b.rows, null, 2);
+    } catch {
+      return '';
+    }
+  }
+  if (b.type === 'expense' && b.expenseRows) {
+    try {
+      return JSON.stringify(b.expenseRows, null, 2);
+    } catch {
+      return '';
+    }
+  }
+  if (b.type === 'sketch' && b.strokes) {
+    try {
+      return JSON.stringify(b.strokes);
+    } catch {
+      return '';
+    }
+  }
+  return '';
+}
+
+function SafeModeBlockPlaceholder({
+  block,
+}: {
+  block: Pick<EditorBlock, 'type' | 'text' | 'rows' | 'expenseRows' | 'strokes'>;
+}) {
+  const raw = getBlockRawTextForFallback(block);
+  return (
+    <div
+      className="my-1.5 rounded-xl border border-amber-200 dark:border-amber-900/60 bg-amber-50 dark:bg-amber-950/35 px-3 py-2.5 text-xs space-y-2"
+      data-safe-mode-block={block.type}
+    >
+      <div className="font-medium text-amber-900 dark:text-amber-200">
+        {block.type} block paused in Safe mode (raw content preserved).
+      </div>
+      {raw && (
+        <pre className="max-h-40 overflow-auto rounded-lg border border-amber-200 dark:border-amber-900/70 bg-white dark:bg-slate-950 p-2 font-mono text-[11px] text-slate-800 dark:text-slate-200 whitespace-pre-wrap break-words select-text">
+          {raw}
+        </pre>
+      )}
+    </div>
+  );
+}
 
 const CodeBlock = lazy(() =>
   import('./blocks/CodeBlock').then((m) => ({ default: m.CodeBlock }))
@@ -2597,6 +2649,7 @@ type DropColumnTarget = {
 interface ColumnsBlockProps {
   block: EditorBlock;
   readOnly: boolean;
+  safeMode?: boolean;
   fontSize: number;
   lineHeight: number;
   textAlign: 'left' | 'center' | 'right';
@@ -2678,6 +2731,7 @@ function createEmptyInnerBlock(
 function ColumnsBlock({
   block,
   readOnly,
+  safeMode = false,
   fontSize,
   lineHeight,
   textAlign,
@@ -3934,8 +3988,13 @@ function ColumnsBlock({
                                 className="flex-1 bg-transparent border-none text-slate-800 dark:text-slate-200"
                               />
                             </div>
+                          ) : safeMode && HEAVY_BLOCK_TYPES.has(child.type) ? (
+                            <SafeModeBlockPlaceholder block={child} />
                           ) : child.type === 'expense' ? (
-                            <BlockErrorBoundary label="Expense Checklist">
+                            <BlockErrorBoundary
+                              label="Expense Checklist"
+                              rawText={getBlockRawTextForFallback(child)}
+                            >
                               <Suspense fallback={BlockLoadingFallback}>
                                 <ExpenseChecklistBlock
                                   currency={child.expenseCurrency || '₹'}
@@ -3953,6 +4012,7 @@ function ColumnsBlock({
                           ) : child.type === 'sketch' ? (
                             <BlockErrorBoundary
                               label="Jeevan Draw"
+                              rawText={getBlockRawTextForFallback(child)}
                               onResetBlock={
                                 readOnly
                                   ? undefined
@@ -3990,7 +4050,10 @@ function ColumnsBlock({
                               </Suspense>
                             </BlockErrorBoundary>
                           ) : child.type === 'voice' ? (
-                            <BlockErrorBoundary label="Voice Memo">
+                            <BlockErrorBoundary
+                              label="Voice Memo"
+                              rawText={getBlockRawTextForFallback(child)}
+                            >
                               <Suspense fallback={BlockLoadingFallback}>
                                 <VoiceMemoBlock
                                   label={child.text || 'Voice Memo'}
@@ -4014,6 +4077,7 @@ function ColumnsBlock({
                           ) : child.type === 'video' ? (
                             <BlockErrorBoundary
                               label="Embedded Video"
+                              rawText={getBlockRawTextForFallback(child)}
                               onResetBlock={
                                 readOnly
                                   ? undefined
@@ -4039,6 +4103,7 @@ function ColumnsBlock({
                           ) : child.type === 'mindmap' ? (
                             <BlockErrorBoundary
                               label="Jeevan Draw · Mind Map"
+                              rawText={getBlockRawTextForFallback(child)}
                               onResetBlock={
                                 readOnly
                                   ? undefined
@@ -4074,6 +4139,7 @@ function ColumnsBlock({
                           ) : child.type === 'network' ? (
                             <BlockErrorBoundary
                               label="Jeevan Draw · Network"
+                              rawText={getBlockRawTextForFallback(child)}
                               onResetBlock={
                                 readOnly
                                   ? undefined
@@ -4133,6 +4199,7 @@ function ColumnsBlock({
                           ) : child.type === 'mermaid' ? (
                             <BlockErrorBoundary
                               label="Jeevan Draw · Flowchart"
+                              rawText={getBlockRawTextForFallback(child)}
                               onResetBlock={
                                 readOnly
                                   ? undefined
@@ -4168,6 +4235,7 @@ function ColumnsBlock({
                           ) : child.type === 'chart' ? (
                             <BlockErrorBoundary
                               label="Jeevan Draw · Chart"
+                              rawText={getBlockRawTextForFallback(child)}
                               onResetBlock={
                                 readOnly
                                   ? undefined
@@ -4221,6 +4289,7 @@ function ColumnsBlock({
                           ) : child.type === 'tabs' ? (
                             <BlockErrorBoundary
                               label="Tabs Container"
+                              rawText={getBlockRawTextForFallback(child)}
                               onResetBlock={
                                 readOnly
                                   ? undefined
@@ -4247,6 +4316,7 @@ function ColumnsBlock({
                           ) : child.type === 'canvas' ? (
                             <BlockErrorBoundary
                               label="Infinite Spatial Canvas"
+                              rawText={getBlockRawTextForFallback(child)}
                               onResetBlock={
                                 readOnly
                                   ? undefined
@@ -4603,6 +4673,7 @@ interface BlockRowProps {
   index: number;
   displayNumber: number;
   readOnly: boolean;
+  safeMode?: boolean;
   fontSize: number;
   lineHeight: number;
   textAlign: 'left' | 'center' | 'right';
@@ -4701,6 +4772,7 @@ const BlockRow = memo(function BlockRow({
   index,
   displayNumber,
   readOnly,
+  safeMode = false,
   fontSize,
   lineHeight,
   textAlign,
@@ -5037,12 +5109,17 @@ const BlockRow = memo(function BlockRow({
 
       {/* Block Content Body */}
       <div data-block-content="true" className="flex-1 min-w-0 relative">
-        {block.type === 'divider' ? (
+        {safeMode && HEAVY_BLOCK_TYPES.has(block.type) ? (
+          <SafeModeBlockPlaceholder block={block} />
+        ) : block.type === 'divider' ? (
           <div className="py-3">
             <hr className="border-slate-200 dark:border-slate-800" />
           </div>
         ) : block.type === 'expense' ? (
-          <BlockErrorBoundary label="Expense Checklist">
+          <BlockErrorBoundary
+            label="Expense Checklist"
+            rawText={getBlockRawTextForFallback(block)}
+          >
             <Suspense fallback={BlockLoadingFallback}>
               <ExpenseChecklistBlock
                 currency={block.expenseCurrency || '₹'}
@@ -5060,6 +5137,7 @@ const BlockRow = memo(function BlockRow({
         ) : block.type === 'sketch' ? (
           <BlockErrorBoundary
             label="Jeevan Draw"
+            rawText={getBlockRawTextForFallback(block)}
             onResetBlock={
               readOnly
                 ? undefined
@@ -5093,7 +5171,10 @@ const BlockRow = memo(function BlockRow({
             </Suspense>
           </BlockErrorBoundary>
         ) : block.type === 'voice' ? (
-          <BlockErrorBoundary label="Voice Memo">
+          <BlockErrorBoundary
+            label="Voice Memo"
+            rawText={getBlockRawTextForFallback(block)}
+          >
             <Suspense fallback={BlockLoadingFallback}>
               <VoiceMemoBlock
                 label={block.text || 'Voice Memo'}
@@ -5113,6 +5194,7 @@ const BlockRow = memo(function BlockRow({
         ) : block.type === 'video' ? (
           <BlockErrorBoundary
             label="Embedded Video"
+            rawText={getBlockRawTextForFallback(block)}
             onResetBlock={
               readOnly ? undefined : () => onUpdateBlock(block.id, { text: '' })
             }
@@ -5131,6 +5213,7 @@ const BlockRow = memo(function BlockRow({
         ) : block.type === 'mindmap' ? (
           <BlockErrorBoundary
             label="Jeevan Draw · Mind Map"
+            rawText={getBlockRawTextForFallback(block)}
             onResetBlock={
               readOnly
                 ? undefined
@@ -5164,6 +5247,7 @@ const BlockRow = memo(function BlockRow({
         ) : block.type === 'network' ? (
           <BlockErrorBoundary
             label="Jeevan Draw · Network"
+            rawText={getBlockRawTextForFallback(block)}
             onResetBlock={
               readOnly
                 ? undefined
@@ -5220,6 +5304,7 @@ const BlockRow = memo(function BlockRow({
         ) : block.type === 'mermaid' ? (
           <BlockErrorBoundary
             label="Jeevan Draw · Flowchart"
+            rawText={getBlockRawTextForFallback(block)}
             onResetBlock={
               readOnly
                 ? undefined
@@ -5253,6 +5338,7 @@ const BlockRow = memo(function BlockRow({
         ) : block.type === 'chart' ? (
           <BlockErrorBoundary
             label="Jeevan Draw · Chart"
+            rawText={getBlockRawTextForFallback(block)}
             onResetBlock={
               readOnly
                 ? undefined
@@ -5300,6 +5386,7 @@ const BlockRow = memo(function BlockRow({
         ) : block.type === 'tabs' ? (
           <BlockErrorBoundary
             label="Tabs Container"
+            rawText={getBlockRawTextForFallback(block)}
             onResetBlock={
               readOnly
                 ? undefined
@@ -5322,6 +5409,7 @@ const BlockRow = memo(function BlockRow({
         ) : block.type === 'canvas' ? (
           <BlockErrorBoundary
             label="Jeevan Draw"
+            rawText={getBlockRawTextForFallback(block)}
             onResetBlock={
               readOnly
                 ? undefined
@@ -5356,6 +5444,7 @@ const BlockRow = memo(function BlockRow({
           <ColumnsBlock
             block={block}
             readOnly={readOnly}
+            safeMode={safeMode}
             fontSize={fontSize}
             lineHeight={lineHeight}
             textAlign={textAlign}
@@ -5543,7 +5632,10 @@ const BlockRow = memo(function BlockRow({
             )}
           </div>
         ) : block.type === 'table' ? (
-          <BlockErrorBoundary label="Table / Sheet">
+          <BlockErrorBoundary
+            label="Table / Sheet"
+            rawText={getBlockRawTextForFallback(block)}
+          >
             <Suspense fallback={BlockLoadingFallback}>
               <TableSheetBlock
                 rows={
@@ -5848,6 +5940,7 @@ interface Props {
   noteId: string;
   markdown: string;
   readOnly?: boolean;
+  safeMode?: boolean;
   onRequestUnlockEdit?: () => void;
   fontSize?: number;
   lineHeight?: number;
@@ -5881,7 +5974,8 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
     {
       noteId,
       markdown,
-      readOnly = false,
+      readOnly: readOnlyProp = false,
+      safeMode = false,
       onRequestUnlockEdit,
       fontSize = 15,
       lineHeight = 1.6,
@@ -5897,6 +5991,7 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
     },
     ref
   ) {
+  const readOnly = readOnlyProp || safeMode;
   const otherNotesForBlocks = useMemo(
     () =>
       allNotes
@@ -9913,6 +10008,7 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
             index={index}
             displayNumber={displayNumber}
             readOnly={readOnly}
+            safeMode={safeMode}
             fontSize={fontSize}
             lineHeight={lineHeight}
             textAlign={textAlign}

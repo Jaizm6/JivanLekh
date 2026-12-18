@@ -16,19 +16,18 @@ import '@fontsource/plus-jakarta-sans/700.css';
 import { createRoot } from 'react-dom/client';
 import App from './App.tsx';
 import { ErrorBoundary } from './components/ErrorBoundary.tsx';
+import { APP_VERSION } from './lib/appConfig';
+import { appLog, installGlobalAppLogHooks, logAppStart } from './lib/appLog';
+import { triggerSelfHeal } from './lib/selfHeal';
 import './index.css';
 
 if (typeof window !== 'undefined') {
-  window.addEventListener('vite:preloadError', () => {
-    try {
-      const key = 'jivanlekh_preload_reloaded';
-      if (!sessionStorage.getItem(key)) {
-        sessionStorage.setItem(key, '1');
-        window.location.reload();
-      }
-    } catch {
-      window.location.reload();
-    }
+  installGlobalAppLogHooks();
+  void logAppStart(APP_VERSION);
+  window.addEventListener('vite:preloadError', (event) => {
+    event.preventDefault?.();
+    appLog.warn('app', 'PRELOAD_ERROR', 'Asset preload failed; running recovery');
+    void triggerSelfHeal('stale_sw_or_asset');
   });
 }
 
@@ -52,12 +51,16 @@ if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
       navigator.serviceWorker
         .getRegistrations()
         .then((registrations) => Promise.all(registrations.map((reg) => reg.unregister())))
-        .catch(() => undefined);
+        .catch((err) => {
+          appLog.debug('sw', 'SW_DEV_UNREGISTER_FAIL', err instanceof Error ? err.message : 'SW unregister skipped');
+        });
       if ('caches' in window) {
         caches
           .keys()
           .then((keys) => Promise.all(keys.map((key) => caches.delete(key))))
-          .catch(() => undefined);
+          .catch((err) => {
+            appLog.debug('sw', 'SW_CACHE_CLEAR_FAIL', err instanceof Error ? err.message : 'Cache clear skipped');
+          });
       }
       return;
     }
@@ -65,10 +68,13 @@ if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
     navigator.serviceWorker
       .register('/sw.js', { updateViaCache: 'none' })
       .then((registration) => {
-        registration.update().catch(() => undefined);
+        appLog.info('sw', 'SW_REGISTERED', 'Service worker registered');
+        registration.update().catch((err) => {
+          appLog.debug('sw', 'SW_UPDATE_FAIL', err instanceof Error ? err.message : 'SW update skipped');
+        });
       })
-      .catch(() => {
-        // Ignore service worker registration errors in restricted preview frames
+      .catch((err) => {
+        appLog.warn('sw', 'SW_REGISTER_FAIL', err instanceof Error ? err.message : 'Service worker registration failed');
       });
   });
 }

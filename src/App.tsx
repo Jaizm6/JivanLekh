@@ -45,6 +45,7 @@ import {
   isProviderComingSoon,
   isSecondaryBackupOnlyProvider,
   migrateLegacySnapshotsToStore,
+  resetSnapshotListLockForHeal,
   waitForLegacySnapshotMigration,
 } from './lib/providerCatalog';
 import {
@@ -74,6 +75,25 @@ import {
   type WorkspaceAutosaveController,
 } from './lib/workspaceAutosave';
 import { recordPerfTiming } from './lib/perf';
+import { APP_VERSION } from './lib/appConfig';
+import { appLog } from './lib/appLog';
+import { clearNoteProgressCache } from './lib/expenseParser';
+import {
+  SCHEDULED_BACKUP_STUCK_MS,
+  SYNC_LOCK_STUCK_MS,
+  exitSafeMode,
+  isSafeModeActive,
+  recordAutosaveSuccess,
+  registerSelfHealHandlers,
+  scheduleAutosaveRetryTimer,
+  subscribeSafeMode,
+  triggerSelfHeal,
+} from './lib/selfHeal';
+import {
+  recordSelfTestReport,
+  runSelfTest,
+  shouldRunAutoSelfTest,
+} from './lib/selfTest';
 import {
   clearStorageErrorEntry,
   setStorageErrorEntry,
@@ -121,7 +141,11 @@ import {
 import { useDrawerSwipe } from './hooks/useDrawerSwipe';
 import { UnifiedSyncBackupCoordinator } from './components/UnifiedSyncBackupCoordinator';
 import { NOTE_COLORS, Sidebar } from './components/Sidebar';
-import { NoteList, type NoteSortOrder } from './components/NoteList';
+import {
+  NoteList,
+  clearNotePreviewCache,
+  type NoteSortOrder,
+} from './components/NoteList';
 import { AppLogoProvider, JivanlekhLogo } from './components/JivanlekhLogo';
 import { applyAppLogoFavicon } from './lib/appLogos';
 import { M3Shape } from './components/M3Shape';
@@ -519,6 +543,7 @@ function AppWorkspace({
   const [scheduledBackupWaitingForPassword, setScheduledBackupWaitingForPassword] =
     useState(false);
   const scheduledBackupLockRef = useRef(false);
+  const scheduledBackupStartedAtRef = useRef(0);
   const scheduledBackupFailuresRef = useRef(0);
   const [scheduledBackupGoogleAuthDests, setScheduledBackupGoogleAuthDests] =
     useState<Array<'gdrive'>>([]);
@@ -832,6 +857,12 @@ function AppWorkspace({
   const providersRef = useRef(providers);
   providersRef.current = providers;
   const syncLockRef = useRef(false);
+  const syncLockAcquiredAtRef = useRef(0);
+  const [safeModeActive, setSafeModeActive] = useState<boolean>(() =>
+    isSafeModeActive()
+  );
+  const [selfTestProblemBanner, setSelfTestProblemBanner] = useState(false);
+  const [autosaveRetryBanner, setAutosaveRetryBanner] = useState(false);
   const lastSyncedHashByProviderRef = useRef<Partial<Record<ConcreteProviderId, string>>>({});
   const [isDesktopViewport, setIsDesktopViewport] = useState<boolean>(() =>
     typeof window !== 'undefined'
@@ -946,7 +977,8 @@ function AppWorkspace({
         settingsSubSection === 'about_privacy' ||
         settingsSubSection === 'about_notices' ||
         settingsSubSection === 'about_changelog' ||
-        settingsSubSection === 'about_perf'
+        settingsSubSection === 'about_perf' ||
+        settingsSubSection === 'about_diagnostics'
       ) {
         setSettingsSubSection('about');
       } else {
@@ -1015,7 +1047,17 @@ function AppWorkspace({
       onResult: (res) => {
         if (!res.ok) {
           setStorageErrorForLabel('workspace', res);
+          scheduleAutosaveRetryTimer(() => {
+            const retryRes = saveWorkspaceData(workspaceRef.current);
+            if (retryRes.ok) {
+              clearStorageErrorForLabel('workspace');
+              setAutosaveRetryBanner(false);
+            }
+            return retryRes.ok;
+          });
         } else {
+          recordAutosaveSuccess();
+          setAutosaveRetryBanner(false);
           clearStorageErrorForLabel('workspace');
         }
       },
@@ -1037,6 +1079,89 @@ function AppWorkspace({
     },
     []
   );
+
+  // Subscribe to Safe mode, register self-heal handlers, run stuck-lock watchdog, and auto self-test
+  useEffect(() => {
+    setSafeModeActive(isSafeModeActive());
+    const unsubSafeMode = subscribeSafeMode((active) => {
+      setSafeModeActive(active);
+    });
+
+    registerSelfHealHandlers({
+      releaseSyncLock: () => {
+        if (!syncLockRef.current) return false;
+        syncLockRef.current = false;
+        syncLockAcquiredAtRef.current = 0;
+        setSyncingProviderId(null);
+        setRuntimeStatus('idle');
+        return true;
+      },
+      showAutosaveFailureBanner: () => {
+        setAutosaveRetryBanner(true);
+      },
+      clearSnapshotStoreLock: () => {
+        resetSnapshotListLockForHeal();
+        return true;
+      },
+      resetScheduledBackupFlag: () => {
+        if (!scheduledBackupLockRef.current) return false;
+        scheduledBackupLockRef.current = false;
+        scheduledBackupStartedAtRef.current = 0;
+        return true;
+      },
+      clearDerivedCaches: () => {
+        clearNotePreviewCache();
+        clearNoteProgressCache();
+        void import('./lib/providers').then((m) => {
+          m.clearWorkspaceHashCache();
+        });
+        return true;
+      },
+      onSafeModeChange: (active) => {
+        setSafeModeActive(active);
+      },
+    });
+
+    const watchdogId = window.setInterval(() => {
+      const now = Date.now();
+      if (
+        syncLockRef.current &&
+        syncLockAcquiredAtRef.current > 0 &&
+        now - syncLockAcquiredAtRef.current > SYNC_LOCK_STUCK_MS
+      ) {
+        void triggerSelfHeal('sync_lock_stuck');
+      }
+      if (
+        scheduledBackupLockRef.current &&
+        scheduledBackupStartedAtRef.current > 0 &&
+        now - scheduledBackupStartedAtRef.current > SCHEDULED_BACKUP_STUCK_MS
+      ) {
+        void triggerSelfHeal('scheduled_backup_stuck');
+      }
+    }, 30_000);
+
+    let selfTestTimer: number | null = null;
+    if (shouldRunAutoSelfTest(APP_VERSION).shouldRun) {
+      selfTestTimer = window.setTimeout(() => {
+        void runSelfTest({
+          isSyncLockFree: () => !syncLockRef.current,
+        }).then((report) => {
+          recordSelfTestReport(report, APP_VERSION);
+          if (!report.passed) {
+            setSelfTestProblemBanner(true);
+          }
+        });
+      }, 2_500);
+    }
+
+    return () => {
+      unsubSafeMode();
+      window.clearInterval(watchdogId);
+      if (selfTestTimer !== null) {
+        window.clearTimeout(selfTestTimer);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     if (!hasMountedWorkspacePersistRef.current) {
@@ -1174,6 +1299,10 @@ function AppWorkspace({
 
       flushPendingWorkspaceSave();
       syncLockRef.current = true;
+      syncLockAcquiredAtRef.current = Date.now();
+      appLog.info('sync', 'SYNC_START', 'Sync started', {
+        manual: isManual ? 1 : 0,
+      });
       setRuntimeStatus('syncing');
       setSyncingProviderId(providerId);
       setStatusNote(null);
@@ -1406,11 +1535,15 @@ function AppWorkspace({
         setLastGlobalSyncAt(syncedAt);
         setRuntimeStatus('synced');
         setStatusNote(null);
+        appLog.info('sync', 'SYNC_OK', 'Sync completed', {
+          manual: isManual ? 1 : 0,
+        });
       } catch (err) {
         if (err instanceof SyncDecryptError) {
           clearSyncKeyCache();
           syncRuntimePasswordRef.current = '';
           setSyncRuntimePassword('');
+          appLog.warn('sync', 'SYNC_DECRYPT_FAIL', 'Sync passphrase mismatch');
           if (!isManual) {
             setSyncLocked(true);
             setRuntimeStatus('paused');
@@ -1423,6 +1556,7 @@ function AppWorkspace({
           err instanceof Error &&
           err.message === SYNC_KEY_NOT_VERIFIED_MESSAGE
         ) {
+          appLog.warn('sync', 'SYNC_LOCKED', 'Sync waiting for passphrase');
           setSyncLocked(true);
           setRuntimeStatus('paused');
           setStatusNote('Sync is locked. Enter your sync passphrase');
@@ -1434,6 +1568,9 @@ function AppWorkspace({
             : err instanceof Error
               ? err.message
               : 'Sync interrupted cleanly';
+        appLog.error('sync', 'SYNC_FAIL', msg, {
+          manual: isManual ? 1 : 0,
+        });
         setProviders((prev) => ({
           ...prev,
           [providerId]: {
@@ -1445,6 +1582,7 @@ function AppWorkspace({
         setStatusNote(msg);
       } finally {
         syncLockRef.current = false;
+        syncLockAcquiredAtRef.current = 0;
         setSyncingProviderId(null);
       }
     },
@@ -1635,6 +1773,10 @@ function AppWorkspace({
             timestamp: nowIso,
           });
         }
+        appLog.info('backup', 'BACKUP_MANUAL_OK', 'Manual backup completed', {
+          local: destinationId === 'local_device' ? 1 : 0,
+          warning: snapshotStorageWarning ? 1 : 0,
+        });
       } catch (err) {
         const rawMsg =
           err instanceof Error ? err.message : 'Snapshot backup failed.';
@@ -1643,6 +1785,10 @@ function AppWorkspace({
         const finalMsg = needsGoogleReconnect
           ? 'Google login expired, tap to reconnect'
           : rawMsg;
+        appLog.error('backup', 'BACKUP_MANUAL_FAIL', finalMsg, {
+          local: destinationId === 'local_device' ? 1 : 0,
+          needsAuth: needsGoogleReconnect ? 1 : 0,
+        });
 
         if (destinationId !== 'local_device') {
           setProviders((prev) => ({
@@ -1693,6 +1839,8 @@ function AppWorkspace({
 
     if (scheduledBackupLockRef.current) return;
     scheduledBackupLockRef.current = true;
+    scheduledBackupStartedAtRef.current = Date.now();
+    appLog.info('backup', 'BACKUP_SCHEDULED_START', 'Scheduled backup started');
     setScheduledBackupWaitingForPassword(false);
 
     const isGoogleTokenError = (msg: string): boolean => {
@@ -1974,11 +2122,16 @@ function AppWorkspace({
           },
         ],
       });
+      appLog.error('backup', 'BACKUP_SCHEDULED_FAIL', msg, {
+        retryDelayMinutes: delayMinutes,
+        failures: scheduledBackupFailuresRef.current,
+      });
       setStatusNote(
         `Scheduled backup failed (retrying in ${delayMinutes} min): ${msg}`
       );
     } finally {
       scheduledBackupLockRef.current = false;
+      scheduledBackupStartedAtRef.current = 0;
     }
   }, [awaitStartupSnapshotMigration]);
 
@@ -2137,6 +2290,7 @@ function AppWorkspace({
       const blockMsg =
         safety.warning ||
         'Import blocked: could not seal pre-import safety snapshot.';
+      appLog.error('restore', 'RESTORE_BLOCKED', blockMsg);
       setBackupStorageWarning(blockMsg);
       setStatusNote(blockMsg);
       throw new Error(blockMsg);
@@ -2223,6 +2377,12 @@ function AppWorkspace({
         }`
       );
     }
+
+    appLog.info('restore', 'RESTORE_OK', 'Workspace restore completed', {
+      replace: mode === 'replace' ? 1 : 0,
+      incomingNotes: Array.isArray(restored.notes) ? restored.notes.length : 0,
+      safetySnapshot: safety.ok ? 1 : 0,
+    });
 
     return {
       safetySnapshotFilename: safety.ok ? safety.filename : undefined,
@@ -3579,6 +3739,9 @@ function AppWorkspace({
     if (newNotes[0]) {
       setSelectedNoteId(newNotes[0].id);
     }
+    appLog.info('import', 'IMPORT_MARKDOWN_OK', 'Markdown import completed', {
+      count: newNotes.length,
+    });
   };
 
   const handleImportAppNotes = (
@@ -3685,6 +3848,12 @@ function AppWorkspace({
       setSelectedNoteId(firstActiveNoteId);
     }
 
+    appLog.info('import', 'IMPORT_NOTES_OK', 'Structured note import completed', {
+      notesCount: importedNotes.length,
+      notebooksCreated,
+      tagsCreated,
+    });
+
     return {
       notesCount: importedNotes.length,
       notebooksCreated,
@@ -3728,7 +3897,8 @@ function AppWorkspace({
         settingsSubSection === 'about_privacy' ||
         settingsSubSection === 'about_notices' ||
         settingsSubSection === 'about_changelog' ||
-        settingsSubSection === 'about_perf'
+        settingsSubSection === 'about_perf' ||
+        settingsSubSection === 'about_diagnostics'
       ) {
         return 'Back to About';
       }
@@ -3855,6 +4025,83 @@ function AppWorkspace({
               Dismiss
             </button>
           </div>
+        </div>
+      )}
+
+      {safeModeActive && (
+        <div
+          role="alert"
+          data-testid="safe-mode-banner"
+          className="w-full shrink-0 z-[106] bg-amber-600 text-white px-3 sm:px-4 py-2 border-b border-amber-700 flex flex-wrap items-center justify-between gap-2"
+        >
+          <div className="flex items-center gap-2 min-w-0 flex-1">
+            <AlertTriangle className="w-4 h-4 shrink-0 text-white" />
+            <span className="text-xs sm:text-[13px] font-semibold">
+              Safe mode is active — heavy blocks are paused and editing is read-only.
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => exitSafeMode()}
+            className="min-h-[44px] px-3.5 rounded-lg bg-white text-amber-900 hover:bg-amber-50 text-xs font-bold shrink-0 transition-opacity active:opacity-85 motion-reduce:transition-none"
+          >
+            Exit safe mode
+          </button>
+        </div>
+      )}
+
+      {selfTestProblemBanner && (
+        <div
+          role="status"
+          data-testid="selftest-problem-banner"
+          className="w-full shrink-0 z-[105] bg-slate-800 text-slate-100 px-3 sm:px-4 py-2 border-b border-slate-700 flex flex-wrap items-center justify-between gap-2"
+        >
+          <span className="text-xs sm:text-[13px] font-medium">
+            A problem was detected — Open diagnostics
+          </span>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                setSelfTestProblemBanner(false);
+                navigateTo({ activeSection: 'settings' });
+                setSettingsSubSection('about_diagnostics');
+              }}
+              className="min-h-[44px] px-3.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold transition-opacity active:opacity-85 motion-reduce:transition-none"
+            >
+              Open diagnostics
+            </button>
+            <button
+              type="button"
+              onClick={() => setSelfTestProblemBanner(false)}
+              aria-label="Dismiss diagnostics notice"
+              className="min-h-[44px] px-3 rounded-lg bg-slate-700 hover:bg-slate-600 text-xs font-semibold transition-opacity active:opacity-85 motion-reduce:transition-none"
+            >
+              Dismiss
+            </button>
+          </div>
+        </div>
+      )}
+
+      {autosaveRetryBanner && (
+        <div
+          role="alert"
+          data-testid="autosave-retry-banner"
+          className="w-full shrink-0 z-[104] bg-rose-700 text-white px-3 sm:px-4 py-2 border-b border-rose-800 flex flex-wrap items-center justify-between gap-2"
+        >
+          <span className="text-xs sm:text-[13px] font-semibold">
+            Autosave could not complete after retries. Please export a backup or open diagnostics.
+          </span>
+          <button
+            type="button"
+            onClick={() => {
+              navigateTo({ activeSection: 'settings' });
+              setSettingsSubSection('about_diagnostics');
+            }}
+            className="min-h-[44px] px-3.5 rounded-lg bg-white text-rose-800 text-xs font-bold shrink-0"
+          >
+            Open diagnostics
+          </button>
         </div>
       )}
 
@@ -4441,6 +4688,7 @@ function AppWorkspace({
               onFlushWorkspaceSave={flushPendingWorkspaceSave}
               activeSubSection={settingsSubSection}
               onChangeSubSection={setSettingsSubSection}
+              isSyncLockFree={() => !syncLockRef.current}
             />
           </Suspense>
         ) : activeSection === 'notebooks_manager' ||
@@ -4749,6 +4997,7 @@ function AppWorkspace({
                     focusMode={focusMode}
                     focusDimUnfocused={Boolean(workspace.settings?.focusDimUnfocused)}
                     readOnlyByDefault={readOnlyByDefault}
+                    safeMode={safeModeActive}
                     autoRelockSeconds={workspace.settings?.autoRelockSeconds ?? 5}
                     newlyCreatedNoteId={newlyCreatedNoteId}
                     defaultEditorMode={workspace.settings?.defaultEditorMode}

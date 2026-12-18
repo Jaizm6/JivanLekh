@@ -1,0 +1,439 @@
+import { useEffect, useMemo, useState } from 'react';
+import {
+  Check,
+  CheckCircle2,
+  Copy,
+  Download,
+  Play,
+  ShieldAlert,
+  Trash2,
+  XCircle,
+} from 'lucide-react';
+import { APP_VERSION } from '../lib/appConfig';
+import {
+  clearAppLogs,
+  detectAppPlatform,
+  exportAppLogsJson,
+  getAppLogStats,
+  getLogEntries,
+  getLogModules,
+  loadAppLogsFromDb,
+  subscribeAppLogs,
+  type AppLogEntry,
+  type LogLevel,
+} from '../lib/appLog';
+import {
+  exitSafeMode,
+  isSafeModeActive,
+  subscribeSafeMode,
+} from '../lib/selfHeal';
+import {
+  formatGeminiDiagnosticReport,
+  getLastSelfTestReport,
+  recordSelfTestReport,
+  runSelfTest,
+  type SelfTestReport,
+} from '../lib/selfTest';
+
+const LEVEL_OPTIONS: Array<LogLevel | 'all'> = [
+  'all',
+  'debug',
+  'info',
+  'warn',
+  'error',
+];
+
+const LEVEL_BADGE_CLASSES: Record<LogLevel, string> = {
+  debug: 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300',
+  info: 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300',
+  warn: 'bg-amber-50 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300',
+  error: 'bg-rose-50 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300',
+};
+
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+function formatTime(ms: number): string {
+  try {
+    return new Date(ms).toLocaleTimeString([], {
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+    });
+  } catch {
+    return '';
+  }
+}
+
+export interface DiagnosticsPanelProps {
+  isSyncLockFree?: () => boolean;
+  onSelfTestCompleted?: (report: SelfTestReport) => void;
+}
+
+export function DiagnosticsPanel({
+  isSyncLockFree,
+  onSelfTestCompleted,
+}: DiagnosticsPanelProps) {
+  const [levelFilter, setLevelFilter] = useState<LogLevel | 'all'>('all');
+  const [moduleFilter, setModuleFilter] = useState<string>('all');
+  const [entries, setEntries] = useState<AppLogEntry[]>(() =>
+    getLogEntries({ limit: 200 })
+  );
+  const [modules, setModules] = useState<string[]>(() => getLogModules());
+  const [stats, setStats] = useState(() => getAppLogStats());
+  const [selfTestReport, setSelfTestReport] = useState<SelfTestReport | null>(
+    () => getLastSelfTestReport()
+  );
+  const [runningSelfTest, setRunningSelfTest] = useState(false);
+  const [copiedReport, setCopiedReport] = useState(false);
+  const [clearing, setClearing] = useState(false);
+  const [safeMode, setSafeMode] = useState<boolean>(() => isSafeModeActive());
+  const [statusMessage, setStatusMessage] = useState<string | null>(null);
+
+  const platform = useMemo(() => detectAppPlatform(), []);
+
+  useEffect(() => {
+    const syncLogs = () => {
+      setEntries(
+        getLogEntries({
+          level: levelFilter,
+          module: moduleFilter,
+          limit: 200,
+        })
+      );
+      setModules(getLogModules());
+      setStats(getAppLogStats());
+    };
+    void loadAppLogsFromDb().then(syncLogs);
+    syncLogs();
+    return subscribeAppLogs(syncLogs);
+  }, [levelFilter, moduleFilter]);
+
+  useEffect(() => {
+    setSafeMode(isSafeModeActive());
+    return subscribeSafeMode((active) => setSafeMode(active));
+  }, []);
+
+  const handleRunSelfTest = async () => {
+    if (runningSelfTest) return;
+    setRunningSelfTest(true);
+    setStatusMessage(null);
+    try {
+      const report = await runSelfTest({ isSyncLockFree });
+      recordSelfTestReport(report, APP_VERSION);
+      setSelfTestReport(report);
+      onSelfTestCompleted?.(report);
+      setStatusMessage(
+        report.passed
+          ? `Self-test passed (${report.passedCount}/${report.totalCount}).`
+          : `Self-test found ${report.totalCount - report.passedCount} issue(s).`
+      );
+    } catch (err) {
+      setStatusMessage(
+        err instanceof Error ? err.message : 'Unable to complete self-test.'
+      );
+    } finally {
+      setRunningSelfTest(false);
+    }
+  };
+
+  const handleCopyReport = async () => {
+    const reportText = formatGeminiDiagnosticReport({
+      appVersion: APP_VERSION,
+      platform,
+      selfTest: selfTestReport,
+      logs: getLogEntries({ limit: 200 }),
+    });
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(reportText);
+        setCopiedReport(true);
+        setStatusMessage('Redacted diagnostic report copied.');
+        window.setTimeout(() => setCopiedReport(false), 1800);
+      } else {
+        setStatusMessage('Clipboard unavailable. Use Export log file instead.');
+      }
+    } catch {
+      setStatusMessage('Could not copy report. Use Export log file instead.');
+    }
+  };
+
+  const handleExportLogs = () => {
+    try {
+      const json = exportAppLogsJson();
+      const blob = new Blob([json], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `jivanlekh-logs-v${APP_VERSION}.json`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      setStatusMessage('Log file exported.');
+    } catch (err) {
+      setStatusMessage(
+        err instanceof Error ? err.message : 'Unable to export log file.'
+      );
+    }
+  };
+
+  const handleClearLogs = async () => {
+    if (clearing) return;
+    setClearing(true);
+    try {
+      await clearAppLogs();
+      setEntries([]);
+      setModules([]);
+      setStats(getAppLogStats());
+      setStatusMessage('Logs cleared.');
+    } catch (err) {
+      setStatusMessage(
+        err instanceof Error ? err.message : 'Unable to clear logs.'
+      );
+    } finally {
+      setClearing(false);
+    }
+  };
+
+  return (
+    <div className="space-y-4 w-full min-w-0">
+      <div className="rounded-[22px] border border-slate-200/85 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 space-y-2">
+        <p className="text-[13px] font-medium text-slate-900 dark:text-slate-100">
+          On-device diagnostics
+        </p>
+        <p className="text-[12px] text-slate-600 dark:text-slate-400 leading-relaxed">
+          Logs redact note titles, content, tags, keys, passphrases, tokens, emails, filenames, and URL queries.{' '}
+          <span className="font-semibold text-slate-800 dark:text-slate-200">
+            Nothing is ever sent automatically.
+          </span>
+        </p>
+        <div className="flex flex-wrap gap-2 text-[11px] font-mono text-slate-500 dark:text-slate-400 pt-1">
+          <span>v{APP_VERSION}</span>
+          <span>·</span>
+          <span>{platform}</span>
+          <span>·</span>
+          <span>
+            {stats.count}/{stats.maxEntries} entries ({formatBytes(stats.bytes)} / {formatBytes(stats.maxBytes)})
+          </span>
+        </div>
+      </div>
+
+      {safeMode && (
+        <div className="rounded-[22px] border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+          <div className="flex items-start gap-2.5">
+            <ShieldAlert className="w-5 h-5 text-amber-700 dark:text-amber-300 shrink-0 mt-0.5" />
+            <div className="space-y-0.5">
+              <p className="text-[13px] font-semibold text-amber-900 dark:text-amber-200">
+                Safe mode is active
+              </p>
+              <p className="text-[12px] text-amber-800 dark:text-amber-300">
+                Heavy blocks are paused and the editor is read-only to protect your notes.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => exitSafeMode()}
+            className="min-h-[44px] px-4 rounded-xl bg-amber-700 hover:bg-amber-800 text-white text-xs font-semibold shrink-0 transition-opacity active:opacity-85 motion-reduce:transition-none"
+          >
+            Exit safe mode
+          </button>
+        </div>
+      )}
+
+      {/* Actions */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+        <button
+          type="button"
+          onClick={() => void handleRunSelfTest()}
+          disabled={runningSelfTest}
+          className="min-h-[44px] px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-xs font-semibold inline-flex items-center justify-center gap-2 transition-opacity active:opacity-90 motion-reduce:transition-none"
+        >
+          <Play className="w-4 h-4 shrink-0" />
+          {runningSelfTest ? 'Running self-test…' : 'Run self-test'}
+        </button>
+
+        <button
+          type="button"
+          onClick={() => void handleCopyReport()}
+          className="min-h-[44px] px-4 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-800 dark:text-slate-100 text-xs font-semibold inline-flex items-center justify-center gap-2 transition-opacity active:opacity-85 motion-reduce:transition-none"
+        >
+          {copiedReport ? (
+            <>
+              <Check className="w-4 h-4 text-emerald-600 shrink-0" />
+              Copied report
+            </>
+          ) : (
+            <>
+              <Copy className="w-4 h-4 shrink-0" />
+              Copy report for Gemini
+            </>
+          )}
+        </button>
+
+        <button
+          type="button"
+          onClick={handleExportLogs}
+          className="min-h-[44px] px-4 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-800 dark:text-slate-100 text-xs font-semibold inline-flex items-center justify-center gap-2 transition-opacity active:opacity-85 motion-reduce:transition-none"
+        >
+          <Download className="w-4 h-4 shrink-0" />
+          Export log file
+        </button>
+
+        <button
+          type="button"
+          onClick={() => void handleClearLogs()}
+          disabled={clearing}
+          className="min-h-[44px] px-4 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-rose-50 dark:hover:bg-rose-950/30 text-rose-700 dark:text-rose-300 text-xs font-semibold inline-flex items-center justify-center gap-2 transition-opacity active:opacity-85 motion-reduce:transition-none"
+        >
+          <Trash2 className="w-4 h-4 shrink-0" />
+          {clearing ? 'Clearing…' : 'Clear logs'}
+        </button>
+      </div>
+
+      {statusMessage && (
+        <p
+          role="status"
+          className="px-3 text-xs text-slate-600 dark:text-slate-300"
+        >
+          {statusMessage}
+        </p>
+      )}
+
+      {/* Self-test results */}
+      <div className="space-y-1.5">
+        <p className="px-3 text-[11px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+          Self-test results
+        </p>
+        <div className="rounded-[22px] border border-slate-200/85 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden divide-y divide-slate-100 dark:divide-slate-800/80">
+          {!selfTestReport ? (
+            <div className="p-4 text-xs text-slate-500 dark:text-slate-400">
+              No self-test has been run in this session yet. Tap “Run self-test” to verify storage, IndexedDB, crypto, snapshots, and autosave.
+            </div>
+          ) : (
+            <>
+              <div className="px-4 py-3 flex items-center justify-between gap-2 text-xs">
+                <span className="font-semibold text-slate-900 dark:text-slate-100">
+                  {selfTestReport.passed ? 'All checks passed' : 'Issues detected'} ({selfTestReport.passedCount}/{selfTestReport.totalCount})
+                </span>
+                <span className="font-mono text-slate-500 dark:text-slate-400 tabular-nums">
+                  {Math.round(selfTestReport.durationMs)} ms
+                </span>
+              </div>
+              {selfTestReport.checks.map((check) => (
+                <div
+                  key={check.id}
+                  className="px-4 py-3 flex items-start gap-2.5 text-xs"
+                >
+                  {check.ok ? (
+                    <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
+                  ) : (
+                    <XCircle className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0 mt-0.5" />
+                  )}
+                  <div className="min-w-0 flex-1 space-y-0.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-medium text-slate-900 dark:text-slate-100">
+                        {check.name}
+                      </span>
+                      <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400 tabular-nums shrink-0">
+                        {Math.round(check.durationMs)} ms
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400 break-words">
+                      {check.detail}
+                    </p>
+                  </div>
+                </div>
+              ))}
+            </>
+          )}
+        </div>
+      </div>
+
+      {/* Logs viewer */}
+      <div className="space-y-1.5">
+        <p className="px-3 text-[11px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+          Logs viewer (latest 200)
+        </p>
+        <div className="rounded-[22px] border border-slate-200/85 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
+          <div className="p-3 border-b border-slate-100 dark:border-slate-800/80 grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <label className="flex flex-col gap-1 text-[11px] font-medium text-slate-600 dark:text-slate-400">
+              Minimum level
+              <select
+                value={levelFilter}
+                onChange={(e) =>
+                  setLevelFilter(e.target.value as LogLevel | 'all')
+                }
+                aria-label="Filter logs by level"
+                className="min-h-[44px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs text-slate-900 dark:text-slate-100"
+              >
+                {LEVEL_OPTIONS.map((lvl) => (
+                  <option key={lvl} value={lvl}>
+                    {lvl === 'all' ? 'All levels' : lvl.toUpperCase()}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="flex flex-col gap-1 text-[11px] font-medium text-slate-600 dark:text-slate-400">
+              Module
+              <select
+                value={moduleFilter}
+                onChange={(e) => setModuleFilter(e.target.value)}
+                aria-label="Filter logs by module"
+                className="min-h-[44px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs text-slate-900 dark:text-slate-100"
+              >
+                <option value="all">All modules</option>
+                {modules.map((mod) => (
+                  <option key={mod} value={mod}>
+                    {mod}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+
+          {entries.length === 0 ? (
+            <div className="p-4 text-xs text-slate-500 dark:text-slate-400">
+              No log entries match the current filter.
+            </div>
+          ) : (
+            <div className="max-h-96 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800/80">
+              {[...entries].reverse().map((entry) => (
+                <div key={entry.id} className="px-3.5 py-2.5 text-xs space-y-1">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span
+                      className={`px-1.5 py-0.5 rounded font-mono text-[10px] font-semibold uppercase ${LEVEL_BADGE_CLASSES[entry.level]}`}
+                    >
+                      {entry.level}
+                    </span>
+                    <span className="font-mono text-[10px] text-slate-500 dark:text-slate-400">
+                      [{entry.module}]
+                    </span>
+                    <span className="font-mono text-[10px] font-semibold text-slate-800 dark:text-slate-200">
+                      {entry.code}
+                    </span>
+                    <span className="ml-auto font-mono text-[10px] text-slate-400 tabular-nums">
+                      {formatTime(entry.time)}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-slate-700 dark:text-slate-300 break-words">
+                    {entry.message}
+                  </p>
+                  {entry.fields && (
+                    <p className="font-mono text-[10px] text-slate-500 dark:text-slate-400 break-words">
+                      {JSON.stringify(entry.fields)}
+                    </p>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

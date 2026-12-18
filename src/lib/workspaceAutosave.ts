@@ -1,5 +1,6 @@
 import type { JivanlekhWorkspaceData } from '../types/jivanlekh';
 import type { StorageWriteResult } from './storageErrors';
+import { appLog } from './appLog';
 
 export const AUTOSAVE_QUIET_MS = 600;
 export const AUTOSAVE_MAX_WAIT_MS = 3000;
@@ -55,7 +56,27 @@ export function createWorkspaceAutosaveController(
     }
     const dataToSave = pendingData;
     pendingData = null;
+    const t0 =
+      typeof performance !== 'undefined' && typeof performance.now === 'function'
+        ? performance.now()
+        : Date.now();
     const res = saveFn(dataToSave);
+    const t1 =
+      typeof performance !== 'undefined' && typeof performance.now === 'function'
+        ? performance.now()
+        : Date.now();
+    const durationMs = Math.round((t1 - t0) * 10) / 10;
+    appLog[res.ok ? 'info' : 'warn'](
+      'autosave',
+      'AUTOSAVE_FLUSH',
+      res.ok ? 'Autosave flushed' : res.error || 'Autosave flush failed',
+      {
+        ok: res.ok ? 1 : 0,
+        bytesWritten: res.bytesWritten,
+        durationMs,
+        quotaExceeded: res.quotaExceeded ? 1 : 0,
+      }
+    );
     onResult?.(res);
     return res;
   };

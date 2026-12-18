@@ -1,0 +1,37 @@
+## 2026-12-18 — PART 1 — In-app logs, self-test and self-healing
+
+- **What changed**:
+  - Added structured, redacted local logger (`src/lib/appLog.ts`) persisted in a separate IndexedDB (`jivanlekh_applog_db_v1`, ring buffer capped at 5,000 entries / 3 MB, batched non-blocking writes, numeric-only fields, redaction for titles/content/tags/passphrases/tokens/keys/filenames/paths/URL queries/emails).
+  - Hooked `appLog` into `window.onerror`, `unhandledrejection`, `PerformanceObserver` long tasks (>200 ms), app startup (`APP_VERSION`, platform, storage estimate), `ErrorBoundary` / `BlockErrorBoundary`, storage failures, workspace load/save/migrations, autosave flush timings/results, sync/backup/restore/import steps & outcomes.
+  - Added self-healing registry (`src/lib/selfHeal.ts`) with 8 built-in healers (`sync_lock_stuck`, `autosave_failed` with 2 s / 10 s / 60 s backoff then banner, `snapshot_store_unavailable`, `scheduled_backup_stuck`, `stale_sw_or_asset`, `block_render_crash`, `corrupted_derived_caches`, `startup_crash_safe_mode`).
+  - Added Safe mode banner, read-only enforcement, and heavy-block raw-text placeholder in `App.tsx`, `NoteEditor.tsx`, and `BlockEditor.tsx`; updated `BlockErrorBoundary` to preserve and copy raw text.
+  - Added cache/lock reset helpers (`clearNotePreviewCache`, `clearNoteProgressCache`, `clearWorkspaceHashCache`, `resetSnapshotListLockForHeal`).
+  - Added shared 9-check self-test suite (`src/lib/selfTest.ts`) with version-change and weekly auto-run plus calm failure banner (`"A problem was detected — Open diagnostics"`).
+  - Added mobile-first **Settings → About → Diagnostics** UI (`src/components/DiagnosticsPanel.tsx`, wired in `SettingsView.tsx`) with self-test runner, level/module log filters, copy report for Gemini, export JSON log file, clear logs, and Safe mode exit.
+  - Added `src/lib/__tests__/diagnosticsAndSelfHeal.test.tsx` covering redaction, ring-buffer caps, IDB persistence, all healers, cooldowns/max attempts, autosave backoff, Safe mode, `BlockErrorBoundary` raw text preservation, self-test pass/fail/scheduling, Gemini report format, and `DiagnosticsPanel` UI.
+  - Removed regenerated stray `bun.lock` so `legalHousekeeping.test.ts` single-lockfile check passes.
+- **Verification**:
+  - `npm test`: 75/75 passed (12 test files)
+  - `npx tsc --noEmit`: ok
+  - `npm run build`: ok
+- **NOT DONE**: None.
+- **Files touched**:
+  - `src/lib/appLog.ts`
+  - `src/lib/selfHeal.ts`
+  - `src/lib/selfTest.ts`
+  - `src/components/DiagnosticsPanel.tsx`
+  - `src/components/ErrorBoundary.tsx`
+  - `src/components/NoteList.tsx`
+  - `src/components/BlockEditor.tsx`
+  - `src/components/NoteEditor.tsx`
+  - `src/components/SettingsView.tsx`
+  - `src/App.tsx`
+  - `src/main.tsx`
+  - `src/lib/storageErrors.ts`
+  - `src/lib/storage.ts`
+  - `src/lib/workspaceAutosave.ts`
+  - `src/lib/expenseParser.ts`
+  - `src/lib/providers.ts`
+  - `src/lib/providerCatalog.ts`
+  - `src/lib/__tests__/diagnosticsAndSelfHeal.test.tsx`
+  - `docs/BUILD_LOG.md`

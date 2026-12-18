@@ -265,6 +265,7 @@ interface Props {
   focusMode: boolean;
   focusDimUnfocused?: boolean;
   readOnlyByDefault: boolean;
+  safeMode?: boolean;
   autoRelockSeconds?: number;
   newlyCreatedNoteId?: string | null;
   defaultEditorMode?: 'blocks' | 'markdown';
@@ -517,6 +518,7 @@ export const NoteEditor = React.memo(function NoteEditor({
   focusMode,
   focusDimUnfocused = false,
   readOnlyByDefault,
+  safeMode = false,
   autoRelockSeconds = 5,
   newlyCreatedNoteId = null,
   defaultEditorMode = 'blocks',
@@ -1265,7 +1267,8 @@ export const NoteEditor = React.memo(function NoteEditor({
     note && note.locked && !(note.id in unlockedNoteIds)
   );
   const isReadOnly = note
-    ? isUnreadableNote ||
+    ? safeMode ||
+      isUnreadableNote ||
       (readOnlyByDefault
         ? !editUnlockedIds[note.id]
         : Boolean(manualReadOnlyIds[note.id]))
@@ -6286,6 +6289,7 @@ export const NoteEditor = React.memo(function NoteEditor({
                 noteId={note.id}
                 markdown={activeBody}
                 readOnly={isReadOnly}
+                safeMode={safeMode}
                 onRequestUnlockEdit={
                   isLockedHidden
                     ? undefined

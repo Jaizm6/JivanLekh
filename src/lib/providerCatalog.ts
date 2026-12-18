@@ -115,6 +115,10 @@ export async function withSnapshotListLock<T>(
   }
 }
 
+export function resetSnapshotListLockForHeal(): void {
+  snapshotListLockTail = Promise.resolve();
+}
+
 export function waitForLegacySnapshotMigration(): Promise<void> {
   return activeMigrationPromise
     ? activeMigrationPromise.then(() => undefined)

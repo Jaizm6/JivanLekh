@@ -1,3 +1,5 @@
+import { appLog } from './appLog';
+
 export interface StorageWriteResult {
   ok: boolean;
   error?: string;
@@ -110,6 +112,10 @@ export function reportStorageFailure(
     return;
   }
   lastNotifiedByKey.set(dedupeKey, now);
+
+  appLog.error('storage', 'STORAGE_FAILURE', `${label}: ${message}`, {
+    quotaExceeded: options?.quotaExceeded ? 1 : 0,
+  });
 
   const event: StorageFailureEvent = {
     label,

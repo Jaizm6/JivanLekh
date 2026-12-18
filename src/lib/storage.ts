@@ -27,6 +27,7 @@ import {
   writeLocalStorageVerified,
 } from './storageErrors';
 import { measure } from './perf';
+import { appLog } from './appLog';
 
 export type { StorageWriteResult } from './storageErrors';
 
@@ -569,6 +570,12 @@ function runWorkspaceMigrations(
       );
     }
     current = step.migrate(current);
+    appLog.info(
+      'migration',
+      'MIGRATION_STEP',
+      'Workspace schema migration step completed',
+      { fromVersion: step.fromVersion, toVersion: step.toVersion }
+    );
     version = step.toVersion;
   }
 
@@ -690,6 +697,10 @@ export function loadWorkspaceData(): WorkspaceLoadResult {
   if (raw === null) {
     const initial = createInitialWorkspaceData();
     const initialSaveResult = saveWorkspaceData(initial);
+    appLog.info('storage', 'WORKSPACE_INIT', 'Initialized new local workspace', {
+      ok: initialSaveResult.ok ? 1 : 0,
+      noteCount: initial.notes.length,
+    });
     return {
       ok: true,
       data: initial,
@@ -735,6 +746,12 @@ export function loadWorkspaceData(): WorkspaceLoadResult {
       unsealedNotes
     );
 
+    appLog.info('storage', 'WORKSPACE_LOAD_OK', 'Workspace loaded', {
+      noteCount: ensured.notes.length,
+      unreadableCount: unreadableNoteIds.length,
+      schemaVersion: CURRENT_WORKSPACE_SCHEMA_VERSION,
+    });
+
     return {
       ok: true,
       data: {
@@ -746,13 +763,18 @@ export function loadWorkspaceData(): WorkspaceLoadResult {
       unreadableNoteIds,
     };
   } catch (err) {
+    const errMsg =
+      err instanceof Error
+        ? err.message
+        : 'Workspace data could not be parsed or migrated.';
     const recovery = trySaveRecoveryCopy(raw);
+    appLog.error('storage', 'WORKSPACE_LOAD_FAIL', errMsg, {
+      rawBytes: raw.length,
+      recoverySaved: recovery.recoveryKey ? 1 : 0,
+    });
     return {
       ok: false,
-      error:
-        err instanceof Error
-          ? err.message
-          : 'Workspace data could not be parsed or migrated.',
+      error: errMsg,
       rawData: raw,
       recoveryKey: recovery.recoveryKey,
       recoverySkippedDueToSpace: recovery.skippedDueToSpace,
@@ -868,12 +890,27 @@ export function saveWorkspaceData(
         writeLocalStorageVerified(WORKSPACE_STORAGE_KEY, serialized)
       );
       if (!res.ok) {
+        appLog.warn(
+          'storage',
+          'WORKSPACE_SAVE_FAIL',
+          res.error || 'Failed to save workspace notes.',
+          {
+            bytesWritten: res.bytesWritten,
+            noteCount: data.notes.length,
+            quotaExceeded: res.quotaExceeded ? 1 : 0,
+          }
+        );
         reportStorageFailure(
           'workspace',
           res.error || 'Failed to save workspace notes.',
           { quotaExceeded: res.quotaExceeded }
         );
       } else {
+        appLog.debug('storage', 'WORKSPACE_SAVE_OK', 'Workspace saved', {
+          bytesWritten: res.bytesWritten,
+          noteCount: data.notes.length,
+          schemaVersion: CURRENT_WORKSPACE_SCHEMA_VERSION,
+        });
         clearStorageFailure('workspace');
         clearStorageFailure('Device encryption key');
       }
@@ -884,6 +921,10 @@ export function saveWorkspaceData(
         err instanceof Error
           ? err.message
           : 'Failed to encrypt or serialize workspace data.';
+      appLog.error('storage', 'WORKSPACE_SAVE_FAIL', error, {
+        noteCount: data.notes.length,
+        quotaExceeded: quotaExceeded ? 1 : 0,
+      });
       reportStorageFailure('workspace', error, { quotaExceeded });
       return {
         ok: false,

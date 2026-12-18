@@ -86,6 +86,7 @@ import {
   subscribePerfDiagnostics,
   type PerfDiagnosticsSnapshot,
 } from '../lib/perf';
+import { DiagnosticsPanel } from './DiagnosticsPanel';
 
 export type SettingsSectionId =
   | 'appearance'
@@ -100,7 +101,8 @@ export type SettingsSectionId =
   | 'about_privacy'
   | 'about_notices'
   | 'about_changelog'
-  | 'about_perf';
+  | 'about_perf'
+  | 'about_diagnostics';
 
 interface SettingsRowDef {
   id: SettingsSectionId;
@@ -143,6 +145,7 @@ interface Props {
   onFlushWorkspaceSave?: () => void;
   activeSubSection?: SettingsSectionId | null;
   onChangeSubSection?: (section: SettingsSectionId | null) => void;
+  isSyncLockFree?: () => boolean;
 }
 
 /** JivanOS compact single-row subpage header: title + optional right action (Back is handled by the unified Global Top Bar) */
@@ -372,6 +375,7 @@ export function SettingsView({
   onFlushWorkspaceSave,
   activeSubSection,
   onChangeSubSection,
+  isSyncLockFree,
 }: Props) {
   const activeLogo = useAppLogo();
   const [internalSection, setInternalSection] =
@@ -989,6 +993,7 @@ export function SettingsView({
     about_notices: 'Open source notices',
     about_changelog: 'Changelog',
     about_perf: 'Performance diagnostics',
+    about_diagnostics: 'Diagnostics',
   };
 
   return (
@@ -1096,7 +1101,8 @@ export function SettingsView({
                   activeSection === 'about_privacy' ||
                     activeSection === 'about_notices' ||
                     activeSection === 'about_changelog' ||
-                    activeSection === 'about_perf'
+                    activeSection === 'about_perf' ||
+                    activeSection === 'about_diagnostics'
                     ? 'about'
                     : null
                 )
@@ -2412,6 +2418,22 @@ export function SettingsView({
                     <ChevronRight className="w-4 h-4 text-slate-300 dark:text-slate-600 shrink-0" />
                   </button>
 
+                  <button
+                    type="button"
+                    onClick={() => setActiveSection('about_diagnostics')}
+                    className="w-full px-4 py-3.5 min-h-[56px] flex items-center justify-between gap-3 text-left hover:bg-slate-50/90 dark:hover:bg-slate-800/50 transition"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <p className="text-[14px] font-medium text-slate-900 dark:text-slate-100 leading-snug">
+                        Diagnostics
+                      </p>
+                      <p className="text-[12px] text-slate-500 dark:text-slate-400 mt-0.5">
+                        Run self-test, view redacted logs, export, or copy report.
+                      </p>
+                    </div>
+                    <ChevronRight className="w-4 h-4 text-slate-300 dark:text-slate-600 shrink-0" />
+                  </button>
+
                   <CardRow
                     title={APP_LICENSE_NOTICE}
                     description="Released under the MIT License."
@@ -2768,6 +2790,20 @@ export function SettingsView({
                     </div>
                   )}
                 </SettingsCard>
+              </div>
+            )}
+            {/* 10e. ABOUT -> DIAGNOSTICS */}
+            {activeSection === 'about_diagnostics' && (
+              <div className="space-y-4">
+                <button
+                  type="button"
+                  onClick={() => setActiveSection('about')}
+                  className="min-h-[44px] inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                  Back to About
+                </button>
+                <DiagnosticsPanel isSyncLockFree={isSyncLockFree} />
               </div>
             )}
           </div>

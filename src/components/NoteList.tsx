@@ -62,7 +62,11 @@ import { stripInlineFormatting } from '../lib/inlineRichText';
 import { M3Shape } from './M3Shape';
 import { NOTE_COLORS } from './Sidebar';
 
-const NOTE_PREVIEW_CACHE = new WeakMap<NoteItem, string>();
+let NOTE_PREVIEW_CACHE = new WeakMap<NoteItem, string>();
+
+export function clearNotePreviewCache(): void {
+  NOTE_PREVIEW_CACHE = new WeakMap<NoteItem, string>();
+}
 
 export function buildNotePreviewSnippet(content: string): string {
   if (!content) return '';

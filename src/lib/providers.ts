@@ -1038,7 +1038,11 @@ export async function pushWorkspaceToProvider(
   throw new Error(`${getProviderName(provider.id)} push is not supported.`);
 }
 
-const workspaceHashCache = new WeakMap<JivanlekhWorkspaceData, Promise<string>>();
+let workspaceHashCache = new WeakMap<JivanlekhWorkspaceData, Promise<string>>();
+
+export function clearWorkspaceHashCache(): void {
+  workspaceHashCache = new WeakMap<JivanlekhWorkspaceData, Promise<string>>();
+}
 
 function fnv1aPair(input: string): string {
   let h1 = 0x811c9dc5;
