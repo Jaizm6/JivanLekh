@@ -124,7 +124,16 @@ const BlockEditor = lazy(() =>
 import { resolveTagColorPreset, TagIconBadge } from '../lib/notebookIcons';
 import { NotebookCoverArt } from '../lib/notebookCovers';
 import { NOTE_COLORS } from './Sidebar';
-import type { BlockEditorHandle } from './BlockEditor';
+import type { BlockEditorHandle, MarkdownChangeMeta } from './BlockEditor';
+import {
+  HISTORY_TYPING_IDLE_MS,
+  type EditorHistoryStore,
+  createEditorHistoryStore,
+  getHistoryAvailability,
+  recordHistoryEdit,
+  redoHistoryStep,
+  undoHistoryStep,
+} from '../lib/editorHistory';
 import {
   EDITOR_COLORS,
   type EditorColorId,
@@ -285,6 +294,7 @@ interface Props {
   onSoftDeleteNote: (id: string) => void;
   onAddAttachmentMeta: (noteId: string, file: File) => void;
   onRemoveAttachmentMeta: (attId: string) => void;
+  onRegisterFlush?: (flushFn: (() => void) | null) => void;
   desktopHeaderPortalEl?: HTMLElement | null;
 }
 
@@ -532,6 +542,7 @@ export const NoteEditor = React.memo(function NoteEditor({
   onSoftDeleteNote,
   onAddAttachmentMeta,
   onRemoveAttachmentMeta,
+  onRegisterFlush,
   desktopHeaderPortalEl = null,
 }: Props) {
   const [isDesktopViewport, setIsDesktopViewport] = useState(() =>
@@ -655,10 +666,12 @@ export const NoteEditor = React.memo(function NoteEditor({
   const colorMenuRef = useRef<HTMLDivElement | null>(null);
   const attachFileInputRef = useRef<HTMLInputElement | null>(null);
 
-  // Per-note undo/redo stacks
-  const [historyMap, setHistoryMap] = useState<
-    Record<string, { past: string[]; future: string[] }>
-  >({});
+  // Per-note undo/redo stacks kept in ref (no per-keystroke React state clones)
+  const historyStoreRef = useRef<EditorHistoryStore>(createEditorHistoryStore());
+  const [historyUi, setHistoryUi] = useState<{
+    canUndo: boolean;
+    canRedo: boolean;
+  }>({ canUndo: false, canRedo: false });
 
   // Active font size for current selection / upcoming typed characters (does NOT resize other blocks)
   const [activeToolbarFontSize, setActiveToolbarFontSize] =
@@ -950,70 +963,302 @@ export const NoteEditor = React.memo(function NoteEditor({
     return ticks.slice(0, 80);
   }, [deferredBody, findQuery, findCaseSensitive, findRegex]);
 
-  const commitBodyChange = useCallback(
-    (nextContent: string, pushHistory = true) => {
-      const curNote = noteRef.current;
-      if (!curNote || curNote.unreadable) return;
-      const curBody = activeBodyRef.current;
-      if (pushHistory && nextContent !== curBody) {
-        setHistoryMap((prev) => {
-          const entry = prev[curNote.id] ?? { past: [], future: [] };
-          const nextPast = [...entry.past, curBody].slice(-40);
-          return {
-            ...prev,
-            [curNote.id]: { past: nextPast, future: [] },
-          };
-        });
+  const allNotesRef = useRef(allNotes);
+  allNotesRef.current = allNotes;
+  const editorModeRef = useRef(editorMode);
+  editorModeRef.current = editorMode;
+  const unlockedNoteIdsRef = useRef(unlockedNoteIds);
+  unlockedNoteIdsRef.current = unlockedNoteIds;
+  const lastKnownBodyByNoteIdRef = useRef<Record<string, string>>({});
+  if (note && !(note.id in lastKnownBodyByNoteIdRef.current)) {
+    lastKnownBodyByNoteIdRef.current[note.id] = activeBody;
+  }
+
+  const rawDraftRef = useRef<string>(activeBody);
+  const [rawDraft, setRawDraft] = useState<string>(activeBody);
+  const rawDirtyRef = useRef<boolean>(false);
+  const rawNoteIdRef = useRef<string | null>(note?.id ?? null);
+  const rawDebounceTimerRef = useRef<number | null>(null);
+  const rawLastInputAtRef = useRef<number | null>(null);
+  const rawLastCommittedInputAtRef = useRef<number | null>(null);
+  const rawHadIdleGap800Ref = useRef<boolean>(false);
+
+  const syncHistoryUi = useCallback((targetNoteId: string | null | undefined) => {
+    const avail = getHistoryAvailability(historyStoreRef.current, targetNoteId);
+    setHistoryUi((prev) =>
+      prev.canUndo === avail.canUndo && prev.canRedo === avail.canRedo
+        ? prev
+        : { canUndo: avail.canUndo, canRedo: avail.canRedo }
+    );
+  }, []);
+
+  const commitBodyChangeForNote = useCallback(
+    (
+      targetNoteId: string,
+      nextContent: string,
+      pushHistory = true,
+      historyOpts?: {
+        structural?: boolean;
+        lastInputAt?: number;
+        hadIdleGap800?: boolean;
+        replaceLastHistoryStep?: boolean;
       }
-      if (curNote.locked) {
-        setUnlockedNoteIds((prev) => ({ ...prev, [curNote.id]: nextContent }));
+    ) => {
+      const curNote = noteRef.current;
+      const targetNote =
+        curNote && curNote.id === targetNoteId
+          ? curNote
+          : allNotesRef.current.find((n) => n.id === targetNoteId) ?? null;
+      if (targetNote?.unreadable) return;
+      const prevBody =
+        lastKnownBodyByNoteIdRef.current[targetNoteId] ??
+        (targetNote
+          ? targetNote.locked
+            ? unlockedNoteIdsRef.current[targetNoteId] ?? ''
+            : targetNote.content
+          : '');
+      if (pushHistory && nextContent !== prevBody) {
+        recordHistoryEdit(
+          historyStoreRef.current,
+          targetNoteId,
+          prevBody,
+          nextContent,
+          historyOpts
+        );
+        if (curNote?.id === targetNoteId) {
+          syncHistoryUi(targetNoteId);
+        }
+      }
+      lastKnownBodyByNoteIdRef.current[targetNoteId] = nextContent;
+      const isLocked =
+        targetNote?.locked ?? (targetNoteId in unlockedNoteIdsRef.current);
+      if (isLocked) {
+        setUnlockedNoteIds((prev) => ({ ...prev, [targetNoteId]: nextContent }));
       } else {
-        onUpdateNote(curNote.id, { content: nextContent });
+        onUpdateNote(targetNoteId, { content: nextContent });
       }
     },
-    [onUpdateNote]
+    [onUpdateNote, syncHistoryUi]
+  );
+
+  const flushRawMarkdownPending = useCallback(
+    (targetNoteIdOverride?: string) => {
+      if (rawDebounceTimerRef.current !== null) {
+        window.clearTimeout(rawDebounceTimerRef.current);
+        rawDebounceTimerRef.current = null;
+      }
+      if (!rawDirtyRef.current) return;
+      const targetId = targetNoteIdOverride ?? rawNoteIdRef.current;
+      if (!targetId) return;
+      const nextVal = rawDraftRef.current;
+      const lastInputAt = rawLastInputAtRef.current ?? Date.now();
+      const hadIdleGap800 = rawHadIdleGap800Ref.current;
+      rawDirtyRef.current = false;
+      rawHadIdleGap800Ref.current = false;
+      rawLastCommittedInputAtRef.current = lastInputAt;
+      commitBodyChangeForNote(targetId, nextVal, true, {
+        structural: false,
+        lastInputAt,
+        hadIdleGap800,
+      });
+    },
+    [commitBodyChangeForNote]
+  );
+
+  const handleRawTextareaChange = useCallback(
+    (nextVal: string) => {
+      rawDraftRef.current = nextVal;
+      setRawDraft(nextVal);
+      const now = Date.now();
+      const prevTs =
+        rawLastInputAtRef.current ?? rawLastCommittedInputAtRef.current;
+      if (prevTs !== null && now - prevTs >= HISTORY_TYPING_IDLE_MS) {
+        rawHadIdleGap800Ref.current = true;
+      }
+      rawLastInputAtRef.current = now;
+      rawDirtyRef.current = true;
+      if (rawDebounceTimerRef.current !== null) {
+        window.clearTimeout(rawDebounceTimerRef.current);
+      }
+      const noteIdSnapshot = rawNoteIdRef.current ?? noteRef.current?.id;
+      rawDebounceTimerRef.current = window.setTimeout(() => {
+        rawDebounceTimerRef.current = null;
+        flushRawMarkdownPending(noteIdSnapshot ?? undefined);
+      }, 150);
+    },
+    [flushRawMarkdownPending]
+  );
+
+  const commitBodyChange = useCallback(
+    (
+      nextContent: string,
+      pushHistory = true,
+      historyOpts: {
+        structural?: boolean;
+        lastInputAt?: number;
+        hadIdleGap800?: boolean;
+        replaceLastHistoryStep?: boolean;
+      } = { structural: true }
+    ) => {
+      const curNote = noteRef.current;
+      if (!curNote || curNote.unreadable) return;
+      if (rawDebounceTimerRef.current !== null) {
+        window.clearTimeout(rawDebounceTimerRef.current);
+        rawDebounceTimerRef.current = null;
+      }
+      rawDirtyRef.current = false;
+      rawHadIdleGap800Ref.current = false;
+      rawDraftRef.current = nextContent;
+      setRawDraft(nextContent);
+      commitBodyChangeForNote(curNote.id, nextContent, pushHistory, historyOpts);
+    },
+    [commitBodyChangeForNote]
   );
 
   const handleBlocksChangeMarkdown = useCallback(
-    (next: string) => {
-      commitBodyChange(next);
+    (next: string, meta?: MarkdownChangeMeta) => {
+      const targetId = meta?.targetNoteId ?? noteRef.current?.id;
+      if (!targetId) return;
+      if (targetId === noteRef.current?.id) {
+        rawDraftRef.current = next;
+        setRawDraft(next);
+      }
+      commitBodyChangeForNote(targetId, next, true, {
+        structural: meta?.structural,
+        lastInputAt: meta?.lastInputAt,
+        hadIdleGap800: meta?.hadIdleGap800,
+        replaceLastHistoryStep: meta?.replaceLastHistoryStep,
+      });
     },
-    [commitBodyChange]
+    [commitBodyChangeForNote]
   );
 
-  const canUndo = Boolean(note && (historyMap[note.id]?.past.length ?? 0) > 0);
-  const canRedo = Boolean(note && (historyMap[note.id]?.future.length ?? 0) > 0);
+  const flushActiveEditor = useCallback(() => {
+    if (editorModeRef.current === 'blocks') {
+      blockEditorRef.current?.flush();
+    } else if (rawDirtyRef.current) {
+      flushRawMarkdownPending(rawNoteIdRef.current ?? undefined);
+    }
+  }, [flushRawMarkdownPending]);
+
+  const getLiveBody = useCallback(() => {
+    flushActiveEditor();
+    const curNote = noteRef.current;
+    if (!curNote) return '';
+    if (editorModeRef.current === 'markdown') {
+      return rawDraftRef.current;
+    }
+    return lastKnownBodyByNoteIdRef.current[curNote.id] ?? activeBodyRef.current;
+  }, [flushActiveEditor]);
+
+  useEffect(() => {
+    const nextNoteId = note?.id ?? null;
+    if (rawNoteIdRef.current !== nextNoteId) {
+      if (rawDirtyRef.current && rawNoteIdRef.current) {
+        flushRawMarkdownPending(rawNoteIdRef.current);
+      } else if (rawDebounceTimerRef.current !== null) {
+        window.clearTimeout(rawDebounceTimerRef.current);
+        rawDebounceTimerRef.current = null;
+      }
+      rawDirtyRef.current = false;
+      rawHadIdleGap800Ref.current = false;
+      rawLastInputAtRef.current = null;
+      rawLastCommittedInputAtRef.current = null;
+      rawNoteIdRef.current = nextNoteId;
+      if (nextNoteId) {
+        lastKnownBodyByNoteIdRef.current[nextNoteId] = activeBody;
+      }
+      rawDraftRef.current = activeBody;
+      setRawDraft(activeBody);
+      syncHistoryUi(nextNoteId);
+      return;
+    }
+
+    if (nextNoteId && (!rawDirtyRef.current || editorModeRef.current !== 'markdown')) {
+      lastKnownBodyByNoteIdRef.current[nextNoteId] = activeBody;
+      if (!rawDirtyRef.current && rawDraftRef.current !== activeBody) {
+        rawDraftRef.current = activeBody;
+        setRawDraft(activeBody);
+      }
+    }
+    syncHistoryUi(nextNoteId);
+  }, [note?.id, activeBody, flushRawMarkdownPending, syncHistoryUi]);
+
+  useEffect(() => {
+    onRegisterFlush?.(flushActiveEditor);
+    return () => {
+      onRegisterFlush?.(null);
+    };
+  }, [onRegisterFlush, flushActiveEditor]);
+
+  useEffect(() => {
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        flushActiveEditor();
+      }
+    };
+    const handlePageHide = () => {
+      flushActiveEditor();
+    };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('pagehide', handlePageHide);
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('pagehide', handlePageHide);
+      flushActiveEditor();
+    };
+  }, [flushActiveEditor]);
+
+  const canUndo = Boolean(note && historyUi.canUndo);
+  const canRedo = Boolean(note && historyUi.canRedo);
 
   const handleUndo = useCallback(() => {
-    if (!note) return;
-    const entry = historyMap[note.id];
-    if (!entry || entry.past.length === 0) return;
-    const previous = entry.past[entry.past.length - 1];
-    const remainingPast = entry.past.slice(0, -1);
-    setHistoryMap((prev) => ({
-      ...prev,
-      [note.id]: {
-        past: remainingPast,
-        future: [activeBody, ...entry.future].slice(0, 40),
-      },
-    }));
+    const curNote = noteRef.current;
+    if (!curNote) return;
+    flushActiveEditor();
+    const currentLive =
+      editorModeRef.current === 'markdown'
+        ? rawDraftRef.current
+        : lastKnownBodyByNoteIdRef.current[curNote.id] ?? activeBodyRef.current;
+    const previous = undoHistoryStep(
+      historyStoreRef.current,
+      curNote.id,
+      currentLive
+    );
+    if (previous === null) {
+      syncHistoryUi(curNote.id);
+      return;
+    }
     commitBodyChange(previous, false);
-  }, [note, historyMap, activeBody, commitBodyChange]);
+    syncHistoryUi(curNote.id);
+    if (editorModeRef.current === 'blocks') {
+      blockEditorRef.current?.restoreMarkdown(previous);
+    }
+  }, [flushActiveEditor, commitBodyChange, syncHistoryUi]);
 
   const handleRedo = useCallback(() => {
-    if (!note) return;
-    const entry = historyMap[note.id];
-    if (!entry || entry.future.length === 0) return;
-    const [nextVal, ...restFuture] = entry.future;
-    setHistoryMap((prev) => ({
-      ...prev,
-      [note.id]: {
-        past: [...entry.past, activeBody].slice(-40),
-        future: restFuture,
-      },
-    }));
+    const curNote = noteRef.current;
+    if (!curNote) return;
+    flushActiveEditor();
+    const currentLive =
+      editorModeRef.current === 'markdown'
+        ? rawDraftRef.current
+        : lastKnownBodyByNoteIdRef.current[curNote.id] ?? activeBodyRef.current;
+    const nextVal = redoHistoryStep(
+      historyStoreRef.current,
+      curNote.id,
+      currentLive
+    );
+    if (nextVal === null) {
+      syncHistoryUi(curNote.id);
+      return;
+    }
     commitBodyChange(nextVal, false);
-  }, [note, historyMap, activeBody, commitBodyChange]);
+    syncHistoryUi(curNote.id);
+    if (editorModeRef.current === 'blocks') {
+      blockEditorRef.current?.restoreMarkdown(nextVal);
+    }
+  }, [flushActiveEditor, commitBodyChange, syncHistoryUi]);
 
   const isUnreadableNote = Boolean(note && note.unreadable);
   const isLockedHidden = Boolean(
@@ -1083,24 +1328,39 @@ export const NoteEditor = React.memo(function NoteEditor({
     [editorMode, isReadOnly]
   );
 
-  // Keyboard shortcut: Ctrl+K / Cmd+K opens Link / Link Note popover
+  // Keyboard shortcuts: Ctrl+K / Cmd+K (link), Ctrl/Cmd+Z (undo), Ctrl/Cmd+Y / Shift+Z (redo)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (isReadOnly || !note) return;
+      const active = document.activeElement as HTMLElement | null;
+      const inEditor = Boolean(
+        active &&
+          (active.closest('[data-block-editor="true"]') ||
+            active === rawTextareaRef.current)
+      );
+      if (!inEditor) return;
       if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'k') {
-        const active = document.activeElement as HTMLElement | null;
-        if (
-          active &&
-          (active.closest('[data-block-editor="true"]') || active === rawTextareaRef.current)
-        ) {
+        e.preventDefault();
+        openLinkPopover(linkTriggerRef.current);
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && !e.altKey) {
+        const key = e.key.toLowerCase();
+        if (key === 'z' && !e.shiftKey) {
           e.preventDefault();
-          openLinkPopover(linkTriggerRef.current);
+          handleUndo();
+          return;
+        }
+        if (key === 'y' || (key === 'z' && e.shiftKey)) {
+          e.preventDefault();
+          handleRedo();
+          return;
         }
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isReadOnly, note, openLinkPopover]);
+  }, [isReadOnly, note, openLinkPopover, handleUndo, handleRedo]);
 
   const filteredLinkableNotes = useMemo(() => {
     const q = linkNoteSearch.trim().toLowerCase();
@@ -1353,10 +1613,11 @@ export const NoteEditor = React.memo(function NoteEditor({
       if (e.key === 'w' && vimPendingKeyRef.current === ':') {
         e.preventDefault();
         vimPendingKeyRef.current = null;
+        const liveContent = getLiveBody();
         const rev = {
           id: `rev_${Date.now()}`,
           title: note.title || 'Untitled Note',
-          content: activeBodyRef.current,
+          content: liveContent,
           savedAt: new Date().toISOString(),
         };
         const existing = note.revisions ?? [];
@@ -1373,7 +1634,7 @@ export const NoteEditor = React.memo(function NoteEditor({
     };
     window.addEventListener('keydown', onVimKeyDown);
     return () => window.removeEventListener('keydown', onVimKeyDown);
-  }, [vimActive, vimModeState, isReadOnly, note, onUpdateNote, showBriefToast]);
+  }, [vimActive, vimModeState, isReadOnly, note, onUpdateNote, showBriefToast, getLiveBody]);
 
   const wordCount = useMemo(
     () => (plainBody.trim() ? plainBody.trim().split(/\s+/).length : 0),
@@ -1400,6 +1661,7 @@ export const NoteEditor = React.memo(function NoteEditor({
   }
 
   const toggleReadOnlyEdit = () => {
+    flushActiveEditor();
     if (readOnlyByDefault) {
       setEditUnlockedIds((prev) => ({
         ...prev,
@@ -1469,7 +1731,8 @@ export const NoteEditor = React.memo(function NoteEditor({
         table: '\n| Column 1 | Column 2 |\n| --- | --- |\n| Value 1 | Value 2 |\n',
         divider: '\n---\n',
       };
-      commitBodyChange(activeBody + snippets[type]);
+      const liveBody = getLiveBody();
+      commitBodyChange(liveBody + snippets[type]);
       return;
     }
     setInsertRequest({
@@ -1492,6 +1755,7 @@ export const NoteEditor = React.memo(function NoteEditor({
       blockEditorRef.current?.clearInlineFormatting();
       return;
     }
+    flushRawMarkdownPending();
     const ta = rawTextareaRef.current;
     if (ta && typeof ta.selectionStart === 'number' && typeof ta.selectionEnd === 'number') {
       const start = ta.selectionStart;
@@ -1512,6 +1776,7 @@ export const NoteEditor = React.memo(function NoteEditor({
         return;
       }
     }
+    flushRawMarkdownPending();
     const ta = rawTextareaRef.current;
     if (ta && typeof ta.selectionStart === 'number' && typeof ta.selectionEnd === 'number') {
       const start = ta.selectionStart;
@@ -1520,8 +1785,9 @@ export const NoteEditor = React.memo(function NoteEditor({
       commitBodyChange(next);
       return;
     }
-    const sep = activeBody && !activeBody.endsWith('\n') ? ' ' : '';
-    commitBodyChange(`${activeBody}${sep}${formatted}`);
+    const liveBody = getLiveBody();
+    const sep = liveBody && !liveBody.endsWith('\n') ? ' ' : '';
+    commitBodyChange(`${liveBody}${sep}${formatted}`);
   };
 
   const handleStudyStepNext = () => {
@@ -1629,16 +1895,19 @@ export const NoteEditor = React.memo(function NoteEditor({
         nextSelEnd = start + prefix.length + selected.length;
       }
 
-      const proto =
-        target instanceof HTMLTextAreaElement
-          ? window.HTMLTextAreaElement.prototype
-          : window.HTMLInputElement.prototype;
-      const nativeSetter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
-      if (nativeSetter) {
-        nativeSetter.call(target, nextVal);
-        target.dispatchEvent(new Event('input', { bubbles: true }));
-      } else if (editorMode === 'markdown') {
+      if (editorMode === 'markdown') {
+        flushRawMarkdownPending();
         commitBodyChange(nextVal);
+      } else {
+        const proto =
+          target instanceof HTMLTextAreaElement
+            ? window.HTMLTextAreaElement.prototype
+            : window.HTMLInputElement.prototype;
+        const nativeSetter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
+        if (nativeSetter) {
+          nativeSetter.call(target, nextVal);
+          target.dispatchEvent(new Event('input', { bubbles: true }));
+        }
       }
 
       window.requestAnimationFrame(() => {
@@ -1649,8 +1918,9 @@ export const NoteEditor = React.memo(function NoteEditor({
     }
 
     // Fallback: append formatted template to the note body
-    const spacer = activeBody && !activeBody.endsWith('\n') ? ' ' : '';
-    commitBodyChange(`${activeBody}${spacer}${prefix}${placeholder}${suffix}`);
+    const liveBody = getLiveBody();
+    const spacer = liveBody && !liveBody.endsWith('\n') ? ' ' : '';
+    commitBodyChange(`${liveBody}${spacer}${prefix}${placeholder}${suffix}`);
   };
 
   const handleInlineMathTrigger = () => {
@@ -1659,11 +1929,13 @@ export const NoteEditor = React.memo(function NoteEditor({
       if (blockEditorRef.current?.openInlineMath()) {
         return;
       }
-      const sep = activeBody.trim().length > 0 ? '\n\n' : '';
-      commitBodyChange(`${activeBody}${sep}$x^2$`);
+      const liveBody = getLiveBody();
+      const sep = liveBody.trim().length > 0 ? '\n\n' : '';
+      commitBodyChange(`${liveBody}${sep}$x^2$`);
       return;
     }
 
+    flushRawMarkdownPending();
     const target = rawTextareaRef.current;
     if (
       target &&
@@ -1683,8 +1955,9 @@ export const NoteEditor = React.memo(function NoteEditor({
       });
       return;
     }
-    const spacer = activeBody && !activeBody.endsWith('\n') ? ' ' : '';
-    commitBodyChange(`${activeBody}${spacer}$E = mc^2$`);
+    const liveBody = getLiveBody();
+    const spacer = liveBody && !liveBody.endsWith('\n') ? ' ' : '';
+    commitBodyChange(`${liveBody}${spacer}$E = mc^2$`);
   };
 
   const handleApplySelectionFontSize = (nextSize: number) => {
@@ -1702,6 +1975,7 @@ export const NoteEditor = React.memo(function NoteEditor({
     }
 
     // Raw Markdown mode: wrap ONLY selected text or place caret inside inline font-size span
+    flushRawMarkdownPending();
     const target = rawTextareaRef.current;
     if (
       target &&
@@ -1750,6 +2024,7 @@ export const NoteEditor = React.memo(function NoteEditor({
       return;
     }
 
+    flushRawMarkdownPending();
     const target = rawTextareaRef.current;
     if (
       color &&
@@ -1786,6 +2061,7 @@ export const NoteEditor = React.memo(function NoteEditor({
       return;
     }
 
+    flushRawMarkdownPending();
     const target = rawTextareaRef.current;
     if (
       color &&
@@ -1827,11 +2103,13 @@ export const NoteEditor = React.memo(function NoteEditor({
       });
       if (!ok) {
         // Fallback if no block was focused yet: append link at end of note
+        const liveBody = getLiveBody();
         const fallbackText = cleanLabel || normalized.replace(/^https?:\/\//i, '');
-        const sep = activeBody.trim().length > 0 ? '\n\n' : '';
-        commitBodyChange(`${activeBody}${sep}[${fallbackText}](${normalized})`);
+        const sep = liveBody.trim().length > 0 ? '\n\n' : '';
+        commitBodyChange(`${liveBody}${sep}[${fallbackText}](${normalized})`);
       }
     } else {
+      flushRawMarkdownPending();
       const target = rawTextareaRef.current;
       const fallbackText = cleanLabel || normalized.replace(/^https?:\/\//i, '');
       if (
@@ -1846,8 +2124,9 @@ export const NoteEditor = React.memo(function NoteEditor({
         const nextVal = currentVal.slice(0, start) + mdLink + currentVal.slice(end);
         commitBodyChange(nextVal);
       } else {
-        const sep = activeBody.trim().length > 0 ? '\n' : '';
-        commitBodyChange(`${activeBody}${sep}[${fallbackText}](${normalized})`);
+        const liveBody = getLiveBody();
+        const sep = liveBody.trim().length > 0 ? '\n' : '';
+        commitBodyChange(`${liveBody}${sep}[${fallbackText}](${normalized})`);
       }
     }
     setLinkUrlError(null);
@@ -1868,8 +2147,9 @@ export const NoteEditor = React.memo(function NoteEditor({
       const flags = findCaseSensitive ? '' : 'i';
       const pattern = findRegex ? findQuery : escapeRegExp(findQuery);
       const rx = new RegExp(pattern, flags);
-      if (!rx.test(activeBody)) return;
-      commitBodyChange(activeBody.replace(rx, replaceQuery));
+      const liveBody = getLiveBody();
+      if (!rx.test(liveBody)) return;
+      commitBodyChange(liveBody.replace(rx, replaceQuery));
     } catch {
       // ignore invalid regex
     }
@@ -1881,8 +2161,9 @@ export const NoteEditor = React.memo(function NoteEditor({
       const flags = findCaseSensitive ? 'g' : 'gi';
       const pattern = findRegex ? findQuery : escapeRegExp(findQuery);
       const rx = new RegExp(pattern, flags);
-      if (!rx.test(activeBody)) return;
-      commitBodyChange(activeBody.replace(rx, replaceQuery));
+      const liveBody = getLiveBody();
+      if (!rx.test(liveBody)) return;
+      commitBodyChange(liveBody.replace(rx, replaceQuery));
     } catch {
       // ignore invalid regex
     }
@@ -1988,10 +2269,11 @@ export const NoteEditor = React.memo(function NoteEditor({
   };
 
   const handleSaveRevision = () => {
+    const liveBody = getLiveBody();
     const rev = {
       id: `rev_${Date.now()}`,
       title: note.title || 'Untitled Note',
-      content: activeBody,
+      content: liveBody,
       savedAt: new Date().toISOString(),
     };
     const existing = note.revisions ?? [];
@@ -2000,7 +2282,8 @@ export const NoteEditor = React.memo(function NoteEditor({
   };
 
   const handleExportMarkdown = () => {
-    const md = `# ${note.title || 'Untitled Note'}\n\n${activeBody}`;
+    const liveBody = getLiveBody();
+    const md = `# ${note.title || 'Untitled Note'}\n\n${liveBody}`;
     const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -2013,6 +2296,7 @@ export const NoteEditor = React.memo(function NoteEditor({
   };
 
   const handleExportHtml = () => {
+    const liveBody = getLiveBody();
     const esc = (s: string) =>
       s
         .replace(/&/g, '&amp;')
@@ -2022,7 +2306,7 @@ export const NoteEditor = React.memo(function NoteEditor({
       note.title || 'Untitled Note'
     )}</title><style>body{font-family:system-ui,-apple-system,sans-serif;max-width:740px;margin:2rem auto;padding:0 1rem;line-height:1.65;color:#111}pre{white-space:pre-wrap;font-family:inherit}</style></head><body><h1>${esc(
       note.title || 'Untitled Note'
-    )}</h1><pre>${esc(activeBody)}</pre></body></html>`;
+    )}</h1><pre>${esc(liveBody)}</pre></body></html>`;
     const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -2047,7 +2331,8 @@ export const NoteEditor = React.memo(function NoteEditor({
         '../lib/cryptoBackup'
       );
       if (lockPromptMode === 'lock') {
-        const envelope = await encryptBackupPayload(activeBody, vaultPassword);
+        const liveBody = getLiveBody();
+        const envelope = await encryptBackupPayload(liveBody, vaultPassword);
         onUpdateNote(note.id, {
           locked: true,
           content: '',
@@ -2080,7 +2365,7 @@ export const NoteEditor = React.memo(function NoteEditor({
   };
 
   const handlePermanentUnlock = () => {
-    const plain = unlockedNoteIds[note.id] ?? '';
+    const plain = getLiveBody();
     onUpdateNote(note.id, {
       locked: false,
       content: plain,
@@ -2298,9 +2583,12 @@ export const NoteEditor = React.memo(function NoteEditor({
             >
               <button
                 type="button"
-                onClick={() =>
-                  setEditorMode((m) => (m === 'blocks' ? 'markdown' : 'blocks'))
-                }
+                onClick={() => {
+                  const live = getLiveBody();
+                  rawDraftRef.current = live;
+                  setRawDraft(live);
+                  setEditorMode((m) => (m === 'blocks' ? 'markdown' : 'blocks'));
+                }}
                 aria-label={
                   editorMode === 'blocks'
                     ? 'Switch to Raw Markdown'
@@ -2888,6 +3176,7 @@ export const NoteEditor = React.memo(function NoteEditor({
                     <button
                       type="button"
                       onClick={() => {
+                        flushActiveEditor();
                         setShowMoreMenu(false);
                         onOpenSyncBackup();
                       }}
@@ -2936,6 +3225,7 @@ export const NoteEditor = React.memo(function NoteEditor({
                   <button
                     type="button"
                     onClick={() => {
+                      flushActiveEditor();
                       void import('./FloatingPopupNote').then((m) =>
                         m.exportNoteAsShareCardPng({
                           title: note.title || 'Untitled Note',
@@ -2958,6 +3248,7 @@ export const NoteEditor = React.memo(function NoteEditor({
                   <button
                     type="button"
                     onClick={() => {
+                      flushActiveEditor();
                       setShowMoreMenu(false);
                       window.print();
                     }}
@@ -5130,7 +5421,8 @@ export const NoteEditor = React.memo(function NoteEditor({
             <div className="inline-flex items-center rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 overflow-hidden">
               <button
                 type="button"
-                onClick={() =>
+                onClick={() => {
+                  flushActiveEditor();
                   void import('./FloatingPopupNote').then((m) =>
                     m.exportNoteAsShareCardPng({
                       title: note.title || 'Untitled Note',
@@ -5141,8 +5433,8 @@ export const NoteEditor = React.memo(function NoteEditor({
                       wordCount,
                       theme: shareCardTheme,
                     })
-                  )
-                }
+                  );
+                }}
                 className="h-7.5 px-2.5 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1.5"
               >
                 <ImageIcon className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
@@ -5163,7 +5455,10 @@ export const NoteEditor = React.memo(function NoteEditor({
             </div>
             <button
               type="button"
-              onClick={() => window.print()}
+              onClick={() => {
+                flushActiveEditor();
+                window.print();
+              }}
               className="h-7.5 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1.5"
             >
               <Printer className="w-3.5 h-3.5" />
@@ -5336,7 +5631,11 @@ export const NoteEditor = React.memo(function NoteEditor({
                         <button
                           type="button"
                           onClick={() => {
+                            flushActiveEditor();
                             commitBodyChange(rev.content);
+                            if (editorModeRef.current === 'blocks') {
+                              blockEditorRef.current?.restoreMarkdown(rev.content);
+                            }
                             onUpdateNote(note.id, { title: rev.title });
                           }}
                           className="text-emerald-600 dark:text-emerald-400 font-semibold hover:underline"
@@ -6024,8 +6323,9 @@ export const NoteEditor = React.memo(function NoteEditor({
               ref={rawTextareaRef}
               data-markdown-textarea="true"
               readOnly={isReadOnly}
-              value={activeBody}
-              onChange={(e) => commitBodyChange(e.target.value)}
+              value={rawDraft}
+              onChange={(e) => handleRawTextareaChange(e.target.value)}
+              onBlur={() => flushRawMarkdownPending()}
               placeholder="Write raw Markdown…"
               style={{
                 fontSize: `${editorFontSize}px`,
@@ -6105,8 +6405,9 @@ export const NoteEditor = React.memo(function NoteEditor({
             onOpenNote={(targetId) => onOpenLinkedNote?.(targetId)}
             onInsertIntoCurrentNote={(snippet) => {
               if (isReadOnly) return;
-              const sep = activeBody.trim().length > 0 ? '\n\n' : '';
-              commitBodyChange(`${activeBody}${sep}${snippet}`);
+              const liveBody = getLiveBody();
+              const sep = liveBody.trim().length > 0 ? '\n\n' : '';
+              commitBodyChange(`${liveBody}${sep}${snippet}`);
             }}
           />
         </Suspense>
@@ -6211,9 +6512,10 @@ export const NoteEditor = React.memo(function NoteEditor({
                         onClick={() => {
                           const hydratedBody = hydrateTemplateTokens(tpl.content);
                           const hydratedTitle = hydrateTemplateTokens(tpl.titleTemplate);
+                          const liveBody = getLiveBody();
                           const nextBody =
-                            activeBody.trim().length > 0
-                              ? `${activeBody}\n\n${hydratedBody}`
+                            liveBody.trim().length > 0
+                              ? `${liveBody}\n\n${hydratedBody}`
                               : hydratedBody;
                           commitBodyChange(nextBody);
                           if (!note.title.trim()) {

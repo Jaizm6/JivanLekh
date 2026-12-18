@@ -229,6 +229,91 @@ export function normalizeCodeLanguage(raw?: string): string {
   return map[token] ?? 'auto';
 }
 
+const CODE_DETECT_SAMPLE_CHARS = 16 * 1024;
+
+export function detectCodeLanguage(code: string): string {
+  const trimmed = (code || '').trim();
+  if (!trimmed) return 'plaintext';
+  const sample =
+    trimmed.length > CODE_DETECT_SAMPLE_CHARS
+      ? trimmed.slice(0, CODE_DETECT_SAMPLE_CHARS)
+      : trimmed;
+  const tail =
+    trimmed.length > 512 ? trimmed.slice(trimmed.length - 512) : trimmed;
+  const firstCh = trimmed[0];
+  const lastCh = trimmed[trimmed.length - 1];
+  if (
+    ((firstCh === '{' && lastCh === '}') || (firstCh === '[' && lastCh === ']')) &&
+    /"[^"]+"\s*:/.test(sample)
+  ) {
+    return 'json';
+  }
+  if (/^\s*<!doctype\s+html|<html\b|<div\b|<span\b|<section\b/i.test(sample)) {
+    return 'html';
+  }
+  if (
+    /^\s*<\?xml\b|<svg\b/i.test(sample) ||
+    (/^\s*<[A-Za-z][\w:-]*(?:\s[^>]*)?>/.test(sample) &&
+      /<\/[A-Za-z][\w:-]*>\s*$/.test(tail))
+  ) {
+    return 'xml';
+  }
+  if (
+    /\b(SELECT|INSERT\s+INTO|UPDATE\s+\w+\s+SET|CREATE\s+TABLE|DELETE\s+FROM)\b/i.test(
+      sample
+    )
+  ) {
+    return 'sql';
+  }
+  if (
+    /^#!\/bin\/(ba)?sh|\b(sudo|apt-get|npm|yarn|pnpm|docker|kubectl|git|curl|grep|chmod|echo)\s+/.test(
+      sample
+    )
+  ) {
+    return 'bash';
+  }
+  if (
+    /\b(def\s+\w+\s*\(|import\s+\w+\s+as\s+|from\s+\w+\s+import\b|elif\b|print\s*\()/.test(
+      sample
+    )
+  ) {
+    return 'python';
+  }
+  if (
+    /\b(interface\s+\w+|type\s+\w+\s*=|:\s*(string|number|boolean|void|unknown)\b|<[A-Z]\w*>)/.test(
+      sample
+    )
+  ) {
+    return 'typescript';
+  }
+  if (
+    /\b(const|let|var|function|async|await|export\s+default|console\.log|=>)\b/.test(
+      sample
+    )
+  ) {
+    return 'javascript';
+  }
+  if (/\b(fn\s+\w+|let\s+mut\b|impl\s+\w+|pub\s+fn\b|println!\s*\()/.test(sample)) {
+    return 'rust';
+  }
+  if (/\b(package\s+main|func\s+\w+|fmt\.Print|go\s+func)\b/.test(sample)) {
+    return 'go';
+  }
+  if (/#include\s*<|std::|printf\s*\(/.test(sample)) {
+    return 'cpp';
+  }
+  if (/\b(public\s+class|System\.out\.println|private\s+final)\b/.test(sample)) {
+    return 'java';
+  }
+  if (/[.#]?[\w-]+\s*\{[^}]*:[^;]+;/.test(sample)) {
+    return 'css';
+  }
+  if (/^[\w-]+:\s+\S+/m.test(sample) && !/[{};]/.test(sample)) {
+    return 'yaml';
+  }
+  return 'plaintext';
+}
+
 export function createDefaultChartPayload() {
   return {
     title: 'Quarterly Performance Breakdown',

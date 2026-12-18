@@ -8,6 +8,7 @@ import {
   SquareCode,
   WrapText,
 } from 'lucide-react';
+import { detectCodeLanguage } from './blockHelpers';
 
 export interface CodeLanguageOption {
   id: string;
@@ -50,58 +51,6 @@ export function normalizeCodeLanguage(raw?: string): string {
     (l) => l.id === token || l.aliases?.includes(token)
   );
   return direct ? direct.id : 'auto';
-}
-
-function detectCodeLanguage(code: string): string {
-  const src = code.trim();
-  if (!src) return 'plaintext';
-  if (/^\s*[\[{][\s\S]*[\]}]\s*$/.test(src) && /"[^"]+"\s*:/.test(src)) {
-    return 'json';
-  }
-  if (/^\s*<!doctype\s+html|<html\b|<div\b|<span\b|<section\b/i.test(src)) {
-    return 'html';
-  }
-  if (
-    /^\s*<\?xml\b|<svg\b/i.test(src) ||
-    (/^\s*<[A-Za-z][\w:-]*(?:\s[^>]*)?>/.test(src) &&
-      /<\/[A-Za-z][\w:-]*>\s*$/.test(src))
-  ) {
-    return 'xml';
-  }
-  if (/\b(SELECT|INSERT\s+INTO|UPDATE\s+\w+\s+SET|CREATE\s+TABLE|DELETE\s+FROM)\b/i.test(src)) {
-    return 'sql';
-  }
-  if (/^#!\/bin\/(ba)?sh|\b(sudo|apt-get|npm|yarn|pnpm|docker|kubectl|git|curl|grep|chmod|echo)\s+/.test(src)) {
-    return 'bash';
-  }
-  if (/\b(def\s+\w+\s*\(|import\s+\w+\s+as\s+|from\s+\w+\s+import\b|elif\b|print\s*\()/.test(src)) {
-    return 'python';
-  }
-  if (/\b(interface\s+\w+|type\s+\w+\s*=|:\s*(string|number|boolean|void|unknown)\b|<[A-Z]\w*>)/.test(src)) {
-    return 'typescript';
-  }
-  if (/\b(const|let|var|function|async|await|export\s+default|console\.log|=>)\b/.test(src)) {
-    return 'javascript';
-  }
-  if (/\b(fn\s+\w+|let\s+mut\b|impl\s+\w+|pub\s+fn\b|println!\s*\()/.test(src)) {
-    return 'rust';
-  }
-  if (/\b(package\s+main|func\s+\w+|fmt\.Print|go\s+func)\b/.test(src)) {
-    return 'go';
-  }
-  if (/#include\s*<|std::|printf\s*\(/.test(src)) {
-    return 'cpp';
-  }
-  if (/\b(public\s+class|System\.out\.println|private\s+final)\b/.test(src)) {
-    return 'java';
-  }
-  if (/[.#]?[\w-]+\s*\{[^}]*:[^;]+;/.test(src)) {
-    return 'css';
-  }
-  if (/^[\w-]+:\s+\S+/m.test(src) && !/[{};]/.test(src)) {
-    return 'yaml';
-  }
-  return 'plaintext';
 }
 
 type TokenKind =

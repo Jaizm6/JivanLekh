@@ -3,6 +3,7 @@ import React, {
   Suspense,
   forwardRef,
   lazy,
+  memo,
   useCallback,
   useEffect,
   useImperativeHandle,
@@ -79,6 +80,7 @@ import {
   createDefaultMindMapRoot,
   createDefaultNetworkPayload,
   createDefaultTabsPayload,
+  detectCodeLanguage,
   looksLikeInlineMath,
   normalizeCodeLanguage,
   sanitizeSketchStrokes,
@@ -109,7 +111,7 @@ import type { TableColAlign, TableSheetMeta } from './blocks/TableSheetBlock';
 import { BlockActionMenu } from './blocks/BlockActionMenu';
 import { BlockErrorBoundary } from './ErrorBoundary';
 import type { ExpenseChecklistRow } from '../lib/expenseParser';
-import { measure } from '../lib/perf';
+import { measure, notifyPerfRender } from '../lib/perf';
 
 const CodeBlock = lazy(() =>
   import('./blocks/CodeBlock').then((m) => ({ default: m.CodeBlock }))
@@ -741,27 +743,57 @@ function isTableSeparatorLine(line: string): boolean {
   return cols.length >= 1 && cols.every((c) => /^:?-{2,}:?$/.test(c));
 }
 
+const PASTE_DETECT_SAMPLE_CHARS = 20 * 1024;
+
 function looksLikeMarkdownBlockText(text: string): boolean {
-  const normalized = (text || '').replace(/\r\n/g, '\n');
-  if (!normalized.trim()) return false;
+  const sample = (text || '')
+    .slice(0, PASTE_DETECT_SAMPLE_CHARS)
+    .replace(/\r\n/g, '\n');
+  if (!sample.trim()) return false;
   return (
-    /(^|\n)\s*#{1,6}\s+\S/.test(normalized) ||
-    /(^|\n)\s*(`{3,}|~{3,})/.test(normalized) ||
-    /(^|\n)\s*\|.+\|\s*\n\s*\|?\s*:?-{2,}:?\s*\|/.test(normalized) ||
-    /(^|\n)\s*[-*+]\s+\S/.test(normalized) ||
-    /(^|\n)\s*\d+\.\s+\S/.test(normalized) ||
-    /(^|\n)\s*>\s+\S/.test(normalized) ||
-    /(^|\n)\s*(?:---|___|\*\*\*)\s*(\n|$)/.test(normalized) ||
+    /(^|\n)\s*#{1,6}\s+\S/.test(sample) ||
+    /(^|\n)\s*(`{3,}|~{3,})/.test(sample) ||
+    /(^|\n)\s*\|.+\|\s*\n\s*\|?\s*:?-{2,}:?\s*\|/.test(sample) ||
+    /(^|\n)\s*[-*+]\s+\S/.test(sample) ||
+    /(^|\n)\s*\d+\.\s+\S/.test(sample) ||
+    /(^|\n)\s*>\s+\S/.test(sample) ||
+    /(^|\n)\s*(?:---|___|\*\*\*)\s*(\n|$)/.test(sample) ||
     /(^|\n)\s*:::(?:toggle|expense|sketch|voice|video|mindmap|network|chart|toc|bookmark|embed|mermaid|pdf|include|tabs|canvas|columns)\b/i.test(
-      normalized
+      sample
     )
   );
 }
 
 function htmlHasSemanticRichStructure(html: string): boolean {
+  const sample = (html || '').slice(0, PASTE_DETECT_SAMPLE_CHARS);
   return /<(?:h[1-6]|ul|ol|li|table|thead|tbody|tr|th|td|pre|blockquote|hr|code-block|ms-code-block)\b/i.test(
-    html
+    sample
   );
+}
+
+function hasMarkdownBlockSyntaxInLines(lines: string[]): boolean {
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i];
+    if (
+      /^\s*#{1,6}\s+\S/.test(line) ||
+      /^\s*(?:```|~~~)/.test(line) ||
+      /^\s*(?:[-*+]\s+\S|\d+\.\s+\S|(?:-\s*)?\[[ xX]\]\s+\S)/.test(line) ||
+      /^\s*>\s+\S/.test(line) ||
+      /^\s*(?:---|___|\*\*\*)\s*$/.test(line) ||
+      /^\s*:::(?:toggle|expense|sketch|voice|video|mindmap|network|chart|toc|bookmark|embed|mermaid|pdf|include|tabs|canvas|columns)\b/i.test(
+        line
+      )
+    ) {
+      return true;
+    }
+    if (line.includes('|')) {
+      if (isTableSeparatorLine(line)) return true;
+      if (i + 1 < lines.length && isTableSeparatorLine(lines[i + 1])) {
+        return true;
+      }
+    }
+  }
+  return false;
 }
 
 export function parseMarkdownToBlocks(markdown: string): EditorBlock[] {
@@ -1581,21 +1613,25 @@ function getCaretPointFromXY(
 }
 
 interface RichTextBlockProps {
+  blockId?: string;
   value: string;
   readOnly?: boolean;
   isEditable?: boolean;
-  onRequestEdit?: () => void;
+  onRequestEdit?: (blockId?: string) => void;
   placeholder?: string;
   className?: string;
   style?: React.CSSProperties;
-  blockRef?: (el: HTMLDivElement | null) => void;
-  onFocus?: () => void;
-  onChangeValue: (val: string) => void;
-  onKeyDown?: (e: React.KeyboardEvent<HTMLDivElement>) => void;
+  blockRef?: (el: HTMLDivElement | null, blockId?: string) => void;
+  onFocus?: (blockId?: string) => void;
+  onChangeValue: (val: string, blockId?: string) => void;
+  onKeyDown?: (e: React.KeyboardEvent<HTMLDivElement>, blockId?: string) => void;
   onSelectionActivity?: (el: HTMLDivElement) => void;
   onRequestInlineMath?: (el: HTMLDivElement) => void;
-  onPasteStructuredBlocks?: (blocks: EditorBlock[]) => void;
-  onPasteClipboardBlocks?: (blocks: PastedClipboardBlock[]) => void;
+  onPasteStructuredBlocks?: (blocks: EditorBlock[], blockId?: string) => void;
+  onPasteClipboardBlocks?: (blocks: PastedClipboardBlock[], blockId?: string) => void;
+  onPasteLargePlainTextAsCodeBlock?: (text: string, blockId?: string) => void;
+  onCompositionStartProp?: () => void;
+  onCompositionEndProp?: (val: string, blockId?: string) => void;
 }
 
 function insertSafeInlineIntoRange(
@@ -1622,7 +1658,8 @@ function insertSafeInlineIntoRange(
   return true;
 }
 
-function RichTextBlock({
+const RichTextBlock = memo(function RichTextBlock({
+  blockId,
   value,
   readOnly = false,
   isEditable = false,
@@ -1638,9 +1675,13 @@ function RichTextBlock({
   onRequestInlineMath,
   onPasteStructuredBlocks,
   onPasteClipboardBlocks,
+  onPasteLargePlainTextAsCodeBlock,
+  onCompositionStartProp,
+  onCompositionEndProp,
 }: RichTextBlockProps) {
   const localRef = useRef<HTMLDivElement | null>(null);
   const lastEmittedRef = useRef<string | null>(null);
+  const isLocalComposingRef = useRef(false);
 
   useEffect(() => {
     const el = localRef.current;
@@ -1648,19 +1689,22 @@ function RichTextBlock({
     if (lastEmittedRef.current !== value) {
       el.innerHTML = markdownInlineToSafeHtml(value);
       lastEmittedRef.current = value;
+      el.dataset.empty =
+        stripInlineFormatting(value).trim().length === 0 ? 'true' : 'false';
     }
   }, [value]);
-
-  const isEmpty = stripInlineFormatting(value).trim().length === 0;
 
   return (
     <div
       ref={(el) => {
         localRef.current = el;
-        blockRef?.(el);
+        if (el && lastEmittedRef.current === null) {
+          el.dataset.empty =
+            stripInlineFormatting(value).trim().length === 0 ? 'true' : 'false';
+        }
+        blockRef?.(el, blockId);
       }}
       data-rich-block="true"
-      data-empty={isEmpty ? 'true' : 'false'}
       data-placeholder={placeholder}
       contentEditable={!readOnly && isEditable}
       suppressContentEditableWarning
@@ -1739,13 +1783,32 @@ function RichTextBlock({
             // Keep default browser caret
           }
         }
-        onRequestEdit?.();
-        onFocus?.();
+        onRequestEdit?.(blockId);
+        onFocus?.(blockId);
         onSelectionActivity?.(el);
       }}
       onFocus={(e) => {
-        onFocus?.();
+        onFocus?.(blockId);
         onSelectionActivity?.(e.currentTarget);
+      }}
+      onCompositionStart={() => {
+        isLocalComposingRef.current = true;
+        onCompositionStartProp?.();
+      }}
+      onCompositionEnd={(e) => {
+        isLocalComposingRef.current = false;
+        if (readOnly) return;
+        const el = e.currentTarget;
+        const nextVal = domElementToStoredInlineText(el).replace(/\u200B/g, '');
+        lastEmittedRef.current = nextVal;
+        el.dataset.empty =
+          stripInlineFormatting(nextVal).trim().length === 0 ? 'true' : 'false';
+        if (onCompositionEndProp) {
+          onCompositionEndProp(nextVal, blockId);
+        } else {
+          onChangeValue(nextVal, blockId);
+        }
+        onSelectionActivity?.(el);
       }}
       onInput={(e) => {
         if (readOnly) return;
@@ -2022,7 +2085,9 @@ function RichTextBlock({
           }
         }
         lastEmittedRef.current = nextVal;
-        onChangeValue(nextVal);
+        el.dataset.empty =
+          stripInlineFormatting(nextVal).trim().length === 0 ? 'true' : 'false';
+        onChangeValue(nextVal, blockId);
         onSelectionActivity?.(el);
         });
       }}
@@ -2071,7 +2136,9 @@ function RichTextBlock({
           const el = e.currentTarget;
           const nextVal = domElementToStoredInlineText(el).replace(/\u200B/g, '');
           lastEmittedRef.current = nextVal;
-          onChangeValue(nextVal);
+          el.dataset.empty =
+            stripInlineFormatting(nextVal).trim().length === 0 ? 'true' : 'false';
+          onChangeValue(nextVal, blockId);
           onSelectionActivity?.(el);
         }
       }}
@@ -2172,7 +2239,9 @@ function RichTextBlock({
             if (applied) {
               const nextVal = domElementToStoredInlineText(el).replace(/\u200B/g, '');
               lastEmittedRef.current = nextVal;
-              onChangeValue(nextVal);
+              el.dataset.empty =
+                stripInlineFormatting(nextVal).trim().length === 0 ? 'true' : 'false';
+              onChangeValue(nextVal, blockId);
               onSelectionActivity?.(el);
             }
             return;
@@ -2195,7 +2264,9 @@ function RichTextBlock({
               if (applied) {
                 const nextVal = domElementToStoredInlineText(el);
                 lastEmittedRef.current = nextVal;
-                onChangeValue(nextVal);
+                el.dataset.empty =
+                  stripInlineFormatting(nextVal).trim().length === 0 ? 'true' : 'false';
+                onChangeValue(nextVal, blockId);
                 onSelectionActivity?.(el);
               }
               return;
@@ -2220,7 +2291,9 @@ function RichTextBlock({
             if (applyInlineMarkAtSelection(el, 'code')) {
               const nextVal = domElementToStoredInlineText(el);
               lastEmittedRef.current = nextVal;
-              onChangeValue(nextVal);
+              el.dataset.empty =
+                stripInlineFormatting(nextVal).trim().length === 0 ? 'true' : 'false';
+              onChangeValue(nextVal, blockId);
               onSelectionActivity?.(el);
             }
             return;
@@ -2233,13 +2306,15 @@ function RichTextBlock({
             if (applyInlineMarkAtSelection(el, kind)) {
               const nextVal = domElementToStoredInlineText(el);
               lastEmittedRef.current = nextVal;
-              onChangeValue(nextVal);
+              el.dataset.empty =
+                stripInlineFormatting(nextVal).trim().length === 0 ? 'true' : 'false';
+              onChangeValue(nextVal, blockId);
               onSelectionActivity?.(el);
             }
             return;
           }
         }
-        onKeyDown?.(e);
+        onKeyDown?.(e, blockId);
       }}
       onPaste={(e) => {
         if (readOnly) return;
@@ -2247,53 +2322,85 @@ function RichTextBlock({
         e.preventDefault();
         const el = e.currentTarget;
         const sel = window.getSelection();
-        if (!sel || sel.rangeCount === 0) return;
-        const range = sel.getRangeAt(0);
+        const range = sel && sel.rangeCount > 0 ? sel.getRangeAt(0) : null;
 
         // 1. Multi-block JivanLekh clipboard payload
         const blocksJson = e.clipboardData.getData('application/x-jivanlekh-blocks');
         if (blocksJson && onPasteStructuredBlocks) {
-          try {
-            const parsed = JSON.parse(blocksJson);
-            if (Array.isArray(parsed) && parsed.length > 0) {
-              onPasteStructuredBlocks(parsed as EditorBlock[]);
-              return;
+          const parsed = measure('editor:paste:parse', () => {
+            try {
+              const raw = JSON.parse(blocksJson);
+              return Array.isArray(raw) && raw.length > 0
+                ? (raw as EditorBlock[])
+                : null;
+            } catch {
+              return null;
             }
-          } catch {
-            // Fall through to HTML/inline paste
+          });
+          if (parsed) {
+            measure('editor:paste:insert', () => {
+              onPasteStructuredBlocks(parsed, blockId);
+            });
+            return;
           }
         }
 
         // 2. Native JivanLekh inline rich-text clipboard payload (100% lossless!)
         const jlInline = e.clipboardData.getData('application/x-jivanlekh-inline');
-        if (jlInline) {
-          insertSafeInlineIntoRange(el, range, jlInline);
-          const nextVal = domElementToStoredInlineText(el).replace(/\u200B/g, '');
-          lastEmittedRef.current = nextVal;
-          onChangeValue(nextVal);
-          onSelectionActivity?.(el);
+        if (jlInline && range) {
+          measure('editor:paste:insert', () => {
+            insertSafeInlineIntoRange(el, range, jlInline);
+            const nextVal = domElementToStoredInlineText(el).replace(/\u200B/g, '');
+            lastEmittedRef.current = nextVal;
+            el.dataset.empty =
+              stripInlineFormatting(nextVal).trim().length === 0 ? 'true' : 'false';
+            onChangeValue(nextVal, blockId);
+            onSelectionActivity?.(el);
+          });
           return;
         }
 
         // 3. Rich HTML clipboard payload (internal or external web/document paste)
-        // If clipboard plain text is raw Markdown wrapped in non-semantic HTML (e.g. copied from an editor/chat box),
-        // prefer full Markdown block parsing so headings, tables, lists, and code blocks convert cleanly!
         const html = e.clipboardData.getData('text/html');
         const plain = e.clipboardData.getData('text/plain');
+
+        const detection = measure('editor:paste:detect', () => {
+          const normalizedPlain = (plain || '').replace(/\r\n/g, '\n');
+          const hasMdBlock = Boolean(plain) && looksLikeMarkdownBlockText(plain);
+          const hasRichHtml = Boolean(html) && htmlHasSemanticRichStructure(html);
+          const lines = normalizedPlain ? normalizedPlain.split('\n') : [];
+          const isLargePlainNoMd =
+            lines.length > 300 && !hasMdBlock && !hasMarkdownBlockSyntaxInLines(lines);
+          return {
+            normalizedPlain,
+            hasMdBlock,
+            hasRichHtml,
+            lines,
+            isLargePlainNoMd,
+          };
+        });
+
         if (
           plain &&
           onPasteStructuredBlocks &&
-          looksLikeMarkdownBlockText(plain) &&
-          (!html || !htmlHasSemanticRichStructure(html))
+          detection.hasMdBlock &&
+          !detection.hasRichHtml
         ) {
-          const mdBlocks = parseMarkdownToBlocks(plain);
+          const mdBlocks = measure('editor:paste:parse', () =>
+            parseMarkdownToBlocks(plain)
+          );
           if (mdBlocks.length > 0) {
-            onPasteStructuredBlocks(mdBlocks);
+            measure('editor:paste:insert', () => {
+              onPasteStructuredBlocks(mdBlocks, blockId);
+            });
             return;
           }
         }
-        if (html) {
-          const parsedBlocks = clipboardHtmlToStoredBlocks(html);
+
+        if (html && detection.hasRichHtml) {
+          const parsedBlocks = measure('editor:paste:parse', () =>
+            clipboardHtmlToStoredBlocks(html)
+          );
           if (
             (parsedBlocks.length > 1 ||
               (parsedBlocks.length === 1 &&
@@ -2302,20 +2409,26 @@ function RichTextBlock({
                   parsedBlocks[0].type === 'divider'))) &&
             onPasteClipboardBlocks
           ) {
-            onPasteClipboardBlocks(parsedBlocks);
+            measure('editor:paste:insert', () => {
+              onPasteClipboardBlocks(parsedBlocks, blockId);
+            });
             return;
           }
-          if (parsedBlocks.length === 1) {
-            insertSafeInlineIntoRange(el, range, parsedBlocks[0].text);
-            const nextVal = domElementToStoredInlineText(el).replace(/\u200B/g, '');
-            lastEmittedRef.current = nextVal;
-            onChangeValue(nextVal);
-            onSelectionActivity?.(el);
+          if (parsedBlocks.length === 1 && range) {
+            measure('editor:paste:insert', () => {
+              insertSafeInlineIntoRange(el, range, parsedBlocks[0].text);
+              const nextVal = domElementToStoredInlineText(el).replace(/\u200B/g, '');
+              lastEmittedRef.current = nextVal;
+              el.dataset.empty =
+                stripInlineFormatting(nextVal).trim().length === 0 ? 'true' : 'false';
+              onChangeValue(nextVal, blockId);
+              onSelectionActivity?.(el);
+            });
             return;
           }
         }
 
-        // 4. Plain text fallback (also restores 100% lossless rich formatting when pasted via Android Gboard clipboard chips!)
+        // 4. Plain text fallback
         if (!plain) return;
         const normPlain = normalizeClipboardPlain(plain);
         if (
@@ -2329,74 +2442,127 @@ function RichTextBlock({
             lastInternalRichClipboard.blocks.length > 0 &&
             onPasteStructuredBlocks
           ) {
-            onPasteStructuredBlocks(lastInternalRichClipboard.blocks);
+            measure('editor:paste:insert', () => {
+              onPasteStructuredBlocks(lastInternalRichClipboard!.blocks!, blockId);
+            });
             return;
           }
-          if (lastInternalRichClipboard.inlineStoredText) {
-            insertSafeInlineIntoRange(
-              el,
-              range,
-              lastInternalRichClipboard.inlineStoredText
-            );
-            const nextVal = domElementToStoredInlineText(el).replace(/\u200B/g, '');
-            lastEmittedRef.current = nextVal;
-            onChangeValue(nextVal);
-            onSelectionActivity?.(el);
+          if (lastInternalRichClipboard.inlineStoredText && range) {
+            measure('editor:paste:insert', () => {
+              insertSafeInlineIntoRange(
+                el,
+                range,
+                lastInternalRichClipboard!.inlineStoredText!
+              );
+              const nextVal = domElementToStoredInlineText(el).replace(/\u200B/g, '');
+              lastEmittedRef.current = nextVal;
+              el.dataset.empty =
+                stripInlineFormatting(nextVal).trim().length === 0 ? 'true' : 'false';
+              onChangeValue(nextVal, blockId);
+              onSelectionActivity?.(el);
+            });
             return;
           }
         }
+
+        if (html && !detection.hasRichHtml && !detection.isLargePlainNoMd) {
+          const parsedBlocks = measure('editor:paste:parse', () =>
+            clipboardHtmlToStoredBlocks(html)
+          );
+          if (parsedBlocks.length === 1 && range) {
+            measure('editor:paste:insert', () => {
+              insertSafeInlineIntoRange(el, range, parsedBlocks[0].text);
+              const nextVal = domElementToStoredInlineText(el).replace(/\u200B/g, '');
+              lastEmittedRef.current = nextVal;
+              el.dataset.empty =
+                stripInlineFormatting(nextVal).trim().length === 0 ? 'true' : 'false';
+              onChangeValue(nextVal, blockId);
+              onSelectionActivity?.(el);
+            });
+            return;
+          }
+        }
+
+        // Large plain text (> 300 lines, no Markdown block syntax) -> paste as ONE code block
+        if (detection.isLargePlainNoMd && onPasteLargePlainTextAsCodeBlock) {
+          measure('editor:paste:insert', () => {
+            onPasteLargePlainTextAsCodeBlock(detection.normalizedPlain, blockId);
+          });
+          return;
+        }
+
         if (
           onPasteStructuredBlocks &&
-          (looksLikeMarkdownBlockText(plain) ||
-            plain.replace(/\r\n/g, '\n').includes('\n'))
+          (detection.hasMdBlock || detection.normalizedPlain.includes('\n'))
         ) {
-          const mdBlocks = parseMarkdownToBlocks(plain);
+          const mdBlocks = measure('editor:paste:parse', () =>
+            parseMarkdownToBlocks(plain)
+          );
           if (
             mdBlocks.length > 1 ||
             (mdBlocks.length === 1 && mdBlocks[0].type !== 'paragraph')
           ) {
-            onPasteStructuredBlocks(mdBlocks);
+            measure('editor:paste:insert', () => {
+              onPasteStructuredBlocks(mdBlocks, blockId);
+            });
             return;
           }
         }
-        const lines = plain.replace(/\r\n/g, '\n').split('\n').filter((l) => l.length > 0);
-        if (lines.length > 1 && onPasteClipboardBlocks) {
-          onPasteClipboardBlocks(lines.map((l) => ({ type: 'paragraph', text: l })));
+
+        const nonEmptyLines = measure('editor:paste:parse', () =>
+          detection.lines.filter((l) => l.length > 0)
+        );
+        if (nonEmptyLines.length > 1 && onPasteClipboardBlocks) {
+          measure('editor:paste:insert', () => {
+            onPasteClipboardBlocks(
+              nonEmptyLines.map((l) => ({ type: 'paragraph', text: l })),
+              blockId
+            );
+          });
           return;
         }
-        // Smart URL paste: pasting a URL over selected text turns it into a link,
-        // and pasting a standalone URL turns it into a clickable link automatically!
+
+        if (!range || !sel) return;
+        // Smart URL paste
         if (isLikelyUrl(plain)) {
           const safeUrl = normalizeUserUrl(plain);
           if (safeUrl) {
-            const label = range.collapsed
-              ? plain.trim()
-              : range.toString().replace(/\u200B/g, '').trim() || plain.trim();
-            upsertLinkAtSelection(el, { href: safeUrl, text: label }, range);
-            const nextVal = domElementToStoredInlineText(el).replace(/\u200B/g, '');
-            lastEmittedRef.current = nextVal;
-            onChangeValue(nextVal);
-            onSelectionActivity?.(el);
+            measure('editor:paste:insert', () => {
+              const label = range.collapsed
+                ? plain.trim()
+                : range.toString().replace(/\u200B/g, '').trim() || plain.trim();
+              upsertLinkAtSelection(el, { href: safeUrl, text: label }, range);
+              const nextVal = domElementToStoredInlineText(el).replace(/\u200B/g, '');
+              lastEmittedRef.current = nextVal;
+              el.dataset.empty =
+                stripInlineFormatting(nextVal).trim().length === 0 ? 'true' : 'false';
+              onChangeValue(nextVal, blockId);
+              onSelectionActivity?.(el);
+            });
             return;
           }
         }
-        range.deleteContents();
-        const textNode = document.createTextNode(plain);
-        range.insertNode(textNode);
-        range.setStartAfter(textNode);
-        range.collapse(true);
-        sel.removeAllRanges();
-        sel.addRange(range);
-        const nextVal = domElementToStoredInlineText(el).replace(/\u200B/g, '');
-        lastEmittedRef.current = nextVal;
-        onChangeValue(nextVal);
-        onSelectionActivity?.(el);
+        measure('editor:paste:insert', () => {
+          range.deleteContents();
+          const textNode = document.createTextNode(plain);
+          range.insertNode(textNode);
+          range.setStartAfter(textNode);
+          range.collapse(true);
+          sel.removeAllRanges();
+          sel.addRange(range);
+          const nextVal = domElementToStoredInlineText(el).replace(/\u200B/g, '');
+          lastEmittedRef.current = nextVal;
+          el.dataset.empty =
+            stripInlineFormatting(nextVal).trim().length === 0 ? 'true' : 'false';
+          onChangeValue(nextVal, blockId);
+          onSelectionActivity?.(el);
+        });
         });
       }}
       className={`outline-none select-text ${className ?? ''}`}
     />
   );
-}
+});
 
 function normalizeColumnWidths(count: number, rawWidths?: number[]): number[] {
   const safeCount = Math.max(2, Math.min(5, count));
@@ -4422,6 +4588,1231 @@ function ColumnsBlock({
   );
 }
 
+const EMPTY_SLASH_COMMANDS: SlashCommandItem[] = [];
+
+export interface MarkdownChangeMeta {
+  structural?: boolean;
+  lastInputAt?: number;
+  hadIdleGap800?: boolean;
+  replaceLastHistoryStep?: boolean;
+  targetNoteId?: string;
+}
+
+interface BlockRowProps {
+  block: EditorBlock;
+  index: number;
+  displayNumber: number;
+  readOnly: boolean;
+  fontSize: number;
+  lineHeight: number;
+  textAlign: 'left' | 'center' | 'right';
+  isFirstBlock: boolean;
+  isLastBlock: boolean;
+  isOnlyBlock: boolean;
+  isEditing: boolean;
+  isChildrenEditing: boolean;
+  editingBlockKey: string | null;
+  hasSelection: boolean;
+  isBlockSelected: boolean;
+  selectedCount: number;
+  isMenuOpen: boolean;
+  isSlashHere: boolean;
+  isDragged: boolean;
+  isFlash: boolean;
+  isLinkCopied: boolean;
+  showTopDropLine: boolean;
+  showBottomDropLine: boolean;
+  dropColumnTarget: DropColumnTarget | null;
+  slashMenuState: {
+    blockId: string;
+    query: string;
+    activeIndex: number;
+    openedByButton?: boolean;
+    placement?: 'up' | 'down';
+    maxHeight?: number;
+    rect?: { top: number; bottom: number; left: number };
+  } | null;
+  filteredSlashCommands: SlashCommandItem[];
+  blockMenuPoint: { x: number; y: number } | null;
+  menuAnchorEl: HTMLElement | null;
+  menuWordCount: number;
+  menuCharCount: number;
+  blockTypeDisplayLabel: string;
+  editingColorState?: unknown;
+  otherNotesForBlocks?: { id: string; title: string; body: string }[];
+  allNotes?: LinkableNoteSummary[];
+  noteMarkdown?: string;
+  noteId?: string;
+  tocHeadings?: { id: string; level: number; text: string }[];
+  lastPointerTypeRef: React.MutableRefObject<'touch' | 'mouse' | 'pen'>;
+  onRowRef: (id: string, el: HTMLDivElement | null) => void;
+  onInputRef: (key: string, el: HTMLDivElement | HTMLTextAreaElement | HTMLInputElement | null) => void;
+  onMenuTriggerRef: (id: string, el: HTMLButtonElement | null) => void;
+  onRowPointerDownCapture: (e: React.PointerEvent<HTMLDivElement>, id: string) => void;
+  onRowClick: (e: React.MouseEvent<HTMLDivElement>, id: string) => void;
+  onRowContextMenu: (e: React.MouseEvent<HTMLDivElement>, id: string) => void;
+  onOpenSlashFromButton: (id: string) => void;
+  onOpenBlockMenuFromButton: (id: string, shiftKey: boolean, ctrlOrMetaKey: boolean) => void;
+  onOpenBlockMenuContextMenu: (id: string, fromGrip: boolean) => void;
+  onGripPointerDown: (
+    e: React.PointerEvent<HTMLElement>,
+    id: string,
+    options?: { holdOnly?: boolean }
+  ) => void;
+  onUpdateBlock: (id: string, patch: Partial<EditorBlock>) => void;
+  onToggleSectionOpen: (id: string) => void;
+  onRequestEditBlock: (key?: string) => void;
+  onFocusRichBlock: (id?: string) => void;
+  onFocusPlainBlock: (id: string) => void;
+  onSelectionActivity: (el: HTMLDivElement) => void;
+  onRequestInlineMath: (el: HTMLDivElement) => void;
+  onChangeBlockText: (val: string, id?: string) => void;
+  onKeyDownRich: (e: React.KeyboardEvent<HTMLDivElement>, id?: string) => void;
+  onCompositionStart: () => void;
+  onCompositionEnd: (val: string, id?: string) => void;
+  onPasteStructuredById: (incoming: EditorBlock[], id?: string) => void;
+  onPasteClipboardById: (incoming: PastedClipboardBlock[], id?: string) => void;
+  onPasteLargePlainTextById: (text: string, id?: string) => void;
+  onInsertParagraphAfter: (id: string) => void;
+  onUnwrapColumns: (id: string, extracted: EditorBlock[]) => void;
+  onPopOutColumnBlock: (id: string, extracted: EditorBlock, direction: 'above' | 'below') => void;
+  onColumnsSetEditingKey: (nextKey: string | null) => void;
+  onColumnsRegisterInputRef: (
+    key: string,
+    el: HTMLDivElement | HTMLInputElement | HTMLTextAreaElement | null
+  ) => void;
+  onColumnsFocusParent: (id: string) => void;
+  onTurnInto: (id: string, nextType: string) => void;
+  onSetBlockColor: (id: string, color: EditorColorId | null, mode: 'text' | 'bg' | 'default') => void;
+  onCopyLinkToBlock: (id: string) => void;
+  onDuplicateBlock: (id: string) => void;
+  onAddBelow: (id: string) => void;
+  onMoveUp: (id: string) => void;
+  onMoveDown: (id: string) => void;
+  onDeleteBlockById: (id: string) => void;
+  onSelectSlashCommand: (id: string, cmd: SlashCommandItem, query: string) => void;
+  onSelectTocHeading: (headingText: string) => void;
+  onOpenLinkedNote?: (noteId: string) => void;
+  onRequestUnlockEdit?: () => void;
+}
+
+const BlockRow = memo(function BlockRow({
+  block,
+  index,
+  displayNumber,
+  readOnly,
+  fontSize,
+  lineHeight,
+  textAlign,
+  isFirstBlock,
+  isLastBlock,
+  isOnlyBlock,
+  isEditing,
+  isChildrenEditing,
+  editingBlockKey,
+  hasSelection,
+  isBlockSelected,
+  selectedCount,
+  isMenuOpen,
+  isSlashHere,
+  isDragged,
+  isFlash,
+  isLinkCopied,
+  showTopDropLine,
+  showBottomDropLine,
+  dropColumnTarget,
+  slashMenuState,
+  filteredSlashCommands,
+  blockMenuPoint,
+  menuAnchorEl,
+  menuWordCount,
+  menuCharCount,
+  blockTypeDisplayLabel,
+  otherNotesForBlocks,
+  allNotes,
+  noteMarkdown,
+  noteId,
+  tocHeadings,
+  lastPointerTypeRef,
+  onRowRef,
+  onInputRef,
+  onMenuTriggerRef,
+  onRowPointerDownCapture,
+  onRowClick,
+  onRowContextMenu,
+  onOpenSlashFromButton,
+  onOpenBlockMenuFromButton,
+  onOpenBlockMenuContextMenu,
+  onGripPointerDown,
+  onUpdateBlock,
+  onToggleSectionOpen,
+  onRequestEditBlock,
+  onFocusRichBlock,
+  onFocusPlainBlock,
+  onSelectionActivity,
+  onRequestInlineMath,
+  onChangeBlockText,
+  onKeyDownRich,
+  onCompositionStart,
+  onCompositionEnd,
+  onPasteStructuredById,
+  onPasteClipboardById,
+  onPasteLargePlainTextById,
+  onInsertParagraphAfter,
+  onUnwrapColumns,
+  onPopOutColumnBlock,
+  onColumnsSetEditingKey,
+  onColumnsRegisterInputRef,
+  onColumnsFocusParent,
+  onTurnInto,
+  onSetBlockColor,
+  onCopyLinkToBlock,
+  onDuplicateBlock,
+  onAddBelow,
+  onMoveUp,
+  onMoveDown,
+  onDeleteBlockById,
+  onSelectSlashCommand,
+  onSelectTocHeading,
+  onOpenLinkedNote,
+  onRequestUnlockEdit,
+}: BlockRowProps) {
+  notifyPerfRender('BlockRow', block.id);
+
+  const isToggleHeading =
+    block.type === 'toggle_h1' ||
+    block.type === 'toggle_h2' ||
+    block.type === 'toggle_h3';
+  const toggleHeadingLevel =
+    block.type === 'toggle_h1'
+      ? 1
+      : block.type === 'toggle_h2'
+        ? 2
+        : block.type === 'toggle_h3'
+          ? 3
+          : null;
+
+  const isTextualBlock =
+    block.type === 'paragraph' ||
+    block.type === 'h1' ||
+    block.type === 'h2' ||
+    block.type === 'h3' ||
+    block.type === 'h4' ||
+    block.type === 'h5' ||
+    block.type === 'h6' ||
+    block.type === 'bullet' ||
+    block.type === 'numbered' ||
+    block.type === 'todo' ||
+    block.type === 'quote' ||
+    block.type === 'toggle' ||
+    isToggleHeading;
+  const isEmptyBlock =
+    isTextualBlock &&
+    stripInlineFormatting(block.text).trim() === '' &&
+    (block.childrenText ?? '').trim() === '';
+  const rowElLocalRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    const rowEl = rowElLocalRef.current;
+    if (rowEl) {
+      rowEl.dataset.rowEmpty = isEmptyBlock ? 'true' : 'false';
+    }
+  }, [isEmptyBlock, block.id]);
+
+  const blockFontPx =
+    block.type === 'h1' || block.type === 'toggle_h1'
+      ? Math.round(fontSize * 1.65)
+      : block.type === 'h2' || block.type === 'toggle_h2'
+        ? Math.round(fontSize * 1.38)
+        : block.type === 'h3' || block.type === 'toggle_h3'
+          ? Math.round(fontSize * 1.2)
+          : block.type === 'h4'
+            ? Math.round(fontSize * 1.08)
+            : block.type === 'h5'
+              ? Math.round(fontSize * 0.96)
+              : block.type === 'h6'
+                ? Math.max(11, Math.round(fontSize * 0.85))
+                : fontSize;
+  const blockLh =
+    block.type.startsWith('h') || block.type.startsWith('toggle_h')
+      ? 1.3
+      : lineHeight;
+  const gutterLineHeightPx = Math.max(20, Math.round(blockFontPx * blockLh) + 4);
+  const gutterTopOffsetPx =
+    block.type === 'h1'
+      ? 8
+      : block.type === 'h2'
+        ? 6
+        : block.type === 'h3'
+          ? 4
+          : block.type === 'h4'
+            ? 2
+            : block.type === 'quote'
+              ? 4
+              : 0;
+
+  return (
+    <div
+      id={`block-${block.id}`}
+      ref={(el) => {
+        if (el && !rowElLocalRef.current) {
+          el.dataset.rowEmpty = isEmptyBlock ? 'true' : 'false';
+        }
+        rowElLocalRef.current = el;
+        onRowRef(block.id, el);
+      }}
+      data-block-id={block.id}
+      data-block-type={block.type}
+      data-block-color={block.blockColor || undefined}
+      data-block-bg={block.blockBg || undefined}
+      style={
+        isSlashHere || isMenuOpen
+          ? undefined
+          : ({
+              contentVisibility: 'auto',
+              containIntrinsicSize: 'auto 28px',
+            } as React.CSSProperties)
+      }
+      onPointerDownCapture={(e) => onRowPointerDownCapture(e, block.id)}
+      onClick={(e) => onRowClick(e, block.id)}
+      onContextMenu={(e) => onRowContextMenu(e, block.id)}
+      className={`group relative flex items-start gap-1 rounded-lg px-1 -mx-1 transition-all ${
+        isDragged
+          ? 'opacity-65 bg-emerald-50/75 dark:bg-emerald-950/35 ring-1 ring-emerald-400/80 shadow-sm'
+          : isBlockSelected
+            ? 'bg-sky-500/12 dark:bg-sky-400/15 ring-1 ring-sky-400/50'
+            : isFlash
+              ? 'jl-block-anchor-flash'
+              : ''
+      }`}
+    >
+      {showTopDropLine && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute -top-1 left-6 sm:left-5 right-0 h-[3px] rounded-full bg-emerald-500 z-30 shadow-xs"
+        >
+          <span className="absolute -left-1.5 -top-[3px] w-2.5 h-2.5 rounded-full bg-emerald-500 ring-2 ring-white dark:ring-slate-900" />
+        </div>
+      )}
+      {showBottomDropLine && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute -bottom-1 left-6 sm:left-5 right-0 h-[3px] rounded-full bg-emerald-500 z-30 shadow-xs"
+        >
+          <span className="absolute -left-1.5 -top-[3px] w-2.5 h-2.5 rounded-full bg-emerald-500 ring-2 ring-white dark:ring-slate-900" />
+        </div>
+      )}
+      {isDragged === false &&
+        dropColumnTarget &&
+        (dropColumnTarget.action === 'split-side' ||
+          dropColumnTarget.action === 'add-col-edge') && (
+          <div
+            aria-hidden="true"
+            className={`pointer-events-none absolute top-0 bottom-0 w-[3.5px] rounded-full bg-emerald-500 z-30 shadow-xs ${
+              dropColumnTarget.side === 'left'
+                ? 'left-6 sm:left-5'
+                : 'right-0'
+            }`}
+          >
+            <span className="absolute -left-[3px] -top-1 w-2.5 h-2.5 rounded-full bg-emerald-500 ring-2 ring-white dark:ring-slate-900" />
+          </div>
+        )}
+
+      {!readOnly && (
+        <div
+          data-block-gutter="true"
+          style={{
+            height: `${gutterLineHeightPx}px`,
+            marginTop: gutterTopOffsetPx ? `${gutterTopOffsetPx}px` : undefined,
+          }}
+          className={`w-6 sm:w-5 -ml-0.5 sm:ml-0 flex items-center justify-center shrink-0 select-none transition-opacity ${
+            isMenuOpen
+              ? 'opacity-100'
+              : isEmptyBlock || isSlashHere || isBlockSelected || isDragged
+                ? 'opacity-85 group-hover:opacity-100 group-focus-within:opacity-100'
+                : 'opacity-65 sm:opacity-0 group-hover:opacity-100 group-focus-within:opacity-100'
+          }`}
+        >
+          {isTextualBlock && (
+            <button
+              ref={(el) => onMenuTriggerRef(`${block.id}:plus`, el)}
+              type="button"
+              data-slash-trigger="true"
+              title="Insert block on this line (/) · Right-click for block menu"
+              aria-label="Insert block on empty line"
+              onMouseDown={(e) => e.preventDefault()}
+              onContextMenu={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                onOpenBlockMenuContextMenu(block.id, false);
+              }}
+              onClick={() => onOpenSlashFromButton(block.id)}
+              className={`jl-gutter-plus w-6 h-6 sm:w-5 sm:h-5 rounded-md flex items-center justify-center transition-colors ${
+                isSlashHere
+                  ? 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300'
+                  : 'text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
+              }`}
+            >
+              <Plus className="w-3.5 h-3.5 pointer-events-none" />
+            </button>
+          )}
+          <div
+            className={`relative ${isTextualBlock ? 'jl-gutter-grip' : ''}`}
+            data-block-menu-root="true"
+          >
+            <button
+              ref={(el) => onMenuTriggerRef(block.id, el)}
+              type="button"
+              data-block-drag-handle="true"
+              style={{ WebkitTouchCallout: 'none', touchAction: 'none' }}
+              title="Tap or right-click for menu · Hold or drag to reorder · Shift+Click to multi-select"
+              aria-label="Open block menu or drag to reorder"
+              onPointerDown={(e) => onGripPointerDown(e, block.id)}
+              onContextMenu={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                if (lastPointerTypeRef.current === 'touch' || isDragged) {
+                  return;
+                }
+                onOpenBlockMenuContextMenu(block.id, true);
+              }}
+              onClick={(e) =>
+                onOpenBlockMenuFromButton(
+                  block.id,
+                  e.shiftKey,
+                  e.ctrlKey || e.metaKey
+                )
+              }
+              className={`w-6 h-6 sm:w-5 sm:h-5 rounded-md flex items-center justify-center touch-none select-none transition-colors ${
+                isDragged
+                  ? 'bg-emerald-600 text-white cursor-grabbing scale-110 shadow-sm'
+                  : isMenuOpen || isBlockSelected
+                    ? 'bg-sky-100 dark:bg-sky-900/50 text-sky-700 dark:text-sky-300'
+                    : 'text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-grab active:cursor-grabbing'
+              }`}
+            >
+              <GripVertical className="w-3.5 h-3.5 pointer-events-none" />
+            </button>
+          </div>
+
+          {isMenuOpen && (
+            <BlockActionMenu
+              anchorEl={menuAnchorEl}
+              anchorPoint={blockMenuPoint}
+              blockTypeLabel={blockTypeDisplayLabel}
+              currentBlockType={block.type}
+              currentColor={block.blockColor ?? null}
+              currentBg={block.blockBg ?? null}
+              selectedCount={selectedCount}
+              wordCount={menuWordCount}
+              charCount={menuCharCount}
+              canMoveUp={!isFirstBlock}
+              canMoveDown={!isLastBlock}
+              linkCopied={isLinkCopied}
+              turnIntoOptions={SLASH_COMMANDS.filter(
+                (c) => c.type !== 'divider'
+              ).map((c) => ({
+                type:
+                  c.type === 'canvas'
+                    ? `canvas:${c.studioStarter || 'blank'}`
+                    : c.type,
+                label: c.label,
+                color: c.color,
+                icon: c.icon,
+              }))}
+              onTurnInto={(nextType) => onTurnInto(block.id, nextType)}
+              onSetBlockColor={(color, mode) =>
+                onSetBlockColor(block.id, color, mode)
+              }
+              onCopyLinkToBlock={() => onCopyLinkToBlock(block.id)}
+              onDuplicate={() => onDuplicateBlock(block.id)}
+              onAddBelow={() => onAddBelow(block.id)}
+              onMoveUp={() => onMoveUp(block.id)}
+              onMoveDown={() => onMoveDown(block.id)}
+              onDelete={() => onDeleteBlockById(block.id)}
+            />
+          )}
+        </div>
+      )}
+
+      {/* Block Content Body */}
+      <div data-block-content="true" className="flex-1 min-w-0 relative">
+        {block.type === 'divider' ? (
+          <div className="py-3">
+            <hr className="border-slate-200 dark:border-slate-800" />
+          </div>
+        ) : block.type === 'expense' ? (
+          <BlockErrorBoundary label="Expense Checklist">
+            <Suspense fallback={BlockLoadingFallback}>
+              <ExpenseChecklistBlock
+                currency={block.expenseCurrency || '₹'}
+                rows={block.expenseRows || []}
+                readOnly={readOnly}
+                onChange={(nextCurrency, nextRows) =>
+                  onUpdateBlock(block.id, {
+                    expenseCurrency: nextCurrency,
+                    expenseRows: nextRows,
+                  })
+                }
+              />
+            </Suspense>
+          </BlockErrorBoundary>
+        ) : block.type === 'sketch' ? (
+          <BlockErrorBoundary
+            label="Jeevan Draw"
+            onResetBlock={
+              readOnly
+                ? undefined
+                : () =>
+                    onUpdateBlock(block.id, {
+                      type: 'canvas',
+                      text: JSON.stringify(
+                        createDefaultExcaliselfCanvasPayload('paint')
+                      ),
+                      strokes: undefined,
+                    })
+            }
+          >
+            <Suspense fallback={BlockLoadingFallback}>
+              <CanvasBlock
+                rawPayload={wrapExcaliScenePayload(
+                  convertSketchStrokesToExcaliScene(block.strokes || [])
+                )}
+                availableNotes={otherNotesForBlocks || []}
+                readOnly={readOnly}
+                onRequestUnlockEdit={onRequestUnlockEdit}
+                onChangePayload={(nextJson) =>
+                  onUpdateBlock(block.id, {
+                    type: 'canvas',
+                    text: nextJson,
+                    strokes: undefined,
+                  })
+                }
+                onOpenNote={(targetId) => onOpenLinkedNote?.(targetId)}
+              />
+            </Suspense>
+          </BlockErrorBoundary>
+        ) : block.type === 'voice' ? (
+          <BlockErrorBoundary label="Voice Memo">
+            <Suspense fallback={BlockLoadingFallback}>
+              <VoiceMemoBlock
+                label={block.text || 'Voice Memo'}
+                audioDataUrl={block.audioDataUrl}
+                durationSec={block.audioDurationSec}
+                readOnly={readOnly}
+                onSaveAudio={({ label, audioDataUrl, durationSec }) =>
+                  onUpdateBlock(block.id, {
+                    text: label,
+                    audioDataUrl,
+                    audioDurationSec: durationSec,
+                  })
+                }
+              />
+            </Suspense>
+          </BlockErrorBoundary>
+        ) : block.type === 'video' ? (
+          <BlockErrorBoundary
+            label="Embedded Video"
+            onResetBlock={
+              readOnly ? undefined : () => onUpdateBlock(block.id, { text: '' })
+            }
+          >
+            <Suspense fallback={BlockLoadingFallback}>
+              <VideoEmbedBlock
+                rawText={block.text}
+                readOnly={readOnly}
+                onFocus={() => onFocusPlainBlock(block.id)}
+                onChangeRawText={(nextRaw) =>
+                  onUpdateBlock(block.id, { text: nextRaw })
+                }
+              />
+            </Suspense>
+          </BlockErrorBoundary>
+        ) : block.type === 'mindmap' ? (
+          <BlockErrorBoundary
+            label="Jeevan Draw · Mind Map"
+            onResetBlock={
+              readOnly
+                ? undefined
+                : () =>
+                    onUpdateBlock(block.id, {
+                      type: 'canvas',
+                      text: JSON.stringify(
+                        createDefaultExcaliselfCanvasPayload('mindmap')
+                      ),
+                    })
+            }
+          >
+            <Suspense fallback={BlockLoadingFallback}>
+              <CanvasBlock
+                rawPayload={wrapExcaliScenePayload(
+                  convertMindMapPayloadToExcaliScene(block.text)
+                )}
+                availableNotes={otherNotesForBlocks || []}
+                readOnly={readOnly}
+                onRequestUnlockEdit={onRequestUnlockEdit}
+                onChangePayload={(nextJson) =>
+                  onUpdateBlock(block.id, {
+                    type: 'canvas',
+                    text: nextJson,
+                  })
+                }
+                onOpenNote={(targetId) => onOpenLinkedNote?.(targetId)}
+              />
+            </Suspense>
+          </BlockErrorBoundary>
+        ) : block.type === 'network' ? (
+          <BlockErrorBoundary
+            label="Jeevan Draw · Network"
+            onResetBlock={
+              readOnly
+                ? undefined
+                : () =>
+                    onUpdateBlock(block.id, {
+                      type: 'canvas',
+                      text: JSON.stringify(
+                        createDefaultExcaliselfCanvasPayload('network')
+                      ),
+                    })
+            }
+          >
+            <Suspense fallback={BlockLoadingFallback}>
+              <CanvasBlock
+                rawPayload={wrapExcaliScenePayload(
+                  convertNetworkPayloadToExcaliScene(block.text)
+                )}
+                availableNotes={otherNotesForBlocks || []}
+                readOnly={readOnly}
+                onRequestUnlockEdit={onRequestUnlockEdit}
+                onChangePayload={(nextJson) =>
+                  onUpdateBlock(block.id, {
+                    type: 'canvas',
+                    text: nextJson,
+                  })
+                }
+                onOpenNote={(targetId) => onOpenLinkedNote?.(targetId)}
+              />
+            </Suspense>
+          </BlockErrorBoundary>
+        ) : block.type === 'toc' ? (
+          <Suspense fallback={BlockLoadingFallback}>
+            <InlineTocBlock
+              headings={tocHeadings || []}
+              onSelectHeading={onSelectTocHeading}
+            />
+          </Suspense>
+        ) : block.type === 'bookmark' ? (
+          <Suspense fallback={BlockLoadingFallback}>
+            <BookmarkCardBlock
+              rawPayload={block.text}
+              readOnly={readOnly}
+              onChangePayload={(next) => onUpdateBlock(block.id, { text: next })}
+            />
+          </Suspense>
+        ) : block.type === 'embed' ? (
+          <Suspense fallback={BlockLoadingFallback}>
+            <UniversalEmbedBlock
+              rawPayload={block.text}
+              readOnly={readOnly}
+              onChangePayload={(next) => onUpdateBlock(block.id, { text: next })}
+            />
+          </Suspense>
+        ) : block.type === 'mermaid' ? (
+          <BlockErrorBoundary
+            label="Jeevan Draw · Flowchart"
+            onResetBlock={
+              readOnly
+                ? undefined
+                : () =>
+                    onUpdateBlock(block.id, {
+                      type: 'canvas',
+                      text: JSON.stringify(
+                        createDefaultExcaliselfCanvasPayload('flowchart')
+                      ),
+                    })
+            }
+          >
+            <Suspense fallback={BlockLoadingFallback}>
+              <CanvasBlock
+                rawPayload={wrapExcaliScenePayload(
+                  convertMermaidBlockToExcaliScene(block.text)
+                )}
+                availableNotes={otherNotesForBlocks || []}
+                readOnly={readOnly}
+                onRequestUnlockEdit={onRequestUnlockEdit}
+                onChangePayload={(nextJson) =>
+                  onUpdateBlock(block.id, {
+                    type: 'canvas',
+                    text: nextJson,
+                  })
+                }
+                onOpenNote={(targetId) => onOpenLinkedNote?.(targetId)}
+              />
+            </Suspense>
+          </BlockErrorBoundary>
+        ) : block.type === 'chart' ? (
+          <BlockErrorBoundary
+            label="Jeevan Draw · Chart"
+            onResetBlock={
+              readOnly
+                ? undefined
+                : () =>
+                    onUpdateBlock(block.id, {
+                      type: 'canvas',
+                      text: JSON.stringify(
+                        createDefaultExcaliselfCanvasPayload('chart')
+                      ),
+                    })
+            }
+          >
+            <Suspense fallback={BlockLoadingFallback}>
+              <CanvasBlock
+                rawPayload={wrapExcaliScenePayload(
+                  convertChartPayloadToExcaliScene(block.text)
+                )}
+                availableNotes={otherNotesForBlocks || []}
+                readOnly={readOnly}
+                onRequestUnlockEdit={onRequestUnlockEdit}
+                onChangePayload={(nextJson) =>
+                  onUpdateBlock(block.id, {
+                    type: 'canvas',
+                    text: nextJson,
+                  })
+                }
+                onOpenNote={(targetId) => onOpenLinkedNote?.(targetId)}
+              />
+            </Suspense>
+          </BlockErrorBoundary>
+        ) : block.type === 'include' ? (
+          <Suspense fallback={BlockLoadingFallback}>
+            <NoteTransclusionBlock
+              rawPayload={block.text}
+              availableNotes={otherNotesForBlocks || []}
+              readOnly={readOnly}
+              onChangePayload={(next) => onUpdateBlock(block.id, { text: next })}
+              onOpenNote={(targetId, heading) => {
+                onOpenLinkedNote?.(
+                  heading ? `${targetId}#${heading}` : targetId
+                );
+              }}
+            />
+          </Suspense>
+        ) : block.type === 'tabs' ? (
+          <BlockErrorBoundary
+            label="Tabs Container"
+            onResetBlock={
+              readOnly
+                ? undefined
+                : () =>
+                    onUpdateBlock(block.id, {
+                      text: JSON.stringify(createDefaultTabsPayload()),
+                    })
+            }
+          >
+            <Suspense fallback={BlockLoadingFallback}>
+              <TabsBlock
+                rawPayload={block.text}
+                readOnly={readOnly}
+                onChangePayload={(nextJson) =>
+                  onUpdateBlock(block.id, { text: nextJson })
+                }
+              />
+            </Suspense>
+          </BlockErrorBoundary>
+        ) : block.type === 'canvas' ? (
+          <BlockErrorBoundary
+            label="Jeevan Draw"
+            onResetBlock={
+              readOnly
+                ? undefined
+                : () =>
+                    onUpdateBlock(block.id, {
+                      text: JSON.stringify(createDefaultExcaliselfCanvasPayload()),
+                    })
+            }
+          >
+            <Suspense fallback={BlockLoadingFallback}>
+              <CanvasBlock
+                rawPayload={block.text}
+                availableNotes={otherNotesForBlocks || []}
+                readOnly={readOnly}
+                onRequestUnlockEdit={onRequestUnlockEdit}
+                onChangePayload={(nextJson) =>
+                  onUpdateBlock(block.id, { text: nextJson })
+                }
+                onOpenNote={(targetId) => onOpenLinkedNote?.(targetId)}
+              />
+            </Suspense>
+          </BlockErrorBoundary>
+        ) : block.type === 'pdf' ? (
+          <Suspense fallback={BlockLoadingFallback}>
+            <PdfExternalBlock
+              rawPayload={block.text}
+              readOnly={readOnly}
+              onChangePayload={(next) => onUpdateBlock(block.id, { text: next })}
+            />
+          </Suspense>
+        ) : block.type === 'columns' ? (
+          <ColumnsBlock
+            block={block}
+            readOnly={readOnly}
+            fontSize={fontSize}
+            lineHeight={lineHeight}
+            textAlign={textAlign}
+            editingBlockKey={editingBlockKey}
+            hasSelection={hasSelection}
+            dropTarget={dropColumnTarget}
+            onSetEditingBlockKey={onColumnsSetEditingKey}
+            onFocusParentBlock={() => onColumnsFocusParent(block.id)}
+            onSelectionActivity={onSelectionActivity}
+            onRequestInlineMath={onRequestInlineMath}
+            onRegisterInputRef={onColumnsRegisterInputRef}
+            onUpdateColumns={(patch) => onUpdateBlock(block.id, patch)}
+            onUnwrapColumns={(extracted) => onUnwrapColumns(block.id, extracted)}
+            onPopOutBlock={(extracted, direction) =>
+              onPopOutColumnBlock(block.id, extracted, direction)
+            }
+            onRequestUnlockEdit={onRequestUnlockEdit}
+            noteMarkdown={noteMarkdown}
+            allNotes={allNotes}
+            noteId={noteId}
+            onOpenLinkedNote={onOpenLinkedNote}
+          />
+        ) : block.type === 'math' ? (
+          <Suspense fallback={BlockLoadingFallback}>
+            <LatexBlock
+              value={block.text}
+              readOnly={readOnly}
+              textareaRef={(el) => onInputRef(block.id, el)}
+              onFocus={() => onFocusPlainBlock(block.id)}
+              onChangeValue={(nextVal) =>
+                onUpdateBlock(block.id, { text: nextVal })
+              }
+              onExitBelow={() => onInsertParagraphAfter(block.id)}
+            />
+          </Suspense>
+        ) : block.type === 'code' ? (
+          <Suspense fallback={BlockLoadingFallback}>
+            <CodeBlock
+              code={block.text}
+              language={block.language || 'auto'}
+              readOnly={readOnly}
+              fontSize={fontSize}
+              lineHeight={lineHeight}
+              textareaRef={(el) => onInputRef(block.id, el)}
+              onFocus={() => onFocusPlainBlock(block.id)}
+              onChangeCode={(nextCode) =>
+                onUpdateBlock(block.id, { text: nextCode })
+              }
+              onChangeLanguage={(nextLang) =>
+                onUpdateBlock(block.id, { language: nextLang })
+              }
+              onExitBelow={() => onInsertParagraphAfter(block.id)}
+              onDragHeaderPointerDown={(e) =>
+                onGripPointerDown(e, block.id, { holdOnly: true })
+              }
+            />
+          </Suspense>
+        ) : block.type === 'callout' ? (
+          <div className="my-1 p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/90 dark:bg-slate-800/60 flex items-start gap-2.5">
+            <button
+              type="button"
+              disabled={readOnly}
+              title="Cycle callout icon (Tip / Info / Warning)"
+              onClick={() => {
+                const nextKind =
+                  block.calloutKind === 'tip'
+                    ? 'info'
+                    : block.calloutKind === 'info'
+                      ? 'warn'
+                      : 'tip';
+                onUpdateBlock(block.id, { calloutKind: nextKind });
+              }}
+              className="mt-0.5 shrink-0 text-emerald-600 dark:text-emerald-400"
+            >
+              {block.calloutKind === 'warn' ? (
+                <AlertCircle className="w-4 h-4 text-amber-500" />
+              ) : block.calloutKind === 'info' ? (
+                <Info className="w-4 h-4 text-sky-500" />
+              ) : (
+                <Lightbulb className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+              )}
+            </button>
+            <RichTextBlock
+              blockId={block.id}
+              readOnly={readOnly}
+              isEditable={isEditing}
+              onRequestEdit={onRequestEditBlock}
+              blockRef={(el) => onInputRef(block.id, el)}
+              value={block.text}
+              onFocus={onFocusRichBlock}
+              onSelectionActivity={onSelectionActivity}
+              onRequestInlineMath={onRequestInlineMath}
+              onChangeValue={onChangeBlockText}
+              onKeyDown={onKeyDownRich}
+              onCompositionStartProp={onCompositionStart}
+              onCompositionEndProp={onCompositionEnd}
+              onPasteStructuredBlocks={onPasteStructuredById}
+              onPasteClipboardBlocks={onPasteClipboardById}
+              onPasteLargePlainTextAsCodeBlock={onPasteLargePlainTextById}
+              placeholder="Callout text… type / for commands"
+              style={{ fontSize: `${fontSize}px`, lineHeight, textAlign }}
+              className="flex-1 bg-transparent border-none text-slate-800 dark:text-slate-200"
+            />
+          </div>
+        ) : block.type === 'toggle' || isToggleHeading ? (
+          <div className="my-1 rounded-lg border border-slate-200/80 dark:border-slate-800 px-2.5 py-2 space-y-1.5">
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => onToggleSectionOpen(block.id)}
+                aria-label="Toggle section"
+                className="w-5 h-5 rounded hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center shrink-0"
+                style={{
+                  color: toggleHeadingLevel
+                    ? HEADING_LEVEL_COLORS[toggleHeadingLevel]
+                    : undefined,
+                }}
+              >
+                {block.open ? (
+                  <ChevronDown className="w-3.5 h-3.5" />
+                ) : (
+                  <ChevronRight className="w-3.5 h-3.5" />
+                )}
+              </button>
+              <RichTextBlock
+                blockId={block.id}
+                readOnly={readOnly}
+                isEditable={isEditing}
+                onRequestEdit={onRequestEditBlock}
+                blockRef={(el) => onInputRef(block.id, el)}
+                value={block.text}
+                onFocus={onFocusRichBlock}
+                onSelectionActivity={onSelectionActivity}
+                onRequestInlineMath={onRequestInlineMath}
+                onChangeValue={onChangeBlockText}
+                onKeyDown={onKeyDownRich}
+                onCompositionStartProp={onCompositionStart}
+                onCompositionEndProp={onCompositionEnd}
+                onPasteStructuredBlocks={onPasteStructuredById}
+                onPasteClipboardBlocks={onPasteClipboardById}
+                onPasteLargePlainTextAsCodeBlock={onPasteLargePlainTextById}
+                placeholder={
+                  toggleHeadingLevel
+                    ? `Toggle Heading ${toggleHeadingLevel}…`
+                    : 'Toggle heading…'
+                }
+                style={{
+                  fontSize:
+                    block.type === 'toggle_h1'
+                      ? `${Math.round(fontSize * 1.5)}px`
+                      : block.type === 'toggle_h2'
+                        ? `${Math.round(fontSize * 1.3)}px`
+                        : block.type === 'toggle_h3'
+                          ? `${Math.round(fontSize * 1.15)}px`
+                          : `${fontSize}px`,
+                  textAlign,
+                }}
+                className={`flex-1 bg-transparent border-none ${
+                  block.type === 'toggle_h1'
+                    ? 'font-display font-bold text-slate-900 dark:text-slate-100'
+                    : block.type === 'toggle_h2'
+                      ? 'font-display font-bold text-slate-900 dark:text-slate-100'
+                      : block.type === 'toggle_h3'
+                        ? 'font-display font-semibold text-slate-900 dark:text-slate-100'
+                        : 'font-semibold text-slate-900 dark:text-slate-100'
+                }`}
+              />
+            </div>
+            {block.open && (
+              <RichTextBlock
+                blockId={`${block.id}:children`}
+                readOnly={readOnly}
+                isEditable={isChildrenEditing}
+                onRequestEdit={onRequestEditBlock}
+                value={block.childrenText || ''}
+                onSelectionActivity={onSelectionActivity}
+                onRequestInlineMath={onRequestInlineMath}
+                onChangeValue={(val) =>
+                  onUpdateBlock(block.id, { childrenText: val })
+                }
+                placeholder="Collapsible details…"
+                style={{ fontSize: `${fontSize}px`, lineHeight, textAlign }}
+                className="w-full pl-6.5 bg-transparent border-none text-slate-700 dark:text-slate-300"
+              />
+            )}
+          </div>
+        ) : block.type === 'table' ? (
+          <BlockErrorBoundary label="Table / Sheet">
+            <Suspense fallback={BlockLoadingFallback}>
+              <TableSheetBlock
+                rows={
+                  block.rows && block.rows.length > 0
+                    ? block.rows
+                    : DEFAULT_MAIN_TABLE_ROWS
+                }
+                meta={block.tableMeta}
+                readOnly={readOnly}
+                onChange={(nextRows, nextMeta) =>
+                  onUpdateBlock(block.id, {
+                    rows: nextRows,
+                    tableMeta: nextMeta,
+                  })
+                }
+              />
+            </Suspense>
+          </BlockErrorBoundary>
+        ) : (
+          <div
+            className={`flex items-start ${
+              block.type === 'bullet'
+                ? 'gap-1'
+                : block.type === 'numbered'
+                  ? 'gap-1.5'
+                  : 'gap-2'
+            }`}
+          >
+            {block.type === 'todo' && (
+              <span
+                style={{
+                  height: `${Math.max(20, Math.round(fontSize * lineHeight) + 4)}px`,
+                }}
+                className="flex items-center shrink-0"
+              >
+                <input
+                  type="checkbox"
+                  disabled={readOnly}
+                  checked={Boolean(block.checked)}
+                  onChange={(e) =>
+                    onUpdateBlock(block.id, { checked: e.target.checked })
+                  }
+                  className="h-4 w-4 accent-emerald-600 shrink-0"
+                />
+              </span>
+            )}
+            {block.type === 'bullet' && (
+              <span
+                style={{
+                  height: `${Math.max(20, Math.round(fontSize * lineHeight) + 4)}px`,
+                }}
+                className="w-2.5 flex items-center justify-start text-slate-500 dark:text-slate-400 select-none shrink-0 leading-none"
+              >
+                {formatBulletMarker(
+                  (block.listStyle && VALID_BULLET_STYLES.has(block.listStyle)
+                    ? block.listStyle
+                    : 'disc') as BulletListStyle
+                )}
+              </span>
+            )}
+            {block.type === 'numbered' && (
+              <span
+                style={{
+                  height: `${Math.max(20, Math.round(fontSize * lineHeight) + 4)}px`,
+                }}
+                className="text-xs font-semibold text-slate-500 dark:text-slate-400 tabular-nums min-w-[1.1rem] flex items-center justify-start select-none shrink-0"
+              >
+                {formatNumberedMarker(
+                  displayNumber,
+                  (block.listStyle && VALID_NUMBERED_STYLES.has(block.listStyle)
+                    ? block.listStyle
+                    : 'decimal') as NumberedListStyle
+                )}
+              </span>
+            )}
+
+            <RichTextBlock
+              blockId={block.id}
+              readOnly={readOnly}
+              isEditable={isEditing}
+              onRequestEdit={onRequestEditBlock}
+              blockRef={(el) => onInputRef(block.id, el)}
+              value={block.text}
+              onFocus={onFocusRichBlock}
+              onSelectionActivity={onSelectionActivity}
+              onRequestInlineMath={onRequestInlineMath}
+              onChangeValue={onChangeBlockText}
+              onKeyDown={onKeyDownRich}
+              onCompositionStartProp={onCompositionStart}
+              onCompositionEndProp={onCompositionEnd}
+              onPasteStructuredBlocks={onPasteStructuredById}
+              onPasteClipboardBlocks={onPasteClipboardById}
+              onPasteLargePlainTextAsCodeBlock={onPasteLargePlainTextById}
+              placeholder={
+                readOnly
+                  ? ''
+                  : index === 0 && isOnlyBlock
+                    ? "Type '/' for slash commands, or start writing…"
+                    : block.type.startsWith('h')
+                      ? `Heading ${block.type.slice(1)}`
+                      : block.type === 'todo'
+                        ? 'To-do item…'
+                        : block.type === 'quote'
+                          ? 'Quote…'
+                          : "Type '/' for commands"
+              }
+              style={{
+                fontSize:
+                  block.type === 'h1'
+                    ? `${Math.round(fontSize * 1.65)}px`
+                    : block.type === 'h2'
+                      ? `${Math.round(fontSize * 1.38)}px`
+                      : block.type === 'h3'
+                        ? `${Math.round(fontSize * 1.2)}px`
+                        : block.type === 'h4'
+                          ? `${Math.round(fontSize * 1.08)}px`
+                          : block.type === 'h5'
+                            ? `${Math.round(fontSize * 0.96)}px`
+                            : block.type === 'h6'
+                              ? `${Math.max(11, Math.round(fontSize * 0.85))}px`
+                              : `${fontSize}px`,
+                lineHeight: block.type.startsWith('h') ? 1.3 : lineHeight,
+                textAlign,
+              }}
+              className={`w-full bg-transparent border-none py-0.5 ${
+                block.type === 'h1'
+                  ? `font-display font-bold ${block.blockColor ? '' : 'text-slate-900 dark:text-slate-100'} pt-2`
+                  : block.type === 'h2'
+                    ? `font-display font-bold ${block.blockColor ? '' : 'text-slate-900 dark:text-slate-100'} pt-1.5`
+                    : block.type === 'h3'
+                      ? `font-display font-semibold ${block.blockColor ? '' : 'text-slate-900 dark:text-slate-100'} pt-1`
+                      : block.type === 'h4'
+                        ? `font-display font-semibold ${block.blockColor ? '' : 'text-slate-900 dark:text-slate-100'} pt-0.5`
+                        : block.type === 'h5'
+                          ? `font-display font-semibold ${block.blockColor ? '' : 'text-slate-900 dark:text-slate-100'}`
+                          : block.type === 'h6'
+                            ? `font-display font-semibold ${block.blockColor ? '' : 'text-slate-900 dark:text-slate-100'}`
+                            : block.type === 'quote'
+                              ? `px-3 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-800 italic ${block.blockColor ? '' : 'text-slate-600 dark:text-slate-300'}`
+                              : block.type === 'todo' && block.checked
+                                ? 'line-through text-slate-400 dark:text-slate-500'
+                                : block.blockColor
+                                  ? ''
+                                  : 'text-slate-800 dark:text-slate-200'
+              }`}
+            />
+          </div>
+        )}
+
+        {/* Floating Sectioned "/" Slash Command Palette (Smart Up/Down Placement + Compact 2-Column Grid) */}
+        {isSlashHere && slashMenuState && (
+          <div
+            data-slash-menu="true"
+            style={
+              slashMenuState.maxHeight
+                ? { maxHeight: `${slashMenuState.maxHeight}px` }
+                : undefined
+            }
+            className={`absolute left-0 ${
+              slashMenuState.placement === 'up'
+                ? 'bottom-full mb-1.5'
+                : 'top-full mt-1.5'
+            } w-[308px] sm:w-[372px] max-w-[calc(100vw-24px)] rounded-2xl border border-slate-200 dark:border-slate-700 bg-white/98 dark:bg-slate-900/98 backdrop-blur-md shadow-2xl py-1.5 z-50 max-h-68 overflow-y-auto`}
+          >
+            <div className="px-3 py-1 flex items-center justify-between border-b border-slate-100 dark:border-slate-800">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                Insert Block
+              </span>
+              <span className="text-[10px] font-mono text-emerald-600 dark:text-emerald-400">
+                /{slashMenuState.query}
+              </span>
+            </div>
+            {filteredSlashCommands.length === 0 ? (
+              <p className="px-3 py-2 text-xs text-slate-500">
+                No matching block for “/{slashMenuState.query}”
+              </p>
+            ) : (
+              <div className="px-1.5 pb-1 grid grid-cols-2 gap-0.5">
+                {filteredSlashCommands.map((cmd, cmdIdx) => {
+                  const Icon = cmd.icon;
+                  const active = cmdIdx === slashMenuState.activeIndex;
+                  const showSection =
+                    cmd.section !== filteredSlashCommands[cmdIdx - 1]?.section;
+                  return (
+                    <Fragment
+                      key={`${cmd.type}_${cmd.studioStarter || cmd.canvasVisualMode || ''}`}
+                    >
+                      {showSection && (
+                        <div className="col-span-2 px-1.5 pt-1.5 pb-0.5 text-[9.5px] font-bold uppercase tracking-wider text-slate-400">
+                          {cmd.section}
+                        </div>
+                      )}
+                      <button
+                        type="button"
+                        onMouseDown={(e) => {
+                          e.preventDefault();
+                          onSelectSlashCommand(
+                            block.id,
+                            cmd,
+                            slashMenuState.query
+                          );
+                        }}
+                        className={`w-full px-2 py-1.5 rounded-lg text-left flex items-center gap-2 transition-colors ${
+                          active
+                            ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300'
+                            : 'text-slate-800 dark:text-slate-200 hover:bg-slate-100/80 dark:hover:bg-slate-800/80'
+                        }`}
+                      >
+                        <div className="w-6 h-6 rounded-md border border-slate-200/90 dark:border-slate-700 bg-white dark:bg-slate-800 flex items-center justify-center shrink-0">
+                          {cmd.isExpense ? (
+                            <svg
+                              width="13"
+                              height="13"
+                              viewBox="0 0 24 24"
+                              fill="none"
+                              strokeWidth="1.9"
+                              strokeLinecap="round"
+                              strokeLinejoin="round"
+                              aria-hidden="true"
+                            >
+                              <path
+                                d="M21 11v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2"
+                                stroke="#2563eb"
+                              />
+                              <path
+                                d="M13 6.5H8l2.5 2.5L8 11.5h5"
+                                stroke="#dc2626"
+                              />
+                              <path
+                                d="m6.5 15 3.5 3.5 13.5-13"
+                                stroke="#2563eb"
+                              />
+                            </svg>
+                          ) : cmd.isToggle ? (
+                            <span
+                              className="inline-flex items-center"
+                              style={{ color: cmd.color }}
+                            >
+                              <ChevronRight className="w-2.5 h-2.5 -mr-0.5" />
+                              <Icon className="w-3 h-3" />
+                            </span>
+                          ) : (
+                            <Icon
+                              className="w-3.5 h-3.5"
+                              style={{ color: cmd.color }}
+                            />
+                          )}
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <p className="text-[11.5px] font-semibold truncate leading-tight">
+                            {cmd.label}
+                          </p>
+                          <p className="text-[9.5px] text-slate-400 dark:text-slate-500 truncate leading-tight">
+                            {cmd.description}
+                          </p>
+                        </div>
+                      </button>
+                    </Fragment>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+});
+
 export interface BlockEditorHandle {
   applyFontSize: (sizePx: number) => boolean;
   applyInlineMark: (kind: InlineMarkKind) => boolean;
@@ -4439,6 +5830,8 @@ export interface BlockEditorHandle {
   openInlineMath: () => boolean;
   clearInlineFormatting: () => boolean;
   insertTextAtCursor: (text: string) => boolean;
+  flush: () => void;
+  restoreMarkdown: (nextMarkdown: string) => void;
 }
 
 export interface LinkableNoteSummary {
@@ -4467,7 +5860,7 @@ interface Props {
     noteId: string | null;
     tab: 'web' | 'note';
   }) => void;
-  onChangeMarkdown: (nextMarkdown: string) => void;
+  onChangeMarkdown: (nextMarkdown: string, meta?: MarkdownChangeMeta) => void;
   insertBlockRequest?: {
     type: BlockType;
     listStyle?: ListStyleOption;
@@ -4520,6 +5913,8 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
     parseMarkdownToBlocks(markdown)
   );
   const [focusedBlockId, setFocusedBlockId] = useState<string | null>(null);
+  const focusedBlockIdRef = useRef<string | null>(null);
+  focusedBlockIdRef.current = focusedBlockId;
   const [editingBlockKey, setEditingBlockKey] = useState<string | null>(null);
   const editingBlockKeyRef = useRef<string | null>(null);
   editingBlockKeyRef.current = editingBlockKey;
@@ -4533,6 +5928,8 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
     maxHeight?: number;
     rect?: { top: number; bottom: number; left: number };
   } | null>(null);
+  const slashMenuRef = useRef(slashMenu);
+  slashMenuRef.current = slashMenu;
   const [blockMenuId, setBlockMenuId] = useState<string | null>(null);
   const [blockMenuPoint, setBlockMenuPoint] = useState<{
     x: number;
@@ -4540,6 +5937,8 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
   } | null>(null);
   const [selectedBlockIds, setSelectedBlockIds] = useState<string[]>([]);
   const [selectionAnchorId, setSelectionAnchorId] = useState<string | null>(null);
+  const selectionAnchorIdRef = useRef<string | null>(null);
+  selectionAnchorIdRef.current = selectionAnchorId;
   const [nativeSelectionInfo, setNativeSelectionInfo] = useState<{
     startBlockId: string;
     endBlockId: string;
@@ -4549,6 +5948,8 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
   const [flashBlockId, setFlashBlockId] = useState<string | null>(null);
   const [linkCopiedBlockId, setLinkCopiedBlockId] = useState<string | null>(null);
   const [draggedId, setDraggedId] = useState<string | null>(null);
+  const draggedIdRef = useRef<string | null>(null);
+  draggedIdRef.current = draggedId;
   const [dropInsertSlot, setDropInsertSlot] = useState<number | null>(null);
   const [dropColumnTarget, setDropColumnTarget] =
     useState<DropColumnTarget | null>(null);
@@ -4574,9 +5975,15 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
     top: number;
     left: number;
   } | null>(null);
+  const [codePasteToast, setCodePasteToast] = useState<{
+    blockId: string;
+    rawText: string;
+  } | null>(null);
 
   const lastSerializedRef = useRef<string>(markdown);
+  const prevPropMarkdownRef = useRef<string>(markdown);
   const lastNoteIdRef = useRef<string>(noteId);
+  const activeNoteIdRef = useRef<string>(noteId);
   const inputRefs = useRef<
     Record<string, HTMLDivElement | HTMLTextAreaElement | HTMLInputElement | null>
   >({});
@@ -4586,16 +5993,29 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
   const savedRangeRef = useRef<Range | null>(null);
   const pendingFontSizeRef = useRef<number | null>(null);
   const blocksRef = useRef<EditorBlock[]>(blocks);
-  blocksRef.current = blocks;
   const selectedBlockIdsRef = useRef<string[]>(selectedBlockIds);
   selectedBlockIdsRef.current = selectedBlockIds;
   const suppressNextGripClickRef = useRef<string | null>(null);
   const suppressGripContextMenuUntilRef = useRef<number>(0);
   const suppressNextSelectionSyncRef = useRef(false);
   const copyFeedbackTimerRef = useRef<number | null>(null);
+  const codePasteToastTimerRef = useRef<number | null>(null);
   const cleanupDragRef = useRef<(() => void) | null>(null);
   const cleanupCrossSelectRef = useRef<(() => void) | null>(null);
   const editorContainerRef = useRef<HTMLDivElement | null>(null);
+
+  // Debounced Markdown emission & IME composition state
+  const dirtyRef = useRef(false);
+  const dirtyStructuralRef = useRef(false);
+  const dirtyReplaceLastHistoryRef = useRef(false);
+  const lastInputAtRef = useRef<number | null>(null);
+  const hadIdleGap800Ref = useRef(false);
+  const lastCommittedInputAtRef = useRef<number | null>(null);
+  const isComposingRef = useRef(false);
+  const debounceTimerRef = useRef<number | null>(null);
+  const maxWaitTimerRef = useRef<number | null>(null);
+  const pendingCodePasteBlockIdRef = useRef<string | null>(null);
+  const pendingCodePasteEmittedRef = useRef(false);
 
   const disableAllRichEditingHosts = () => {
     const container = editorContainerRef.current;
@@ -4642,20 +6062,37 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
     };
   }, [activeLinkBar]);
 
-  const captureSelectionFromEl = (el: HTMLDivElement) => {
+  const fontSizeRef = useRef(fontSize);
+  fontSizeRef.current = fontSize;
+  const activeCallbacksRef = useRef({
+    onActiveFontSizeChange,
+    onActiveColorsChange,
+    onActiveMarksChange,
+  });
+  activeCallbacksRef.current = {
+    onActiveFontSizeChange,
+    onActiveColorsChange,
+    onActiveMarksChange,
+  };
+
+  const captureSelectionFromEl = useCallback((el: HTMLDivElement) => {
     activeRichElRef.current = el;
     const sel = window.getSelection();
     if (sel && sel.rangeCount > 0) {
       const r = sel.getRangeAt(0);
       if (el.contains(r.commonAncestorContainer)) {
         savedRangeRef.current = r.cloneRange();
-        const detected = readSelectionFontSize(el, fontSize);
-        onActiveFontSizeChange?.(detected);
-        onActiveColorsChange?.(readSelectionInlineColors(el));
-        onActiveMarksChange?.(readSelectionInlineMarks(el));
+        const detected = readSelectionFontSize(el, fontSizeRef.current);
+        activeCallbacksRef.current.onActiveFontSizeChange?.(detected);
+        activeCallbacksRef.current.onActiveColorsChange?.(
+          readSelectionInlineColors(el)
+        );
+        activeCallbacksRef.current.onActiveMarksChange?.(
+          readSelectionInlineMarks(el)
+        );
       }
     }
-  };
+  }, []);
 
   useEffect(() => {
     const resolveBlockIdFromNode = (node: Node | null): string | null => {
@@ -4859,6 +6296,229 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
     return () => window.removeEventListener('pointerdown', onPointerDown);
   }, [inlineMathPopover]);
 
+  const emittedMarkdownHistoryRef = useRef<string[]>([markdown]);
+  const readOnlyRef = useRef(readOnly);
+  readOnlyRef.current = readOnly;
+  const onChangeMarkdownRef = useRef(onChangeMarkdown);
+  onChangeMarkdownRef.current = onChangeMarkdown;
+
+  const applyBlocksState = useCallback((next: EditorBlock[]) => {
+    blocksRef.current = next;
+    setBlocks(next);
+  }, []);
+
+  const clearEmissionTimers = useCallback(() => {
+    if (debounceTimerRef.current !== null) {
+      window.clearTimeout(debounceTimerRef.current);
+      debounceTimerRef.current = null;
+    }
+    if (maxWaitTimerRef.current !== null) {
+      window.clearTimeout(maxWaitTimerRef.current);
+      maxWaitTimerRef.current = null;
+    }
+  }, []);
+
+  const flushPendingEmission = useCallback(
+    (targetNoteIdOverride?: string, forceDuringComposition = true) => {
+      clearEmissionTimers();
+      if (isComposingRef.current && !forceDuringComposition) {
+        return;
+      }
+      if (!dirtyRef.current) return;
+
+      const noteTargetId = targetNoteIdOverride ?? activeNoteIdRef.current;
+      const isActiveNote = noteTargetId === activeNoteIdRef.current;
+      const md = serializeBlocksToMarkdown(blocksRef.current);
+      const structural = dirtyStructuralRef.current;
+      const replaceLastHistoryStep = dirtyReplaceLastHistoryRef.current;
+      const lastInputAt = lastInputAtRef.current ?? Date.now();
+      const hadIdleGap800 = hadIdleGap800Ref.current;
+
+      dirtyRef.current = false;
+      dirtyStructuralRef.current = false;
+      dirtyReplaceLastHistoryRef.current = false;
+      hadIdleGap800Ref.current = false;
+      lastCommittedInputAtRef.current = lastInputAt;
+
+      if (isActiveNote) {
+        lastSerializedRef.current = md;
+        emittedMarkdownHistoryRef.current = [
+          ...emittedMarkdownHistoryRef.current.slice(-1),
+          md,
+        ];
+        if (
+          pendingCodePasteBlockIdRef.current &&
+          blocksRef.current.some((b) => b.id === pendingCodePasteBlockIdRef.current)
+        ) {
+          pendingCodePasteEmittedRef.current = true;
+        }
+      }
+
+      onChangeMarkdownRef.current(md, {
+        structural,
+        lastInputAt,
+        hadIdleGap800,
+        replaceLastHistoryStep,
+        targetNoteId: noteTargetId,
+      });
+    },
+    [clearEmissionTimers]
+  );
+
+  const scheduleDebouncedEmission = useCallback(
+    (opts?: { structural?: boolean; replaceLastHistoryStep?: boolean }) => {
+      if (readOnlyRef.current) return;
+      const now = Date.now();
+      const prevTs = lastInputAtRef.current ?? lastCommittedInputAtRef.current;
+      if (prevTs !== null && now - prevTs >= 800) {
+        hadIdleGap800Ref.current = true;
+      }
+      lastInputAtRef.current = now;
+      dirtyRef.current = true;
+      if (opts?.structural) {
+        dirtyStructuralRef.current = true;
+      }
+      if (opts?.replaceLastHistoryStep) {
+        dirtyReplaceLastHistoryRef.current = true;
+      }
+      if (isComposingRef.current) {
+        return;
+      }
+
+      if (debounceTimerRef.current !== null) {
+        window.clearTimeout(debounceTimerRef.current);
+      }
+      debounceTimerRef.current = window.setTimeout(() => {
+        debounceTimerRef.current = null;
+        flushPendingEmission(undefined, false);
+      }, 250);
+
+      if (maxWaitTimerRef.current === null) {
+        maxWaitTimerRef.current = window.setTimeout(() => {
+          maxWaitTimerRef.current = null;
+          flushPendingEmission(undefined, false);
+        }, 1000);
+      }
+    },
+    [flushPendingEmission]
+  );
+
+  const commitBlocks = useCallback(
+    (
+      next: EditorBlock[],
+      opts?: {
+        structural?: boolean;
+        flushImmediate?: boolean;
+        replaceLastHistoryStep?: boolean;
+      }
+    ) => {
+      if (readOnlyRef.current) return;
+      const safeNext =
+        next.length > 0
+          ? next
+          : [{ id: makeId(), type: 'paragraph' as BlockType, text: '' }];
+      applyBlocksState(safeNext);
+      const now = Date.now();
+      const prevTs = lastInputAtRef.current ?? lastCommittedInputAtRef.current;
+      if (prevTs !== null && now - prevTs >= 800) {
+        hadIdleGap800Ref.current = true;
+      }
+      lastInputAtRef.current = now;
+      dirtyRef.current = true;
+      dirtyStructuralRef.current = opts?.structural ?? true;
+      if (opts?.replaceLastHistoryStep) {
+        dirtyReplaceLastHistoryRef.current = true;
+      }
+      if (opts?.flushImmediate !== false) {
+        flushPendingEmission(undefined, true);
+      } else {
+        scheduleDebouncedEmission({
+          structural: opts?.structural ?? true,
+          replaceLastHistoryStep: opts?.replaceLastHistoryStep,
+        });
+      }
+    },
+    [applyBlocksState, flushPendingEmission, scheduleDebouncedEmission]
+  );
+
+  const syncDomForRestoredBlocks = useCallback((merged: EditorBlock[]) => {
+    for (const blk of merged) {
+      const el = inputRefs.current[blk.id];
+      if (el && el.dataset.richBlock === 'true') {
+        const currentDomStored = domElementToStoredInlineText(el).replace(/\u200B/g, '');
+        if (currentDomStored !== blk.text) {
+          el.innerHTML = markdownInlineToSafeHtml(blk.text);
+          const isEmpty =
+            stripInlineFormatting(blk.text).trim().length === 0 ? 'true' : 'false';
+          el.dataset.empty = isEmpty;
+          const rowEl = el.closest('[data-block-id]') as HTMLElement | null;
+          if (rowEl) {
+            rowEl.dataset.rowEmpty = isEmpty;
+          }
+        }
+      }
+    }
+  }, []);
+
+  const restoreBlocksFromMarkdown = useCallback(
+    (nextMarkdown: string) => {
+      clearEmissionTimers();
+      isComposingRef.current = false;
+      dirtyRef.current = false;
+      dirtyStructuralRef.current = false;
+      dirtyReplaceLastHistoryRef.current = false;
+      hadIdleGap800Ref.current = false;
+      pendingCodePasteBlockIdRef.current = null;
+      pendingCodePasteEmittedRef.current = false;
+      setCodePasteToast(null);
+      lastSerializedRef.current = nextMarkdown;
+      prevPropMarkdownRef.current = nextMarkdown;
+      emittedMarkdownHistoryRef.current = [
+        ...emittedMarkdownHistoryRef.current.slice(-1),
+        nextMarkdown,
+      ];
+      const prev = blocksRef.current;
+      const parsed = parseMarkdownToBlocks(nextMarkdown);
+      const merged = parsed.map((blk, idx) => {
+        const prevBlk = prev[idx];
+        if (prevBlk && prevBlk.type === blk.type) {
+          return { ...blk, id: prevBlk.id };
+        }
+        return blk;
+      });
+      syncDomForRestoredBlocks(merged);
+      applyBlocksState(merged);
+      setSlashMenu(null);
+      setBlockMenuId(null);
+      setSelectedBlockIds([]);
+      setSelectionAnchorId(null);
+      setNativeSelectionInfo(null);
+    },
+    [applyBlocksState, clearEmissionTimers, syncDomForRestoredBlocks]
+  );
+
+  useEffect(() => {
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        flushPendingEmission(undefined, true);
+      }
+    };
+    const onPageHide = () => {
+      flushPendingEmission(undefined, true);
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    window.addEventListener('pagehide', onPageHide);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      window.removeEventListener('pagehide', onPageHide);
+      if (dirtyRef.current) {
+        flushPendingEmission(activeNoteIdRef.current, true);
+      } else {
+        clearEmissionTimers();
+      }
+    };
+  }, [clearEmissionTimers, flushPendingEmission]);
+
   useImperativeHandle(
     ref,
     () => {
@@ -4897,6 +6557,8 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
           savedRangeRef.current = sel.getRangeAt(0).cloneRange();
         }
         targetEl.dispatchEvent(new Event('input', { bubbles: true }));
+        dirtyStructuralRef.current = true;
+        flushPendingEmission(undefined, true);
         onActiveFontSizeChange?.(readSelectionFontSize(targetEl, fontSize));
         onActiveColorsChange?.(readSelectionInlineColors(targetEl));
         onActiveMarksChange?.(readSelectionInlineMarks(targetEl));
@@ -5131,20 +6793,48 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
           syncAfterInlineMutation(targetEl);
           return true;
         },
+
+        flush(): void {
+          flushPendingEmission(activeNoteIdRef.current, true);
+        },
+
+        restoreMarkdown(nextMarkdown: string): void {
+          restoreBlocksFromMarkdown(nextMarkdown);
+        },
       };
     },
-    [readOnly, focusedBlockId, onActiveFontSizeChange, onActiveColorsChange]
+    [
+      readOnly,
+      focusedBlockId,
+      fontSize,
+      onActiveFontSizeChange,
+      onActiveColorsChange,
+      onActiveMarksChange,
+      openInlineMathPopoverForEl,
+      flushPendingEmission,
+      restoreBlocksFromMarkdown,
+    ]
   );
-
-  const emittedMarkdownHistoryRef = useRef<string[]>([]);
 
   useEffect(() => {
     const switchedNote = noteId !== lastNoteIdRef.current;
     if (switchedNote) {
+      const prevNoteId = lastNoteIdRef.current;
+      if (dirtyRef.current) {
+        flushPendingEmission(prevNoteId, true);
+      } else {
+        clearEmissionTimers();
+      }
+      isComposingRef.current = false;
       lastNoteIdRef.current = noteId;
+      activeNoteIdRef.current = noteId;
       lastSerializedRef.current = markdown;
+      prevPropMarkdownRef.current = markdown;
       emittedMarkdownHistoryRef.current = [markdown];
-      setBlocks(parseMarkdownToBlocks(markdown));
+      pendingCodePasteBlockIdRef.current = null;
+      pendingCodePasteEmittedRef.current = false;
+      setCodePasteToast(null);
+      applyBlocksState(parseMarkdownToBlocks(markdown));
       setSlashMenu(null);
       setBlockMenuId(null);
       setSelectedBlockIds([]);
@@ -5155,54 +6845,51 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
       return;
     }
 
-    if (markdown !== lastSerializedRef.current) {
-      // Ignore stale in-flight echoes of our own rapid edits (e.g. sketch eraser/drag)
-      if (emittedMarkdownHistoryRef.current.includes(markdown)) {
+    if (markdown === prevPropMarkdownRef.current) {
+      return;
+    }
+    prevPropMarkdownRef.current = markdown;
+
+    if (markdown === lastSerializedRef.current) {
+      return;
+    }
+    if (emittedMarkdownHistoryRef.current.includes(markdown)) {
+      return;
+    }
+    if (dirtyRef.current) {
+      const pendingMd = serializeBlocksToMarkdown(blocksRef.current);
+      if (markdown === pendingMd || markdown === lastSerializedRef.current) {
         return;
       }
-      lastSerializedRef.current = markdown;
-      emittedMarkdownHistoryRef.current = [
-        ...emittedMarkdownHistoryRef.current.slice(-11),
-        markdown,
-      ];
-      setBlocks((prev) => {
-        const parsed = parseMarkdownToBlocks(markdown);
-        return parsed.map((blk, idx) => {
-          const prevBlk = prev[idx];
-          if (prevBlk && prevBlk.type === blk.type) {
-            return { ...blk, id: prevBlk.id };
-          }
-          return blk;
-        });
-      });
-      setSlashMenu(null);
-      setBlockMenuId(null);
-      setSelectedBlockIds([]);
-      setSelectionAnchorId(null);
-      setNativeSelectionInfo(null);
     }
-  }, [noteId, markdown]);
 
-  const readOnlyRef = useRef(readOnly);
-  readOnlyRef.current = readOnly;
-  const onChangeMarkdownRef = useRef(onChangeMarkdown);
-  onChangeMarkdownRef.current = onChangeMarkdown;
-
-  const commitBlocks = useCallback((next: EditorBlock[]) => {
-    if (readOnlyRef.current) return;
-    const safeNext =
-      next.length > 0
-        ? next
-        : [{ id: makeId(), type: 'paragraph' as BlockType, text: '' }];
-    setBlocks(safeNext);
-    const md = serializeBlocksToMarkdown(safeNext);
-    lastSerializedRef.current = md;
+    clearEmissionTimers();
+    dirtyRef.current = false;
+    dirtyStructuralRef.current = false;
+    dirtyReplaceLastHistoryRef.current = false;
+    hadIdleGap800Ref.current = false;
+    lastSerializedRef.current = markdown;
     emittedMarkdownHistoryRef.current = [
-      ...emittedMarkdownHistoryRef.current.slice(-11),
-      md,
+      ...emittedMarkdownHistoryRef.current.slice(-1),
+      markdown,
     ];
-    onChangeMarkdownRef.current(md);
-  }, []);
+    const prev = blocksRef.current;
+    const parsed = parseMarkdownToBlocks(markdown);
+    const merged = parsed.map((blk, idx) => {
+      const prevBlk = prev[idx];
+      if (prevBlk && prevBlk.type === blk.type) {
+        return { ...blk, id: prevBlk.id };
+      }
+      return blk;
+    });
+    syncDomForRestoredBlocks(merged);
+    applyBlocksState(merged);
+    setSlashMenu(null);
+    setBlockMenuId(null);
+    setSelectedBlockIds([]);
+    setSelectionAnchorId(null);
+    setNativeSelectionInfo(null);
+  }, [noteId, markdown, applyBlocksState, clearEmissionTimers, flushPendingEmission, syncDomForRestoredBlocks]);
 
   const focusBlock = (id: string) => {
     setFocusedBlockId(id);
@@ -5399,10 +7086,12 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
     const reqStarter = insertBlockRequest.studioStarter;
     setSlashMenu(null);
     setBlockMenuId(null);
-    const targetIdx = focusedBlockId
-      ? blocks.findIndex((b) => b.id === focusedBlockId)
-      : blocks.length - 1;
-    const focusedBlock = targetIdx >= 0 ? blocks[targetIdx] : null;
+    const curBlocks = blocksRef.current;
+    const curFocusedId = focusedBlockIdRef.current;
+    const targetIdx = curFocusedId
+      ? curBlocks.findIndex((b) => b.id === curFocusedId)
+      : curBlocks.length - 1;
+    const focusedBlock = targetIdx >= 0 ? curBlocks[targetIdx] : null;
 
     // For bullet/numbered list commands, intelligently update the focused list run in place
     if (
@@ -5413,16 +7102,16 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
       const runType = focusedBlock.type;
       let startIdx = targetIdx;
       let endIdx = targetIdx;
-      while (startIdx > 0 && blocks[startIdx - 1].type === runType) {
+      while (startIdx > 0 && curBlocks[startIdx - 1].type === runType) {
         startIdx -= 1;
       }
       while (
-        endIdx < blocks.length - 1 &&
-        blocks[endIdx + 1].type === runType
+        endIdx < curBlocks.length - 1 &&
+        curBlocks[endIdx + 1].type === runType
       ) {
         endIdx += 1;
       }
-      const next = blocks.map((b, idx) =>
+      const next = curBlocks.map((b, idx) =>
         idx >= startIdx && idx <= endIdx
           ? { ...b, type: reqType, listStyle: reqStyle }
           : b
@@ -5445,15 +7134,15 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
         blockColor: focusedBlock.blockColor ?? null,
         blockBg: focusedBlock.blockBg ?? null,
       };
-      const next = blocks.map((b, idx) => (idx === targetIdx ? converted : b));
+      const next = curBlocks.map((b, idx) => (idx === targetIdx ? converted : b));
       commitBlocks(next);
       focusBlock(converted.id);
       return;
     }
 
     const newBlk = createBlockOfType(reqType, '', reqStyle, reqCanvasMode, reqStarter);
-    const insertAt = targetIdx >= 0 ? targetIdx + 1 : blocks.length;
-    const next = [...blocks];
+    const insertAt = targetIdx >= 0 ? targetIdx + 1 : curBlocks.length;
+    const next = [...curBlocks];
     next.splice(insertAt, 0, newBlk);
     commitBlocks(next);
     focusBlock(newBlk.id);
@@ -5499,11 +7188,13 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
   };
 
   const getTargetedBlocks = (fallbackBlockId: string): EditorBlock[] => {
-    if (selectedBlockIds.includes(fallbackBlockId) && selectedBlockIds.length > 0) {
-      const set = new Set(selectedBlockIds);
-      return blocks.filter((b) => set.has(b.id));
+    const curBlocks = blocksRef.current;
+    const curSel = selectedBlockIdsRef.current;
+    if (curSel.includes(fallbackBlockId) && curSel.length > 0) {
+      const set = new Set(curSel);
+      return curBlocks.filter((b) => set.has(b.id));
     }
-    const single = blocks.find((b) => b.id === fallbackBlockId);
+    const single = curBlocks.find((b) => b.id === fallbackBlockId);
     return single ? [single] : [];
   };
 
@@ -5524,7 +7215,7 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
     if (readOnly || targetIds.length === 0) return;
     const set = new Set(targetIds);
     commitBlocks(
-      blocks.map((b) => {
+      blocksRef.current.map((b) => {
         if (!set.has(b.id)) return b;
         if (mode === 'default') {
           return { ...b, blockColor: null, blockBg: null };
@@ -5593,7 +7284,7 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
     const targetSet = new Set(
       targetIdsOverride && targetIdsOverride.length > 0 ? targetIdsOverride : [id]
     );
-    const next = blocks.map((b) => {
+    const next = blocksRef.current.map((b) => {
       if (!targetSet.has(b.id)) return b;
       const cleanedText = stripSlash
         ? b.text
@@ -5662,7 +7353,7 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
     if (readOnly) return;
     // Always start with a clean empty block — never pre-fill a literal '/' or '\' character
     const fresh = createBlockOfType(type, '', listStyle);
-    const next = [...blocks];
+    const next = [...blocksRef.current];
     next.splice(index + 1, 0, fresh);
     commitBlocks(next);
     focusBlock(fresh.id);
@@ -5750,15 +7441,16 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
 
   const duplicateBlock = (index: number, targetIdsOverride?: string[]) => {
     if (readOnly) return;
+    const curBlocks = blocksRef.current;
     if (targetIdsOverride && targetIdsOverride.length > 1) {
       const set = new Set(targetIdsOverride);
-      const selectedList = blocks.filter((b) => set.has(b.id));
-      const lastIdx = blocks.reduce(
+      const selectedList = curBlocks.filter((b) => set.has(b.id));
+      const lastIdx = curBlocks.reduce(
         (acc, b, idx) => (set.has(b.id) ? idx : acc),
         index
       );
       const clones = selectedList.map(cloneBlockFresh);
-      const next = [...blocks];
+      const next = [...curBlocks];
       next.splice(lastIdx + 1, 0, ...clones);
       commitBlocks(next);
       setBlockMenuId(null);
@@ -5766,10 +7458,10 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
       return;
     }
 
-    const src = blocks[index];
+    const src = curBlocks[index];
     if (!src) return;
     const copy = cloneBlockFresh(src);
-    const next = [...blocks];
+    const next = [...curBlocks];
     next.splice(index + 1, 0, copy);
     commitBlocks(next);
     setBlockMenuId(null);
@@ -5778,9 +7470,10 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
 
   const deleteBlock = (index: number, targetIdsOverride?: string[]) => {
     if (readOnly) return;
+    const curBlocks = blocksRef.current;
     if (targetIdsOverride && targetIdsOverride.length > 1) {
       const set = new Set(targetIdsOverride);
-      const remaining = blocks.filter((b) => !set.has(b.id));
+      const remaining = curBlocks.filter((b) => !set.has(b.id));
       const next =
         remaining.length > 0
           ? remaining
@@ -5792,13 +7485,13 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
       return;
     }
 
-    if (blocks.length === 1) {
-      commitBlocks([{ id: blocks[0].id, type: 'paragraph', text: '' }]);
+    if (curBlocks.length === 1) {
+      commitBlocks([{ id: curBlocks[0].id, type: 'paragraph', text: '' }]);
       setBlockMenuId(null);
       return;
     }
-    const prevId = blocks[Math.max(0, index - 1)]?.id;
-    const next = blocks.filter((_, idx) => idx !== index);
+    const prevId = curBlocks[Math.max(0, index - 1)]?.id;
+    const next = curBlocks.filter((_, idx) => idx !== index);
     commitBlocks(next);
     setBlockMenuId(null);
     setSelectedBlockIds([]);
@@ -5811,35 +7504,39 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
     replaceCurrentIfEmptyOrSelected = false
   ) => {
     if (readOnly || incoming.length === 0) return;
-    const clones = incoming.map(cloneBlockFresh);
+    measure('editor:paste:insert', () => {
+      const curBlocks = blocksRef.current;
+      const curSel = selectedBlockIdsRef.current;
+      const clones = incoming.map(cloneBlockFresh);
 
-    if (selectedBlockIds.length > 0) {
-      const set = new Set(selectedBlockIds);
-      const firstSelectedIdx = blocks.findIndex((b) => set.has(b.id));
-      const remaining = blocks.filter((b) => !set.has(b.id));
-      const insertAt = Math.max(0, Math.min(firstSelectedIdx, remaining.length));
-      remaining.splice(insertAt, 0, ...clones);
-      commitBlocks(remaining);
-      setSelectedBlockIds(clones.map((c) => c.id));
-      return;
-    }
+      if (curSel.length > 0) {
+        const set = new Set(curSel);
+        const firstSelectedIdx = curBlocks.findIndex((b) => set.has(b.id));
+        const remaining = curBlocks.filter((b) => !set.has(b.id));
+        const insertAt = Math.max(0, Math.min(firstSelectedIdx, remaining.length));
+        remaining.splice(insertAt, 0, ...clones);
+        commitBlocks(remaining);
+        setSelectedBlockIds(clones.map((c) => c.id));
+        return;
+      }
 
-    const cur = blocks[index];
-    const shouldReplaceCurrent =
-      replaceCurrentIfEmptyOrSelected &&
-      cur &&
-      stripInlineFormatting(cur.text).trim() === '' &&
-      cur.type === 'paragraph';
+      const cur = curBlocks[index];
+      const shouldReplaceCurrent =
+        replaceCurrentIfEmptyOrSelected &&
+        cur &&
+        stripInlineFormatting(cur.text).trim() === '' &&
+        cur.type === 'paragraph';
 
-    const next = [...blocks];
-    if (shouldReplaceCurrent) {
-      next.splice(index, 1, ...clones);
-    } else {
-      next.splice(index + 1, 0, ...clones);
-    }
-    commitBlocks(next);
-    const lastClone = clones[clones.length - 1];
-    if (lastClone) focusBlock(lastClone.id);
+      const next = [...curBlocks];
+      if (shouldReplaceCurrent) {
+        next.splice(index, 1, ...clones);
+      } else {
+        next.splice(index + 1, 0, ...clones);
+      }
+      commitBlocks(next);
+      const lastClone = clones[clones.length - 1];
+      if (lastClone) focusBlock(lastClone.id);
+    });
   };
 
   const insertPastedClipboardBlocksAt = (
@@ -6939,8 +8636,9 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
   };
 
   const filteredSlashCommands = useMemo(() => {
-    if (!slashMenu) return [];
-    const q = slashMenu.query.trim().toLowerCase();
+    const sm = slashMenu;
+    if (!sm) return EMPTY_SLASH_COMMANDS;
+    const q = sm.query.trim().toLowerCase();
     if (!q) return SLASH_COMMANDS;
     return SLASH_COMMANDS.filter(
       (cmd) =>
@@ -6950,68 +8648,250 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
     );
   }, [slashMenu]);
 
-  const handleTextChange = (block: EditorBlock, value: string) => {
-    if (readOnly) return;
-    const plain = stripInlineFormatting(value);
-    if (block.type === 'paragraph') {
-      if (plain === '# ') return updateBlock(block.id, { type: 'h1', text: '' });
-      if (plain === '## ') return updateBlock(block.id, { type: 'h2', text: '' });
-      if (plain === '### ') return updateBlock(block.id, { type: 'h3', text: '' });
-      if (plain === '#### ') return updateBlock(block.id, { type: 'h4', text: '' });
-      if (plain === '##### ') return updateBlock(block.id, { type: 'h5', text: '' });
-      if (plain === '###### ') return updateBlock(block.id, { type: 'h6', text: '' });
-      if (plain === '- ' || plain === '* ')
-        return updateBlock(block.id, { type: 'bullet', text: '' });
-      if (plain === '1. ')
-        return updateBlock(block.id, { type: 'numbered', text: '' });
-      if (plain === '[] ' || plain === '- [ ] ')
-        return updateBlock(block.id, { type: 'todo', checked: false, text: '' });
-      if (plain === '> ')
-        return updateBlock(block.id, { type: 'quote', text: '' });
-      if (plain === '---') {
-        const idx = blocks.findIndex((b) => b.id === block.id);
-        const next = blocks.map((b) =>
-          b.id === block.id
-            ? { ...b, type: 'divider' as BlockType, text: '' }
-            : b
-        );
-        const after = createBlockOfType('paragraph', '');
-        next.splice(idx + 1, 0, after);
-        commitBlocks(next);
-        focusBlock(after.id);
-        return;
+  const handleLargePlainTextPaste = useCallback(
+    (rawText: string, targetBlockId?: string) => {
+      if (readOnlyRef.current) return;
+      const curBlocks = blocksRef.current;
+      const curSel = selectedBlockIdsRef.current;
+      const detectedLang = measure('editor:paste:parse', () =>
+        detectCodeLanguage(rawText)
+      );
+      const codeBlock: EditorBlock = {
+        id: makeId(),
+        type: 'code',
+        language: detectedLang,
+        text: rawText,
+      };
+      measure('editor:paste:insert', () => {
+        if (curSel.length > 0) {
+          const set = new Set(curSel);
+          const firstSelectedIdx = Math.max(
+            0,
+            curBlocks.findIndex((b) => set.has(b.id))
+          );
+          const remaining = curBlocks.filter((b) => !set.has(b.id));
+          const insertAt = Math.max(
+            0,
+            Math.min(firstSelectedIdx, remaining.length)
+          );
+          remaining.splice(insertAt, 0, codeBlock);
+          pendingCodePasteBlockIdRef.current = codeBlock.id;
+          pendingCodePasteEmittedRef.current = false;
+          commitBlocks(remaining, { structural: true, flushImmediate: true });
+          setSelectedBlockIds([codeBlock.id]);
+        } else {
+          const rawIdx = targetBlockId
+            ? curBlocks.findIndex((b) => b.id === targetBlockId)
+            : curBlocks.length - 1;
+          const index = rawIdx >= 0 ? rawIdx : curBlocks.length - 1;
+          const cur = curBlocks[index];
+          const shouldReplace =
+            Boolean(cur) &&
+            cur.type === 'paragraph' &&
+            stripInlineFormatting(cur.text).trim() === '';
+          const next = [...curBlocks];
+          if (shouldReplace) {
+            next.splice(index, 1, codeBlock);
+          } else {
+            next.splice(index + 1, 0, codeBlock);
+          }
+          pendingCodePasteBlockIdRef.current = codeBlock.id;
+          pendingCodePasteEmittedRef.current = false;
+          commitBlocks(next, { structural: true, flushImmediate: true });
+          focusBlock(codeBlock.id);
+        }
+      });
+      if (codePasteToastTimerRef.current !== null) {
+        window.clearTimeout(codePasteToastTimerRef.current);
       }
-      const fenceMatch = /^```([a-z0-9#+-]*)\s$/i.exec(plain);
-      if (plain === '```' || fenceMatch) {
-        const lang = fenceMatch?.[1]
-          ? normalizeCodeLanguage(fenceMatch[1])
-          : 'auto';
-        return updateBlock(block.id, {
-          type: 'code',
-          language: lang,
-          text: '',
-        });
+      setCodePasteToast({ blockId: codeBlock.id, rawText });
+      codePasteToastTimerRef.current = window.setTimeout(() => {
+        setCodePasteToast(null);
+        codePasteToastTimerRef.current = null;
+      }, 12000);
+    },
+    [commitBlocks]
+  );
+
+  const handleConvertCodePasteToParagraphs = useCallback(() => {
+    if (readOnlyRef.current || !codePasteToast) return;
+    const curBlocks = blocksRef.current;
+    const targetIdx = curBlocks.findIndex(
+      (b) => b.id === codePasteToast.blockId
+    );
+    const sourceText =
+      targetIdx >= 0 ? curBlocks[targetIdx].text : codePasteToast.rawText;
+    const paragraphBlocks = measure('editor:paste:parse', () => {
+      const lines = sourceText.replace(/\r\n?/g, '\n').split('\n');
+      return lines.length > 0
+        ? lines.map((line) => ({
+            id: makeId(),
+            type: 'paragraph' as BlockType,
+            text: line,
+          }))
+        : [{ id: makeId(), type: 'paragraph' as BlockType, text: '' }];
+    });
+    const replaceLastHistoryStep = pendingCodePasteEmittedRef.current;
+    pendingCodePasteBlockIdRef.current = null;
+    pendingCodePasteEmittedRef.current = false;
+    measure('editor:paste:insert', () => {
+      const next = [...curBlocks];
+      if (targetIdx >= 0) {
+        next.splice(targetIdx, 1, ...paragraphBlocks);
+      } else {
+        next.push(...paragraphBlocks);
       }
-      if (plain === '$$')
-        return updateBlock(block.id, { type: 'math', text: '' });
+      commitBlocks(next, {
+        structural: true,
+        flushImmediate: true,
+        replaceLastHistoryStep,
+      });
+      if (paragraphBlocks[0]) {
+        focusBlock(paragraphBlocks[0].id);
+      }
+    });
+    if (codePasteToastTimerRef.current !== null) {
+      window.clearTimeout(codePasteToastTimerRef.current);
+      codePasteToastTimerRef.current = null;
     }
+    setCodePasteToast(null);
+  }, [codePasteToast, commitBlocks]);
 
-    updateBlock(block.id, { text: value });
+  const handleChangeBlockTextById = useCallback(
+    (value: string, blockId?: string) => {
+      if (readOnlyRef.current || !blockId) return;
+      const curBlocks = blocksRef.current;
+      const idx = curBlocks.findIndex((b) => b.id === blockId);
+      if (idx < 0) return;
+      const block = curBlocks[idx];
 
-    const slashMatch = /(?:^|\s)[\/\\]([a-z0-9_-]*)$/i.exec(plain);
-    if (slashMatch && block.type !== 'code' && block.type !== 'math') {
-      openSlashMenuForBlock(block.id, slashMatch[1] || '', false);
-    } else if (slashMenu?.blockId === block.id) {
-      // If user clicked '+' to open menu and starts typing regular text, close menu cleanly
-      setSlashMenu(null);
-    }
-  };
+      // Only check prefix shortcuts on short paragraph lines (avoids scanning huge notes)
+      if (block.type === 'paragraph' && value.length <= 48) {
+        const plain = value.includes('<') ? stripInlineFormatting(value) : value;
+        if (plain === '# ') return updateBlock(block.id, { type: 'h1', text: '' });
+        if (plain === '## ') return updateBlock(block.id, { type: 'h2', text: '' });
+        if (plain === '### ') return updateBlock(block.id, { type: 'h3', text: '' });
+        if (plain === '#### ') return updateBlock(block.id, { type: 'h4', text: '' });
+        if (plain === '##### ') return updateBlock(block.id, { type: 'h5', text: '' });
+        if (plain === '###### ') return updateBlock(block.id, { type: 'h6', text: '' });
+        if (plain === '- ' || plain === '* ')
+          return updateBlock(block.id, { type: 'bullet', text: '' });
+        if (plain === '1. ')
+          return updateBlock(block.id, { type: 'numbered', text: '' });
+        if (plain === '[] ' || plain === '- [ ] ')
+          return updateBlock(block.id, { type: 'todo', checked: false, text: '' });
+        if (plain === '> ')
+          return updateBlock(block.id, { type: 'quote', text: '' });
+        if (plain === '---') {
+          const next = curBlocks.map((b) =>
+            b.id === block.id
+              ? { ...b, type: 'divider' as BlockType, text: '' }
+              : b
+          );
+          const after = createBlockOfType('paragraph', '');
+          next.splice(idx + 1, 0, after);
+          commitBlocks(next, { structural: true, flushImmediate: true });
+          focusBlock(after.id);
+          return;
+        }
+        const fenceMatch = /^```([a-z0-9#+-]*)\s$/i.exec(plain);
+        if (plain === '```' || fenceMatch) {
+          const lang = fenceMatch?.[1]
+            ? normalizeCodeLanguage(fenceMatch[1])
+            : 'auto';
+          return updateBlock(block.id, {
+            type: 'code',
+            language: lang,
+            text: '',
+          });
+        }
+        if (plain === '$$')
+          return updateBlock(block.id, { type: 'math', text: '' });
+      }
 
-  const handleKeyDown = (
+      // Plain inline edit: update ONLY the changed block in blocksRef without calling setBlocks
+      if (block.text !== value) {
+        const nextBlocks = curBlocks.slice();
+        nextBlocks[idx] = { ...block, text: value };
+        blocksRef.current = nextBlocks;
+      }
+
+      const rowEl = blockRowRefs.current[block.id];
+      if (rowEl) {
+        const isRowEmpty =
+          (value.includes('<')
+            ? stripInlineFormatting(value).trim()
+            : value.trim()) === '' && (block.childrenText ?? '').trim() === '';
+        rowEl.dataset.rowEmpty = isRowEmpty ? 'true' : 'false';
+      }
+
+      if (
+        block.type !== 'code' &&
+        block.type !== 'math' &&
+        (value.includes('/') ||
+          value.includes('\\') ||
+          slashMenuRef.current?.blockId === block.id)
+      ) {
+        const tailRaw = value.length > 160 ? value.slice(-160) : value;
+        const plainTail = tailRaw.includes('<')
+          ? stripInlineFormatting(tailRaw)
+          : tailRaw;
+        const slashMatch = /(?:^|\s)[\/\\]([a-z0-9_-]*)$/i.exec(plainTail);
+        if (slashMatch) {
+          openSlashMenuForBlock(block.id, slashMatch[1] || '', false);
+        } else if (slashMenuRef.current?.blockId === block.id) {
+          setSlashMenu(null);
+        }
+      }
+
+      scheduleDebouncedEmission({ structural: false });
+    },
+    [commitBlocks, scheduleDebouncedEmission, updateBlock]
+  );
+
+  const handleCompositionStart = useCallback(() => {
+    isComposingRef.current = true;
+  }, []);
+
+  const handleCompositionEnd = useCallback(
+    (finalValue: string, blockId?: string) => {
+      isComposingRef.current = false;
+      if (readOnlyRef.current) return;
+      if (blockId) {
+        const curBlocks = blocksRef.current;
+        const idx = curBlocks.findIndex((b) => b.id === blockId);
+        if (idx >= 0 && curBlocks[idx].text !== finalValue) {
+          const nextBlocks = curBlocks.slice();
+          nextBlocks[idx] = { ...curBlocks[idx], text: finalValue };
+          blocksRef.current = nextBlocks;
+          const rowEl = blockRowRefs.current[blockId];
+          if (rowEl) {
+            const isRowEmpty =
+              (finalValue.includes('<')
+                ? stripInlineFormatting(finalValue).trim()
+                : finalValue.trim()) === '' &&
+              (curBlocks[idx].childrenText ?? '').trim() === '';
+            rowEl.dataset.rowEmpty = isRowEmpty ? 'true' : 'false';
+          }
+        }
+      }
+      dirtyRef.current = true;
+      lastInputAtRef.current = Date.now();
+      flushPendingEmission(activeNoteIdRef.current, true);
+    },
+    [flushPendingEmission]
+  );
+
+  const handleKeyDownById = (
     e: React.KeyboardEvent<HTMLDivElement | HTMLTextAreaElement | HTMLInputElement>,
-    block: EditorBlock,
-    index: number
+    blockId?: string
   ) => {
+    if (!blockId) return;
+    const curBlocks = blocksRef.current;
+    const index = curBlocks.findIndex((b) => b.id === blockId);
+    const block = index >= 0 ? curBlocks[index] : null;
+    if (!block) return;
+
     // Copy link to block shortcut: Alt + Shift + L
     if (e.altKey && e.shiftKey && e.key.toLowerCase() === 'l') {
       e.preventDefault();
@@ -7024,12 +8904,11 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
     // Duplicate block shortcut: Ctrl/Cmd + D
     if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'd') {
       e.preventDefault();
-      duplicateBlock(index, selectedBlockIds);
+      duplicateBlock(index, selectedBlockIdsRef.current);
       return;
     }
 
     // Multi-block Ctrl/Cmd + A:
-    // First Ctrl+A selects current block text; second Ctrl+A (when full block selected) selects ALL blocks!
     if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'a') {
       const target = e.currentTarget;
       const sel = window.getSelection();
@@ -7039,8 +8918,8 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
         if (blockPlain.length === 0 || selPlain.length >= blockPlain.length) {
           e.preventDefault();
           sel.removeAllRanges();
-          setSelectionAnchorId(blocks[0]?.id ?? block.id);
-          setSelectedBlockIds(blocks.map((b) => b.id));
+          setSelectionAnchorId(curBlocks[0]?.id ?? block.id);
+          setSelectedBlockIds(curBlocks.map((b) => b.id));
           editorContainerRef.current?.focus();
           return;
         }
@@ -7055,7 +8934,7 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
         const range = sel.getRangeAt(0);
         const textLen = (target.textContent || '').replace(/\u200B/g, '').length;
         const nextIdx = e.key === 'ArrowDown' ? index + 1 : index - 1;
-        if (nextIdx >= 0 && nextIdx < blocks.length) {
+        if (nextIdx >= 0 && nextIdx < curBlocks.length) {
           const pre = document.createRange();
           pre.selectNodeContents(target);
           pre.setEnd(range.endContainer, range.endOffset);
@@ -7068,9 +8947,9 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
           if ((e.key === 'ArrowDown' && atEnd) || (e.key === 'ArrowUp' && atStart)) {
             e.preventDefault();
             sel.removeAllRanges();
-            const anchor = selectionAnchorId || block.id;
+            const anchor = selectionAnchorIdRef.current || block.id;
             setSelectionAnchorId(anchor);
-            selectBlockRange(anchor, blocks[nextIdx].id);
+            selectBlockRange(anchor, curBlocks[nextIdx].id);
             editorContainerRef.current?.focus();
             return;
           }
@@ -7099,7 +8978,8 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
       return;
     }
 
-    if (slashMenu && slashMenu.blockId === block.id) {
+    const curSlash = slashMenuRef.current;
+    if (curSlash && curSlash.blockId === block.id) {
       if (e.key === 'ArrowDown') {
         e.preventDefault();
         setSlashMenu((s) =>
@@ -7133,9 +9013,9 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
       }
       if (e.key === 'Enter') {
         e.preventDefault();
-        const chosen = filteredSlashCommands[slashMenu.activeIndex];
+        const chosen = filteredSlashCommands[curSlash.activeIndex];
         if (chosen) {
-          const resolved = resolveSlashCommandSelection(chosen, slashMenu.query);
+          const resolved = resolveSlashCommandSelection(chosen, curSlash.query);
           convertBlockType(
             block.id,
             resolved.type,
@@ -7191,7 +9071,7 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
     }
 
     const plainText = stripInlineFormatting(block.text);
-    if (e.key === 'Backspace' && plainText === '' && blocks.length > 1) {
+    if (e.key === 'Backspace' && plainText === '' && curBlocks.length > 1) {
       if (block.type !== 'paragraph') {
         e.preventDefault();
         updateBlock(block.id, { type: 'paragraph', checked: false });
@@ -7202,6 +9082,407 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
     }
   };
 
+  // Stable ref-backed handlers passed to memoized BlockRow so typing never changes row callbacks
+  const rowHandlersRef = useRef({
+    handleBlockMouseDownCapture,
+    handleGripPointerDown,
+    handleKeyDownById,
+    openSlashMenuForBlock,
+    focusBlock,
+    convertBlockType,
+    setBlocksColorOrBg,
+    handleCopyLinkToBlock,
+    duplicateBlock,
+    insertBlockAfter,
+    moveBlock,
+    deleteBlock,
+    insertStructuredBlocksAfterIndex,
+    insertPastedClipboardBlocksAt,
+    resolveSlashCommandSelection,
+    applyBlocksState,
+    commitBlocks,
+    handleLargePlainTextPaste,
+  });
+  rowHandlersRef.current = {
+    handleBlockMouseDownCapture,
+    handleGripPointerDown,
+    handleKeyDownById,
+    openSlashMenuForBlock,
+    focusBlock,
+    convertBlockType,
+    setBlocksColorOrBg,
+    handleCopyLinkToBlock,
+    duplicateBlock,
+    insertBlockAfter,
+    moveBlock,
+    deleteBlock,
+    insertStructuredBlocksAfterIndex,
+    insertPastedClipboardBlocksAt,
+    resolveSlashCommandSelection,
+    applyBlocksState,
+    commitBlocks,
+    handleLargePlainTextPaste,
+  };
+
+  const handleRowRef = useCallback((id: string, el: HTMLDivElement | null) => {
+    blockRowRefs.current[id] = el;
+  }, []);
+  const handleInputRef = useCallback(
+    (
+      key: string,
+      el: HTMLDivElement | HTMLTextAreaElement | HTMLInputElement | null
+    ) => {
+      inputRefs.current[key] = el;
+    },
+    []
+  );
+  const handleMenuTriggerRef = useCallback(
+    (id: string, el: HTMLButtonElement | null) => {
+      menuTriggerRefs.current[id] = el;
+    },
+    []
+  );
+  const handleRowPointerDownCaptureCb = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>, id: string) => {
+      rowHandlersRef.current.handleBlockMouseDownCapture(e, id);
+    },
+    []
+  );
+  const handleRowClickCb = useCallback(
+    (e: React.MouseEvent<HTMLDivElement>, id: string) => {
+      if (selectedBlockIdsRef.current.length === 0) return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target?.closest(
+          'button, input, textarea, select, [data-block-menu-root="true"]'
+        )
+      ) {
+        return;
+      }
+      const sel = window.getSelection();
+      if (!sel || sel.isCollapsed) {
+        setSelectedBlockIds([]);
+        setSelectionAnchorId(null);
+        setNativeSelectionInfo(null);
+        if (!readOnlyRef.current) {
+          rowHandlersRef.current.focusBlock(id);
+        }
+      }
+    },
+    []
+  );
+  const handleRowContextMenuCb = useCallback(
+    (e: React.MouseEvent<HTMLDivElement>, id: string) => {
+      if (readOnlyRef.current) return;
+      const curSel = selectedBlockIdsRef.current;
+      if (curSel.length > 0 && curSel.includes(id)) {
+        e.preventDefault();
+        e.stopPropagation();
+        setBlockMenuPoint({ x: e.clientX, y: e.clientY });
+        setBlockMenuId(id);
+      }
+    },
+    []
+  );
+  const handleOpenSlashFromButtonCb = useCallback((id: string) => {
+    if (slashMenuRef.current?.blockId === id) {
+      setSlashMenu(null);
+    } else {
+      if (lastPointerTypeRef.current !== 'touch') {
+        rowHandlersRef.current.focusBlock(id);
+      }
+      rowHandlersRef.current.openSlashMenuForBlock(id, '', true);
+    }
+  }, []);
+  const handleOpenBlockMenuFromButtonCb = useCallback(
+    (id: string, shiftKey: boolean, ctrlOrMetaKey: boolean) => {
+      if (suppressNextGripClickRef.current === id) {
+        suppressNextGripClickRef.current = null;
+        return;
+      }
+      if (shiftKey) {
+        const anchor =
+          selectionAnchorIdRef.current || focusedBlockIdRef.current || id;
+        setSelectionAnchorId(anchor);
+        const cur = blocksRef.current;
+        const aIdx = cur.findIndex((b) => b.id === anchor);
+        const tIdx = cur.findIndex((b) => b.id === id);
+        if (aIdx >= 0 && tIdx >= 0) {
+          setSelectedBlockIds(
+            cur.slice(Math.min(aIdx, tIdx), Math.max(aIdx, tIdx) + 1).map((b) => b.id)
+          );
+        }
+        setBlockMenuId(null);
+        return;
+      }
+      if (ctrlOrMetaKey) {
+        setSelectionAnchorId(id);
+        setSelectedBlockIds((prev) =>
+          prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
+        );
+        setBlockMenuId(null);
+        return;
+      }
+      setBlockMenuPoint(null);
+      setBlockMenuId((cur) => (cur === id ? null : id));
+    },
+    []
+  );
+  const handleOpenBlockMenuContextMenuCb = useCallback(
+    (id: string, fromGrip: boolean) => {
+      if (
+        fromGrip &&
+        (lastPointerTypeRef.current === 'touch' ||
+          draggedIdRef.current === id ||
+          performance.now() < suppressGripContextMenuUntilRef.current)
+      ) {
+        return;
+      }
+      setSlashMenu(null);
+      setBlockMenuPoint(null);
+      setBlockMenuId((cur) => (fromGrip && cur === id ? null : id));
+    },
+    []
+  );
+  const handleGripPointerDownCb = useCallback(
+    (
+      e: React.PointerEvent<HTMLElement>,
+      id: string,
+      options?: { holdOnly?: boolean }
+    ) => {
+      rowHandlersRef.current.handleGripPointerDown(e, id, options);
+    },
+    []
+  );
+  const handleToggleSectionOpenCb = useCallback((id: string) => {
+    const next = blocksRef.current.map((b) =>
+      b.id === id ? { ...b, open: !b.open } : b
+    );
+    rowHandlersRef.current.applyBlocksState(next);
+  }, []);
+  const handleRequestEditBlockCb = useCallback((key?: string) => {
+    if (!key) return;
+    editingBlockKeyRef.current = key;
+    setEditingBlockKey(key);
+  }, []);
+  const handleFocusRichBlockCb = useCallback((id?: string) => {
+    if (!id) return;
+    setFocusedBlockId(id);
+    const el = inputRefs.current[id];
+    if (el instanceof HTMLDivElement && pendingFontSizeRef.current !== null) {
+      const pending = pendingFontSizeRef.current;
+      pendingFontSizeRef.current = null;
+      applyFontSizeAtSelection(el, pending);
+    }
+  }, []);
+  const handleFocusPlainBlockCb = useCallback((id: string) => {
+    setFocusedBlockId(id);
+    if (selectedBlockIdsRef.current.length > 0) {
+      setSelectedBlockIds([]);
+      setSelectionAnchorId(null);
+    }
+  }, []);
+  const handleKeyDownRichCb = useCallback(
+    (e: React.KeyboardEvent<HTMLDivElement>, id?: string) => {
+      rowHandlersRef.current.handleKeyDownById(e, id);
+    },
+    []
+  );
+  const handlePasteStructuredByIdCb = useCallback(
+    (incoming: EditorBlock[], id?: string) => {
+      const idx = id
+        ? blocksRef.current.findIndex((b) => b.id === id)
+        : blocksRef.current.length - 1;
+      rowHandlersRef.current.insertStructuredBlocksAfterIndex(
+        Math.max(0, idx),
+        incoming,
+        true
+      );
+    },
+    []
+  );
+  const handlePasteClipboardByIdCb = useCallback(
+    (incoming: PastedClipboardBlock[], id?: string) => {
+      const idx = id
+        ? blocksRef.current.findIndex((b) => b.id === id)
+        : blocksRef.current.length - 1;
+      rowHandlersRef.current.insertPastedClipboardBlocksAt(
+        Math.max(0, idx),
+        incoming
+      );
+    },
+    []
+  );
+  const handlePasteLargePlainTextByIdCb = useCallback(
+    (text: string, id?: string) => {
+      rowHandlersRef.current.handleLargePlainTextPaste(text, id);
+    },
+    []
+  );
+  const handleInsertParagraphAfterCb = useCallback((id: string) => {
+    const idx = blocksRef.current.findIndex((b) => b.id === id);
+    rowHandlersRef.current.insertBlockAfter(
+      Math.max(0, idx),
+      'paragraph',
+      false
+    );
+  }, []);
+  const handleUnwrapColumnsCb = useCallback(
+    (id: string, extracted: EditorBlock[]) => {
+      const next = [...blocksRef.current];
+      const idx = next.findIndex((b) => b.id === id);
+      if (idx >= 0) {
+        next.splice(idx, 1, ...extracted);
+        rowHandlersRef.current.commitBlocks(next);
+        if (extracted[0]) rowHandlersRef.current.focusBlock(extracted[0].id);
+      }
+    },
+    []
+  );
+  const handlePopOutColumnBlockCb = useCallback(
+    (id: string, extracted: EditorBlock, direction: 'above' | 'below') => {
+      const next = [...blocksRef.current];
+      const idx = next.findIndex((b) => b.id === id);
+      if (idx >= 0) {
+        next.splice(direction === 'above' ? idx : idx + 1, 0, extracted);
+        rowHandlersRef.current.commitBlocks(next);
+        rowHandlersRef.current.focusBlock(extracted.id);
+      }
+    },
+    []
+  );
+  const handleColumnsSetEditingKeyCb = useCallback((nextKey: string | null) => {
+    editingBlockKeyRef.current = nextKey;
+    setEditingBlockKey(nextKey);
+  }, []);
+  const handleColumnsFocusParentCb = useCallback((id: string) => {
+    setFocusedBlockId(id);
+  }, []);
+  const handleTurnIntoCb = useCallback((id: string, nextType: string) => {
+    const isSel =
+      selectedBlockIdsRef.current.includes(id) &&
+      selectedBlockIdsRef.current.length > 0;
+    const overrideIds = isSel ? selectedBlockIdsRef.current : undefined;
+    if (nextType.startsWith('canvas:')) {
+      const starter = (nextType.split(':')[1] ||
+        'blank') as UnifiedStudioStarter;
+      rowHandlersRef.current.convertBlockType(
+        id,
+        'canvas',
+        false,
+        overrideIds,
+        'excaliself',
+        starter
+      );
+      return;
+    }
+    rowHandlersRef.current.convertBlockType(
+      id,
+      nextType as BlockType,
+      false,
+      overrideIds
+    );
+  }, []);
+  const handleSetBlockColorCb = useCallback(
+    (
+      id: string,
+      color: EditorColorId | null,
+      mode: 'text' | 'bg' | 'default'
+    ) => {
+      const curSel = selectedBlockIdsRef.current;
+      const targets = curSel.includes(id) && curSel.length > 0 ? curSel : [id];
+      rowHandlersRef.current.setBlocksColorOrBg(targets, color, mode);
+    },
+    []
+  );
+  const handleCopyLinkToBlockCb = useCallback((id: string) => {
+    void rowHandlersRef.current.handleCopyLinkToBlock(id);
+  }, []);
+  const handleDuplicateBlockByIdCb = useCallback((id: string) => {
+    const idx = blocksRef.current.findIndex((b) => b.id === id);
+    const curSel = selectedBlockIdsRef.current;
+    rowHandlersRef.current.duplicateBlock(
+      Math.max(0, idx),
+      curSel.includes(id) ? curSel : undefined
+    );
+  }, []);
+  const handleAddBelowByIdCb = useCallback((id: string) => {
+    const idx = blocksRef.current.findIndex((b) => b.id === id);
+    setBlockMenuId(null);
+    rowHandlersRef.current.insertBlockAfter(Math.max(0, idx), 'paragraph', true);
+  }, []);
+  const handleMoveUpByIdCb = useCallback((id: string) => {
+    const idx = blocksRef.current.findIndex((b) => b.id === id);
+    if (idx > 0) rowHandlersRef.current.moveBlock(idx, idx - 1);
+  }, []);
+  const handleMoveDownByIdCb = useCallback((id: string) => {
+    const idx = blocksRef.current.findIndex((b) => b.id === id);
+    if (idx >= 0) rowHandlersRef.current.moveBlock(idx, idx + 1);
+  }, []);
+  const handleDeleteBlockByIdCb = useCallback((id: string) => {
+    const idx = blocksRef.current.findIndex((b) => b.id === id);
+    const curSel = selectedBlockIdsRef.current;
+    rowHandlersRef.current.deleteBlock(
+      Math.max(0, idx),
+      curSel.includes(id) ? curSel : undefined
+    );
+  }, []);
+  const handleSelectSlashCommandCb = useCallback(
+    (id: string, cmd: SlashCommandItem, query: string) => {
+      const resolved = rowHandlersRef.current.resolveSlashCommandSelection(
+        cmd,
+        query
+      );
+      rowHandlersRef.current.convertBlockType(
+        id,
+        resolved.type,
+        true,
+        undefined,
+        resolved.canvasVisualMode,
+        resolved.studioStarter
+      );
+    },
+    []
+  );
+  const handleSelectTocHeadingCb = useCallback((headingText: string) => {
+    const targetBlk = blocksRef.current.find(
+      (b) => stripInlineFormatting(b.text).trim() === headingText.trim()
+    );
+    if (targetBlk) {
+      const rowEl = blockRowRefs.current[targetBlk.id];
+      rowEl?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+  }, []);
+
+  const hasTocBlock = useMemo(
+    () => blocks.some((b) => b.type === 'toc'),
+    [blocks]
+  );
+  const tocHeadings = useMemo(() => {
+    if (!hasTocBlock) return undefined;
+    return blocks
+      .filter((b) =>
+        [
+          'h1',
+          'h2',
+          'h3',
+          'h4',
+          'h5',
+          'h6',
+          'toggle_h1',
+          'toggle_h2',
+          'toggle_h3',
+        ].includes(b.type)
+      )
+      .map((b) => ({
+        id: b.id,
+        level: b.type.startsWith('toggle_h')
+          ? Number(b.type.replace('toggle_h', ''))
+          : Number(b.type.slice(1)),
+        text: stripInlineFormatting(b.text),
+      }));
+  }, [blocks, hasTocBlock]);
+
   let runNumber = 0;
   let lastRunNumStyle: NumberedListStyle | null = null;
 
@@ -7210,6 +9491,15 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
       ref={editorContainerRef}
       tabIndex={-1}
       data-block-editor="true"
+      onBlur={(e) => {
+        if (
+          !readOnlyRef.current &&
+          (!e.relatedTarget ||
+            !editorContainerRef.current?.contains(e.relatedTarget as Node))
+        ) {
+          flushPendingEmission(activeNoteIdRef.current, true);
+        }
+      }}
       onPointerDownCapture={(e) => {
         if (e.pointerType === 'touch' || e.pointerType === 'pen' || e.pointerType === 'mouse') {
           lastPointerTypeRef.current = e.pointerType;
@@ -7281,7 +9571,6 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
           if (!safeHref) {
             e.preventDefault();
           }
-          // Native <a target="_blank" rel="noopener noreferrer"> opens web links cleanly
           return;
         }
 
@@ -7312,7 +9601,7 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
       onCopy={(e) => {
         if (selectedBlockIds.length > 0) {
           const set = new Set(selectedBlockIds);
-          const selBlocks = blocks.filter((b) => set.has(b.id));
+          const selBlocks = blocksRef.current.filter((b) => set.has(b.id));
           if (selBlocks.length === 0) return;
           e.preventDefault();
           copyBlocksToClipboard(e.clipboardData, selBlocks);
@@ -7339,11 +9628,12 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
         if (readOnly) return;
         if (selectedBlockIds.length > 0) {
           const set = new Set(selectedBlockIds);
-          const selBlocks = blocks.filter((b) => set.has(b.id));
+          const curBlocks = blocksRef.current;
+          const selBlocks = curBlocks.filter((b) => set.has(b.id));
           if (selBlocks.length === 0) return;
           e.preventDefault();
           copyBlocksToClipboard(e.clipboardData, selBlocks);
-          const firstIdx = blocks.findIndex((b) => set.has(b.id));
+          const firstIdx = curBlocks.findIndex((b) => set.has(b.id));
           deleteBlock(Math.max(0, firstIdx), selectedBlockIds);
           return;
         }
@@ -7375,38 +9665,54 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
         if (readOnly || selectedBlockIds.length === 0) return;
         measure('editor:pasteBlocks', () => {
         e.preventDefault();
+        const curBlocks = blocksRef.current;
         const set = new Set(selectedBlockIds);
         const firstIdx = Math.max(
           0,
-          blocks.findIndex((b) => set.has(b.id))
+          curBlocks.findIndex((b) => set.has(b.id))
         );
         const blocksJson = e.clipboardData.getData('application/x-jivanlekh-blocks');
         if (blocksJson) {
-          try {
-            const parsed = JSON.parse(blocksJson);
-            if (Array.isArray(parsed) && parsed.length > 0) {
-              insertStructuredBlocksAfterIndex(firstIdx, parsed as EditorBlock[], true);
-              return;
+          const parsed = measure('editor:paste:parse', () => {
+            try {
+              const raw = JSON.parse(blocksJson);
+              return Array.isArray(raw) && raw.length > 0
+                ? (raw as EditorBlock[])
+                : null;
+            } catch {
+              return null;
             }
-          } catch {
-            // Fall through
+          });
+          if (parsed) {
+            insertStructuredBlocksAfterIndex(firstIdx, parsed, true);
+            return;
           }
         }
         const html = e.clipboardData.getData('text/html');
         const plain = e.clipboardData.getData('text/plain');
-        if (
-          plain &&
-          looksLikeMarkdownBlockText(plain) &&
-          (!html || !htmlHasSemanticRichStructure(html))
-        ) {
-          const mdBlocks = parseMarkdownToBlocks(plain);
+        const detection = measure('editor:paste:detect', () => {
+          const normalizedPlain = (plain || '').replace(/\r\n/g, '\n');
+          const hasMdBlock = Boolean(plain) && looksLikeMarkdownBlockText(plain);
+          const hasRichHtml = Boolean(html) && htmlHasSemanticRichStructure(html);
+          const lines = normalizedPlain ? normalizedPlain.split('\n') : [];
+          const isLargePlainNoMd =
+            lines.length > 300 && !hasMdBlock && !hasMarkdownBlockSyntaxInLines(lines);
+          return { normalizedPlain, hasMdBlock, hasRichHtml, isLargePlainNoMd };
+        });
+
+        if (plain && detection.hasMdBlock && !detection.hasRichHtml) {
+          const mdBlocks = measure('editor:paste:parse', () =>
+            parseMarkdownToBlocks(plain)
+          );
           if (mdBlocks.length > 0) {
             insertStructuredBlocksAfterIndex(firstIdx, mdBlocks, true);
             return;
           }
         }
-        if (html) {
-          const parsedBlocks = clipboardHtmlToStoredBlocks(html);
+        if (html && detection.hasRichHtml) {
+          const parsedBlocks = measure('editor:paste:parse', () =>
+            clipboardHtmlToStoredBlocks(html)
+          );
           if (parsedBlocks.length > 0) {
             insertPastedClipboardBlocksAt(firstIdx, parsedBlocks);
             return;
@@ -7429,7 +9735,13 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
             );
             return;
           }
-          const mdBlocks = parseMarkdownToBlocks(plain);
+          if (detection.isLargePlainNoMd) {
+            handleLargePlainTextPaste(detection.normalizedPlain, curBlocks[firstIdx]?.id);
+            return;
+          }
+          const mdBlocks = measure('editor:paste:parse', () =>
+            parseMarkdownToBlocks(plain)
+          );
           if (mdBlocks.length > 0) {
             insertStructuredBlocksAfterIndex(firstIdx, mdBlocks, true);
             return;
@@ -7467,12 +9779,13 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
           return;
         }
         if (readOnly) return;
+        const curBlocks = blocksRef.current;
         if (e.key === 'Backspace' || e.key === 'Delete') {
           e.preventDefault();
           const set = new Set(selectedBlockIds);
           const firstIdx = Math.max(
             0,
-            blocks.findIndex((b) => set.has(b.id))
+            curBlocks.findIndex((b) => set.has(b.id))
           );
           deleteBlock(firstIdx, selectedBlockIds);
           return;
@@ -7484,7 +9797,7 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
         }
         if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') {
           e.preventDefault();
-          setSelectedBlockIds(blocks.map((b) => b.id));
+          setSelectedBlockIds(curBlocks.map((b) => b.id));
           return;
         }
         if (e.shiftKey && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
@@ -7492,13 +9805,13 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
           const anchor = selectionAnchorId || selectedBlockIds[0];
           const edgeId =
             selectedBlockIds[e.key === 'ArrowDown' ? selectedBlockIds.length - 1 : 0];
-          const edgeIdx = blocks.findIndex((b) => b.id === edgeId);
+          const edgeIdx = curBlocks.findIndex((b) => b.id === edgeId);
           if (edgeIdx >= 0) {
             const nextIdx =
               e.key === 'ArrowDown'
-                ? Math.min(blocks.length - 1, edgeIdx + 1)
+                ? Math.min(curBlocks.length - 1, edgeIdx + 1)
                 : Math.max(0, edgeIdx - 1);
-            selectBlockRange(anchor, blocks[nextIdx].id);
+            selectBlockRange(anchor, curBlocks[nextIdx].id);
           }
         }
       }}
@@ -7529,38 +9842,6 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
         const isSlashHere = !readOnly && slashMenu?.blockId === block.id;
         const isMenuOpen = !readOnly && blockMenuId === block.id;
         const isBlockSelected = selectedBlockIds.includes(block.id);
-        const isToggleHeading =
-          block.type === 'toggle_h1' ||
-          block.type === 'toggle_h2' ||
-          block.type === 'toggle_h3';
-        const toggleHeadingLevel =
-          block.type === 'toggle_h1'
-            ? 1
-            : block.type === 'toggle_h2'
-              ? 2
-              : block.type === 'toggle_h3'
-                ? 3
-                : null;
-
-        const isTextualBlock =
-          block.type === 'paragraph' ||
-          block.type === 'h1' ||
-          block.type === 'h2' ||
-          block.type === 'h3' ||
-          block.type === 'h4' ||
-          block.type === 'h5' ||
-          block.type === 'h6' ||
-          block.type === 'bullet' ||
-          block.type === 'numbered' ||
-          block.type === 'todo' ||
-          block.type === 'quote' ||
-          block.type === 'toggle' ||
-          isToggleHeading;
-        const isEmptyBlock =
-          isTextualBlock &&
-          stripInlineFormatting(block.text).trim() === '' &&
-          (block.childrenText ?? '').trim() === '';
-
         const draggedFromIdx = draggedId
           ? blocks.findIndex((b) => b.id === draggedId)
           : -1;
@@ -7578,6 +9859,7 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
         let menuWords = 0;
         let menuChars = 0;
         let blockTypeDisplayLabel = '';
+        let menuAnchorEl: HTMLElement | null = null;
         if (isMenuOpen) {
           const targetBlocksForMenu = getTargetedBlocks(block.id);
           const targetedPlain = targetBlocksForMenu
@@ -7603,1230 +9885,123 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
             ? 'Jeevan Draw'
             : SLASH_COMMANDS.find((c) => c.type === block.type)?.label ||
               block.type.toUpperCase();
+          const rowIsEmpty =
+            blockRowRefs.current[block.id]?.dataset.rowEmpty === 'true' ||
+            stripInlineFormatting(block.text).trim() === '';
+          menuAnchorEl =
+            (rowIsEmpty
+              ? menuTriggerRefs.current[`${block.id}:plus`]
+              : menuTriggerRefs.current[block.id]) ??
+            menuTriggerRefs.current[block.id] ??
+            blockRowRefs.current[block.id] ??
+            null;
         }
 
+        const needsNotesProp =
+          block.type === 'sketch' ||
+          block.type === 'mindmap' ||
+          block.type === 'network' ||
+          block.type === 'mermaid' ||
+          block.type === 'chart' ||
+          block.type === 'include' ||
+          block.type === 'canvas';
+
         return (
-          <div
+          <BlockRow
             key={block.id}
-            id={`block-${block.id}`}
-            ref={(el) => {
-              blockRowRefs.current[block.id] = el;
-            }}
-            data-block-id={block.id}
-            data-block-type={block.type}
-            data-block-color={block.blockColor || undefined}
-            data-block-bg={block.blockBg || undefined}
-            onPointerDownCapture={(e) => handleBlockMouseDownCapture(e, block.id)}
-            onClick={(e) => {
-              if (selectedBlockIds.length === 0) return;
-              const target = e.target as HTMLElement | null;
-              if (
-                target?.closest(
-                  'button, input, textarea, select, [data-block-menu-root="true"]'
-                )
-              ) {
-                return;
-              }
-              const sel = window.getSelection();
-              if (!sel || sel.isCollapsed) {
-                setSelectedBlockIds([]);
-                setSelectionAnchorId(null);
-                setNativeSelectionInfo(null);
-                if (!readOnly) {
-                  focusBlock(block.id);
-                }
-              }
-            }}
-            onContextMenu={(e) => {
-              if (readOnly) return;
-              if (selectedBlockIds.length > 0 && isBlockSelected) {
-                e.preventDefault();
-                e.stopPropagation();
-                setBlockMenuPoint({ x: e.clientX, y: e.clientY });
-                setBlockMenuId(block.id);
-              }
-            }}
-            className={`group relative flex items-start gap-1 rounded-lg px-1 -mx-1 transition-all ${
-              draggedId === block.id
-                ? 'opacity-65 bg-emerald-50/75 dark:bg-emerald-950/35 ring-1 ring-emerald-400/80 shadow-sm'
-                : isBlockSelected
-                  ? 'bg-sky-500/12 dark:bg-sky-400/15 ring-1 ring-sky-400/50'
-                  : flashBlockId === block.id
-                    ? 'jl-block-anchor-flash'
-                    : ''
-            }`}
-          >
-            {showTopDropLine && (
-              <div
-                aria-hidden="true"
-                className="pointer-events-none absolute -top-1 left-6 sm:left-5 right-0 h-[3px] rounded-full bg-emerald-500 z-30 shadow-xs"
-              >
-                <span className="absolute -left-1.5 -top-[3px] w-2.5 h-2.5 rounded-full bg-emerald-500 ring-2 ring-white dark:ring-slate-900" />
-              </div>
-            )}
-            {showBottomDropLine && (
-              <div
-                aria-hidden="true"
-                className="pointer-events-none absolute -bottom-1 left-6 sm:left-5 right-0 h-[3px] rounded-full bg-emerald-500 z-30 shadow-xs"
-              >
-                <span className="absolute -left-1.5 -top-[3px] w-2.5 h-2.5 rounded-full bg-emerald-500 ring-2 ring-white dark:ring-slate-900" />
-              </div>
-            )}
-            {draggedId !== null &&
-              dropColumnTarget?.blockId === block.id &&
-              (dropColumnTarget.action === 'split-side' ||
-                dropColumnTarget.action === 'add-col-edge') && (
-                <div
-                  aria-hidden="true"
-                  className={`pointer-events-none absolute top-0 bottom-0 w-[3.5px] rounded-full bg-emerald-500 z-30 shadow-xs ${
-                    dropColumnTarget.side === 'left'
-                      ? 'left-6 sm:left-5'
-                      : 'right-0'
-                  }`}
-                >
-                  <span className="absolute -left-[3px] -top-1 w-2.5 h-2.5 rounded-full bg-emerald-500 ring-2 ring-white dark:ring-slate-900" />
-                </div>
-              )}
-
-            {/* Compact Single-Slot Block Gutter: [+] on empty lines, [⋮⋮] once written */}
-            {!readOnly && (() => {
-              const blockFontPx =
-                block.type === 'h1' || block.type === 'toggle_h1'
-                  ? Math.round(fontSize * 1.65)
-                  : block.type === 'h2' || block.type === 'toggle_h2'
-                    ? Math.round(fontSize * 1.38)
-                    : block.type === 'h3' || block.type === 'toggle_h3'
-                      ? Math.round(fontSize * 1.2)
-                      : block.type === 'h4'
-                        ? Math.round(fontSize * 1.08)
-                        : block.type === 'h5'
-                          ? Math.round(fontSize * 0.96)
-                          : block.type === 'h6'
-                            ? Math.max(11, Math.round(fontSize * 0.85))
-                            : fontSize;
-              const blockLh = block.type.startsWith('h') || block.type.startsWith('toggle_h') ? 1.3 : lineHeight;
-              const gutterLineHeightPx = Math.max(20, Math.round(blockFontPx * blockLh) + 4);
-              const gutterTopOffsetPx =
-                block.type === 'h1'
-                  ? 8
-                  : block.type === 'h2'
-                    ? 6
-                    : block.type === 'h3'
-                      ? 4
-                      : block.type === 'h4'
-                        ? 2
-                        : block.type === 'quote'
-                          ? 4
-                          : 0;
-              return (
-              <div
-                data-block-gutter="true"
-                style={{
-                  height: `${gutterLineHeightPx}px`,
-                  marginTop: gutterTopOffsetPx ? `${gutterTopOffsetPx}px` : undefined,
-                }}
-                className={`w-6 sm:w-5 -ml-0.5 sm:ml-0 flex items-center justify-center shrink-0 select-none transition-opacity ${
-                  isMenuOpen
-                    ? 'opacity-100'
-                    : isEmptyBlock ||
-                        isSlashHere ||
-                        isBlockSelected ||
-                        draggedId === block.id
-                      ? 'opacity-85 group-hover:opacity-100 group-focus-within:opacity-100'
-                      : 'opacity-65 sm:opacity-0 group-hover:opacity-100 group-focus-within:opacity-100'
-                }`}
-              >
-                {isEmptyBlock ? (
-                  <button
-                    ref={(el) => {
-                      menuTriggerRefs.current[block.id] = el;
-                    }}
-                    type="button"
-                    data-slash-trigger="true"
-                    title="Insert block on this line (/) · Right-click for block menu"
-                    aria-label="Insert block on empty line"
-                    onMouseDown={(e) => e.preventDefault()}
-                    onContextMenu={(e) => {
-                      e.preventDefault();
-                      e.stopPropagation();
-                      setSlashMenu(null);
-                      setBlockMenuPoint(null);
-                      setBlockMenuId(block.id);
-                    }}
-                    onClick={() => {
-                      if (isSlashHere) {
-                        setSlashMenu(null);
-                      } else {
-                        if (lastPointerTypeRef.current !== 'touch') {
-                          focusBlock(block.id);
-                        }
-                        openSlashMenuForBlock(block.id, '', true);
-                      }
-                    }}
-                    className={`w-6 h-6 sm:w-5 sm:h-5 rounded-md flex items-center justify-center transition-colors ${
-                      isSlashHere
-                        ? 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300'
-                        : 'text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
-                    }`}
-                  >
-                    <Plus className="w-3.5 h-3.5 pointer-events-none" />
-                  </button>
-                ) : (
-                  <div className="relative" data-block-menu-root="true">
-                    <button
-                      ref={(el) => {
-                        menuTriggerRefs.current[block.id] = el;
-                      }}
-                      type="button"
-                      data-block-drag-handle="true"
-                      style={{ WebkitTouchCallout: 'none', touchAction: 'none' }}
-                      title="Tap or right-click for menu · Hold or drag to reorder · Shift+Click to multi-select"
-                      aria-label="Open block menu or drag to reorder"
-                      onPointerDown={(e) => handleGripPointerDown(e, block.id)}
-                      onContextMenu={(e) => {
-                        e.preventDefault();
-                        e.stopPropagation();
-                        // On touch devices, holding the 6-dot handle is for dragging — tap opens menu
-                        if (
-                          lastPointerTypeRef.current === 'touch' ||
-                          draggedId === block.id ||
-                          performance.now() < suppressGripContextMenuUntilRef.current
-                        ) {
-                          return;
-                        }
-                        setSlashMenu(null);
-                        setBlockMenuPoint(null);
-                        setBlockMenuId((cur) =>
-                          cur === block.id ? null : block.id
-                        );
-                      }}
-                      onClick={(e) => {
-                        if (suppressNextGripClickRef.current === block.id) {
-                          suppressNextGripClickRef.current = null;
-                          return;
-                        }
-                        if (e.shiftKey) {
-                          const anchor = selectionAnchorId || focusedBlockId || block.id;
-                          setSelectionAnchorId(anchor);
-                          selectBlockRange(anchor, block.id);
-                          setBlockMenuId(null);
-                          return;
-                        }
-                        if (e.ctrlKey || e.metaKey) {
-                          setSelectionAnchorId(block.id);
-                          setSelectedBlockIds((prev) =>
-                            prev.includes(block.id)
-                              ? prev.filter((id) => id !== block.id)
-                              : [...prev, block.id]
-                          );
-                          setBlockMenuId(null);
-                          return;
-                        }
-                        setBlockMenuPoint(null);
-                        setBlockMenuId((cur) =>
-                          cur === block.id ? null : block.id
-                        );
-                      }}
-                      className={`w-6 h-6 sm:w-5 sm:h-5 rounded-md flex items-center justify-center touch-none select-none transition-colors ${
-                        draggedId === block.id
-                          ? 'bg-emerald-600 text-white cursor-grabbing scale-110 shadow-sm'
-                          : isMenuOpen || isBlockSelected
-                            ? 'bg-sky-100 dark:bg-sky-900/50 text-sky-700 dark:text-sky-300'
-                            : 'text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-grab active:cursor-grabbing'
-                      }`}
-                    >
-                      <GripVertical className="w-3.5 h-3.5 pointer-events-none" />
-                    </button>
-                  </div>
-                )}
-
-                {isMenuOpen && (
-                  <BlockActionMenu
-                    anchorEl={
-                      menuTriggerRefs.current[block.id] ??
-                      blockRowRefs.current[block.id] ??
-                      null
-                    }
-                    anchorPoint={blockMenuPoint}
-                    blockTypeLabel={blockTypeDisplayLabel}
-                    currentBlockType={block.type}
-                    currentColor={block.blockColor ?? null}
-                    currentBg={block.blockBg ?? null}
-                    selectedCount={isBlockSelected ? selectedBlockIds.length : 1}
-                    wordCount={menuWords}
-                    charCount={menuChars}
-                    canMoveUp={index > 0}
-                    canMoveDown={index < blocks.length - 1}
-                    linkCopied={linkCopiedBlockId === block.id}
-                    turnIntoOptions={SLASH_COMMANDS.filter(
-                      (c) => c.type !== 'divider'
-                    ).map((c) => ({
-                      type:
-                        c.type === 'canvas'
-                          ? `canvas:${c.studioStarter || 'blank'}`
-                          : c.type,
-                      label: c.label,
-                      color: c.color,
-                      icon: c.icon,
-                    }))}
-                    onTurnInto={(nextType) => {
-                      if (nextType.startsWith('canvas:')) {
-                        const starter = (nextType.split(':')[1] || 'blank') as UnifiedStudioStarter;
-                        convertBlockType(
-                          block.id,
-                          'canvas',
-                          false,
-                          isBlockSelected ? selectedBlockIds : undefined,
-                          'excaliself',
-                          starter
-                        );
-                        return;
-                      }
-                      convertBlockType(
-                        block.id,
-                        nextType as BlockType,
-                        false,
-                        isBlockSelected ? selectedBlockIds : undefined
-                      );
-                    }}
-                    onSetBlockColor={(color, mode) =>
-                      setBlocksColorOrBg(
-                        isBlockSelected && selectedBlockIds.length > 0
-                          ? selectedBlockIds
-                          : [block.id],
-                        color,
-                        mode
-                      )
-                    }
-                    onCopyLinkToBlock={() => {
-                      void handleCopyLinkToBlock(block.id);
-                    }}
-                    onDuplicate={() =>
-                      duplicateBlock(
-                        index,
-                        isBlockSelected ? selectedBlockIds : undefined
-                      )
-                    }
-                    onAddBelow={() => {
-                      setBlockMenuId(null);
-                      insertBlockAfter(index, 'paragraph', true);
-                    }}
-                    onMoveUp={() => moveBlock(index, index - 1)}
-                    onMoveDown={() => moveBlock(index, index + 1)}
-                    onDelete={() =>
-                      deleteBlock(
-                        index,
-                        isBlockSelected ? selectedBlockIds : undefined
-                      )
-                    }
-                  />
-                )}
-              </div>
-              );
-            })()}
-
-            {/* Block Content Body */}
-            <div data-block-content="true" className="flex-1 min-w-0 relative">
-              {block.type === 'divider' ? (
-                <div className="py-3">
-                  <hr className="border-slate-200 dark:border-slate-800" />
-                </div>
-              ) : block.type === 'expense' ? (
-                <BlockErrorBoundary label="Expense Checklist">
-                  <Suspense fallback={BlockLoadingFallback}>
-                    <ExpenseChecklistBlock
-                      currency={block.expenseCurrency || '₹'}
-                      rows={block.expenseRows || []}
-                      readOnly={readOnly}
-                      onChange={(nextCurrency, nextRows) =>
-                        updateBlock(block.id, {
-                          expenseCurrency: nextCurrency,
-                          expenseRows: nextRows,
-                        })
-                      }
-                    />
-                  </Suspense>
-                </BlockErrorBoundary>
-              ) : block.type === 'sketch' ? (
-                <BlockErrorBoundary
-                  label="Jeevan Draw"
-                  onResetBlock={
-                    readOnly
-                      ? undefined
-                      : () =>
-                          updateBlock(block.id, {
-                            type: 'canvas',
-                            text: JSON.stringify(
-                              createDefaultExcaliselfCanvasPayload('paint')
-                            ),
-                            strokes: undefined,
-                          })
-                  }
-                >
-                  <Suspense fallback={BlockLoadingFallback}>
-                    <CanvasBlock
-                      rawPayload={wrapExcaliScenePayload(
-                        convertSketchStrokesToExcaliScene(block.strokes || [])
-                      )}
-                      availableNotes={otherNotesForBlocks}
-                      readOnly={readOnly}
-                      onRequestUnlockEdit={onRequestUnlockEdit}
-                      onChangePayload={(nextJson) =>
-                        updateBlock(block.id, {
-                          type: 'canvas',
-                          text: nextJson,
-                          strokes: undefined,
-                        })
-                      }
-                      onOpenNote={(targetId) => onOpenLinkedNote?.(targetId)}
-                    />
-                  </Suspense>
-                </BlockErrorBoundary>
-              ) : block.type === 'voice' ? (
-                <BlockErrorBoundary label="Voice Memo">
-                  <Suspense fallback={BlockLoadingFallback}>
-                    <VoiceMemoBlock
-                      label={block.text || 'Voice Memo'}
-                      audioDataUrl={block.audioDataUrl}
-                      durationSec={block.audioDurationSec}
-                      readOnly={readOnly}
-                      onSaveAudio={({ label, audioDataUrl, durationSec }) =>
-                        updateBlock(block.id, {
-                          text: label,
-                          audioDataUrl,
-                          audioDurationSec: durationSec,
-                        })
-                      }
-                    />
-                  </Suspense>
-                </BlockErrorBoundary>
-              ) : block.type === 'video' ? (
-                <BlockErrorBoundary
-                  label="Embedded Video"
-                  onResetBlock={
-                    readOnly ? undefined : () => updateBlock(block.id, { text: '' })
-                  }
-                >
-                  <Suspense fallback={BlockLoadingFallback}>
-                    <VideoEmbedBlock
-                      rawText={block.text}
-                      readOnly={readOnly}
-                      onFocus={() => setFocusedBlockId(block.id)}
-                      onChangeRawText={(nextRaw) =>
-                        updateBlock(block.id, { text: nextRaw })
-                      }
-                    />
-                  </Suspense>
-                </BlockErrorBoundary>
-              ) : block.type === 'mindmap' ? (
-                <BlockErrorBoundary
-                  label="Jeevan Draw · Mind Map"
-                  onResetBlock={
-                    readOnly
-                      ? undefined
-                      : () =>
-                          updateBlock(block.id, {
-                            type: 'canvas',
-                            text: JSON.stringify(
-                              createDefaultExcaliselfCanvasPayload('mindmap')
-                            ),
-                          })
-                  }
-                >
-                  <Suspense fallback={BlockLoadingFallback}>
-                    <CanvasBlock
-                      rawPayload={wrapExcaliScenePayload(
-                        convertMindMapPayloadToExcaliScene(block.text)
-                      )}
-                      availableNotes={otherNotesForBlocks}
-                      readOnly={readOnly}
-                      onRequestUnlockEdit={onRequestUnlockEdit}
-                      onChangePayload={(nextJson) =>
-                        updateBlock(block.id, {
-                          type: 'canvas',
-                          text: nextJson,
-                        })
-                      }
-                      onOpenNote={(targetId) => onOpenLinkedNote?.(targetId)}
-                    />
-                  </Suspense>
-                </BlockErrorBoundary>
-              ) : block.type === 'network' ? (
-                <BlockErrorBoundary
-                  label="Jeevan Draw · Network"
-                  onResetBlock={
-                    readOnly
-                      ? undefined
-                      : () =>
-                          updateBlock(block.id, {
-                            type: 'canvas',
-                            text: JSON.stringify(
-                              createDefaultExcaliselfCanvasPayload('network')
-                            ),
-                          })
-                  }
-                >
-                  <Suspense fallback={BlockLoadingFallback}>
-                    <CanvasBlock
-                      rawPayload={wrapExcaliScenePayload(
-                        convertNetworkPayloadToExcaliScene(block.text)
-                      )}
-                      availableNotes={otherNotesForBlocks}
-                      readOnly={readOnly}
-                      onRequestUnlockEdit={onRequestUnlockEdit}
-                      onChangePayload={(nextJson) =>
-                        updateBlock(block.id, {
-                          type: 'canvas',
-                          text: nextJson,
-                        })
-                      }
-                      onOpenNote={(targetId) => onOpenLinkedNote?.(targetId)}
-                    />
-                  </Suspense>
-                </BlockErrorBoundary>
-              ) : block.type === 'toc' ? (
-                <Suspense fallback={BlockLoadingFallback}>
-                  <InlineTocBlock
-                    headings={blocks
-                      .filter((b) =>
-                        ['h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'toggle_h1', 'toggle_h2', 'toggle_h3'].includes(
-                          b.type
-                        )
-                      )
-                      .map((b) => ({
-                        id: b.id,
-                        level: b.type.startsWith('toggle_h')
-                          ? Number(b.type.replace('toggle_h', ''))
-                          : Number(b.type.slice(1)),
-                        text: stripInlineFormatting(b.text),
-                      }))}
-                    onSelectHeading={(headingText) => {
-                      const targetBlk = blocks.find(
-                        (b) =>
-                          stripInlineFormatting(b.text).trim() ===
-                          headingText.trim()
-                      );
-                      if (targetBlk) {
-                        const rowEl = blockRowRefs.current[targetBlk.id];
-                        rowEl?.scrollIntoView({
-                          behavior: 'smooth',
-                          block: 'center',
-                        });
-                      }
-                    }}
-                  />
-                </Suspense>
-              ) : block.type === 'bookmark' ? (
-                <Suspense fallback={BlockLoadingFallback}>
-                  <BookmarkCardBlock
-                    rawPayload={block.text}
-                    readOnly={readOnly}
-                    onChangePayload={(next) =>
-                      updateBlock(block.id, { text: next })
-                    }
-                  />
-                </Suspense>
-              ) : block.type === 'embed' ? (
-                <Suspense fallback={BlockLoadingFallback}>
-                  <UniversalEmbedBlock
-                    rawPayload={block.text}
-                    readOnly={readOnly}
-                    onChangePayload={(next) =>
-                      updateBlock(block.id, { text: next })
-                    }
-                  />
-                </Suspense>
-              ) : block.type === 'mermaid' ? (
-                <BlockErrorBoundary
-                  label="Jeevan Draw · Flowchart"
-                  onResetBlock={
-                    readOnly
-                      ? undefined
-                      : () =>
-                          updateBlock(block.id, {
-                            type: 'canvas',
-                            text: JSON.stringify(
-                              createDefaultExcaliselfCanvasPayload('flowchart')
-                            ),
-                          })
-                  }
-                >
-                  <Suspense fallback={BlockLoadingFallback}>
-                    <CanvasBlock
-                      rawPayload={wrapExcaliScenePayload(
-                        convertMermaidBlockToExcaliScene(block.text)
-                      )}
-                      availableNotes={otherNotesForBlocks}
-                      readOnly={readOnly}
-                      onRequestUnlockEdit={onRequestUnlockEdit}
-                      onChangePayload={(nextJson) =>
-                        updateBlock(block.id, {
-                          type: 'canvas',
-                          text: nextJson,
-                        })
-                      }
-                      onOpenNote={(targetId) => onOpenLinkedNote?.(targetId)}
-                    />
-                  </Suspense>
-                </BlockErrorBoundary>
-              ) : block.type === 'chart' ? (
-                <BlockErrorBoundary
-                  label="Jeevan Draw · Chart"
-                  onResetBlock={
-                    readOnly
-                      ? undefined
-                      : () =>
-                          updateBlock(block.id, {
-                            type: 'canvas',
-                            text: JSON.stringify(
-                              createDefaultExcaliselfCanvasPayload('chart')
-                            ),
-                          })
-                  }
-                >
-                  <Suspense fallback={BlockLoadingFallback}>
-                    <CanvasBlock
-                      rawPayload={wrapExcaliScenePayload(
-                        convertChartPayloadToExcaliScene(block.text)
-                      )}
-                      availableNotes={otherNotesForBlocks}
-                      readOnly={readOnly}
-                      onRequestUnlockEdit={onRequestUnlockEdit}
-                      onChangePayload={(nextJson) =>
-                        updateBlock(block.id, {
-                          type: 'canvas',
-                          text: nextJson,
-                        })
-                      }
-                      onOpenNote={(targetId) => onOpenLinkedNote?.(targetId)}
-                    />
-                  </Suspense>
-                </BlockErrorBoundary>
-              ) : block.type === 'include' ? (
-                <Suspense fallback={BlockLoadingFallback}>
-                  <NoteTransclusionBlock
-                    rawPayload={block.text}
-                    availableNotes={otherNotesForBlocks}
-                    readOnly={readOnly}
-                    onChangePayload={(next) =>
-                      updateBlock(block.id, { text: next })
-                    }
-                    onOpenNote={(targetId, heading) => {
-                      onOpenLinkedNote?.(
-                        heading ? `${targetId}#${heading}` : targetId
-                      );
-                    }}
-                  />
-                </Suspense>
-              ) : block.type === 'tabs' ? (
-                <BlockErrorBoundary
-                  label="Tabs Container"
-                  onResetBlock={
-                    readOnly
-                      ? undefined
-                      : () =>
-                          updateBlock(block.id, {
-                            text: JSON.stringify(createDefaultTabsPayload()),
-                          })
-                  }
-                >
-                  <Suspense fallback={BlockLoadingFallback}>
-                    <TabsBlock
-                      rawPayload={block.text}
-                      readOnly={readOnly}
-                      onChangePayload={(nextJson) =>
-                        updateBlock(block.id, { text: nextJson })
-                      }
-                    />
-                  </Suspense>
-                </BlockErrorBoundary>
-              ) : block.type === 'canvas' ? (
-                <BlockErrorBoundary
-                  label="Jeevan Draw"
-                  onResetBlock={
-                    readOnly
-                      ? undefined
-                      : () =>
-                          updateBlock(block.id, {
-                            text: JSON.stringify(createDefaultExcaliselfCanvasPayload()),
-                          })
-                  }
-                >
-                  <Suspense fallback={BlockLoadingFallback}>
-                    <CanvasBlock
-                      rawPayload={block.text}
-                      availableNotes={otherNotesForBlocks}
-                      readOnly={readOnly}
-                      onRequestUnlockEdit={onRequestUnlockEdit}
-                      onChangePayload={(nextJson) =>
-                        updateBlock(block.id, { text: nextJson })
-                      }
-                      onOpenNote={(targetId) => onOpenLinkedNote?.(targetId)}
-                    />
-                  </Suspense>
-                </BlockErrorBoundary>
-              ) : block.type === 'pdf' ? (
-                <Suspense fallback={BlockLoadingFallback}>
-                  <PdfExternalBlock
-                    rawPayload={block.text}
-                    readOnly={readOnly}
-                    onChangePayload={(next) =>
-                      updateBlock(block.id, { text: next })
-                    }
-                  />
-                </Suspense>
-              ) : block.type === 'columns' ? (
-                <ColumnsBlock
-                  block={block}
-                  readOnly={readOnly}
-                  fontSize={fontSize}
-                  lineHeight={lineHeight}
-                  textAlign={textAlign}
-                  editingBlockKey={editingBlockKey}
-                  hasSelection={selectedBlockIds.length > 0}
-                  dropTarget={dropColumnTarget}
-                  onSetEditingBlockKey={(nextKey) => {
-                    editingBlockKeyRef.current = nextKey;
-                    setEditingBlockKey(nextKey);
-                  }}
-                  onFocusParentBlock={() => setFocusedBlockId(block.id)}
-                  onSelectionActivity={captureSelectionFromEl}
-                  onRequestInlineMath={openInlineMathPopoverForEl}
-                  onRegisterInputRef={(key, el) => {
-                    inputRefs.current[key] = el;
-                  }}
-                  onUpdateColumns={(patch) => updateBlock(block.id, patch)}
-                  onUnwrapColumns={(extracted) => {
-                    const next = [...blocksRef.current];
-                    const idx = next.findIndex((b) => b.id === block.id);
-                    if (idx >= 0) {
-                      next.splice(idx, 1, ...extracted);
-                      commitBlocks(next);
-                      if (extracted[0]) focusBlock(extracted[0].id);
-                    }
-                  }}
-                  onPopOutBlock={(extracted, direction) => {
-                    const next = [...blocksRef.current];
-                    const idx = next.findIndex((b) => b.id === block.id);
-                    if (idx >= 0) {
-                      next.splice(
-                        direction === 'above' ? idx : idx + 1,
-                        0,
-                        extracted
-                      );
-                      commitBlocks(next);
-                      focusBlock(extracted.id);
-                    }
-                  }}
-                  onRequestUnlockEdit={onRequestUnlockEdit}
-                  noteMarkdown={markdown}
-                  allNotes={allNotes}
-                  noteId={noteId}
-                  onOpenLinkedNote={onOpenLinkedNote}
-                />
-              ) : block.type === 'math' ? (
-                <Suspense fallback={BlockLoadingFallback}>
-                  <LatexBlock
-                    value={block.text}
-                    readOnly={readOnly}
-                    textareaRef={(el) => {
-                      inputRefs.current[block.id] = el;
-                    }}
-                    onFocus={() => setFocusedBlockId(block.id)}
-                    onChangeValue={(nextVal) =>
-                      updateBlock(block.id, { text: nextVal })
-                    }
-                    onExitBelow={() => insertBlockAfter(index, 'paragraph', false)}
-                  />
-                </Suspense>
-              ) : block.type === 'code' ? (
-                <Suspense fallback={BlockLoadingFallback}>
-                  <CodeBlock
-                    code={block.text}
-                    language={block.language || 'auto'}
-                    readOnly={readOnly}
-                    fontSize={fontSize}
-                    lineHeight={lineHeight}
-                    textareaRef={(el) => {
-                      inputRefs.current[block.id] = el;
-                    }}
-                    onFocus={() => {
-                      setFocusedBlockId(block.id);
-                      if (selectedBlockIdsRef.current.length > 0) {
-                        setSelectedBlockIds([]);
-                        setSelectionAnchorId(null);
-                      }
-                    }}
-                    onChangeCode={(nextCode) =>
-                      updateBlock(block.id, { text: nextCode })
-                    }
-                    onChangeLanguage={(nextLang) =>
-                      updateBlock(block.id, { language: nextLang })
-                    }
-                    onExitBelow={() => insertBlockAfter(index, 'paragraph', false)}
-                    onDragHeaderPointerDown={(e) =>
-                      handleGripPointerDown(e, block.id, { holdOnly: true })
-                    }
-                  />
-                </Suspense>
-              ) : block.type === 'callout' ? (
-                <div className="my-1 p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/90 dark:bg-slate-800/60 flex items-start gap-2.5">
-                  <button
-                    type="button"
-                    disabled={readOnly}
-                    title="Cycle callout icon (Tip / Info / Warning)"
-                    onClick={() => {
-                      const nextKind =
-                        block.calloutKind === 'tip'
-                          ? 'info'
-                          : block.calloutKind === 'info'
-                            ? 'warn'
-                            : 'tip';
-                      updateBlock(block.id, { calloutKind: nextKind });
-                    }}
-                    className="mt-0.5 shrink-0 text-emerald-600 dark:text-emerald-400"
-                  >
-                    {block.calloutKind === 'warn' ? (
-                      <AlertCircle className="w-4 h-4 text-amber-500" />
-                    ) : block.calloutKind === 'info' ? (
-                      <Info className="w-4 h-4 text-sky-500" />
-                    ) : (
-                      <Lightbulb className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
-                    )}
-                  </button>
-                  <RichTextBlock
-                    readOnly={readOnly}
-                    isEditable={
-                      selectedBlockIds.length === 0 && editingBlockKey === block.id
-                    }
-                    onRequestEdit={() => {
-                      editingBlockKeyRef.current = block.id;
-                      setEditingBlockKey(block.id);
-                    }}
-                    blockRef={(el) => {
-                      inputRefs.current[block.id] = el;
-                    }}
-                    value={block.text}
-                    onFocus={() => {
-                      setFocusedBlockId(block.id);
-                      const el = inputRefs.current[block.id];
-                      if (
-                        el instanceof HTMLDivElement &&
-                        pendingFontSizeRef.current !== null
-                      ) {
-                        const pending = pendingFontSizeRef.current;
-                        pendingFontSizeRef.current = null;
-                        applyFontSizeAtSelection(el, pending);
-                      }
-                    }}
-                    onSelectionActivity={captureSelectionFromEl}
-                    onRequestInlineMath={openInlineMathPopoverForEl}
-                    onChangeValue={(val) => handleTextChange(block, val)}
-                    onKeyDown={(e) => handleKeyDown(e, block, index)}
-                    onPasteStructuredBlocks={(incoming) =>
-                      insertStructuredBlocksAfterIndex(index, incoming, true)
-                    }
-                    onPasteClipboardBlocks={(incoming) =>
-                      insertPastedClipboardBlocksAt(index, incoming)
-                    }
-                    placeholder="Callout text… type / for commands"
-                    style={{ fontSize: `${fontSize}px`, lineHeight, textAlign }}
-                    className="flex-1 bg-transparent border-none text-slate-800 dark:text-slate-200"
-                  />
-                </div>
-              ) : block.type === 'toggle' || isToggleHeading ? (
-                <div className="my-1 rounded-lg border border-slate-200/80 dark:border-slate-800 px-2.5 py-2 space-y-1.5">
-                  <div className="flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setBlocks((prev) =>
-                          prev.map((b) =>
-                            b.id === block.id ? { ...b, open: !b.open } : b
-                          )
-                        )
-                      }
-                      aria-label="Toggle section"
-                      className="w-5 h-5 rounded hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center shrink-0"
-                      style={{
-                        color: toggleHeadingLevel
-                          ? HEADING_LEVEL_COLORS[toggleHeadingLevel]
-                          : undefined,
-                      }}
-                    >
-                      {block.open ? (
-                        <ChevronDown className="w-3.5 h-3.5" />
-                      ) : (
-                        <ChevronRight className="w-3.5 h-3.5" />
-                      )}
-                    </button>
-                    <RichTextBlock
-                      readOnly={readOnly}
-                      isEditable={
-                        selectedBlockIds.length === 0 && editingBlockKey === block.id
-                      }
-                      onRequestEdit={() => {
-                        editingBlockKeyRef.current = block.id;
-                        setEditingBlockKey(block.id);
-                      }}
-                      blockRef={(el) => {
-                        inputRefs.current[block.id] = el;
-                      }}
-                      value={block.text}
-                      onFocus={() => setFocusedBlockId(block.id)}
-                      onSelectionActivity={captureSelectionFromEl}
-                      onRequestInlineMath={openInlineMathPopoverForEl}
-                      onChangeValue={(val) => handleTextChange(block, val)}
-                      onKeyDown={(e) => handleKeyDown(e, block, index)}
-                      onPasteStructuredBlocks={(incoming) =>
-                        insertStructuredBlocksAfterIndex(index, incoming, true)
-                      }
-                      onPasteClipboardBlocks={(incoming) =>
-                        insertPastedClipboardBlocksAt(index, incoming)
-                      }
-                      placeholder={
-                        toggleHeadingLevel
-                          ? `Toggle Heading ${toggleHeadingLevel}…`
-                          : 'Toggle heading…'
-                      }
-                      style={{
-                        fontSize:
-                          block.type === 'toggle_h1'
-                            ? `${Math.round(fontSize * 1.5)}px`
-                            : block.type === 'toggle_h2'
-                              ? `${Math.round(fontSize * 1.3)}px`
-                              : block.type === 'toggle_h3'
-                                ? `${Math.round(fontSize * 1.15)}px`
-                                : `${fontSize}px`,
-                        textAlign,
-                      }}
-                      className={`flex-1 bg-transparent border-none ${
-                        block.type === 'toggle_h1'
-                          ? 'font-display font-bold text-slate-900 dark:text-slate-100'
-                          : block.type === 'toggle_h2'
-                            ? 'font-display font-bold text-slate-900 dark:text-slate-100'
-                            : block.type === 'toggle_h3'
-                              ? 'font-display font-semibold text-slate-900 dark:text-slate-100'
-                              : 'font-semibold text-slate-900 dark:text-slate-100'
-                      }`}
-                    />
-                  </div>
-                  {block.open && (
-                    <RichTextBlock
-                      readOnly={readOnly}
-                      isEditable={
-                        selectedBlockIds.length === 0 &&
-                        editingBlockKey === `${block.id}:children`
-                      }
-                      onRequestEdit={() => {
-                        editingBlockKeyRef.current = `${block.id}:children`;
-                        setEditingBlockKey(`${block.id}:children`);
-                      }}
-                      value={block.childrenText || ''}
-                      onSelectionActivity={captureSelectionFromEl}
-                      onRequestInlineMath={openInlineMathPopoverForEl}
-                      onChangeValue={(val) =>
-                        updateBlock(block.id, { childrenText: val })
-                      }
-                      placeholder="Collapsible details…"
-                      style={{ fontSize: `${fontSize}px`, lineHeight, textAlign }}
-                      className="w-full pl-6.5 bg-transparent border-none text-slate-700 dark:text-slate-300"
-                    />
-                  )}
-                </div>
-              ) : block.type === 'table' ? (
-                <BlockErrorBoundary label="Table / Sheet">
-                  <Suspense fallback={BlockLoadingFallback}>
-                    <TableSheetBlock
-                      rows={
-                        block.rows && block.rows.length > 0
-                          ? block.rows
-                          : DEFAULT_MAIN_TABLE_ROWS
-                      }
-                      meta={block.tableMeta}
-                      readOnly={readOnly}
-                      onChange={(nextRows, nextMeta) =>
-                        updateBlock(block.id, {
-                          rows: nextRows,
-                          tableMeta: nextMeta,
-                        })
-                      }
-                    />
-                  </Suspense>
-                </BlockErrorBoundary>
-              ) : (
-                <div
-                  className={`flex items-start ${
-                    block.type === 'bullet'
-                      ? 'gap-1'
-                      : block.type === 'numbered'
-                        ? 'gap-1.5'
-                        : 'gap-2'
-                  }`}
-                >
-                  {block.type === 'todo' && (
-                    <span
-                      style={{
-                        height: `${Math.max(20, Math.round(fontSize * lineHeight) + 4)}px`,
-                      }}
-                      className="flex items-center shrink-0"
-                    >
-                      <input
-                        type="checkbox"
-                        disabled={readOnly}
-                        checked={Boolean(block.checked)}
-                        onChange={(e) =>
-                          updateBlock(block.id, { checked: e.target.checked })
-                        }
-                        className="h-4 w-4 accent-emerald-600 shrink-0"
-                      />
-                    </span>
-                  )}
-                  {block.type === 'bullet' && (
-                    <span
-                      style={{
-                        height: `${Math.max(20, Math.round(fontSize * lineHeight) + 4)}px`,
-                      }}
-                      className="w-2.5 flex items-center justify-start text-slate-500 dark:text-slate-400 select-none shrink-0 leading-none"
-                    >
-                      {formatBulletMarker(
-                        (block.listStyle && VALID_BULLET_STYLES.has(block.listStyle)
-                          ? block.listStyle
-                          : 'disc') as BulletListStyle
-                      )}
-                    </span>
-                  )}
-                  {block.type === 'numbered' && (
-                    <span
-                      style={{
-                        height: `${Math.max(20, Math.round(fontSize * lineHeight) + 4)}px`,
-                      }}
-                      className="text-xs font-semibold text-slate-500 dark:text-slate-400 tabular-nums min-w-[1.1rem] flex items-center justify-start select-none shrink-0"
-                    >
-                      {formatNumberedMarker(
-                        displayNumber,
-                        (block.listStyle &&
-                        VALID_NUMBERED_STYLES.has(block.listStyle)
-                          ? block.listStyle
-                          : 'decimal') as NumberedListStyle
-                      )}
-                    </span>
-                  )}
-
-                  <RichTextBlock
-                    readOnly={readOnly}
-                    isEditable={
-                      selectedBlockIds.length === 0 && editingBlockKey === block.id
-                    }
-                    onRequestEdit={() => {
-                      editingBlockKeyRef.current = block.id;
-                      setEditingBlockKey(block.id);
-                    }}
-                    blockRef={(el) => {
-                      inputRefs.current[block.id] = el;
-                    }}
-                    value={block.text}
-                    onFocus={() => {
-                      setFocusedBlockId(block.id);
-                      const el = inputRefs.current[block.id];
-                      if (
-                        el instanceof HTMLDivElement &&
-                        pendingFontSizeRef.current !== null
-                      ) {
-                        const pending = pendingFontSizeRef.current;
-                        pendingFontSizeRef.current = null;
-                        applyFontSizeAtSelection(el, pending);
-                      }
-                    }}
-                    onSelectionActivity={captureSelectionFromEl}
-                    onRequestInlineMath={openInlineMathPopoverForEl}
-                    onChangeValue={(val) => handleTextChange(block, val)}
-                    onKeyDown={(e) => handleKeyDown(e, block, index)}
-                    onPasteStructuredBlocks={(incoming) =>
-                      insertStructuredBlocksAfterIndex(index, incoming, true)
-                    }
-                    onPasteClipboardBlocks={(incoming) =>
-                      insertPastedClipboardBlocksAt(index, incoming)
-                    }
-                    placeholder={
-                      readOnly
-                        ? ''
-                        : index === 0 && blocks.length === 1
-                          ? "Type '/' for slash commands, or start writing…"
-                          : block.type.startsWith('h')
-                            ? `Heading ${block.type.slice(1)}`
-                            : block.type === 'todo'
-                              ? 'To-do item…'
-                              : block.type === 'quote'
-                                ? 'Quote…'
-                                : "Type '/' for commands"
-                    }
-                    style={{
-                      fontSize:
-                        block.type === 'h1'
-                          ? `${Math.round(fontSize * 1.65)}px`
-                          : block.type === 'h2'
-                            ? `${Math.round(fontSize * 1.38)}px`
-                            : block.type === 'h3'
-                              ? `${Math.round(fontSize * 1.2)}px`
-                              : block.type === 'h4'
-                                ? `${Math.round(fontSize * 1.08)}px`
-                                : block.type === 'h5'
-                                  ? `${Math.round(fontSize * 0.96)}px`
-                                  : block.type === 'h6'
-                                    ? `${Math.max(11, Math.round(fontSize * 0.85))}px`
-                                    : `${fontSize}px`,
-                      lineHeight: block.type.startsWith('h') ? 1.3 : lineHeight,
-                      textAlign,
-                    }}
-                    className={`w-full bg-transparent border-none py-0.5 ${
-                      block.type === 'h1'
-                        ? `font-display font-bold ${block.blockColor ? '' : 'text-slate-900 dark:text-slate-100'} pt-2`
-                        : block.type === 'h2'
-                          ? `font-display font-bold ${block.blockColor ? '' : 'text-slate-900 dark:text-slate-100'} pt-1.5`
-                          : block.type === 'h3'
-                            ? `font-display font-semibold ${block.blockColor ? '' : 'text-slate-900 dark:text-slate-100'} pt-1`
-                            : block.type === 'h4'
-                              ? `font-display font-semibold ${block.blockColor ? '' : 'text-slate-900 dark:text-slate-100'} pt-0.5`
-                              : block.type === 'h5'
-                                ? `font-display font-semibold ${block.blockColor ? '' : 'text-slate-900 dark:text-slate-100'}`
-                                : block.type === 'h6'
-                                  ? `font-display font-semibold ${block.blockColor ? '' : 'text-slate-900 dark:text-slate-100'}`
-                                  : block.type === 'quote'
-                                    ? `px-3 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-800 italic ${block.blockColor ? '' : 'text-slate-600 dark:text-slate-300'}`
-                                    : block.type === 'todo' && block.checked
-                                      ? 'line-through text-slate-400 dark:text-slate-500'
-                                      : block.blockColor
-                                        ? ''
-                                        : 'text-slate-800 dark:text-slate-200'
-                    }`}
-                  />
-                </div>
-              )}
-
-              {/* Floating Sectioned "/" Slash Command Palette (Smart Up/Down Placement + Compact 2-Column Grid) */}
-              {isSlashHere && (
-                <div
-                  data-slash-menu="true"
-                  style={
-                    slashMenu.maxHeight
-                      ? { maxHeight: `${slashMenu.maxHeight}px` }
-                      : undefined
-                  }
-                  className={`absolute left-0 ${
-                    slashMenu.placement === 'up'
-                      ? 'bottom-full mb-1.5'
-                      : 'top-full mt-1.5'
-                  } w-[308px] sm:w-[372px] max-w-[calc(100vw-24px)] rounded-2xl border border-slate-200 dark:border-slate-700 bg-white/98 dark:bg-slate-900/98 backdrop-blur-md shadow-2xl py-1.5 z-50 max-h-68 overflow-y-auto`}
-                >
-                  <div className="px-3 py-1 flex items-center justify-between border-b border-slate-100 dark:border-slate-800">
-                    <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                      Insert Block
-                    </span>
-                    <span className="text-[10px] font-mono text-emerald-600 dark:text-emerald-400">
-                      /{slashMenu.query}
-                    </span>
-                  </div>
-                  {filteredSlashCommands.length === 0 ? (
-                    <p className="px-3 py-2 text-xs text-slate-500">
-                      No matching block for “/{slashMenu.query}”
-                    </p>
-                  ) : (
-                    <div className="px-1.5 pb-1 grid grid-cols-2 gap-0.5">
-                      {filteredSlashCommands.map((cmd, cmdIdx) => {
-                        const Icon = cmd.icon;
-                        const active = cmdIdx === slashMenu.activeIndex;
-                        const showSection =
-                          cmd.section !==
-                          filteredSlashCommands[cmdIdx - 1]?.section;
-                        return (
-                          <Fragment key={`${cmd.type}_${cmd.studioStarter || cmd.canvasVisualMode || ''}`}>
-                            {showSection && (
-                              <div className="col-span-2 px-1.5 pt-1.5 pb-0.5 text-[9.5px] font-bold uppercase tracking-wider text-slate-400">
-                                {cmd.section}
-                              </div>
-                            )}
-                            <button
-                              type="button"
-                              onMouseDown={(e) => {
-                                e.preventDefault();
-                                const resolved = resolveSlashCommandSelection(
-                                  cmd,
-                                  slashMenu.query
-                                );
-                                convertBlockType(
-                                  block.id,
-                                  resolved.type,
-                                  true,
-                                  undefined,
-                                  resolved.canvasVisualMode,
-                                  resolved.studioStarter
-                                );
-                              }}
-                              className={`w-full px-2 py-1.5 rounded-lg text-left flex items-center gap-2 transition-colors ${
-                                active
-                                  ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300'
-                                  : 'text-slate-800 dark:text-slate-200 hover:bg-slate-100/80 dark:hover:bg-slate-800/80'
-                              }`}
-                            >
-                              <div className="w-6 h-6 rounded-md border border-slate-200/90 dark:border-slate-700 bg-white dark:bg-slate-800 flex items-center justify-center shrink-0">
-                                {cmd.isExpense ? (
-                                  <svg
-                                    width="13"
-                                    height="13"
-                                    viewBox="0 0 24 24"
-                                    fill="none"
-                                    strokeWidth="1.9"
-                                    strokeLinecap="round"
-                                    strokeLinejoin="round"
-                                    aria-hidden="true"
-                                  >
-                                    <path
-                                      d="M21 11v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2"
-                                      stroke="#2563eb"
-                                    />
-                                    <path
-                                      d="M13 6.5H8l2.5 2.5L8 11.5h5"
-                                      stroke="#dc2626"
-                                    />
-                                    <path
-                                      d="m6.5 15 3.5 3.5 13.5-13"
-                                      stroke="#2563eb"
-                                    />
-                                  </svg>
-                                ) : cmd.isToggle ? (
-                                  <span
-                                    className="inline-flex items-center"
-                                    style={{ color: cmd.color }}
-                                  >
-                                    <ChevronRight className="w-2.5 h-2.5 -mr-0.5" />
-                                    <Icon className="w-3 h-3" />
-                                  </span>
-                                ) : (
-                                  <Icon
-                                    className="w-3.5 h-3.5"
-                                    style={{ color: cmd.color }}
-                                  />
-                                )}
-                              </div>
-                              <div className="min-w-0 flex-1">
-                                <p className="text-[11.5px] font-semibold truncate leading-tight">
-                                  {cmd.label}
-                                </p>
-                                <p className="text-[9.5px] text-slate-400 dark:text-slate-500 truncate leading-tight">
-                                  {cmd.description}
-                                </p>
-                              </div>
-                            </button>
-                          </Fragment>
-                        );
-                      })}
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
-          </div>
+            block={block}
+            index={index}
+            displayNumber={displayNumber}
+            readOnly={readOnly}
+            fontSize={fontSize}
+            lineHeight={lineHeight}
+            textAlign={textAlign}
+            isFirstBlock={index === 0}
+            isLastBlock={index === blocks.length - 1}
+            isOnlyBlock={blocks.length === 1}
+            isEditing={
+              selectedBlockIds.length === 0 && editingBlockKey === block.id
+            }
+            isChildrenEditing={
+              selectedBlockIds.length === 0 &&
+              editingBlockKey === `${block.id}:children`
+            }
+            editingBlockKey={
+              block.type === 'columns' ? editingBlockKey : null
+            }
+            hasSelection={selectedBlockIds.length > 0}
+            isBlockSelected={isBlockSelected}
+            selectedCount={isBlockSelected ? selectedBlockIds.length : 1}
+            isMenuOpen={isMenuOpen}
+            isSlashHere={isSlashHere}
+            isDragged={draggedId === block.id}
+            isFlash={flashBlockId === block.id}
+            isLinkCopied={linkCopiedBlockId === block.id}
+            showTopDropLine={showTopDropLine}
+            showBottomDropLine={showBottomDropLine}
+            dropColumnTarget={
+              draggedId !== null && dropColumnTarget?.blockId === block.id
+                ? dropColumnTarget
+                : null
+            }
+            slashMenuState={isSlashHere ? slashMenu : null}
+            filteredSlashCommands={
+              isSlashHere ? filteredSlashCommands : EMPTY_SLASH_COMMANDS
+            }
+            blockMenuPoint={isMenuOpen ? blockMenuPoint : null}
+            menuAnchorEl={menuAnchorEl}
+            menuWordCount={menuWords}
+            menuCharCount={menuChars}
+            blockTypeDisplayLabel={blockTypeDisplayLabel}
+            otherNotesForBlocks={needsNotesProp ? otherNotesForBlocks : undefined}
+            allNotes={block.type === 'columns' ? allNotes : undefined}
+            noteMarkdown={block.type === 'columns' ? markdown : undefined}
+            noteId={block.type === 'columns' ? noteId : undefined}
+            tocHeadings={block.type === 'toc' ? tocHeadings : undefined}
+            lastPointerTypeRef={lastPointerTypeRef}
+            onRowRef={handleRowRef}
+            onInputRef={handleInputRef}
+            onMenuTriggerRef={handleMenuTriggerRef}
+            onRowPointerDownCapture={handleRowPointerDownCaptureCb}
+            onRowClick={handleRowClickCb}
+            onRowContextMenu={handleRowContextMenuCb}
+            onOpenSlashFromButton={handleOpenSlashFromButtonCb}
+            onOpenBlockMenuFromButton={handleOpenBlockMenuFromButtonCb}
+            onOpenBlockMenuContextMenu={handleOpenBlockMenuContextMenuCb}
+            onGripPointerDown={handleGripPointerDownCb}
+            onUpdateBlock={updateBlock}
+            onToggleSectionOpen={handleToggleSectionOpenCb}
+            onRequestEditBlock={handleRequestEditBlockCb}
+            onFocusRichBlock={handleFocusRichBlockCb}
+            onFocusPlainBlock={handleFocusPlainBlockCb}
+            onSelectionActivity={captureSelectionFromEl}
+            onRequestInlineMath={openInlineMathPopoverForEl}
+            onChangeBlockText={handleChangeBlockTextById}
+            onKeyDownRich={handleKeyDownRichCb}
+            onCompositionStart={handleCompositionStart}
+            onCompositionEnd={handleCompositionEnd}
+            onPasteStructuredById={handlePasteStructuredByIdCb}
+            onPasteClipboardById={handlePasteClipboardByIdCb}
+            onPasteLargePlainTextById={handlePasteLargePlainTextByIdCb}
+            onInsertParagraphAfter={handleInsertParagraphAfterCb}
+            onUnwrapColumns={handleUnwrapColumnsCb}
+            onPopOutColumnBlock={handlePopOutColumnBlockCb}
+            onColumnsSetEditingKey={handleColumnsSetEditingKeyCb}
+            onColumnsRegisterInputRef={handleInputRef}
+            onColumnsFocusParent={handleColumnsFocusParentCb}
+            onTurnInto={handleTurnIntoCb}
+            onSetBlockColor={handleSetBlockColorCb}
+            onCopyLinkToBlock={handleCopyLinkToBlockCb}
+            onDuplicateBlock={handleDuplicateBlockByIdCb}
+            onAddBelow={handleAddBelowByIdCb}
+            onMoveUp={handleMoveUpByIdCb}
+            onMoveDown={handleMoveDownByIdCb}
+            onDeleteBlockById={handleDeleteBlockByIdCb}
+            onSelectSlashCommand={handleSelectSlashCommandCb}
+            onSelectTocHeading={handleSelectTocHeadingCb}
+            onOpenLinkedNote={onOpenLinkedNote}
+            onRequestUnlockEdit={onRequestUnlockEdit}
+          />
         );
       })}
 
@@ -8940,7 +10115,7 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
                       const set = new Set(selectedBlockIds);
                       const firstIdx = Math.max(
                         0,
-                        blocks.findIndex((b) => set.has(b.id))
+                        blocksRef.current.findIndex((b) => set.has(b.id))
                       );
                       deleteBlock(firstIdx, selectedBlockIds);
                       setNativeSelectionInfo(null);
@@ -8964,7 +10139,7 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
                       const set = new Set(selectedBlockIds);
                       const firstIdx = Math.max(
                         0,
-                        blocks.findIndex((b) => set.has(b.id))
+                        blocksRef.current.findIndex((b) => set.has(b.id))
                       );
                       deleteBlock(firstIdx, selectedBlockIds);
                       setNativeSelectionInfo(null);
@@ -8990,6 +10165,39 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
               <X className="w-3.5 h-3.5" />
             </button>
           </div>
+        </div>
+      )}
+
+      {codePasteToast && !readOnly && (
+        <div
+          data-code-paste-toast="true"
+          className="fixed bottom-4 left-1/2 -translate-x-1/2 z-50 px-3 py-1.5 rounded-xl bg-slate-900/95 dark:bg-slate-100/95 text-white dark:text-slate-900 shadow-lg border border-slate-700/60 dark:border-slate-300 flex items-center gap-2 text-xs font-medium max-w-[92vw]"
+        >
+          <span>Pasted as code block</span>
+          <span aria-hidden="true" className="opacity-50">
+            ·
+          </span>
+          <button
+            type="button"
+            onClick={handleConvertCodePasteToParagraphs}
+            className="underline font-semibold text-emerald-300 dark:text-emerald-700 hover:opacity-85 cursor-pointer"
+          >
+            Convert to paragraphs
+          </button>
+          <button
+            type="button"
+            aria-label="Dismiss paste notice"
+            onClick={() => {
+              if (codePasteToastTimerRef.current !== null) {
+                window.clearTimeout(codePasteToastTimerRef.current);
+                codePasteToastTimerRef.current = null;
+              }
+              setCodePasteToast(null);
+            }}
+            className="ml-0.5 p-0.5 rounded hover:bg-white/10 dark:hover:bg-black/10"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
         </div>
       )}
 

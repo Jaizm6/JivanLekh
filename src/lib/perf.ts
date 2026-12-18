@@ -41,6 +41,19 @@ const recentTimings: PerfTimingEntry[] = [];
 const longTasks: PerfLongTaskEntry[] = [];
 let longTaskObserver: PerformanceObserver | null = null;
 const listeners = new Set<() => void>();
+let perfRenderObserver: ((component: string, id?: string) => void) | null = null;
+
+export function setPerfRenderObserver(
+  fn: ((component: string, id?: string) => void) | null
+): void {
+  perfRenderObserver = fn;
+}
+
+export function notifyPerfRender(component: string, id?: string): void {
+  if (perfRenderObserver) {
+    perfRenderObserver(component, id);
+  }
+}
 
 function notifyListeners(): void {
   listeners.forEach((fn) => {

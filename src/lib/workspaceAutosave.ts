@@ -7,6 +7,7 @@ export const AUTOSAVE_MAX_WAIT_MS = 3000;
 export interface WorkspaceAutosaveOptions {
   debounceMs?: number;
   maxWaitMs?: number;
+  beforeFlush?: () => void;
   saveFn: (data: JivanlekhWorkspaceData) => StorageWriteResult;
   onResult?: (res: StorageWriteResult) => void;
 }
@@ -29,7 +30,7 @@ export function createWorkspaceAutosaveController(
 ): WorkspaceAutosaveController {
   const debounceMs = options.debounceMs ?? AUTOSAVE_QUIET_MS;
   const maxWaitMs = options.maxWaitMs ?? AUTOSAVE_MAX_WAIT_MS;
-  const { saveFn, onResult } = options;
+  const { beforeFlush, saveFn, onResult } = options;
 
   let pendingData: JivanlekhWorkspaceData | null = null;
   let debounceTimer: ReturnType<typeof setTimeout> | null = null;
@@ -47,6 +48,7 @@ export function createWorkspaceAutosaveController(
   };
 
   const flush = (): StorageWriteResult | null => {
+    beforeFlush?.();
     clearTimers();
     if (!pendingData) {
       return null;

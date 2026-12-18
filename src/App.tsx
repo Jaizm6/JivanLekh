@@ -866,6 +866,7 @@ function AppWorkspace({
     a.selectedColor === b.selectedColor;
 
   const discardDraftIfActive = useCallback(() => {
+    editorFlushRef.current?.();
     const activeDraft = draftNoteRef.current;
     if (!activeDraft) return;
     draftNoteRef.current = null;
@@ -1000,9 +1001,16 @@ function AppWorkspace({
   // Persist workspace (debounced 600 ms quiet / 3 s max wait) & flush on background/unload/pause/before-quit
   const hasMountedWorkspacePersistRef = useRef(false);
   const flushNextSaveImmediatelyRef = useRef(false);
+  const editorFlushRef = useRef<(() => void) | null>(null);
+  const handleRegisterEditorFlush = useCallback((fn: (() => void) | null) => {
+    editorFlushRef.current = fn;
+  }, []);
   const autosaveControllerRef = useRef<WorkspaceAutosaveController | null>(null);
   if (!autosaveControllerRef.current) {
     autosaveControllerRef.current = createWorkspaceAutosaveController({
+      beforeFlush: () => {
+        editorFlushRef.current?.();
+      },
       saveFn: saveWorkspaceData,
       onResult: (res) => {
         if (!res.ok) {
@@ -1015,6 +1023,7 @@ function AppWorkspace({
   }
 
   const flushPendingWorkspaceSave = useCallback(() => {
+    editorFlushRef.current?.();
     autosaveControllerRef.current?.flush();
   }, []);
 
@@ -2611,57 +2620,16 @@ function AppWorkspace({
     const nowIso = new Date().toISOString();
     const activeDraft = draftNoteRef.current;
 
-    if (activeDraft && activeDraft.id === id) {
-      if (!hasRealNoteChange(activeDraft, patch)) {
-        return;
-      }
-      const committedNote: NoteItem = {
-        ...activeDraft,
-        ...patch,
-        updatedAt: nowIso,
-      };
-      draftNoteRef.current = null;
-      setDraftNote(null);
-      setWorkspace((prev) => {
-        let nextTags = prev.tags;
-        const tagsToEnsure = committedNote.tags ?? [];
-        if (tagsToEnsure.length > 0) {
-          const known = new Set(prev.tags.map((t) => t.name));
-          const additions: TagItem[] = [];
-          for (const tName of tagsToEnsure) {
-            if (!known.has(tName)) {
-              known.add(tName);
-              additions.push({
-                id: `tag_${Date.now()}_${tName}`,
-                name: tName,
-                createdAt: nowIso,
-                updatedAt: nowIso,
-                deletedAt: null,
-              });
-            }
-          }
-          if (additions.length > 0) {
-            nextTags = [...prev.tags, ...additions];
-          }
-        }
-        const alreadyExists = prev.notes.some((n) => n.id === id);
-        return {
-          ...prev,
-          tags: nextTags,
-          notes: alreadyExists
-            ? prev.notes.map((n) => (n.id === id ? committedNote : n))
-            : [committedNote, ...prev.notes],
-        };
-      });
-      return;
-    }
-
-    setWorkspace((prev) => {
+    const applyPatchToWorkspace = (
+      prev: JivanlekhWorkspaceData,
+      committedDraft?: NoteItem
+    ): JivanlekhWorkspaceData => {
       let nextTags = prev.tags;
-      if (patch.tags) {
+      const tagsToEnsure = committedDraft ? committedDraft.tags ?? [] : patch.tags;
+      if (tagsToEnsure && tagsToEnsure.length > 0) {
         const known = new Set(prev.tags.map((t) => t.name));
         const additions: TagItem[] = [];
-        for (const tName of patch.tags) {
+        for (const tName of tagsToEnsure) {
           if (!known.has(tName)) {
             known.add(tName);
             additions.push({
@@ -2677,6 +2645,16 @@ function AppWorkspace({
           nextTags = [...prev.tags, ...additions];
         }
       }
+      if (committedDraft) {
+        const alreadyExists = prev.notes.some((n) => n.id === id);
+        return {
+          ...prev,
+          tags: nextTags,
+          notes: alreadyExists
+            ? prev.notes.map((n) => (n.id === id ? committedDraft : n))
+            : [committedDraft, ...prev.notes],
+        };
+      }
       return {
         ...prev,
         tags: nextTags,
@@ -2686,7 +2664,30 @@ function AppWorkspace({
             : n
         ),
       };
-    });
+    };
+
+    if (activeDraft && activeDraft.id === id) {
+      if (!hasRealNoteChange(activeDraft, patch)) {
+        return;
+      }
+      const committedNote: NoteItem = {
+        ...activeDraft,
+        ...patch,
+        updatedAt: nowIso,
+      };
+      draftNoteRef.current = null;
+      setDraftNote(null);
+      const nextSync = applyPatchToWorkspace(workspaceRef.current, committedNote);
+      workspaceRef.current = nextSync;
+      autosaveControllerRef.current?.schedule(nextSync);
+      setWorkspace((prev) => applyPatchToWorkspace(prev, committedNote));
+      return;
+    }
+
+    const nextSync = applyPatchToWorkspace(workspaceRef.current);
+    workspaceRef.current = nextSync;
+    autosaveControllerRef.current?.schedule(nextSync);
+    setWorkspace((prev) => applyPatchToWorkspace(prev));
   }, []);
 
   const handleOpenPinnedNote = (noteId: string) => {
@@ -4774,8 +4775,12 @@ function AppWorkspace({
                     onCreateNoteFromTemplate={handleCreateNoteFromTemplate}
                     syncLabel={activeSyncLabel}
                     isSyncing={runtimeStatus === 'syncing'}
-                    onOpenSyncBackup={() => setActiveSection('sync_backup')}
+                    onOpenSyncBackup={() => {
+                      editorFlushRef.current?.();
+                      setActiveSection('sync_backup');
+                    }}
                     onUpdateNote={handleUpdateNote}
+                    onRegisterFlush={handleRegisterEditorFlush}
                     onUpdateSettings={(patch) => {
                       const activeDraft = draftNoteRef.current;
                       if (activeDraft && selectedNoteId === activeDraft.id) {
