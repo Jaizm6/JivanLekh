@@ -141,12 +141,25 @@ function parseSafeFontSize(raw: string | null | undefined): number | null {
   return Math.round(num);
 }
 
+const INLINE_STRIP_FAST_RE = /[\u200B<*$~=`\[]/;
+const INLINE_HTML_FAST_RE = /[\u200B<*$~=`\[\n&]/;
+
+/**
+ * Returns true when the string might contain inline formatting, HTML tags,
+ * entities, links, math, zero-width spaces, or newlines requiring innerHTML.
+ * When false, callers can safely assign textContent directly.
+ */
+export function mayContainInlineHtmlOrMarkup(input: string): boolean {
+  return Boolean(input) && INLINE_HTML_FAST_RE.test(input);
+}
+
 /**
  * Strips inline formatting tags & markdown markers to get clean plain text
  * for slash commands, markdown shortcuts, TOC display, and word count.
  */
 export function stripInlineFormatting(input: string): string {
   if (!input) return '';
+  if (!INLINE_STRIP_FAST_RE.test(input)) return input;
   return input
     .replace(/\u200B/g, '')
     .replace(/<span\b[^>]*data-inline-math="([^"]*)"[^>]*>[\s\S]*?<\/span>/gi, '$1')
@@ -171,6 +184,7 @@ export function stripInlineFormatting(input: string): string {
  */
 export function markdownInlineToSafeHtml(raw: string): string {
   if (!raw) return '';
+  if (!INLINE_HTML_FAST_RE.test(raw)) return raw;
 
   const tokens: string[] = [];
   const stash = (html: string): string => {

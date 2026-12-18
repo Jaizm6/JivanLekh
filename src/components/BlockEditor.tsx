@@ -249,6 +249,7 @@ import {
   getLinkInfoAtSelection,
   isLikelyUrl,
   markdownInlineToSafeHtml,
+  mayContainInlineHtmlOrMarkup,
   normalizeUserUrl,
   readSelectionFontSize,
   readSelectionInlineColors,
@@ -1739,10 +1740,15 @@ const RichTextBlock = memo(function RichTextBlock({
     const el = localRef.current;
     if (!el) return;
     if (lastEmittedRef.current !== value) {
-      el.innerHTML = markdownInlineToSafeHtml(value);
+      if (mayContainInlineHtmlOrMarkup(value)) {
+        el.innerHTML = markdownInlineToSafeHtml(value);
+        el.dataset.empty =
+          stripInlineFormatting(value).trim().length === 0 ? 'true' : 'false';
+      } else {
+        el.textContent = value;
+        el.dataset.empty = value.trim().length === 0 ? 'true' : 'false';
+      }
       lastEmittedRef.current = value;
-      el.dataset.empty =
-        stripInlineFormatting(value).trim().length === 0 ? 'true' : 'false';
     }
   }, [value]);
 
@@ -1751,8 +1757,13 @@ const RichTextBlock = memo(function RichTextBlock({
       ref={(el) => {
         localRef.current = el;
         if (el && lastEmittedRef.current === null) {
-          el.dataset.empty =
-            stripInlineFormatting(value).trim().length === 0 ? 'true' : 'false';
+          el.dataset.empty = mayContainInlineHtmlOrMarkup(value)
+            ? stripInlineFormatting(value).trim().length === 0
+              ? 'true'
+              : 'false'
+            : value.trim().length === 0
+              ? 'true'
+              : 'false';
         }
         blockRef?.(el, blockId);
       }}
@@ -4880,11 +4891,16 @@ const BlockRow = memo(function BlockRow({
     isToggleHeading;
   const isEmptyBlock =
     isTextualBlock &&
-    stripInlineFormatting(block.text).trim() === '' &&
-    (block.childrenText ?? '').trim() === '';
+    (mayContainInlineHtmlOrMarkup(block.text)
+      ? stripInlineFormatting(block.text).trim() === ''
+      : block.text.trim() === '') &&
+    (!block.childrenText || block.childrenText.trim() === '');
   const rowElLocalRef = useRef<HTMLDivElement | null>(null);
+  const lastRowEmptyRef = useRef<boolean>(isEmptyBlock);
 
   useEffect(() => {
+    if (lastRowEmptyRef.current === isEmptyBlock) return;
+    lastRowEmptyRef.current = isEmptyBlock;
     const rowEl = rowElLocalRef.current;
     if (rowEl) {
       rowEl.dataset.rowEmpty = isEmptyBlock ? 'true' : 'false';
@@ -4937,18 +4953,12 @@ const BlockRow = memo(function BlockRow({
       data-block-type={block.type}
       data-block-color={block.blockColor || undefined}
       data-block-bg={block.blockBg || undefined}
-      style={
-        isSlashHere || isMenuOpen
-          ? undefined
-          : ({
-              contentVisibility: 'auto',
-              containIntrinsicSize: 'auto 28px',
-            } as React.CSSProperties)
-      }
       onPointerDownCapture={(e) => onRowPointerDownCapture(e, block.id)}
       onClick={(e) => onRowClick(e, block.id)}
       onContextMenu={(e) => onRowContextMenu(e, block.id)}
       className={`group relative flex items-start gap-1 rounded-lg px-1 -mx-1 transition-all ${
+        isSlashHere || isMenuOpen ? '' : 'jl-block-cv '
+      }${
         isDragged
           ? 'opacity-65 bg-emerald-50/75 dark:bg-emerald-950/35 ring-1 ring-emerald-400/80 shadow-sm'
           : isBlockSelected
@@ -4993,11 +5003,19 @@ const BlockRow = memo(function BlockRow({
       {!readOnly && (
         <div
           data-block-gutter="true"
-          style={{
-            height: `${gutterLineHeightPx}px`,
-            marginTop: gutterTopOffsetPx ? `${gutterTopOffsetPx}px` : undefined,
-          }}
-          className={`w-6 sm:w-5 -ml-0.5 sm:ml-0 flex items-center justify-center shrink-0 select-none transition-opacity ${
+          style={
+            block.type.startsWith('h') ||
+            block.type.startsWith('toggle_h') ||
+            gutterTopOffsetPx
+              ? {
+                  height: `${gutterLineHeightPx}px`,
+                  marginTop: gutterTopOffsetPx
+                    ? `${gutterTopOffsetPx}px`
+                    : undefined,
+                }
+              : undefined
+          }
+          className={`jl-block-gutter-base w-6 sm:w-5 -ml-0.5 sm:ml-0 flex items-center justify-center shrink-0 select-none transition-opacity ${
             isMenuOpen
               ? 'opacity-100'
               : isEmptyBlock || isSlashHere || isBlockSelected || isDragged
@@ -5024,9 +5042,7 @@ const BlockRow = memo(function BlockRow({
                   ? 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300'
                   : 'text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
               }`}
-            >
-              <Plus className="w-3.5 h-3.5 pointer-events-none" />
-            </button>
+            />
           )}
           <div
             className={`relative ${isTextualBlock ? 'jl-gutter-grip' : ''}`}
@@ -5036,7 +5052,6 @@ const BlockRow = memo(function BlockRow({
               ref={(el) => onMenuTriggerRef(block.id, el)}
               type="button"
               data-block-drag-handle="true"
-              style={{ WebkitTouchCallout: 'none', touchAction: 'none' }}
               title="Tap or right-click for menu · Hold or drag to reorder · Shift+Click to multi-select"
               aria-label="Open block menu or drag to reorder"
               onPointerDown={(e) => onGripPointerDown(e, block.id)}
@@ -5055,16 +5070,14 @@ const BlockRow = memo(function BlockRow({
                   e.ctrlKey || e.metaKey
                 )
               }
-              className={`w-6 h-6 sm:w-5 sm:h-5 rounded-md flex items-center justify-center touch-none select-none transition-colors ${
+              className={`jl-gutter-grip-btn w-6 h-6 sm:w-5 sm:h-5 rounded-md flex items-center justify-center touch-none select-none transition-colors ${
                 isDragged
                   ? 'bg-emerald-600 text-white cursor-grabbing scale-110 shadow-sm'
                   : isMenuOpen || isBlockSelected
                     ? 'bg-sky-100 dark:bg-sky-900/50 text-sky-700 dark:text-sky-300'
                     : 'text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-grab active:cursor-grabbing'
               }`}
-            >
-              <GripVertical className="w-3.5 h-3.5 pointer-events-none" />
-            </button>
+            />
           </div>
 
           {isMenuOpen && (
@@ -5665,12 +5678,7 @@ const BlockRow = memo(function BlockRow({
             }`}
           >
             {block.type === 'todo' && (
-              <span
-                style={{
-                  height: `${Math.max(20, Math.round(fontSize * lineHeight) + 4)}px`,
-                }}
-                className="flex items-center shrink-0"
-              >
+              <span className="jl-list-marker-row flex items-center shrink-0">
                 <input
                   type="checkbox"
                   disabled={readOnly}
@@ -5683,12 +5691,7 @@ const BlockRow = memo(function BlockRow({
               </span>
             )}
             {block.type === 'bullet' && (
-              <span
-                style={{
-                  height: `${Math.max(20, Math.round(fontSize * lineHeight) + 4)}px`,
-                }}
-                className="w-2.5 flex items-center justify-start text-slate-500 dark:text-slate-400 select-none shrink-0 leading-none"
-              >
+              <span className="jl-list-marker-row w-2.5 flex items-center justify-start text-slate-500 dark:text-slate-400 select-none shrink-0 leading-none">
                 {formatBulletMarker(
                   (block.listStyle && VALID_BULLET_STYLES.has(block.listStyle)
                     ? block.listStyle
@@ -5697,12 +5700,7 @@ const BlockRow = memo(function BlockRow({
               </span>
             )}
             {block.type === 'numbered' && (
-              <span
-                style={{
-                  height: `${Math.max(20, Math.round(fontSize * lineHeight) + 4)}px`,
-                }}
-                className="text-xs font-semibold text-slate-500 dark:text-slate-400 tabular-nums min-w-[1.1rem] flex items-center justify-start select-none shrink-0"
-              >
+              <span className="jl-list-marker-row text-xs font-semibold text-slate-500 dark:text-slate-400 tabular-nums min-w-[1.1rem] flex items-center justify-start select-none shrink-0">
                 {formatNumberedMarker(
                   displayNumber,
                   (block.listStyle && VALID_NUMBERED_STYLES.has(block.listStyle)
@@ -5742,25 +5740,31 @@ const BlockRow = memo(function BlockRow({
                           ? 'Quote…'
                           : "Type '/' for commands"
               }
-              style={{
-                fontSize:
-                  block.type === 'h1'
-                    ? `${Math.round(fontSize * 1.65)}px`
-                    : block.type === 'h2'
-                      ? `${Math.round(fontSize * 1.38)}px`
-                      : block.type === 'h3'
-                        ? `${Math.round(fontSize * 1.2)}px`
-                        : block.type === 'h4'
-                          ? `${Math.round(fontSize * 1.08)}px`
-                          : block.type === 'h5'
-                            ? `${Math.round(fontSize * 0.96)}px`
-                            : block.type === 'h6'
-                              ? `${Math.max(11, Math.round(fontSize * 0.85))}px`
-                              : `${fontSize}px`,
-                lineHeight: block.type.startsWith('h') ? 1.3 : lineHeight,
-                textAlign,
-              }}
+              style={
+                block.type.startsWith('h')
+                  ? {
+                      fontSize:
+                        block.type === 'h1'
+                          ? `${Math.round(fontSize * 1.65)}px`
+                          : block.type === 'h2'
+                            ? `${Math.round(fontSize * 1.38)}px`
+                            : block.type === 'h3'
+                              ? `${Math.round(fontSize * 1.2)}px`
+                              : block.type === 'h4'
+                                ? `${Math.round(fontSize * 1.08)}px`
+                                : block.type === 'h5'
+                                  ? `${Math.round(fontSize * 0.96)}px`
+                                  : `${Math.max(11, Math.round(fontSize * 0.85))}px`,
+                      lineHeight: 1.3,
+                      textAlign,
+                    }
+                  : textAlign && textAlign !== 'left'
+                    ? { textAlign }
+                    : undefined
+              }
               className={`w-full bg-transparent border-none py-0.5 ${
+                block.type.startsWith('h') ? '' : 'jl-rich-body-metrics '
+              }${
                 block.type === 'h1'
                   ? `font-display font-bold ${block.blockColor ? '' : 'text-slate-900 dark:text-slate-100'} pt-2`
                   : block.type === 'h2'
@@ -9586,6 +9590,13 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
       ref={editorContainerRef}
       tabIndex={-1}
       data-block-editor="true"
+      style={
+        {
+          '--jl-body-fs': `${fontSize}px`,
+          '--jl-body-lh': String(lineHeight),
+          '--jl-marker-lh': `${Math.max(20, Math.round(fontSize * lineHeight) + 4)}px`,
+        } as React.CSSProperties
+      }
       onBlur={(e) => {
         if (
           !readOnlyRef.current &&

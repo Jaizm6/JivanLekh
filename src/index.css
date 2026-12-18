@@ -235,6 +235,48 @@ html[data-jl-theme]:not([data-jl-theme="light-default"]):not([data-jl-theme="dar
   display: none;
 }
 
+/* Lightweight pure-CSS icons for block gutter buttons (avoids 2,500+ duplicate SVG DOM trees and any xmlns URL in CSS) */
+.jl-gutter-plus::before,
+.jl-gutter-grip-btn::before {
+  content: '';
+  display: block;
+  width: 0.875rem;
+  height: 0.875rem;
+  pointer-events: none;
+}
+
+.jl-gutter-plus::before {
+  background:
+    linear-gradient(currentColor, currentColor) center / 0.625rem 1.5px no-repeat,
+    linear-gradient(currentColor, currentColor) center / 1.5px 0.625rem no-repeat;
+}
+
+.jl-gutter-grip-btn {
+  -webkit-touch-callout: none;
+  touch-action: none;
+}
+
+.jl-gutter-grip-btn::before {
+  background:
+    radial-gradient(circle, currentColor 1.25px, transparent 1.35px) 3px 2px / 8px 4px repeat-y,
+    radial-gradient(circle, currentColor 1.25px, transparent 1.35px) 7px 2px / 8px 4px repeat-y;
+}
+
+.jl-block-cv {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 28px;
+}
+
+.jl-block-gutter-base,
+.jl-list-marker-row {
+  height: var(--jl-marker-lh, 28px);
+}
+
+.jl-rich-body-metrics {
+  font-size: var(--jl-body-fs, 15px);
+  line-height: var(--jl-body-lh, 1.65);
+}
+
 /* Inline Rich Text Block (Per-word / Per-character font size & live inline formatting) */
 [data-rich-block="true"] {
   position: relative;

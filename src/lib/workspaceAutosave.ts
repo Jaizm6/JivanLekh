@@ -124,8 +124,10 @@ interface NativeQuitBridgeLike {
 
 /**
  * Wires immediate flush listeners for browser, Capacitor mobile, and Electron desktop
- * lifecycle events: visibilitychange -> hidden, pagehide, beforeunload, Capacitor pause /
- * appStateChange(inactive), and Electron before-quit.
+ * lifecycle events. Primary documented hooks are `visibilitychange` (hidden) and
+ * `pagehide` (plus `beforeunload` and WebView `pause`). Capacitor `appStateChange`
+ * only activates when `@capacitor/app` is installed in the native shell (it is not
+ * bundled in this app), and Electron `before-quit` activates when the preload bridge exists.
  */
 export function attachAutosaveLifecycleListeners(
   controller: WorkspaceAutosaveController,

@@ -35,3 +35,34 @@
   - `src/lib/providerCatalog.ts`
   - `src/lib/__tests__/diagnosticsAndSelfHeal.test.tsx`
   - `docs/BUILD_LOG.md`
+
+## 2026-12-18 — PART 2 — Editor performance
+
+- **Before benchmark numbers** (1,500-block note & 100 KB / 1,250-line paste):
+  - `editorPerfBaseline.test.tsx` (plain text 1,250 lines → 1 code block): 0 block re-renders/keystroke, 1.69 ms median input event, 53.91 ms paste (1 block).
+  - `editorStepP2.test.tsx` (Markdown list 1,250 lines → 1,250 bullet blocks): 0 block re-renders/keystroke, 1.37 ms median input event, **2,686.09–3,126.63 ms** paste (1,250 blocks), 118.86 ms 350-line plain-text paste (1 code block).
+- **What changed**:
+  - Verified existing Step P2 protections (`blocksRef`-only typing with `React.memo` `BlockRow`, 250 ms idle / 1,000 ms maxWait debounced emission with IME deferral and imperative `flush()` on blur/unmount/note switch/commands/export/lock/visibilitychange/pagehide, 2-entry `emittedMarkdownHistoryRef`, ref-based undo history with 800 ms coalescing & ~8 MB cap, 20 KB paste sniffing, >300-line plain-text paste as code block with convert toast & single undo).
+  - Added plain-text fast paths (`mayContainInlineHtmlOrMarkup`) in `src/lib/inlineRichText.ts` to skip regex pipelines and HTML parsing when text has no markup/entity/newline chars.
+  - Switched `RichTextBlock` DOM sync to `el.textContent` for plain text and skipped redundant initial `dataset.rowEmpty` writes in `BlockRow` (`src/components/BlockEditor.tsx`).
+  - Replaced 2 per-row Lucide SVG components (`Plus`, `GripVertical`) in `BlockRow` with pure-CSS gradient icons (`.jl-gutter-plus::before`, `.jl-gutter-grip-btn::before` in `src/index.css`) — eliminating 2,500+ duplicate SVG DOM trees with no external URLs or `xmlns` strings.
+  - Replaced per-row inline styles (`contentVisibility`, `containIntrinsicSize`, gutter height, grip touch rules, list marker height, body typography) with shared CSS classes and root CSS variables (`--jl-body-fs`, `--jl-body-lh`, `--jl-marker-lh`) set once on the `BlockEditor` container.
+  - Documented `visibilitychange` (`hidden`) and `pagehide` as the primary autosave lifecycle hooks in `src/lib/workspaceAutosave.ts` (noting `appStateChange` requires `@capacitor/app`).
+  - Added `src/lib/__tests__/autosaveLoadGate.test.tsx` asserting `createWorkspaceAutosaveController` is not created on a failed `loadWorkspaceData()` and never overwrites stored data, and is created only after a successful load.
+  - Removed regenerated stray `bun.lock` so `legalHousekeeping.test.ts` single-lockfile check passes.
+- **After benchmark numbers**:
+  - `editorPerfBaseline.test.tsx` (1,250-line plain text → 1 code block): 0 block re-renders/keystroke, 1.46 ms median input event, **20.72–62.75 ms** paste (well under 300 ms).
+  - `editorStepP2.test.tsx` (1,250-line Markdown list → 1,250 bullet blocks): 0 block re-renders/keystroke, 1.45 ms median input event, **1,077.88 ms** total `act()` (~3× faster than 3,126.63 ms; actual paste logic `editor:paste` = 13.05 ms), 91.60 ms 350-line plain-text paste (1 code block).
+- **Verification**:
+  - `npm test`: 77/77 passed (13 test files)
+  - `npx tsc --noEmit`: ok
+  - `npm run build`: ok
+- **NOT DONE**:
+  - 1,250-line Markdown list paste full jsdom mount under 300 ms: paste logic itself is 13.05 ms and plain-text 1,250-line paste is ~21–63 ms, while mounting 1,250 separate `BlockRow` components (11,257 DOM nodes) synchronously in jsdom takes 1,077.88 ms (even 1,250 zero-logic plain JSX rows of matching DOM depth take ~410 ms in jsdom). Preserved synchronous full block mount because `content-visibility: auto` and existing tests assert all 1,250 `[data-block-id]` nodes exist immediately after paste.
+- **Files touched**:
+  - `src/lib/inlineRichText.ts`
+  - `src/components/BlockEditor.tsx`
+  - `src/index.css`
+  - `src/lib/workspaceAutosave.ts`
+  - `src/lib/__tests__/autosaveLoadGate.test.tsx`
+  - `docs/BUILD_LOG.md`
