@@ -49,8 +49,23 @@ import {
 import { PageHeader } from './ui/PageHeader';
 import {
   getProviderName,
-  hasConnectedPrimaryProvider,
+  listBackupSnapshotsForDestination,
 } from '../lib/providerCatalog';
+import {
+  SyncBackupAdvancedSection,
+  SyncBackupAttentionList,
+  SyncBackupExtraCopiesSection,
+  SyncBackupProvidersSection,
+  SyncBackupStatusCard,
+  SyncBackupSummaryCard,
+  computeBackupStatusTone,
+  computeSyncStatusTone,
+  formatNextScheduledBackup,
+  formatSyncTimePlain,
+  getLastBackupInfo,
+  isBackupDeviceOnly,
+  type AttentionBannerItem,
+} from './sync/SyncBackupShared';
 import {
   BackupImportError,
   exportNotesAsMarkdownBundleFile,
@@ -2101,227 +2116,230 @@ export function SettingsView({
               </SettingsCard>
             )}
 
-            {/* 6. UNIFIED BACKUP & SYNC (Cloud Sync, Self-Hosted Servers, Backups, Export & Importer) */}
-            {activeSection === 'backup_sync' && (
-              <div className="space-y-4">
-                <SettingsCard caption="Local Vault Storage">
-                  <div className="p-4 space-y-3">
-                    <div className="flex items-baseline justify-between gap-2">
-                      <div>
-                        <p className="text-[13.5px] font-semibold text-slate-900 dark:text-white">
-                          Offline-First Local Footprint
-                        </p>
-                        <p className="text-[11.5px] text-slate-500 dark:text-slate-400">
-                          {vaultStorageBreakdown.noteCount} notes ·{' '}
-                          {vaultStorageBreakdown.notebookCount} notebooks stored on this device
-                        </p>
-                      </div>
-                      <span className="text-sm font-bold tabular-nums text-emerald-700 dark:text-emerald-300 shrink-0">
-                        {vaultStorageBreakdown.totalLabel}
-                      </span>
-                    </div>
+            {/* 6. UNIFIED BACKUP & SYNC (Reuses shared 6-section components; stitch off) */}
+            {activeSection === 'backup_sync' && (() => {
+              const activeProviderName =
+                syncRules.activeProvider === 'none'
+                  ? 'Off (Manual)'
+                  : getProviderName(syncRules.activeProvider);
+              const isAutoSyncActive =
+                syncRules.activeProvider !== 'none' &&
+                Boolean(providers[syncRules.activeProvider]?.connected);
+              const localSnapshots =
+                listBackupSnapshotsForDestination('local_device');
+              const lastBackup = getLastBackupInfo(
+                backupRules,
+                providers,
+                localSnapshots
+              );
+              const deviceOnly = isBackupDeviceOnly(
+                providers,
+                localSnapshots.length
+              );
+              const lastSyncedAt =
+                syncRules.activeProvider !== 'none'
+                  ? providers[syncRules.activeProvider]?.lastSyncedAt ?? null
+                  : null;
+              const syncTone = computeSyncStatusTone({
+                syncRules,
+                providers,
+                runtimeStatus: 'idle',
+              });
+              const backupTone = computeBackupStatusTone({
+                storageWarning: localStorageUsage.isWarning,
+                hasAnyBackup: Boolean(lastBackup.atIso),
+                deviceOnly,
+              });
+              const attentionItems: AttentionBannerItem[] = [];
+              if (localStorageUsage.isWarning) {
+                attentionItems.push({
+                  id: 'storage-warning',
+                  tone:
+                    localStorageUsage.percentUsed >= 90 ? 'red' : 'amber',
+                  message: `Storage is ${localStorageUsage.percentUsed}% full (warning at ${STORAGE_WARNING_THRESHOLD_PERCENT}%). Export a backup or free up space to prevent save failures.`,
+                  actionLabel: 'Export now',
+                  onAction: () => exportWorkspaceAsJsonFile(workspace),
+                });
+              }
 
-                    <div className="h-2.5 w-full rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden flex gap-0.5 p-0.5">
-                      {vaultStorageBreakdown.segments.map((seg) =>
-                        seg.bytes > 0 ? (
-                          <div
-                            key={seg.id}
-                            className={`h-full rounded-full ${seg.colorClass} transition-all duration-300`}
-                            style={{ width: `${seg.pct}%` }}
-                            title={`${seg.label}: ${vaultStorageBreakdown.formatBytes(seg.bytes)}`}
-                          />
-                        ) : null
-                      )}
-                    </div>
+              return (
+                <div data-stitch-override="off" className="space-y-5">
+                  {/* (1) Status card */}
+                  <SyncBackupStatusCard
+                    syncProviderName={activeProviderName}
+                    syncStatusText={formatSyncTimePlain({
+                      lastSyncedAt,
+                      runtimeStatus: 'idle',
+                      isAutoSyncActive,
+                    })}
+                    syncEncrypted={Boolean(syncRules.syncEncryptionEnabled)}
+                    syncTone={syncTone}
+                    isSyncing={false}
+                    canSyncNow={isAutoSyncActive}
+                    onSyncNow={onOpenSyncBackupHub}
+                    backupLastText={lastBackup.timeText}
+                    backupLastPlace={lastBackup.place}
+                    backupNextText={formatNextScheduledBackup(backupRules)}
+                    backupTone={backupTone}
+                    isBackingUp={false}
+                    onBackupNow={onBackupLocalNow}
+                  />
 
-                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                      {vaultStorageBreakdown.segments.map((seg) => (
-                        <div
-                          key={seg.id}
-                          className="flex items-center gap-1.5 min-w-0 text-[11px]"
-                        >
+                  {/* (2) Needs attention list */}
+                  <SyncBackupAttentionList
+                    items={attentionItems}
+                    conflicts={workspace.conflicts}
+                  />
+
+                  {/* (3) Providers (unified list) */}
+                  <SyncBackupProvidersSection
+                    syncRules={syncRules}
+                    providers={providers}
+                    syncingProviderId={null}
+                    backingUpDestId={null}
+                    onConnect={onOpenSyncBackupHub}
+                    onSyncProvider={onOpenSyncBackupHub}
+                    onBackupProvider={onOpenSyncBackupHub}
+                    onOpenSyncRules={onOpenSyncRules}
+                    onOpenBackupRules={onOpenBackupRules}
+                    onOpenRestore={onOpenSyncBackupHub}
+                    onDisconnect={onOpenSyncBackupHub}
+                  />
+
+                  {/* (4) Extra backup copies */}
+                  <SyncBackupExtraCopiesSection
+                    providers={providers}
+                    onConnect={onOpenSyncBackupHub}
+                    onSyncProvider={onOpenSyncBackupHub}
+                    onBackupProvider={onOpenSyncBackupHub}
+                    onOpenSyncRules={onOpenSyncRules}
+                    onOpenBackupRules={onOpenBackupRules}
+                    onOpenRestore={onOpenSyncBackupHub}
+                    onDisconnect={onOpenSyncBackupHub}
+                  />
+
+                  {/* (5) Backups summary */}
+                  <SyncBackupSummaryCard
+                    backupRules={backupRules}
+                    localSnapshotCount={localSnapshots.length}
+                    deviceOnly={deviceOnly}
+                    isBackingUpLocal={false}
+                    onBackupLocalNow={onBackupLocalNow}
+                    onOpenRestore={onOpenSyncBackupHub}
+                    onOpenBackupRules={onOpenBackupRules}
+                  />
+
+                  {/* (6) Advanced (collapsed) — Sync rules, encryption, storage, import/export, diagnostics */}
+                  <SyncBackupAdvancedSection
+                    syncEncrypted={Boolean(syncRules.syncEncryptionEnabled)}
+                    backupEncrypted={Boolean(backupRules.encryptionEnabled)}
+                    onOpenSyncRules={onOpenSyncRules}
+                    onOpenBackupRules={onOpenBackupRules}
+                    onOpenDiagnostics={() =>
+                      setActiveSection('about_diagnostics')
+                    }
+                  >
+                    <SettingsCard caption="Local Vault Storage">
+                      <div className="p-4 space-y-3">
+                        <div className="flex items-baseline justify-between gap-2">
+                          <div>
+                            <p className="text-[13.5px] font-semibold text-[var(--jl-heading)]">
+                              Offline-First Local Footprint
+                            </p>
+                            <p className="text-[11.5px] text-[var(--jl-muted)]">
+                              {vaultStorageBreakdown.noteCount} notes ·{' '}
+                              {vaultStorageBreakdown.notebookCount} notebooks stored on this device
+                            </p>
+                          </div>
                           <span
-                            className={`w-2 h-2 rounded-full shrink-0 ${seg.dotClass}`}
-                          />
-                          <span className="text-slate-600 dark:text-slate-300 truncate">
-                            {seg.label}
-                          </span>
-                          <span className="ml-auto font-semibold tabular-nums text-slate-800 dark:text-slate-100 shrink-0">
-                            {vaultStorageBreakdown.formatBytes(seg.bytes)}
+                            style={{ color: 'var(--jl-success)' }}
+                            className="text-sm font-bold tabular-nums shrink-0"
+                          >
+                            {vaultStorageBreakdown.totalLabel}
                           </span>
                         </div>
-                      ))}
-                    </div>
 
-                    <div className="pt-3 border-t border-slate-100 dark:border-slate-800 space-y-2">
-                      <div className="flex items-baseline justify-between gap-2">
-                        <div>
-                          <p className="text-[12.5px] font-semibold text-slate-800 dark:text-slate-100">
-                            Browser Storage Quota (~5 MB Limit)
-                          </p>
-                          <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                            Actual saved browser storage across workspace &amp; local keys
-                          </p>
+                        <div className="h-2.5 w-full rounded-full bg-[var(--jl-surface-container)] overflow-hidden flex gap-0.5 p-0.5">
+                          {vaultStorageBreakdown.segments.map((seg) =>
+                            seg.bytes > 0 ? (
+                              <div
+                                key={seg.id}
+                                className={`h-full rounded-full ${seg.colorClass} transition-all duration-300`}
+                                style={{ width: `${seg.pct}%` }}
+                                title={`${seg.label}: ${vaultStorageBreakdown.formatBytes(seg.bytes)}`}
+                              />
+                            ) : null
+                          )}
                         </div>
-                        <span
-                          className={`text-xs font-bold tabular-nums shrink-0 ${
-                            localStorageUsage.percentUsed >= 90
-                              ? 'text-rose-600 dark:text-rose-400'
-                              : localStorageUsage.isWarning
-                                ? 'text-amber-600 dark:text-amber-400'
-                                : 'text-emerald-700 dark:text-emerald-300'
-                          }`}
-                        >
-                          {vaultStorageBreakdown.formatBytes(localStorageUsage.usedBytes)} /{' '}
-                          {vaultStorageBreakdown.formatBytes(localStorageUsage.limitBytes)} (
-                          {localStorageUsage.percentUsed}%)
-                        </span>
-                      </div>
 
-                      <div className="h-2.5 w-full rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden p-0.5">
-                        <div
-                          className={`h-full rounded-full transition-all duration-300 ${
-                            localStorageUsage.percentUsed >= 90
-                              ? 'bg-rose-500'
-                              : localStorageUsage.isWarning
-                                ? 'bg-amber-500'
-                                : 'bg-emerald-500'
-                          }`}
-                          style={{ width: `${Math.max(2, localStorageUsage.percentUsed)}%` }}
-                        />
-                      </div>
+                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                          {vaultStorageBreakdown.segments.map((seg) => (
+                            <div
+                              key={seg.id}
+                              className="flex items-center gap-1.5 min-w-0 text-[11px]"
+                            >
+                              <span
+                                className={`w-2 h-2 rounded-full shrink-0 ${seg.dotClass}`}
+                              />
+                              <span className="text-[var(--jl-muted)] truncate">
+                                {seg.label}
+                              </span>
+                              <span className="ml-auto font-semibold tabular-nums text-[var(--jl-heading)] shrink-0">
+                                {vaultStorageBreakdown.formatBytes(seg.bytes)}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
 
-                      {localStorageUsage.isWarning && (
-                        <div
-                          role="alert"
-                          className={`rounded-xl border p-3 flex flex-wrap items-center justify-between gap-2 text-xs ${
-                            localStorageUsage.percentUsed >= 90
-                              ? 'border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 text-rose-800 dark:text-rose-200'
-                              : 'border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 text-amber-900 dark:text-amber-200'
-                          }`}
-                        >
-                          <div className="flex items-start gap-2 min-w-0 flex-1">
-                            <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
-                            <span>
-                              Storage is {localStorageUsage.percentUsed}% full (warning at{' '}
-                              {STORAGE_WARNING_THRESHOLD_PERCENT}%). Export a backup or free up
-                              space to prevent save failures.
+                        <div className="pt-3 border-t border-[var(--jl-outline-variant)] space-y-2">
+                          <div className="flex items-baseline justify-between gap-2">
+                            <div>
+                              <p className="text-[12.5px] font-semibold text-[var(--jl-heading)]">
+                                Browser Storage Quota (~5 MB Limit)
+                              </p>
+                              <p className="text-[11px] text-[var(--jl-muted)]">
+                                Actual saved browser storage across workspace &amp; local keys
+                              </p>
+                            </div>
+                            <span
+                              style={{
+                                color:
+                                  localStorageUsage.percentUsed >= 90
+                                    ? 'var(--jl-danger)'
+                                    : localStorageUsage.isWarning
+                                      ? 'var(--jl-warning)'
+                                      : 'var(--jl-success)',
+                              }}
+                              className="text-xs font-bold tabular-nums shrink-0"
+                            >
+                              {vaultStorageBreakdown.formatBytes(
+                                localStorageUsage.usedBytes
+                              )}{' '}
+                              /{' '}
+                              {vaultStorageBreakdown.formatBytes(
+                                localStorageUsage.limitBytes
+                              )}{' '}
+                              ({localStorageUsage.percentUsed}%)
                             </span>
                           </div>
-                          <button
-                            type="button"
-                            onClick={() => exportWorkspaceAsJsonFile(workspace)}
-                            className="h-7 px-3 rounded-lg bg-white dark:bg-slate-900 border border-current/25 text-xs font-bold shrink-0 hover:opacity-90"
-                          >
-                            Export now
-                          </button>
+
+                          <div className="h-2.5 w-full rounded-full bg-[var(--jl-surface-container)] overflow-hidden p-0.5">
+                            <div
+                              style={{
+                                width: `${Math.max(2, localStorageUsage.percentUsed)}%`,
+                                backgroundColor:
+                                  localStorageUsage.percentUsed >= 90
+                                    ? 'var(--jl-danger)'
+                                    : localStorageUsage.isWarning
+                                      ? 'var(--jl-warning)'
+                                      : 'var(--jl-success)',
+                              }}
+                              className="h-full rounded-full transition-all duration-300"
+                            />
+                          </div>
                         </div>
-                      )}
-                    </div>
-                  </div>
-                </SettingsCard>
-
-                <SettingsCard caption="Live Auto-Sync (Silent LWW)">
-                  <CardRow
-                    title="Active Auto-Sync Provider"
-                    description={`${
-                      syncRules.activeProvider === 'none'
-                        ? 'None (Local only)'
-                        : getProviderName(syncRules.activeProvider)
-                    } · Push on edit ${syncRules.autoSyncOnEdit ? 'On' : 'Off'} · Pull every ${
-                      syncRules.intervalMinutes
-                    } min`}
-                    control={
-                      <button
-                        type="button"
-                        onClick={onOpenSyncRules}
-                        className="h-8 px-3.5 rounded-full border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200"
-                      >
-                        Sync Rules
-                      </button>
-                    }
-                  />
-                  <CardRow
-                    title="Unified Sync & Backup Hub"
-                    description="Connect Google Drive, Dropbox, WebDAV, or Syncthing (MEGA & S3 coming soon)."
-                    control={
-                      <button
-                        type="button"
-                        onClick={onOpenSyncBackupHub}
-                        className="h-8 px-3.5 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold inline-flex items-center gap-1.5"
-                      >
-                        <RefreshCw className="w-3.5 h-3.5" />
-                        Manage Providers
-                      </button>
-                    }
-                  />
-                </SettingsCard>
-
-                <SettingsCard caption="Self-Hosted Servers">
-                  <CardRow
-                    title="WebDAV / Nextcloud / OwnCloud"
-                    description={
-                      providers.webdav.connected
-                        ? `Connected · ${providers.webdav.accountLabel || 'Custom WebDAV'}`
-                        : 'Sync directly to your own Nextcloud or WebDAV server.'
-                    }
-                    control={
-                      <button
-                        type="button"
-                        onClick={onOpenSyncBackupHub}
-                        className="h-8 px-3.5 rounded-full border border-slate-200 dark:border-slate-700 text-xs font-semibold"
-                      >
-                        Configure
-                      </button>
-                    }
-                  />
-                  <CardRow
-                    title="S3 / MinIO / Cloudflare R2"
-                    description={
-                      !hasConnectedPrimaryProvider(providers)
-                        ? 'Secondary backup only · Coming soon — connect a primary backup first.'
-                        : 'Secondary backup only · Coming soon.'
-                    }
-                    control={
-                      <button
-                        type="button"
-                        disabled
-                        className="h-8 px-3.5 rounded-full border border-slate-200 dark:border-slate-700 text-slate-400 dark:text-slate-500 text-xs font-semibold cursor-not-allowed opacity-70"
-                      >
-                        Coming soon
-                      </button>
-                    }
-                  />
-                </SettingsCard>
-
-                <SettingsCard caption="Multi-Destination History Backups">
-                  <CardRow
-                    title="Scheduled Rotating Snapshots"
-                    description={`Schedule: ${backupRules.schedule} · ${backupRules.enabledDestinations.length} destination(s) · Last 5 snapshots retained`}
-                    control={
-                      <button
-                        type="button"
-                        onClick={onOpenBackupRules}
-                        className="h-8 px-3.5 rounded-full border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200"
-                      >
-                        Backup Rules
-                      </button>
-                    }
-                  />
-                  <CardRow
-                    title="Snapshot to Local Device Now"
-                    description="Create an immediate timestamped backup snapshot locally."
-                    control={
-                      <button
-                        type="button"
-                        onClick={onBackupLocalNow}
-                        className="h-8 px-3.5 rounded-full bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 text-xs font-semibold"
-                      >
-                        Backup Now
-                      </button>
-                    }
-                  />
-                </SettingsCard>
+                      </div>
+                    </SettingsCard>
 
                 <SettingsCard caption="Export Workspace">
                   <CardRow
@@ -2479,8 +2497,10 @@ export function SettingsView({
                     )}
                   </div>
                 </SettingsCard>
-              </div>
-            )}
+                  </SyncBackupAdvancedSection>
+                </div>
+              );
+            })()}
 
             {/* 7. MULTI-FORMAT NOTES IMPORTER */}
             {activeSection === 'importer' && (

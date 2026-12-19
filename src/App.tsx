@@ -4778,6 +4778,21 @@ function AppWorkspace({
                   prev && /jivanlekh cloud/i.test(prev) ? null : prev
                 );
               }}
+              syncLocked={syncLocked}
+              scheduledBackupWaitingForPassword={scheduledBackupWaitingForPassword}
+              scheduledBackupGoogleAuthDests={scheduledBackupGoogleAuthDests}
+              reconnectingGoogleForBackup={reconnectingGoogleForBackup}
+              onReconnectGoogleForBackup={() =>
+                void handleReconnectGoogleForScheduledBackup()
+              }
+              scheduledBackupFailureBanner={scheduledBackupFailureBanner}
+              onDismissScheduledBackupFailure={() =>
+                setScheduledBackupFailureBanner(null)
+              }
+              onOpenDiagnostics={() => {
+                navigateTo({ activeSection: 'settings' });
+                setSettingsSubSection('about_diagnostics');
+              }}
               onBack={handleNavigateBack}
             />
           </Suspense>

@@ -169,3 +169,33 @@
   - `src/lib/__tests__/themeSystemPart5.test.tsx`
   - `docs/BUILD_LOG.md`
 
+## 2026-12-19 — PART 6 — Sync & Backup page redesign
+
+- **What changed**:
+  - Added baseline control/handler inventory test (`src/lib/__tests__/syncBackupRedesignPart6.test.tsx`) before editing, verifying every existing button, provider row, label, legacy import card, and handler contract.
+  - Created shared presentation-only Sync & Backup components and pure state/tone helpers (`src/components/sync/SyncBackupShared.tsx`):
+    1. **Status card** (`SyncBackupStatusCard`): Sync line (provider, plain relative time e.g. `"Synced 2 min ago"`, `Encrypted: Yes/No`, `Sync now`) and Backup line (last backup time & place, next scheduled time, `Back up now`), colored green/amber/red via theme tokens (`--jl-success`, `--jl-warning`, `--jl-danger`).
+    2. **Needs attention list** (`SyncBackupAttentionList`): merges backup password waiting, Google sign-in needed, storage warnings, failed backups, sync locked, legacy cloud import card (`[data-testid="legacy-cloud-import-card"]` preserved verbatim), and preserved concurrent edits.
+    3. **Providers** (`SyncBackupProvidersSection` + redesigned `SyncProviderRow.tsx`): single unified list (Google Drive, Dropbox, WebDAV / Nextcloud, Local / Syncthing folder) with logo, name, status chip (`Connected` / `Not connected` / `Needs sign-in`), role chip, one primary action, and `···` overflow menu preserving `Back up now`, `Sync rules…`, `Backup rules…`, `Restore from cloud`, and `Disconnect`.
+    4. **Extra backup copies** (`SyncBackupExtraCopiesSection`): MEGA and S3 / MinIO / Cloudflare R2 disabled with reason (`"Connect a primary backup first"`) and `"Coming soon"`.
+    5. **Backups** (`SyncBackupSummaryCard`): plain-words summary (`"Every day at 02:00 · keeps the last 5 · to Google Drive"`), `"Where to back up"`, `Back up now`, `Restore`, `Backup rules`, and `"On this device only"` chip when no remote backup exists.
+    6. **Advanced (collapsed)** (`SyncBackupAdvancedSection`): Sync rules, encryption status/configure, Diagnostics link, and (in Settings) storage footprint + import/export/encrypted backup/importer controls.
+  - Added `[data-stitch-override="off"]` rule in `src/index.css` so Sync & Backup stays stitch-free even when global stitch level is `"everywhere"`.
+  - Updated `SyncBackupPanel.tsx` and `SettingsView.tsx` (`backup_sync`) to reuse the exact same shared components and removed the separate `"Self-hosted servers"` card in Settings; passed existing banner state and Diagnostics navigation props from `App.tsx` (presentation only, zero logic changes).
+  - Expanded `syncBackupRedesignPart6.test.tsx` to cover status tone helpers, plain-words helpers, attention banner merging, `"Needs sign-in"`, `"On this device only"`, stitch-off override, and removal of `"Self-hosted servers"`.
+- **Verification**:
+  - `npm test`: 111/111 passed (17 test files)
+  - `npx tsc --noEmit`: ok
+  - `npm run build`: ok
+- **NOT DONE**: None.
+- **Files touched**:
+  - `src/components/sync/SyncBackupShared.tsx`
+  - `src/components/SyncProviderRow.tsx`
+  - `src/components/SyncBackupPanel.tsx`
+  - `src/components/SettingsView.tsx`
+  - `src/App.tsx`
+  - `src/index.css`
+  - `src/lib/__tests__/syncBackupRedesignPart6.test.tsx`
+  - `docs/BUILD_LOG.md`
+
+

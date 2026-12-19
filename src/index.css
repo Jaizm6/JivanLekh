@@ -1383,10 +1383,16 @@ html[data-stitch="off"] .jl-stitch-frame,
 html[data-stitch="off"] .jl-stitch-chip,
 html[data-stitch="off"] .jl-stitch-thumb,
 html[data-stitch="off"] .jl-stitch-divider,
-html[data-stitch="off"] .jl-stitch-ui {
-  border-style: solid;
-  border-color: var(--jl-outline-variant);
-  box-shadow: none;
+html[data-stitch="off"] .jl-stitch-ui,
+[data-stitch-override="off"] .jl-stitch-box,
+[data-stitch-override="off"] .jl-stitch-frame,
+[data-stitch-override="off"] .jl-stitch-chip,
+[data-stitch-override="off"] .jl-stitch-thumb,
+[data-stitch-override="off"] .jl-stitch-divider,
+[data-stitch-override="off"] .jl-stitch-ui {
+  border-style: solid !important;
+  border-color: var(--jl-outline-variant) !important;
+  box-shadow: none !important;
 }
 
 @media (prefers-reduced-motion: reduce) {
