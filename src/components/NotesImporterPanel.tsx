@@ -1,25 +1,36 @@
-import React, { useId, useMemo, useState } from 'react';
+import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
   FileText,
   FolderOpen,
+  History,
   Info,
   Loader2,
+  RotateCcw,
   Tag,
   Upload,
 } from 'lucide-react';
 import type {
   JivanlekhWorkspaceData,
   NotebookItem,
+  NoteItem,
 } from '../types/jivanlekh';
 import {
   buildSafeFileAccept,
+  estimateImportQuotaImpact,
+  getRecentImportBatches,
+  hasLossReportItems,
   IMPORT_PROVIDERS,
   isAndroidEnvironment,
+  partitionDuplicateNotes,
   type ImportProviderId,
+  type ImportQuotaImpact,
   type NotesImportParseResult,
   type ParsedImportedNote,
+  type ParsedNotesImportOptions,
+  type ParsedNotesImportResult,
+  type UndoImportBatchResult,
   parseImportFilesForProvider,
 } from '../lib/notesImporter';
 import {
@@ -40,6 +51,7 @@ export interface WorkspaceImportOutcome {
 }
 
 interface Props {
+  notes?: NoteItem[];
   notebooks: NotebookItem[];
   onImportWorkspace: (
     data: JivanlekhWorkspaceData,
@@ -48,18 +60,23 @@ interface Props {
   ) => Promise<WorkspaceImportOutcome>;
   onImportParsedNotes: (
     notes: ParsedImportedNote[],
-    options: {
-      targetNotebookId: string | null;
-      autoCreateNotebooks: boolean;
-      preserveTags: boolean;
-    }
-  ) => void;
+    options: ParsedNotesImportOptions
+  ) => Promise<ParsedNotesImportResult>;
+  onUndoImportBatch?: (batchId: string) => Promise<UndoImportBatchResult>;
+}
+
+function formatBytesCompact(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
 export function NotesImporterPanel({
+  notes = [],
   notebooks,
   onImportWorkspace,
   onImportParsedNotes,
+  onUndoImportBatch,
 }: Props) {
   const [selectedProviderId, setSelectedProviderId] = useState<
     ImportProviderId | ''
@@ -67,10 +84,18 @@ export function NotesImporterPanel({
   const [autoCreateNotebooks, setAutoCreateNotebooks] = useState(true);
   const [targetNotebookId, setTargetNotebookId] = useState<string>('');
   const [preserveTags, setPreserveTags] = useState(true);
+  const [importDuplicates, setImportDuplicates] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
   const [parsing, setParsing] = useState(false);
+  const [importing, setImporting] = useState(false);
+  const [importProgress, setImportProgress] = useState<{
+    processed: number;
+    total: number;
+  } | null>(null);
+  const [undoingBatchId, setUndoingBatchId] = useState<string | null>(null);
   const [parseResult, setParseResult] =
     useState<NotesImportParseResult | null>(null);
+  const [quotaImpact, setQuotaImpact] = useState<ImportQuotaImpact | null>(null);
   const [backupPreview, setBackupPreview] =
     useState<WorkspaceBackupPreview | null>(null);
   const [pendingEncrypted, setPendingEncrypted] =
@@ -79,7 +104,11 @@ export function NotesImporterPanel({
   const [importDoneSummary, setImportDoneSummary] = useState<string | null>(
     null
   );
+  const [lastImportedBatchId, setLastImportedBatchId] = useState<string | null>(
+    null
+  );
 
+  const cancelImportRef = useRef(false);
   const fileInputId = useId();
   const folderInputId = useId();
   const isAndroid = useMemo(() => isAndroidEnvironment(), []);
@@ -94,12 +123,43 @@ export function NotesImporterPanel({
     [notebooks]
   );
 
+  const duplicatePartition = useMemo(() => {
+    if (!parseResult) return null;
+    return partitionDuplicateNotes(parseResult.notes, notes);
+  }, [parseResult, notes]);
+
+  const notesToImport = useMemo(() => {
+    if (!parseResult) return [];
+    if (importDuplicates || !duplicatePartition) return parseResult.notes;
+    return duplicatePartition.uniqueNotes;
+  }, [parseResult, importDuplicates, duplicatePartition]);
+
+  const recentBatches = useMemo(() => getRecentImportBatches(notes), [notes]);
+
+  useEffect(() => {
+    let cancelled = false;
+    if (!parseResult || notesToImport.length === 0) {
+      setQuotaImpact(null);
+      return;
+    }
+    void estimateImportQuotaImpact(notesToImport).then((impact) => {
+      if (!cancelled) setQuotaImpact(impact);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [parseResult, notesToImport]);
+
   const resetMessages = () => {
     setParseResult(null);
+    setQuotaImpact(null);
     setBackupPreview(null);
     setPendingEncrypted(null);
     setImportError(null);
     setImportDoneSummary(null);
+    setLastImportedBatchId(null);
+    setImportDuplicates(false);
+    setImportProgress(null);
   };
 
   const inspectSingleBackupFile = async (
@@ -162,12 +222,14 @@ export function NotesImporterPanel({
     setParsing(true);
     setImportError(null);
     setImportDoneSummary(null);
+    setLastImportedBatchId(null);
     setParseResult(null);
+    setQuotaImpact(null);
     setBackupPreview(null);
     setPendingEncrypted(null);
+    setImportDuplicates(false);
 
     try {
-      // 1. Dedicated JivanLekh Backup mode: always inspect with strict validation + preview
       if (selectedProviderId === 'jivanlekh_backup') {
         const primaryFile = files[0];
         let text: string;
@@ -185,7 +247,6 @@ export function NotesImporterPanel({
         return;
       }
 
-      // 2. Auto-detect a single JivanLekh backup JSON file even if another JSON/backup provider was picked
       if (files.length === 1) {
         const file = files[0];
         const lowerName = file.name.toLowerCase();
@@ -205,12 +266,11 @@ export function NotesImporterPanel({
               return;
             }
           } catch {
-            // Fall through to standard provider parser which will surface read/parse errors
+            // Fall through to standard provider parser which will surface errors
           }
         }
       }
 
-      // 3. Standard external notes app parser
       const res = await parseImportFilesForProvider(selectedProviderId, files);
       if (res.notes.length === 0) {
         const reason =
@@ -238,7 +298,6 @@ export function NotesImporterPanel({
     e: React.ChangeEvent<HTMLInputElement>
   ) => {
     const inputEl = e.currentTarget;
-    // Snapshot FileList synchronously BEFORE any async read or input reset
     const pickedFiles = inputEl.files ? Array.from(inputEl.files) : [];
     if (pickedFiles.length === 0) {
       return;
@@ -246,8 +305,6 @@ export function NotesImporterPanel({
     try {
       await runParseFiles(pickedFiles);
     } finally {
-      // Reset input value ONLY AFTER reading finishes so Android WebView
-      // never loses the underlying content URI handle mid-read.
       inputEl.value = '';
     }
   };
@@ -274,6 +331,7 @@ export function NotesImporterPanel({
       setImportDoneSummary(
         `${modeVerb} ${countText} from ${backupPreview.filename}.${safetyNote}`
       );
+      setLastImportedBatchId(null);
       setBackupPreview(null);
       setPendingEncrypted(null);
     } catch (err) {
@@ -283,30 +341,118 @@ export function NotesImporterPanel({
     }
   };
 
-  const handleConfirmImport = () => {
-    if (!parseResult || parseResult.notes.length === 0) return;
-    onImportParsedNotes(parseResult.notes, {
-      targetNotebookId: autoCreateNotebooks ? null : targetNotebookId || null,
-      autoCreateNotebooks,
-      preserveTags,
-    });
-    const nbCount = autoCreateNotebooks ? parseResult.notebooks.length : 0;
-    const tagCount = preserveTags ? parseResult.tags.length : 0;
-    setImportDoneSummary(
-      `Imported ${parseResult.notes.length} note(s)${
-        nbCount > 0 ? `, ${nbCount} notebook(s)` : ''
-      }${tagCount > 0 ? `, and ${tagCount} tag(s)` : ''} from ${parseResult.provider.name}.`
-    );
-    setParseResult(null);
+  const handleConfirmImport = async () => {
+    if (!parseResult || notesToImport.length === 0) return;
+    if (quotaImpact?.exceedsRemaining) {
+      setImportError(
+        `Import refused: incoming data (${formatBytesCompact(
+          quotaImpact.incomingBytes
+        )}) exceeds remaining device storage (${formatBytesCompact(
+          quotaImpact.remainingBytes ?? 0
+        )}). Free space before importing.`
+      );
+      return;
+    }
+
+    setImportError(null);
+    setImportDoneSummary(null);
+    setLastImportedBatchId(null);
+    setImporting(true);
+    cancelImportRef.current = false;
+    setImportProgress({ processed: 0, total: notesToImport.length });
+
+    try {
+      const result = await onImportParsedNotes(notesToImport, {
+        targetNotebookId: autoCreateNotebooks ? null : targetNotebookId || null,
+        autoCreateNotebooks,
+        preserveTags,
+        onProgress: (processed, total) => {
+          setImportProgress({ processed, total });
+        },
+        isCancelled: () => cancelImportRef.current,
+      });
+
+      if (result.cancelled) {
+        setImportError('Import cancelled. No notes were added.');
+        return;
+      }
+
+      if (!result.ok) {
+        setImportError(
+          result.error || 'Import failed: changes could not be verified on disk.'
+        );
+        return;
+      }
+
+      const skippedDupCount =
+        !importDuplicates && duplicatePartition
+          ? duplicatePartition.duplicateCount
+          : 0;
+      const safetyNote = result.safetyWarning
+        ? ` Warning: ${result.safetyWarning}`
+        : result.safetySnapshotFilename
+          ? ` Safety snapshot saved.`
+          : '';
+      const skippedNote =
+        skippedDupCount > 0 ? ` (${skippedDupCount} duplicates skipped)` : '';
+
+      setImportDoneSummary(
+        `Imported ${result.notesCount} note(s)${
+          result.notebooksCreated > 0
+            ? `, ${result.notebooksCreated} notebook(s)`
+            : ''
+        }${
+          result.tagsCreated > 0 ? `, and ${result.tagsCreated} tag(s)` : ''
+        } from ${parseResult.provider.name}${skippedNote}.${safetyNote}`
+      );
+      setLastImportedBatchId(result.batchId ?? null);
+      setParseResult(null);
+      setQuotaImpact(null);
+    } catch (err) {
+      setImportError(
+        err instanceof Error ? err.message : 'Failed to import notes.'
+      );
+    } finally {
+      setImporting(false);
+      setImportProgress(null);
+    }
+  };
+
+  const handleUndoBatch = async (batchId: string) => {
+    if (!onUndoImportBatch) return;
+    setUndoingBatchId(batchId);
+    setImportError(null);
+    try {
+      const res = await onUndoImportBatch(batchId);
+      if (!res.ok) {
+        setImportError(res.error || 'Could not undo this import batch.');
+        return;
+      }
+      if (lastImportedBatchId === batchId) {
+        setLastImportedBatchId(null);
+      }
+      setImportDoneSummary(
+        `Undid import: moved ${res.undoneCount} note(s) to Trash.`
+      );
+    } catch (err) {
+      setImportError(
+        err instanceof Error ? err.message : 'Could not undo this import batch.'
+      );
+    } finally {
+      setUndoingBatchId(null);
+    }
   };
 
   const safeAccept = selectedProvider
     ? buildSafeFileAccept(selectedProvider.accept)
     : buildSafeFileAccept();
 
+  const progressPct = importProgress && importProgress.total > 0
+    ? Math.min(100, Math.round((importProgress.processed / importProgress.total) * 100))
+    : 0;
+
   return (
     <div className="space-y-4">
-      {/* Main Header Card */}
       <div className="rounded-[22px] bg-white dark:bg-slate-900 jl-surface border border-slate-200/85 dark:border-slate-800 jl-border p-4 sm:p-5 shadow-2xs space-y-4">
         <div className="space-y-1">
           <p className="text-[11px] font-bold uppercase tracking-wider text-emerald-600 dark:text-emerald-400">
@@ -329,7 +475,7 @@ export function NotesImporterPanel({
                 setSelectedProviderId(e.target.value as ImportProviderId | '');
                 resetMessages();
               }}
-              className="h-9 sm:w-64 px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-medium text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-emerald-500/40 shrink-0"
+              className="min-h-[44px] sm:w-64 px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-medium text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-emerald-500/40 shrink-0"
             >
               <option value="">Select source format</option>
               {IMPORT_PROVIDERS.map((prov) => (
@@ -342,7 +488,7 @@ export function NotesImporterPanel({
         </div>
 
         {!selectedProvider && !importDoneSummary && (
-          <div className="pt-3 border-t border-slate-100 dark:border-slate-800 grid grid-cols-2 sm:grid-cols-3 gap-1.5">
+          <div className="pt-3 border-t border-slate-100 dark:border-slate-800 grid grid-cols-1 min-[380px]:grid-cols-2 sm:grid-cols-3 gap-2">
             {IMPORT_PROVIDERS.map((prov) => (
               <button
                 key={prov.id}
@@ -351,13 +497,15 @@ export function NotesImporterPanel({
                   setSelectedProviderId(prov.id);
                   resetMessages();
                 }}
-                className={`px-2.5 py-2 rounded-xl border text-left transition ${
+                className={`min-h-[44px] px-3 py-2.5 rounded-xl border text-left transition-colors ${
                   prov.id === 'jivanlekh_backup'
                     ? 'border-emerald-300 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/30 hover:border-emerald-500'
-                    : 'border-slate-200/80 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 hover:border-emerald-400 dark:hover:border-emerald-700 hover:bg-emerald-50/50 dark:hover:bg-emerald-950/20'
+                    : prov.experimental
+                      ? 'border-amber-200 dark:border-amber-800/70 bg-amber-50/50 dark:bg-amber-950/20 hover:border-amber-400'
+                      : 'border-slate-200/80 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 hover:border-emerald-400 dark:hover:border-emerald-700 hover:bg-emerald-50/50 dark:hover:bg-emerald-950/20'
                 }`}
               >
-                <div className="text-xs font-semibold text-slate-800 dark:text-slate-200 truncate">
+                <div className="text-xs font-semibold text-slate-800 dark:text-slate-200 leading-snug">
                   {prov.name}
                 </div>
                 <div className="text-[10.5px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
@@ -371,10 +519,25 @@ export function NotesImporterPanel({
         {importDoneSummary && (
           <div
             role="status"
-            className="p-3.5 rounded-2xl bg-emerald-50 dark:bg-emerald-950/35 border border-emerald-200 dark:border-emerald-800/70 flex items-start gap-2.5 text-xs text-emerald-800 dark:text-emerald-200 font-medium"
+            className="p-3.5 rounded-2xl bg-emerald-50 dark:bg-emerald-950/35 border border-emerald-200 dark:border-emerald-800/70 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 text-xs text-emerald-800 dark:text-emerald-200 font-medium"
           >
-            <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
-            <span className="break-words">{importDoneSummary}</span>
+            <div className="flex items-start gap-2.5 min-w-0">
+              <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
+              <span className="break-words">{importDoneSummary}</span>
+            </div>
+            {lastImportedBatchId && onUndoImportBatch && (
+              <button
+                type="button"
+                disabled={undoingBatchId === lastImportedBatchId}
+                onClick={() => void handleUndoBatch(lastImportedBatchId)}
+                className="min-h-[44px] px-3.5 rounded-full border border-emerald-300 dark:border-emerald-700 bg-white dark:bg-slate-900 text-emerald-800 dark:text-emerald-200 text-xs font-semibold inline-flex items-center justify-center gap-1.5 shrink-0 hover:bg-emerald-100 dark:hover:bg-emerald-950/60 disabled:opacity-50"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                {undoingBatchId === lastImportedBatchId
+                  ? 'Undoing…'
+                  : 'Undo import'}
+              </button>
+            )}
           </div>
         )}
 
@@ -385,7 +548,7 @@ export function NotesImporterPanel({
           >
             <AlertTriangle className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0 mt-0.5" />
             <div className="space-y-0.5 min-w-0">
-              <p className="font-semibold">Import failed</p>
+              <p className="font-semibold">Import notice</p>
               <p className="break-words font-normal">{importError}</p>
             </div>
           </div>
@@ -393,7 +556,6 @@ export function NotesImporterPanel({
 
         {selectedProvider && (
           <div className="pt-3 border-t border-slate-100 dark:border-slate-800 space-y-4">
-            {/* Export Instructions */}
             <div className="p-3.5 rounded-2xl bg-slate-50/90 dark:bg-slate-800/50 border border-slate-200/75 dark:border-slate-800 space-y-2">
               <div className="flex items-center justify-between gap-2 flex-wrap">
                 <span className="text-xs font-bold text-slate-800 dark:text-slate-100 inline-flex items-center gap-1.5">
@@ -404,6 +566,12 @@ export function NotesImporterPanel({
                   {selectedProvider.extensionsLabel}
                 </span>
               </div>
+              {selectedProvider.experimental && (
+                <p className="text-[11px] font-semibold text-amber-700 dark:text-amber-300 flex items-center gap-1.5">
+                  <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                  Experimental importer — encrypted backups cannot be decrypted locally.
+                </p>
+              )}
               <ol className="list-decimal list-inside space-y-1 text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
                 {selectedProvider.instructions.map((step, idx) => (
                   <li key={idx}>{step}</li>
@@ -411,11 +579,10 @@ export function NotesImporterPanel({
               </ol>
             </div>
 
-            {/* External Note Import Options (not needed for full JivanLekh workspace backups) */}
             {selectedProvider.id !== 'jivanlekh_backup' && (
               <>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                  <label className="p-3 rounded-xl border border-slate-200/80 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-800/40 flex items-center justify-between gap-2 cursor-pointer">
+                  <label className="min-h-[44px] p-3 rounded-xl border border-slate-200/80 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-800/40 flex items-center justify-between gap-2 cursor-pointer">
                     <div className="min-w-0">
                       <div className="text-xs font-semibold text-slate-800 dark:text-slate-100">
                         Auto-create Notebooks
@@ -432,7 +599,7 @@ export function NotesImporterPanel({
                     />
                   </label>
 
-                  <label className="p-3 rounded-xl border border-slate-200/80 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-800/40 flex items-center justify-between gap-2 cursor-pointer">
+                  <label className="min-h-[44px] p-3 rounded-xl border border-slate-200/80 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-800/40 flex items-center justify-between gap-2 cursor-pointer">
                     <div className="min-w-0">
                       <div className="text-xs font-semibold text-slate-800 dark:text-slate-100">
                         Preserve Tags &amp; Labels
@@ -458,7 +625,7 @@ export function NotesImporterPanel({
                     <select
                       value={targetNotebookId}
                       onChange={(e) => setTargetNotebookId(e.target.value)}
-                      className="h-8 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
+                      className="min-h-[44px] px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
                     >
                       <option value="">
                         Default Notebook (
@@ -477,7 +644,6 @@ export function NotesImporterPanel({
               </>
             )}
 
-            {/* Drag & Drop File Zone */}
             <div
               onDragOver={(e) => {
                 e.preventDefault();
@@ -502,7 +668,7 @@ export function NotesImporterPanel({
             >
               <div className="w-10 h-10 mx-auto rounded-full bg-emerald-100 dark:bg-emerald-950/70 text-emerald-600 dark:text-emerald-400 flex items-center justify-center">
                 {parsing ? (
-                  <Loader2 className="w-5 h-5 animate-spin" />
+                  <Loader2 className="w-5 h-5 animate-spin motion-reduce:animate-none" />
                 ) : (
                   <Upload className="w-5 h-5" />
                 )}
@@ -521,8 +687,8 @@ export function NotesImporterPanel({
               <div className="flex flex-wrap items-center justify-center gap-2">
                 <label
                   htmlFor={fileInputId}
-                  className={`h-8 px-3.5 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 shadow-2xs cursor-pointer select-none ${
-                    parsing ? 'opacity-50 pointer-events-none' : ''
+                  className={`min-h-[44px] px-4 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 shadow-2xs cursor-pointer select-none ${
+                    parsing || importing ? 'opacity-50 pointer-events-none' : ''
                   }`}
                 >
                   <Upload className="w-3.5 h-3.5" />
@@ -531,8 +697,8 @@ export function NotesImporterPanel({
                 {selectedProvider.id !== 'jivanlekh_backup' && !isAndroid && (
                   <label
                     htmlFor={folderInputId}
-                    className={`h-8 px-3.5 rounded-full border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 text-xs font-semibold inline-flex items-center gap-1.5 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer select-none ${
-                      parsing ? 'opacity-50 pointer-events-none' : ''
+                    className={`min-h-[44px] px-4 rounded-full border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 text-xs font-semibold inline-flex items-center gap-1.5 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer select-none ${
+                      parsing || importing ? 'opacity-50 pointer-events-none' : ''
                     }`}
                   >
                     <FolderOpen className="w-3.5 h-3.5" />
@@ -552,7 +718,7 @@ export function NotesImporterPanel({
                 type="file"
                 accept={safeAccept}
                 multiple={selectedProvider.id !== 'jivanlekh_backup'}
-                disabled={parsing}
+                disabled={parsing || importing}
                 className="sr-only"
                 onChange={(e) => void handleFileInputChange(e)}
               />
@@ -561,7 +727,7 @@ export function NotesImporterPanel({
                   id={folderInputId}
                   type="file"
                   multiple
-                  disabled={parsing}
+                  disabled={parsing || importing}
                   {...({
                     webkitdirectory: '',
                     directory: '',
@@ -572,7 +738,6 @@ export function NotesImporterPanel({
               )}
             </div>
 
-            {/* JivanLekh Backup Preview (with Merge / Replace & automatic safety snapshot) */}
             {(backupPreview || pendingEncrypted) && (
               <WorkspaceBackupPreviewCard
                 preview={backupPreview}
@@ -593,7 +758,6 @@ export function NotesImporterPanel({
               />
             )}
 
-            {/* External Notes Parse Results Preview & Final Import CTA */}
             {parseResult && (
               <div className="rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-4 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -605,9 +769,9 @@ export function NotesImporterPanel({
                       Scanned {parseResult.filesProcessed} file(s) locally
                     </p>
                   </div>
-                  <div className="flex items-center gap-2 text-[11px] font-semibold tabular-nums">
+                  <div className="flex flex-wrap items-center gap-2 text-[11px] font-semibold tabular-nums">
                     <span className="px-2 py-0.5 rounded-md bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300">
-                      {parseResult.notes.length} note(s)
+                      {notesToImport.length} note(s)
                     </span>
                     {autoCreateNotebooks && parseResult.notebooks.length > 0 && (
                       <span className="px-2 py-0.5 rounded-md bg-sky-50 dark:bg-sky-950/50 text-sky-700 dark:text-sky-300">
@@ -621,6 +785,95 @@ export function NotesImporterPanel({
                     )}
                   </div>
                 </div>
+
+                {/* Duplicate Detection Banner */}
+                {duplicatePartition && duplicatePartition.duplicateCount > 0 && (
+                  <div className="p-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+                    <span className="text-xs text-slate-700 dark:text-slate-200 font-medium">
+                      {importDuplicates
+                        ? `Including ${duplicatePartition.duplicateCount} duplicate(s)`
+                        : `${duplicatePartition.duplicateCount} duplicates skipped`}
+                    </span>
+                    <label className="min-h-[44px] inline-flex items-center gap-2 text-xs font-semibold text-slate-800 dark:text-slate-100 cursor-pointer shrink-0">
+                      <input
+                        type="checkbox"
+                        checked={importDuplicates}
+                        onChange={(e) => setImportDuplicates(e.target.checked)}
+                        className="w-4 h-4 accent-emerald-600 rounded"
+                      />
+                      Import anyway
+                    </label>
+                  </div>
+                )}
+
+                {/* Storage Quota Warning (>70% remaining) */}
+                {quotaImpact?.exceedsWarningThreshold && (
+                  <div
+                    role="alert"
+                    className={`p-3 rounded-xl border text-xs flex items-start gap-2 ${
+                      quotaImpact.exceedsRemaining
+                        ? 'bg-rose-50 dark:bg-rose-950/35 border-rose-200 dark:border-rose-800/70 text-rose-800 dark:text-rose-200'
+                        : 'bg-amber-50 dark:bg-amber-950/35 border-amber-200 dark:border-amber-800/70 text-amber-800 dark:text-amber-200'
+                    }`}
+                  >
+                    <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                    <div className="space-y-0.5">
+                      <p className="font-semibold">
+                        {quotaImpact.exceedsRemaining
+                          ? 'Insufficient storage space for this import'
+                          : 'This import uses over 70% of remaining storage'}
+                      </p>
+                      <p className="text-[11px] font-normal">
+                        Estimated size: {formatBytesCompact(quotaImpact.incomingBytes)}
+                        {quotaImpact.remainingBytes !== null
+                          ? ` of ${formatBytesCompact(quotaImpact.remainingBytes)} remaining.`
+                          : '.'}
+                      </p>
+                    </div>
+                  </div>
+                )}
+
+                {/* Honest Loss Report */}
+                {hasLossReportItems(parseResult.lossReport) && (
+                  <div className="p-3 rounded-xl bg-amber-50/85 dark:bg-amber-950/30 border border-amber-200/80 dark:border-amber-800/50 space-y-2">
+                    <p className="text-xs font-semibold text-amber-900 dark:text-amber-200 flex items-center gap-1.5">
+                      <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                      Items that will not be imported
+                    </p>
+                    <div className="flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-amber-800 dark:text-amber-300 tabular-nums">
+                      {parseResult.lossReport.images > 0 && (
+                        <span>{parseResult.lossReport.images} image(s)</span>
+                      )}
+                      {parseResult.lossReport.attachments > 0 && (
+                        <span>{parseResult.lossReport.attachments} attachment/resource(s)</span>
+                      )}
+                      {parseResult.lossReport.drawings > 0 && (
+                        <span>{parseResult.lossReport.drawings} drawing(s)</span>
+                      )}
+                      {parseResult.lossReport.unsupportedFiles > 0 && (
+                        <span>{parseResult.lossReport.unsupportedFiles} unsupported file(s)</span>
+                      )}
+                    </div>
+                    {parseResult.lossReport.perFile.length > 0 && (
+                      <ul className="space-y-1 text-[11px] text-amber-800/90 dark:text-amber-300/90 max-h-28 overflow-y-auto">
+                        {parseResult.lossReport.perFile.map((entry) => (
+                          <li key={entry.fileName} className="truncate">
+                            <span className="font-semibold">{entry.fileName}:</span>{' '}
+                            {[
+                              entry.images ? `${entry.images} img` : '',
+                              entry.attachments ? `${entry.attachments} attachment` : '',
+                              entry.drawings ? `${entry.drawings} drawing` : '',
+                              entry.unsupportedFiles ? `${entry.unsupportedFiles} unsupported` : '',
+                            ]
+                              .filter(Boolean)
+                              .join(', ')}
+                            {entry.notes.length > 0 ? ` (${entry.notes.join('; ')})` : ''}
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                )}
 
                 {parseResult.notes.length > 0 && (
                   <div className="max-h-44 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800 rounded-xl border border-slate-100 dark:border-slate-800">
@@ -663,32 +916,65 @@ export function NotesImporterPanel({
                     {parseResult.warnings.map((w, idx) => (
                       <p
                         key={idx}
-                        className="text-[11px] text-amber-800 dark:text-amber-300 flex items-center gap-1.5"
+                        className="text-[11px] text-amber-800 dark:text-amber-300 flex items-start gap-1.5"
                       >
-                        <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-                        <span>{w}</span>
+                        <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                        <span className="break-words">{w}</span>
                       </p>
                     ))}
                   </div>
                 )}
 
-                <div className="flex items-center justify-end gap-2 pt-1">
+                {importing && importProgress && (
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between text-[11px] font-medium text-slate-600 dark:text-slate-300 tabular-nums">
+                      <span>Importing notes…</span>
+                      <span>
+                        {importProgress.processed} / {importProgress.total} ({progressPct}%)
+                      </span>
+                    </div>
+                    <div className="h-2 w-full rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
+                      <div
+                        className="h-full bg-emerald-600 transition-transform origin-left motion-reduce:transition-none"
+                        style={{ transform: `scaleX(${progressPct / 100})` }}
+                      />
+                    </div>
+                  </div>
+                )}
+
+                <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
                   <button
                     type="button"
-                    onClick={() => setParseResult(null)}
-                    className="h-8 px-3 rounded-full border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-600 dark:text-slate-300"
+                    onClick={() => {
+                      if (importing) {
+                        cancelImportRef.current = true;
+                      } else {
+                        setParseResult(null);
+                        setQuotaImpact(null);
+                      }
+                    }}
+                    className="min-h-[44px] px-4 rounded-full border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-600 dark:text-slate-300"
                   >
                     Cancel
                   </button>
                   <button
                     type="button"
-                    disabled={parseResult.notes.length === 0}
-                    onClick={handleConfirmImport}
-                    className="h-8 px-4 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-45 shadow-xs"
+                    disabled={
+                      importing ||
+                      notesToImport.length === 0 ||
+                      Boolean(quotaImpact?.exceedsRemaining)
+                    }
+                    onClick={() => void handleConfirmImport()}
+                    className="min-h-[44px] px-4 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-45 shadow-xs"
                   >
-                    <CheckCircle2 className="w-3.5 h-3.5" />
-                    Import {parseResult.notes.length} Note
-                    {parseResult.notes.length === 1 ? '' : 's'}
+                    {importing ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin motion-reduce:animate-none" />
+                    ) : (
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                    )}
+                    {importing
+                      ? 'Importing…'
+                      : `Import ${notesToImport.length} Note${notesToImport.length === 1 ? '' : 's'}`}
                   </button>
                 </div>
               </div>
@@ -696,6 +982,44 @@ export function NotesImporterPanel({
           </div>
         )}
       </div>
+
+      {/* Recent Imports (7-day Undo Window) */}
+      {recentBatches.length > 0 && onUndoImportBatch && (
+        <div className="rounded-[22px] bg-white dark:bg-slate-900 jl-surface border border-slate-200/85 dark:border-slate-800 jl-border p-4 sm:p-5 shadow-2xs space-y-3">
+          <div className="flex items-center gap-2">
+            <History className="w-4 h-4 text-slate-500 dark:text-slate-400" />
+            <h3 className="text-xs font-bold text-slate-900 dark:text-slate-100">
+              Recent imports (undo available for 7 days)
+            </h3>
+          </div>
+          <div className="divide-y divide-slate-100 dark:divide-slate-800 rounded-xl border border-slate-100 dark:border-slate-800">
+            {recentBatches.map((batch) => (
+              <div
+                key={batch.batchId}
+                className="px-3 py-2.5 flex items-center justify-between gap-2"
+              >
+                <div className="min-w-0">
+                  <p className="text-xs font-semibold text-slate-800 dark:text-slate-100">
+                    {batch.noteCount} note{batch.noteCount === 1 ? '' : 's'} imported
+                  </p>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                    {new Date(batch.importedAt).toLocaleString()}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={undoingBatchId === batch.batchId}
+                  onClick={() => void handleUndoBatch(batch.batchId)}
+                  className="min-h-[44px] px-3.5 rounded-full border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1.5 hover:bg-rose-50 dark:hover:bg-rose-950/30 hover:text-rose-700 dark:hover:text-rose-300 hover:border-rose-300 dark:hover:border-rose-800 disabled:opacity-50 shrink-0"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  {undoingBatchId === batch.batchId ? 'Undoing…' : 'Undo import'}
+                </button>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -1,3 +1,4 @@
+import { sha256 } from '@noble/hashes/sha2.js';
 import type { NoteColorId, NoteItem } from '../types/jivanlekh';
 import { unsealNoteFromStorage } from './cryptoXChaCha';
 
@@ -27,7 +28,12 @@ export interface ImportProviderMeta {
   extensionsLabel: string;
   instructions: string[];
   supportsZip: boolean;
+  experimental?: boolean;
 }
+
+export const IMPORT_CHUNK_SIZE = 50;
+export const IMPORT_QUOTA_WARNING_RATIO = 0.7;
+export const IMPORT_BATCH_UNDO_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 
 /**
  * Detects Android browsers and Capacitor Android WebView where overly strict
@@ -95,7 +101,7 @@ export const IMPORT_PROVIDERS: ImportProviderMeta[] = [
     supportsZip: true,
     instructions: [
       'Export your notebook or selected notes in ENEX format (.enex), or bundle multiple .enex files in a .zip.',
-      'Select your .enex or .zip file(s) below — notebooks, tags, checklists, and timestamps are preserved.',
+      'Select your .enex or .zip file(s) below — notebooks, tags, checklists, and timestamps are preserved. Embedded <resource> attachments are counted in the preview and not copied.',
     ],
   },
   {
@@ -128,7 +134,7 @@ export const IMPORT_PROVIDERS: ImportProviderMeta[] = [
     supportsZip: true,
     instructions: [
       'Select .html / .htm note files or a .zip archive of exported web notes.',
-      'Headings, lists, checklists, tables, code blocks, links, and formatting are converted to clean Markdown.',
+      'Headings, nested lists, checklists, tables, blockquotes, code blocks, links, and formatting are converted to clean Markdown.',
     ],
   },
   {
@@ -139,7 +145,7 @@ export const IMPORT_PROVIDERS: ImportProviderMeta[] = [
     supportsZip: true,
     instructions: [
       'Select a Takeout .zip archive or individual exported .json / .html note files.',
-      'Checklists, note colors, pins, labels (tags), and trashed notes are automatically restored.',
+      'Checklists, note colors, pins, labels (tags), and trashed notes are automatically restored. Image/audio attachments are reported as skipped.',
     ],
   },
   {
@@ -172,7 +178,7 @@ export const IMPORT_PROVIDERS: ImportProviderMeta[] = [
     supportsZip: true,
     instructions: [
       'Export your notes as a JEX (.jex) tar archive or Markdown + Front Matter (.md / .zip).',
-      'Select the .jex archive or .zip/.md files below — notebooks, tags, and to-dos are reconstructed locally.',
+      'Select the .jex archive or .zip/.md files below — nested notebooks ("Parent / Child"), tags, and to-dos are reconstructed locally. Binary resources are reported in the preview.',
     ],
   },
   {
@@ -193,8 +199,8 @@ export const IMPORT_PROVIDERS: ImportProviderMeta[] = [
     extensionsLabel: '.zip, .md, .html',
     supportsZip: true,
     instructions: [
-      'Export all pages as a Markdown or HTML .zip archive.',
-      'Select the exported .zip or page files below — folder structure maps to Notebooks.',
+      'Export all pages as a Markdown or HTML .zip archive (including Notion exports).',
+      'Trailing 32-hex Notion IDs are stripped from file and folder names. CSV database tables are skipped with a warning.',
     ],
   },
   {
@@ -243,13 +249,14 @@ export const IMPORT_PROVIDERS: ImportProviderMeta[] = [
   },
   {
     id: 'encrypted_backup',
-    name: 'Backup Archive (.nnbackup / .json)',
+    name: 'Notesnook Backup (.nnbackup / .json) — Experimental',
     accept: '.nnbackup,.json,.zip',
-    extensionsLabel: '.nnbackup, .json, .zip',
+    extensionsLabel: '.nnbackup, .json, .zip (experimental)',
     supportsZip: true,
+    experimental: true,
     instructions: [
-      'Export an unencrypted .nnbackup or JSON workspace backup archive.',
-      'Select the .nnbackup / .json / .zip archive below to migrate notes, notebooks, colors, and tags.',
+      'Experimental: only unencrypted Notesnook exports or decrypted JSON archives can be parsed.',
+      'Password-encrypted .nnbackup archives cannot be decrypted locally and will be reported as unsupported. Verify imported notes against your original export.',
     ],
   },
   {
@@ -259,8 +266,8 @@ export const IMPORT_PROVIDERS: ImportProviderMeta[] = [
     extensionsLabel: '.xopp, .svg, .zip',
     supportsZip: true,
     instructions: [
-      'Select vector handwriting documents (.xopp or .svg ink drawings).',
-      'Vector pen paths and stroke coordinates are converted directly into editable Vector Sketchpad blocks.',
+      'Select vector handwriting documents (.xopp gzip-compressed XML or .svg ink drawings).',
+      'Files without readable vector strokes are skipped with a warning instead of creating placeholder drawings.',
     ],
   },
 ];
@@ -278,6 +285,23 @@ export interface ParsedImportedNote {
   deletedAt: string | null;
 }
 
+export interface ImportFileLoss {
+  fileName: string;
+  images: number;
+  attachments: number;
+  drawings: number;
+  unsupportedFiles: number;
+  notes: string[];
+}
+
+export interface ImportLossReport {
+  images: number;
+  attachments: number;
+  drawings: number;
+  unsupportedFiles: number;
+  perFile: ImportFileLoss[];
+}
+
 export interface NotesImportParseResult {
   provider: ImportProviderMeta;
   notes: ParsedImportedNote[];
@@ -285,6 +309,30 @@ export interface NotesImportParseResult {
   tags: string[];
   warnings: string[];
   filesProcessed: number;
+  skippedNotesCount: number;
+  lossReport: ImportLossReport;
+}
+
+export interface RecentImportBatch {
+  batchId: string;
+  importedAt: string;
+  noteCount: number;
+}
+
+export interface DuplicatePartitionResult {
+  uniqueNotes: ParsedImportedNote[];
+  duplicateNotes: ParsedImportedNote[];
+  duplicateCount: number;
+}
+
+export interface ImportQuotaImpact {
+  incomingBytes: number;
+  remainingBytes: number | null;
+  quotaBytes: number | null;
+  fractionOfRemaining: number | null;
+  exceedsWarningThreshold: boolean;
+  exceedsRemaining: boolean;
+  source: 'estimate' | 'localStorage-fallback' | 'unknown';
 }
 
 interface VirtualFile {
@@ -292,6 +340,7 @@ interface VirtualFile {
   name: string;
   ext: string;
   getText: () => Promise<string>;
+  getBytes: () => Promise<Uint8Array>;
 }
 
 const VALID_NOTE_COLORS = new Set<NoteColorId>([
@@ -304,10 +353,141 @@ const VALID_NOTE_COLORS = new Set<NoteColorId>([
   'gray',
 ]);
 
+const IMAGE_EXTS = new Set([
+  'png',
+  'jpg',
+  'jpeg',
+  'gif',
+  'webp',
+  'bmp',
+  'ico',
+  'avif',
+  'heic',
+  'heif',
+  'tif',
+  'tiff',
+]);
+
+const ATTACHMENT_EXTS = new Set([
+  'pdf',
+  'doc',
+  'docx',
+  'xls',
+  'xlsx',
+  'ppt',
+  'pptx',
+  'mp3',
+  'wav',
+  'ogg',
+  'm4a',
+  'mp4',
+  'mov',
+  'webm',
+  'aac',
+  'flac',
+  'bin',
+  'dat',
+  '7z',
+  'rar',
+  'tar',
+  'gz',
+  'eml',
+  'ics',
+  'vcf',
+  'zip',
+]);
+
+const DRAWING_EXTS = new Set(['sketch', 'excalidraw', 'drawio', 'ink', 'xopp', 'svg']);
+
+const SUPPORTED_TEXT_EXTS = new Set([
+  'md',
+  'markdown',
+  'txt',
+  'text',
+  'html',
+  'htm',
+  'json',
+  'enex',
+  'canvas',
+  'xml',
+  'svg',
+  'xopp',
+]);
+
+export function createEmptyLossReport(): ImportLossReport {
+  return {
+    images: 0,
+    attachments: 0,
+    drawings: 0,
+    unsupportedFiles: 0,
+    perFile: [],
+  };
+}
+
+function recordFileLoss(
+  report: ImportLossReport,
+  fileName: string,
+  delta: {
+    images?: number;
+    attachments?: number;
+    drawings?: number;
+    unsupportedFiles?: number;
+    note?: string;
+  }
+): void {
+  const images = delta.images ?? 0;
+  const attachments = delta.attachments ?? 0;
+  const drawings = delta.drawings ?? 0;
+  const unsupportedFiles = delta.unsupportedFiles ?? 0;
+  if (!images && !attachments && !drawings && !unsupportedFiles && !delta.note) {
+    return;
+  }
+
+  report.images += images;
+  report.attachments += attachments;
+  report.drawings += drawings;
+  report.unsupportedFiles += unsupportedFiles;
+
+  let entry = report.perFile.find((f) => f.fileName === fileName);
+  if (!entry) {
+    entry = {
+      fileName,
+      images: 0,
+      attachments: 0,
+      drawings: 0,
+      unsupportedFiles: 0,
+      notes: [],
+    };
+    report.perFile.push(entry);
+  }
+  entry.images += images;
+  entry.attachments += attachments;
+  entry.drawings += drawings;
+  entry.unsupportedFiles += unsupportedFiles;
+  if (delta.note && !entry.notes.includes(delta.note)) {
+    entry.notes.push(delta.note);
+  }
+}
+
+export function hasLossReportItems(report: ImportLossReport | undefined | null): boolean {
+  if (!report) return false;
+  return (
+    report.images > 0 ||
+    report.attachments > 0 ||
+    report.drawings > 0 ||
+    report.unsupportedFiles > 0 ||
+    report.perFile.length > 0
+  );
+}
+
+/** Strips a trailing Notion export ID suffix (` <32 hex chars>`). */
+export function stripNotionIdSuffix(name: string): string {
+  return name.replace(/\s+[0-9a-f]{32}$/i, '').trim();
+}
+
 function mapExternalColor(raw: unknown): NoteColorId | null {
   if (raw === null || raw === undefined) return null;
   if (typeof raw === 'number') {
-    // Numeric color indexes (1..9)
     const idxMap: Record<number, NoteColorId> = {
       1: 'red',
       2: 'orange',
@@ -345,14 +525,12 @@ function normalizeTag(raw: string): string {
 function safeIsoDate(raw: unknown, fallbackIso: string): string {
   if (raw === null || raw === undefined || raw === '') return fallbackIso;
   if (typeof raw === 'number' && Number.isFinite(raw)) {
-    // Handle microseconds (Google Keep), seconds (Unix), or milliseconds
     const ms =
       raw > 1e14 ? Math.round(raw / 1000) : raw < 1e11 ? raw * 1000 : raw;
     const d = new Date(ms);
     return Number.isNaN(d.getTime()) ? fallbackIso : d.toISOString();
   }
   if (typeof raw === 'string') {
-    // Compact YYYYMMDDTHHmmssZ timestamp format
     const enMatch = /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z?$/i.exec(
       raw.trim()
     );
@@ -369,13 +547,14 @@ function safeIsoDate(raw: unknown, fallbackIso: string): string {
 
 function baseNameWithoutExt(path: string): string {
   const filename = path.split('/').pop() || path;
-  return filename.replace(/\.[^.]+$/, '') || 'Untitled Note';
+  const withoutExt = filename.replace(/\.[^.]+$/, '');
+  const cleaned = stripNotionIdSuffix(withoutExt);
+  return cleaned || 'Untitled Note';
 }
 
 function folderToNotebookName(path: string): string | null {
   const parts = path.split('/').filter(Boolean);
   if (parts.length <= 1) return null;
-  // Drop filename; ignore generic export wrapper roots
   const ignoredRoots = new Set([
     'takeout',
     'keep',
@@ -386,13 +565,157 @@ function folderToNotebookName(path: string): string | null {
     'archive',
     'backup',
   ]);
-  const folders = parts.slice(0, -1).filter((seg) => !ignoredRoots.has(seg.toLowerCase()));
+  const folders = parts
+    .slice(0, -1)
+    .map((seg) => stripNotionIdSuffix(seg))
+    .filter((seg) => Boolean(seg) && !ignoredRoots.has(seg.toLowerCase()));
   if (folders.length === 0) return null;
-  return folders[folders.length - 1];
+  return folders.join(' / ');
+}
+
+function isSafeExternalUrl(rawUrl: string): boolean {
+  const cleaned = rawUrl.replace(/[\u0000-\u0020\u007f]+/g, '');
+  if (!cleaned) return false;
+  return /^(https?:\/\/|mailto:)/i.test(cleaned);
+}
+
+function isDangerousProtocolUrl(rawUrl: string): boolean {
+  const cleaned = rawUrl.replace(/[\u0000-\u0020\u007f]+/g, '').toLowerCase();
+  return (
+    cleaned.startsWith('javascript:') ||
+    cleaned.startsWith('vbscript:') ||
+    cleaned.startsWith('data:text/html') ||
+    cleaned.startsWith('data:image/svg+xml')
+  );
+}
+
+/** Strips `<script>`, dangerous tags, `on*=` attributes, and `javascript:`/`vbscript:` URLs from HTML. */
+export function sanitizeImportedHtml(html: string): string {
+  if (!html) return '';
+  let out = html;
+  // Remove paired dangerous blocks
+  out = out.replace(
+    /<(script|style|iframe|object|embed|noscript|template)\b[^>]*>[\s\S]*?<\/\1\s*>/gi,
+    ''
+  );
+  // Remove standalone/unclosed dangerous tags
+  out = out.replace(
+    /<\/?(script|style|iframe|object|embed|noscript|template|meta|link)\b[^>]*>/gi,
+    ''
+  );
+  // Strip inline event handler attributes on remaining tags
+  out = out.replace(
+    /\s+on[a-z0-9_-]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi,
+    ''
+  );
+  // Neutralize dangerous href/src/xlink:href/formaction URLs
+  out = out.replace(
+    /\s+(href|src|xlink:href|formaction)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/gi,
+    (match, attr: string, dq?: string, sq?: string, bare?: string) => {
+      const value = dq ?? sq ?? bare ?? '';
+      if (isDangerousProtocolUrl(value)) {
+        return '';
+      }
+      return match;
+    }
+  );
+  return out;
+}
+
+/** Strips `<script>`, `on*=` attributes inside raw HTML tags, and `javascript:`/`vbscript:` URLs from Markdown. */
+export function sanitizeImportedMarkdown(markdown: string): string {
+  if (!markdown) return '';
+  let out = markdown;
+  // Remove paired script/style/iframe/object/embed tags (including nested/unclosed script tags)
+  out = out.replace(
+    /<(script|style|iframe|object|embed)\b[^>]*>[\s\S]*?<\/\1\s*>/gi,
+    ''
+  );
+  out = out.replace(/<\/?(script|style|iframe|object|embed)\b[^>]*>/gi, '');
+  // Strip on*= attributes inside HTML tags
+  out = out.replace(/<([a-zA-Z][a-zA-Z0-9:-]*)(\s[^>]*?)?>/g, (full, tag: string, attrs?: string) => {
+    if (!attrs) return full;
+    let cleanedAttrs = attrs.replace(
+      /\s+on[a-z0-9_-]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi,
+      ''
+    );
+    cleanedAttrs = cleanedAttrs.replace(
+      /\s+(href|src|xlink:href|formaction)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/gi,
+      (attrMatch, _attrName: string, dq?: string, sq?: string, bare?: string) => {
+        const value = dq ?? sq ?? bare ?? '';
+        return isDangerousProtocolUrl(value) ? '' : attrMatch;
+      }
+    );
+    return `<${tag}${cleanedAttrs}>`;
+  });
+  // Neutralize dangerous URLs inside Markdown links/images: [label](javascript:...)
+  out = out.replace(
+    /(!?\[[^\]]*\]\()\s*([^)]+?)\s*\)/g,
+    (full, prefix: string, rawTarget: string) => {
+      const targetUrl = rawTarget.replace(/^<|>$/g, '').trim();
+      const firstToken = targetUrl.split(/\s+/)[0] || '';
+      if (isDangerousProtocolUrl(firstToken)) {
+        return prefix.startsWith('!') ? '' : full.slice(1, full.indexOf(']('));
+      }
+      return full;
+    }
+  );
+  // Neutralize bare javascript:/vbscript: protocol lines
+  out = out.replace(/\b(javascript|vbscript)\s*:/gi, '');
+  return out;
+}
+
+function classifyUnsupportedExt(
+  ext: string,
+  fileName: string,
+  lossReport: ImportLossReport,
+  warnings: string[]
+): void {
+  const lowerExt = ext.toLowerCase();
+  if (lowerExt === 'csv') {
+    recordFileLoss(lossReport, fileName, {
+      unsupportedFiles: 1,
+      note: 'CSV database table skipped',
+    });
+    warnings.push(
+      `Skipped Notion CSV ${fileName}: CSV database tables are not imported.`
+    );
+    return;
+  }
+  if (IMAGE_EXTS.has(lowerExt)) {
+    recordFileLoss(lossReport, fileName, {
+      images: 1,
+      note: 'Image file not imported',
+    });
+    return;
+  }
+  if (DRAWING_EXTS.has(lowerExt)) {
+    recordFileLoss(lossReport, fileName, {
+      drawings: 1,
+      note: 'Drawing file skipped',
+    });
+    return;
+  }
+  if (ATTACHMENT_EXTS.has(lowerExt)) {
+    recordFileLoss(lossReport, fileName, {
+      attachments: 1,
+      note: 'Binary attachment not imported',
+    });
+    return;
+  }
+  recordFileLoss(lossReport, fileName, {
+    unsupportedFiles: 1,
+    note: `Unsupported file type (.${lowerExt || 'unknown'})`,
+  });
 }
 
 /** Lightweight POSIX TAR reader (used for .jex archives). */
-function extractTarEntries(buffer: ArrayBuffer): VirtualFile[] {
+function extractTarEntries(
+  buffer: ArrayBuffer,
+  archiveName: string,
+  lossReport: ImportLossReport,
+  warnings: string[]
+): VirtualFile[] {
   const bytes = new Uint8Array(buffer);
   const decoder = new TextDecoder('utf-8');
   const out: VirtualFile[] = [];
@@ -400,7 +723,6 @@ function extractTarEntries(buffer: ArrayBuffer): VirtualFile[] {
 
   while (offset + 512 <= bytes.length) {
     const header = bytes.subarray(offset, offset + 512);
-    // Check for empty end-of-archive block
     let empty = true;
     for (let i = 0; i < 512; i++) {
       if (header[i] !== 0) {
@@ -423,17 +745,40 @@ function extractTarEntries(buffer: ArrayBuffer): VirtualFile[] {
 
     offset += 512;
 
-    if (size > 0 && offset + size <= bytes.length && (typeFlag === '0' || typeFlag === '\0' || header[156] === 0)) {
+    if (
+      size > 0 &&
+      offset + size <= bytes.length &&
+      (typeFlag === '0' || typeFlag === '\0' || header[156] === 0)
+    ) {
       const slice = bytes.slice(offset, offset + size);
       const name = fullPath.split('/').pop() || fullPath;
       const extMatch = /\.([^.]+)$/.exec(name.toLowerCase());
       const ext = extMatch ? extMatch[1] : '';
-      out.push({
-        path: fullPath,
-        name,
-        ext,
-        getText: async () => new TextDecoder('utf-8').decode(slice),
-      });
+      const isJoplinResourcePath = /(^|\/)resources\//i.test(fullPath);
+
+      if (isJoplinResourcePath) {
+        if (IMAGE_EXTS.has(ext)) {
+          recordFileLoss(lossReport, archiveName, {
+            images: 1,
+            note: 'Joplin image resource not imported',
+          });
+        } else {
+          recordFileLoss(lossReport, archiveName, {
+            attachments: 1,
+            note: 'Joplin resource file not imported',
+          });
+        }
+      } else if (!SUPPORTED_TEXT_EXTS.has(ext)) {
+        classifyUnsupportedExt(ext, archiveName, lossReport, warnings);
+      } else {
+        out.push({
+          path: fullPath,
+          name,
+          ext,
+          getText: async () => new TextDecoder('utf-8').decode(slice),
+          getBytes: async () => slice,
+        });
+      }
     }
 
     const paddedSize = Math.ceil(size / 512) * 512;
@@ -443,7 +788,51 @@ function extractTarEntries(buffer: ArrayBuffer): VirtualFile[] {
   return out;
 }
 
-async function flattenUploadedFiles(files: FileList | File[]): Promise<{
+async function decompressGzipBytes(bytes: Uint8Array): Promise<Uint8Array> {
+  if (typeof DecompressionStream === 'undefined') {
+    throw new Error('This environment does not support gzip decompression (DecompressionStream).');
+  }
+  const ds = new DecompressionStream('gzip');
+  const writer = ds.writable.getWriter();
+  const safeBytes = new Uint8Array(bytes.byteLength);
+  safeBytes.set(bytes);
+  const writePromise = writer.write(safeBytes).then(() => writer.close());
+  const reader = ds.readable.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    if (value) {
+      chunks.push(value);
+      total += value.length;
+    }
+  }
+  await writePromise;
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (const c of chunks) {
+    out.set(c, offset);
+    offset += c.length;
+  }
+  return out;
+}
+
+async function readXoppXmlText(file: VirtualFile): Promise<string> {
+  const bytes = await file.getBytes();
+  const isGzip = bytes.length >= 2 && bytes[0] === 0x1f && bytes[1] === 0x8b;
+  if (isGzip) {
+    const plainBytes = await decompressGzipBytes(bytes);
+    return new TextDecoder('utf-8').decode(plainBytes);
+  }
+  return new TextDecoder('utf-8').decode(bytes);
+}
+
+async function flattenUploadedFiles(
+  files: FileList | File[],
+  providerId: ImportProviderId,
+  lossReport: ImportLossReport
+): Promise<{
   virtualFiles: VirtualFile[];
   warnings: string[];
 }> {
@@ -454,6 +843,11 @@ async function flattenUploadedFiles(files: FileList | File[]): Promise<{
     const relPath =
       (file as File & { webkitRelativePath?: string }).webkitRelativePath || file.name;
     const lower = file.name.toLowerCase();
+
+    if (lower.endsWith('.csv')) {
+      classifyUnsupportedExt('csv', file.name, lossReport, warnings);
+      continue;
+    }
 
     if (lower.endsWith('.zip') || lower.endsWith('.textpack') || lower.endsWith('.nnbackup')) {
       try {
@@ -466,43 +860,52 @@ async function flattenUploadedFiles(files: FileList | File[]): Promise<{
           const name = entry.name.split('/').pop() || entry.name;
           const extMatch = /\.([^.]+)$/.exec(name.toLowerCase());
           const ext = extMatch ? extMatch[1] : '';
+
+          if (ext === 'csv') {
+            classifyUnsupportedExt('csv', `${file.name}:${name}`, lossReport, warnings);
+            continue;
+          }
+
           if (
-            [
-              'md',
-              'markdown',
-              'txt',
-              'text',
-              'html',
-              'htm',
-              'json',
-              'enex',
-              'canvas',
-              'xml',
-              'svg',
-              'xopp',
-            ].includes(ext)
+            (ext === 'xopp' || ext === 'svg') &&
+            providerId !== 'ink_notes'
           ) {
+            recordFileLoss(lossReport, `${file.name}:${name}`, {
+              drawings: 1,
+              note: `Skipped .${ext} outside Handwriting & Ink importer`,
+            });
+            continue;
+          }
+
+          if (SUPPORTED_TEXT_EXTS.has(ext)) {
             virtualFiles.push({
               path: entry.name,
               name,
               ext,
               getText: () => entry.async('string'),
+              getBytes: () => entry.async('uint8array'),
             });
+          } else {
+            classifyUnsupportedExt(ext, file.name, lossReport, warnings);
           }
         }
       } catch (err) {
-        // Fallback: .nnbackup could be plain JSON instead of ZIP
         if (lower.endsWith('.nnbackup')) {
           virtualFiles.push({
             path: relPath,
             name: file.name,
             ext: 'json',
             getText: () => file.text(),
+            getBytes: async () => new Uint8Array(await file.arrayBuffer()),
           });
         } else {
           warnings.push(
             `Could not unpack ${file.name}: ${err instanceof Error ? err.message : 'invalid archive'}`
           );
+          recordFileLoss(lossReport, file.name, {
+            unsupportedFiles: 1,
+            note: 'Corrupt or unreadable archive',
+          });
         }
       }
       continue;
@@ -511,7 +914,7 @@ async function flattenUploadedFiles(files: FileList | File[]): Promise<{
     if (lower.endsWith('.jex')) {
       try {
         const buf = await file.arrayBuffer();
-        const tarEntries = extractTarEntries(buf);
+        const tarEntries = extractTarEntries(buf, file.name, lossReport, warnings);
         if (tarEntries.length === 0) {
           warnings.push(`No readable entries found inside ${file.name}.`);
         }
@@ -520,6 +923,10 @@ async function flattenUploadedFiles(files: FileList | File[]): Promise<{
         warnings.push(
           `Could not extract JEX archive ${file.name}: ${err instanceof Error ? err.message : 'invalid JEX'}`
         );
+        recordFileLoss(lossReport, file.name, {
+          unsupportedFiles: 1,
+          note: 'Corrupt or unreadable JEX archive',
+        });
       }
       continue;
     }
@@ -532,33 +939,95 @@ async function flattenUploadedFiles(files: FileList | File[]): Promise<{
       else if (file.type.includes('html')) ext = 'html';
       else if (file.type.includes('plain')) ext = 'txt';
     }
+
+    if ((ext === 'xopp' || ext === 'svg') && providerId !== 'ink_notes') {
+      recordFileLoss(lossReport, file.name, {
+        drawings: 1,
+        note: `Skipped .${ext} outside Handwriting & Ink importer`,
+      });
+      warnings.push(
+        `Skipped ${file.name}: select "Handwriting & Ink (.xopp, SVG)" to import .${ext} drawings.`
+      );
+      continue;
+    }
+
+    if (ext && !SUPPORTED_TEXT_EXTS.has(ext) && ext !== 'nnbackup' && ext !== 'backup') {
+      classifyUnsupportedExt(ext, file.name, lossReport, warnings);
+      continue;
+    }
+
     virtualFiles.push({
       path: relPath,
       name: file.name,
       ext,
       getText: () => file.text(),
+      getBytes: async () => new Uint8Array(await file.arrayBuffer()),
     });
   }
 
   return { virtualFiles, warnings };
 }
 
-/** Converts arbitrary HTML / ENML into clean JivanLekh Markdown. */
+function countHtmlEmbeddedLosses(html: string): {
+  images: number;
+  drawings: number;
+} {
+  if (!html || typeof DOMParser === 'undefined') {
+    return { images: 0, drawings: 0 };
+  }
+  const doc = new DOMParser().parseFromString(html, 'text/html');
+  const images = doc.querySelectorAll('img').length;
+  const drawings = doc.querySelectorAll('svg, canvas').length;
+  return { images, drawings };
+}
+
+/** Converts arbitrary HTML / ENML into sanitized, structured JivanLekh Markdown. */
 export function htmlToJivanlekhMarkdown(html: string): {
   titleFromDoc: string | null;
   markdown: string;
 } {
+  // Normalize XML self-closing ENML <en-todo .../> before text/html parsing
+  const preSanitized = sanitizeImportedHtml(html).replace(
+    /<en-todo\b([^>]*?)\/>/gi,
+    '<en-todo$1></en-todo>'
+  );
+
   if (typeof DOMParser === 'undefined') {
-    return { titleFromDoc: null, markdown: html.replace(/<[^>]+>/g, '').trim() };
+    return {
+      titleFromDoc: null,
+      markdown: sanitizeImportedMarkdown(preSanitized.replace(/<[^>]+>/g, '').trim()),
+    };
   }
 
-  const doc = new DOMParser().parseFromString(html, 'text/html');
+  const doc = new DOMParser().parseFromString(preSanitized, 'text/html');
   const titleFromDoc =
     doc.querySelector('title')?.textContent?.trim() ||
     null;
 
-  // Remove script/style/head elements
-  doc.querySelectorAll('script, style, meta, link').forEach((el) => el.remove());
+  // Remove unsafe / non-content elements
+  doc
+    .querySelectorAll('script, style, iframe, object, embed, noscript, template, meta, link')
+    .forEach((el) => el.remove());
+
+  // Strip event handlers & unsafe URLs on every remaining element
+  doc.querySelectorAll('*').forEach((el) => {
+    for (const attr of Array.from(el.attributes)) {
+      const attrName = attr.name.toLowerCase();
+      if (attrName.startsWith('on')) {
+        el.removeAttribute(attr.name);
+        continue;
+      }
+      if (
+        (attrName === 'href' ||
+          attrName === 'src' ||
+          attrName === 'xlink:href' ||
+          attrName === 'formaction') &&
+        isDangerousProtocolUrl(attr.value)
+      ) {
+        el.removeAttribute(attr.name);
+      }
+    }
+  });
 
   const serializeInline = (node: Node): string => {
     if (node.nodeType === Node.TEXT_NODE) {
@@ -571,7 +1040,8 @@ export function htmlToJivanlekhMarkdown(html: string): {
     if (tag === 'br') return '\n';
     if (tag === 'en-todo') {
       const checked = el.getAttribute('checked') === 'true';
-      return checked ? '[x] ' : '[ ] ';
+      const innerTodo = Array.from(el.childNodes).map(serializeInline).join('');
+      return `${checked ? '[x] ' : '[ ] '}${innerTodo}`;
     }
     if (tag === 'input' && el.getAttribute('type') === 'checkbox') {
       return el.hasAttribute('checked') || (el as HTMLInputElement).checked
@@ -587,23 +1057,23 @@ export function htmlToJivanlekhMarkdown(html: string): {
     if (tag === 'mark') return inner.trim() ? `==${inner.trim()}==` : '';
     if (tag === 'code') return inner.trim() ? `\`${inner.trim()}\`` : '';
     if (tag === 'a') {
-      const href = el.getAttribute('href') || '';
-      if (/^(https?:\/\/|mailto:)/i.test(href)) {
+      const href = (el.getAttribute('href') || '').trim();
+      if (href && isSafeExternalUrl(href) && !isDangerousProtocolUrl(href)) {
         return `[${inner.trim() || href}](${href})`;
       }
       return inner;
     }
     if (tag === 'img') {
       const alt = el.getAttribute('alt') || 'image';
-      const src = el.getAttribute('src') || '';
-      if (src && !src.startsWith('data:')) {
+      const src = (el.getAttribute('src') || '').trim();
+      if (src && !src.startsWith('data:') && !isDangerousProtocolUrl(src)) {
         return `![${alt}](${src})`;
       }
       return alt ? `[Image: ${alt}]` : '';
     }
     if (tag === 'span') {
-      const styleBg = el.style.backgroundColor;
-      const styleColor = el.style.color;
+      const styleBg = el.style?.backgroundColor;
+      const styleColor = el.style?.color;
       if (styleBg && styleBg !== 'transparent') {
         return inner.trim() ? `==${inner.trim()}==` : '';
       }
@@ -615,6 +1085,75 @@ export function htmlToJivanlekhMarkdown(html: string): {
       }
     }
     return inner;
+  };
+
+  const serializeList = (listEl: HTMLElement, depth: number): string[] => {
+    const tag = listEl.tagName.toLowerCase();
+    const indent = '  '.repeat(depth);
+    const items = Array.from(listEl.children).filter(
+      (c) => c.tagName.toLowerCase() === 'li'
+    ) as HTMLElement[];
+    const lines: string[] = [];
+
+    items.forEach((li, idx) => {
+      const inlineParts: string[] = [];
+      const nestedLists: HTMLElement[] = [];
+
+      for (const child of Array.from(li.childNodes)) {
+        if (
+          child.nodeType === Node.ELEMENT_NODE &&
+          ['ul', 'ol'].includes((child as HTMLElement).tagName.toLowerCase())
+        ) {
+          nestedLists.push(child as HTMLElement);
+        } else if (
+          child.nodeType === Node.ELEMENT_NODE &&
+          ['p', 'div'].includes((child as HTMLElement).tagName.toLowerCase())
+        ) {
+          const pEl = child as HTMLElement;
+          const innerNested = Array.from(pEl.children).filter((c) =>
+            ['ul', 'ol'].includes(c.tagName.toLowerCase())
+          ) as HTMLElement[];
+          if (innerNested.length > 0) {
+            for (const sub of Array.from(pEl.childNodes)) {
+              if (
+                sub.nodeType === Node.ELEMENT_NODE &&
+                ['ul', 'ol'].includes((sub as HTMLElement).tagName.toLowerCase())
+              ) {
+                nestedLists.push(sub as HTMLElement);
+              } else {
+                inlineParts.push(serializeInline(sub));
+              }
+            }
+          } else {
+            inlineParts.push(serializeInline(pEl));
+          }
+        } else {
+          inlineParts.push(serializeInline(child));
+        }
+      }
+
+      const lineTxt = inlineParts
+        .join('')
+        .replace(/[ \t]+/g, ' ')
+        .replace(/\n+/g, ' ')
+        .trim();
+
+      if (lineTxt) {
+        if (/^\[([ xX])\]\s*/.test(lineTxt)) {
+          lines.push(`${indent}- ${lineTxt}`);
+        } else if (tag === 'ol') {
+          lines.push(`${indent}${idx + 1}. ${lineTxt}`);
+        } else {
+          lines.push(`${indent}- ${lineTxt}`);
+        }
+      }
+
+      for (const nested of nestedLists) {
+        lines.push(...serializeList(nested, depth + 1));
+      }
+    });
+
+    return lines;
   };
 
   const serializeBlocks = (parent: Element): string[] => {
@@ -652,12 +1191,16 @@ export function htmlToJivanlekhMarkdown(html: string): {
       }
 
       if (tag === 'blockquote') {
-        const inner = Array.from(el.childNodes).map(serializeInline).join('').trim();
-        if (inner) {
+        const innerBlocks = serializeBlocks(el);
+        const joined =
+          innerBlocks.length > 0
+            ? innerBlocks.join('\n\n')
+            : Array.from(el.childNodes).map(serializeInline).join('').trim();
+        if (joined) {
           out.push(
-            inner
+            joined
               .split('\n')
-              .map((ln) => `> ${ln}`)
+              .map((ln) => (ln.trim() ? `> ${ln}` : '>'))
               .join('\n')
           );
         }
@@ -665,25 +1208,7 @@ export function htmlToJivanlekhMarkdown(html: string): {
       }
 
       if (tag === 'ul' || tag === 'ol') {
-        const items = Array.from(el.children).filter(
-          (c) => c.tagName.toLowerCase() === 'li'
-        );
-        const listLines: string[] = [];
-        items.forEach((li, idx) => {
-          const lineTxt = Array.from(li.childNodes)
-            .map(serializeInline)
-            .join('')
-            .replace(/\s+/g, ' ')
-            .trim();
-          if (!lineTxt) return;
-          if (/^\[([ xX])\]\s*/.test(lineTxt)) {
-            listLines.push(`- ${lineTxt}`);
-          } else if (tag === 'ol') {
-            listLines.push(`${idx + 1}. ${lineTxt}`);
-          } else {
-            listLines.push(`- ${lineTxt}`);
-          }
-        });
+        const listLines = serializeList(el, 0);
         if (listLines.length > 0) out.push(listLines.join('\n'));
         continue;
       }
@@ -691,7 +1216,13 @@ export function htmlToJivanlekhMarkdown(html: string): {
       if (tag === 'table') {
         const rows = Array.from(el.querySelectorAll('tr')).map((tr) =>
           Array.from(tr.querySelectorAll('th, td')).map((cell) =>
-            (cell.textContent || '').replace(/\|/g, '\\|').replace(/\s+/g, ' ').trim()
+            Array.from(cell.childNodes)
+              .map(serializeInline)
+              .join('')
+              .replace(/\|/g, '\\|')
+              .replace(/\r?\n/g, '<br>')
+              .replace(/[ \t]+/g, ' ')
+              .trim()
           )
         );
         if (rows.length > 0 && rows[0].length > 0) {
@@ -708,11 +1239,23 @@ export function htmlToJivanlekhMarkdown(html: string): {
         continue;
       }
 
-      // Container or paragraph
       const hasBlockChildren = Array.from(el.children).some((c) =>
-        ['p', 'div', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'ul', 'ol', 'pre', 'blockquote', 'table', 'hr'].includes(
-          c.tagName.toLowerCase()
-        )
+        [
+          'p',
+          'div',
+          'h1',
+          'h2',
+          'h3',
+          'h4',
+          'h5',
+          'h6',
+          'ul',
+          'ol',
+          'pre',
+          'blockquote',
+          'table',
+          'hr',
+        ].includes(c.tagName.toLowerCase())
       );
       if (hasBlockChildren) {
         out.push(...serializeBlocks(el));
@@ -731,9 +1274,10 @@ export function htmlToJivanlekhMarkdown(html: string): {
   };
 
   const blocks = serializeBlocks(doc.body || doc.documentElement);
+  const rawMarkdown = blocks.join('\n\n').replace(/\n{3,}/g, '\n\n').trim();
   return {
     titleFromDoc,
-    markdown: blocks.join('\n\n').replace(/\n{3,}/g, '\n\n').trim(),
+    markdown: sanitizeImportedMarkdown(rawMarkdown),
   };
 }
 
@@ -798,29 +1342,105 @@ function parseFrontmatter(raw: string): {
   return { title, tags, notebook, createdAt, updatedAt, body };
 }
 
-function extractInlineHashtags(markdown: string): string[] {
+/**
+ * Extracts inline `#hashtags` while ignoring fenced code blocks, inline code,
+ * URLs (including markdown link targets), ATX headings, and hex color codes.
+ */
+export function extractInlineHashtags(markdown: string): string[] {
+  if (!markdown) return [];
+  let stripped = markdown;
+  // 1. Remove fenced code blocks (``` or ~~~)
+  stripped = stripped.replace(/(^|\n)[ \t]*(```|~~~)[\s\S]*?\n[ \t]*\2[^\n]*/g, '$1 ');
+  // 2. Remove inline code spans (`...`)
+  stripped = stripped.replace(/`[^`\n]*`/g, ' ');
+  // 3. Remove ATX headings entirely (including `# Heading` lines)
+  stripped = stripped.replace(/^[ \t]*#{1,6}[ \t]+.*$/gm, '');
+  // 4. Remove markdown link/image targets ](url)
+  stripped = stripped.replace(/\]\([^)]*\)/g, '] ');
+  // 5. Remove bare URLs
+  stripped = stripped.replace(/\bhttps?:\/\/\S+/gi, ' ');
+  stripped = stripped.replace(/\bwww\.\S+/gi, ' ');
+  // 6. Remove CSS hex color codes (#rgb, #rgba, #rrggbb, #rrggbbaa)
+  stripped = stripped.replace(/(?:^|[\s(,;:])#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})(?=$|[\s).,;:!?])/g, ' ');
+
   const tags = new Set<string>();
   const rx = /(?:^|\s)#([a-zA-Z][a-zA-Z0-9_-]{1,30})\b/g;
   let m: RegExpExecArray | null;
-  while ((m = rx.exec(markdown)) !== null) {
+  while ((m = rx.exec(stripped)) !== null) {
     tags.add(m[1].toLowerCase());
   }
   return Array.from(tags);
 }
 
+function countMarkdownLocalMediaLosses(markdown: string): {
+  images: number;
+  attachments: number;
+} {
+  let images = 0;
+  let attachments = 0;
+  const mdImgRx = /!\[[^\]]*\]\(([^)]+)\)/g;
+  let m: RegExpExecArray | null;
+  while ((m = mdImgRx.exec(markdown)) !== null) {
+    const src = m[1].trim();
+    if (src && !/^https?:\/\//i.test(src) && !/^data:/i.test(src)) {
+      images += 1;
+    }
+  }
+  const wikiEmbedRx = /!\[\[([^\]]+)\]\]/g;
+  while ((m = wikiEmbedRx.exec(markdown)) !== null) {
+    const ref = m[1].trim().toLowerCase();
+    const extMatch = /\.([^.]+)$/.exec(ref);
+    if (extMatch && IMAGE_EXTS.has(extMatch[1])) images += 1;
+    else attachments += 1;
+  }
+  return { images, attachments };
+}
+
+function summarizeSkipReasons(reasons: Map<string, number>): string[] {
+  const out: string[] = [];
+  for (const [reason, count] of reasons.entries()) {
+    out.push(`${count} note${count === 1 ? '' : 's'} skipped: ${reason}`);
+  }
+  return out;
+}
+
 function parseEnexArchive(
   xmlText: string,
   fileName: string,
-  nowIso: string
+  nowIso: string,
+  lossReport: ImportLossReport,
+  warnings: string[]
 ): ParsedImportedNote[] {
   if (typeof DOMParser === 'undefined') return [];
   const doc = new DOMParser().parseFromString(xmlText, 'text/xml');
+  const parserErr = doc.querySelector('parsererror');
+  if (parserErr) {
+    warnings.push(`Could not parse ENEX XML in ${fileName}.`);
+    recordFileLoss(lossReport, fileName, {
+      unsupportedFiles: 1,
+      note: 'Invalid ENEX XML',
+    });
+    return [];
+  }
+
   const noteNodes = Array.from(doc.querySelectorAll('note'));
   const defaultNotebook = baseNameWithoutExt(fileName);
+  let totalResources = 0;
 
-  return noteNodes.map((node) => {
+  const parsed = noteNodes.map((node) => {
     const title = node.querySelector('title')?.textContent?.trim() || 'Imported Note';
     const rawContent = node.querySelector('content')?.textContent || '';
+    const resourceCount = node.querySelectorAll('resource').length;
+    totalResources += resourceCount;
+
+    const htmlLosses = countHtmlEmbeddedLosses(rawContent);
+    if (htmlLosses.images || htmlLosses.drawings) {
+      recordFileLoss(lossReport, fileName, {
+        images: htmlLosses.images,
+        drawings: htmlLosses.drawings,
+      });
+    }
+
     const { markdown } = htmlToJivanlekhMarkdown(rawContent);
     const createdAt = safeIsoDate(node.querySelector('created')?.textContent, nowIso);
     const updatedAt = safeIsoDate(node.querySelector('updated')?.textContent, createdAt);
@@ -828,9 +1448,13 @@ function parseEnexArchive(
       .map((t) => normalizeTag(t.textContent || ''))
       .filter(Boolean);
     const sourceUrl = node.querySelector('note-attributes > source-url')?.textContent?.trim();
-    const content = sourceUrl
-      ? `${markdown}\n\n> Source: [${sourceUrl}](${sourceUrl})`.trim()
-      : markdown;
+    const safeSource =
+      sourceUrl && isSafeExternalUrl(sourceUrl) && !isDangerousProtocolUrl(sourceUrl)
+        ? sourceUrl
+        : null;
+    const content = sanitizeImportedMarkdown(
+      safeSource ? `${markdown}\n\n> Source: [${safeSource}](${safeSource})`.trim() : markdown
+    );
 
     return {
       title,
@@ -845,130 +1469,186 @@ function parseEnexArchive(
       deletedAt: null,
     };
   });
+
+  if (totalResources > 0) {
+    recordFileLoss(lossReport, fileName, {
+      attachments: totalResources,
+      note: `${totalResources} ENEX <resource> attachment${totalResources === 1 ? '' : 's'} not imported`,
+    });
+    warnings.push(
+      `${fileName}: ${totalResources} embedded ENEX resource(s) will not be imported.`
+    );
+  }
+
+  return parsed;
 }
 
-function parseJexFiles(
+async function parseJexFiles(
   files: VirtualFile[],
-  nowIso: string
+  nowIso: string,
+  lossReport: ImportLossReport,
+  warnings: string[]
 ): Promise<ParsedImportedNote[]> {
-  return (async () => {
-    interface JexRawItem {
-      id: string;
-      type: number;
-      title: string;
-      body: string;
-      parentId: string;
-      isTodo: boolean;
-      todoCompleted: boolean;
-      created: string;
-      updated: string;
-      noteId?: string;
-      tagId?: string;
+  interface JexRawItem {
+    id: string;
+    type: number;
+    title: string;
+    body: string;
+    parentId: string;
+    isTodo: boolean;
+    todoCompleted: boolean;
+    created: string;
+    updated: string;
+    noteId?: string;
+    tagId?: string;
+    sourceFile: string;
+  }
+
+  const items: JexRawItem[] = [];
+  const fallbackMdFiles: VirtualFile[] = [];
+
+  for (const f of files) {
+    if (f.ext !== 'md' && f.ext !== 'markdown' && f.ext !== 'txt') continue;
+    const text = await f.getText();
+
+    // Raw JEX/raw-dir item ends with key: value metadata block
+    const splitMatch = /\r?\n\r?\nid:\s*([a-f0-9-]{8,})\r?\n([\s\S]+)$/i.exec(text);
+    if (!splitMatch) {
+      fallbackMdFiles.push(f);
+      continue;
     }
 
-    const items: JexRawItem[] = [];
-    const fallbackMdFiles: VirtualFile[] = [];
+    const rawBody = text.slice(0, splitMatch.index);
+    const metaText = `id: ${splitMatch[1]}\n${splitMatch[2]}`;
+    const meta: Record<string, string> = {};
+    for (const ln of metaText.split(/\r?\n/)) {
+      const kv = /^([a-zA-Z0-9_]+):\s*(.*)$/.exec(ln);
+      if (kv) meta[kv[1].trim()] = kv[2].trim();
+    }
 
-    for (const f of files) {
-      if (f.ext !== 'md' && f.ext !== 'markdown' && f.ext !== 'txt') continue;
-      const text = await f.getText();
+    const firstNewline = rawBody.indexOf('\n');
+    const titleLine =
+      firstNewline >= 0 ? rawBody.slice(0, firstNewline).trim() : rawBody.trim();
+    const bodyPart =
+      firstNewline >= 0 ? rawBody.slice(firstNewline + 1).trim() : '';
 
-      // Raw JEX/raw-dir item ends with key: value metadata block
-      const splitMatch = /\r?\n\r?\nid:\s*([a-f0-9-]{8,})\r?\n([\s\S]+)$/i.exec(text);
-      if (!splitMatch) {
-        fallbackMdFiles.push(f);
-        continue;
-      }
+    items.push({
+      id: meta.id || f.name,
+      type: Number(meta.type_ || '1'),
+      title: titleLine || baseNameWithoutExt(f.name),
+      body: bodyPart,
+      parentId: meta.parent_id || '',
+      isTodo: meta.is_todo === '1',
+      todoCompleted: Boolean(meta.todo_completed && meta.todo_completed !== '0'),
+      created: safeIsoDate(meta.user_created_time || meta.created_time, nowIso),
+      updated: safeIsoDate(meta.user_updated_time || meta.updated_time, nowIso),
+      noteId: meta.note_id,
+      tagId: meta.tag_id,
+      sourceFile: f.name,
+    });
+  }
 
-      const rawBody = text.slice(0, splitMatch.index);
-      const metaText = `id: ${splitMatch[1]}\n${splitMatch[2]}`;
-      const meta: Record<string, string> = {};
-      for (const ln of metaText.split(/\r?\n/)) {
-        const kv = /^([a-zA-Z0-9_]+):\s*(.*)$/.exec(ln);
-        if (kv) meta[kv[1].trim()] = kv[2].trim();
-      }
+  const folders = new Map<string, { title: string; parentId: string }>();
+  const tagsById = new Map<string, string>();
+  const noteTags = new Map<string, string[]>();
+  let resourceCount = 0;
 
-      const firstNewline = rawBody.indexOf('\n');
-      const titleLine =
-        firstNewline >= 0 ? rawBody.slice(0, firstNewline).trim() : rawBody.trim();
-      const bodyPart =
-        firstNewline >= 0 ? rawBody.slice(firstNewline + 1).trim() : '';
-
-      items.push({
-        id: meta.id || f.name,
-        type: Number(meta.type_ || '1'),
-        title: titleLine || baseNameWithoutExt(f.name),
-        body: bodyPart,
-        parentId: meta.parent_id || '',
-        isTodo: meta.is_todo === '1',
-        todoCompleted: Boolean(meta.todo_completed && meta.todo_completed !== '0'),
-        created: safeIsoDate(meta.user_created_time || meta.created_time, nowIso),
-        updated: safeIsoDate(meta.user_updated_time || meta.updated_time, nowIso),
-        noteId: meta.note_id,
-        tagId: meta.tag_id,
+  for (const it of items) {
+    if (it.type === 2) {
+      folders.set(it.id, { title: it.title.trim(), parentId: it.parentId });
+    } else if (it.type === 5) {
+      tagsById.set(it.id, normalizeTag(it.title));
+    } else if (it.type === 4) {
+      resourceCount += 1;
+      recordFileLoss(lossReport, it.sourceFile, {
+        attachments: 1,
+        note: 'Joplin resource metadata not imported',
       });
     }
+  }
 
-    const folders = new Map<string, string>();
-    const tagsById = new Map<string, string>();
-    const noteTags = new Map<string, string[]>();
+  if (resourceCount > 0) {
+    warnings.push(
+      `${resourceCount} Joplin resource item(s) will not be imported.`
+    );
+  }
 
-    for (const it of items) {
-      if (it.type === 2) folders.set(it.id, it.title);
-      if (it.type === 5) tagsById.set(it.id, normalizeTag(it.title));
+  const resolveFolderPath = (folderId: string): string | null => {
+    if (!folderId) return null;
+    const segments: string[] = [];
+    const visited = new Set<string>();
+    let curr: string | undefined = folderId;
+    while (curr && !visited.has(curr)) {
+      visited.add(curr);
+      const folder = folders.get(curr);
+      if (!folder) break;
+      if (folder.title) segments.unshift(folder.title);
+      curr = folder.parentId || undefined;
     }
-    for (const it of items) {
-      if (it.type === 6 && it.noteId && it.tagId) {
-        const t = tagsById.get(it.tagId);
-        if (t) {
-          const arr = noteTags.get(it.noteId) ?? [];
-          arr.push(t);
-          noteTags.set(it.noteId, arr);
-        }
+    return segments.length > 0 ? segments.join(' / ') : null;
+  };
+
+  for (const it of items) {
+    if (it.type === 6 && it.noteId && it.tagId) {
+      const t = tagsById.get(it.tagId);
+      if (t) {
+        const arr = noteTags.get(it.noteId) ?? [];
+        arr.push(t);
+        noteTags.set(it.noteId, arr);
       }
     }
+  }
 
-    const parsed: ParsedImportedNote[] = items
-      .filter((it) => it.type === 1)
-      .map((it) => {
-        const content = it.isTodo
-          ? `- [${it.todoCompleted ? 'x' : ' '}] ${it.title}\n\n${it.body}`.trim()
-          : it.body;
-        return {
-          title: it.title || 'Imported Note',
-          content,
-          notebookName: folders.get(it.parentId) ?? 'Imported',
-          tags: noteTags.get(it.id) ?? [],
-          pinned: false,
-          favorite: false,
-          color: null,
-          createdAt: it.created,
-          updatedAt: it.updated,
-          deletedAt: null,
-        };
-      });
-
-    // Also handle plain MD export with frontmatter
-    for (const f of fallbackMdFiles) {
-      const text = await f.getText();
-      const fm = parseFrontmatter(text);
-      const firstH1 = /^#\s+(.+)$/m.exec(fm.body);
-      parsed.push({
-        title: fm.title || firstH1?.[1]?.trim() || baseNameWithoutExt(f.name),
-        content: fm.body.trim(),
-        notebookName: fm.notebook || folderToNotebookName(f.path) || 'Imported',
-        tags: fm.tags,
+  const parsed: ParsedImportedNote[] = items
+    .filter((it) => it.type === 1)
+    .map((it) => {
+      const rawContent = it.isTodo
+        ? `- [${it.todoCompleted ? 'x' : ' '}] ${it.title}\n\n${it.body}`.trim()
+        : it.body;
+      const sanitized = sanitizeImportedMarkdown(rawContent);
+      const mediaLosses = countMarkdownLocalMediaLosses(sanitized);
+      if (mediaLosses.images || mediaLosses.attachments) {
+        recordFileLoss(lossReport, it.sourceFile, mediaLosses);
+      }
+      return {
+        title: it.title || 'Imported Note',
+        content: sanitized,
+        notebookName: resolveFolderPath(it.parentId) ?? 'Imported',
+        tags: noteTags.get(it.id) ?? [],
         pinned: false,
         favorite: false,
         color: null,
-        createdAt: safeIsoDate(fm.createdAt, nowIso),
-        updatedAt: safeIsoDate(fm.updatedAt, nowIso),
+        createdAt: it.created,
+        updatedAt: it.updated,
         deletedAt: null,
-      });
-    }
+      };
+    });
 
-    return parsed;
-  })();
+  // Also handle plain MD export with frontmatter
+  for (const f of fallbackMdFiles) {
+    const text = await f.getText();
+    const fm = parseFrontmatter(text);
+    const sanitized = sanitizeImportedMarkdown(fm.body.trim());
+    const firstH1 = /^#\s+(.+)$/m.exec(sanitized);
+    const mediaLosses = countMarkdownLocalMediaLosses(sanitized);
+    if (mediaLosses.images || mediaLosses.attachments) {
+      recordFileLoss(lossReport, f.name, mediaLosses);
+    }
+    parsed.push({
+      title: stripNotionIdSuffix(fm.title || firstH1?.[1]?.trim() || baseNameWithoutExt(f.name)),
+      content: sanitized,
+      notebookName: fm.notebook ? stripNotionIdSuffix(fm.notebook) : folderToNotebookName(f.path) || 'Imported',
+      tags: Array.from(new Set([...fm.tags, ...extractInlineHashtags(sanitized)])),
+      pinned: false,
+      favorite: false,
+      color: null,
+      createdAt: safeIsoDate(fm.createdAt, nowIso),
+      updatedAt: safeIsoDate(fm.updatedAt, nowIso),
+      deletedAt: null,
+    });
+  }
+
+  return parsed;
 }
 
 function parseChecklistBackupText(
@@ -979,7 +1659,6 @@ function parseChecklistBackupText(
   const trimmed = raw.trim();
   if (!trimmed) return [];
 
-  // Try JSON array or NDJSON (Checklist JSON/backup exports)
   const tryJsonObjects: Record<string, unknown>[] = [];
   if (trimmed.startsWith('[') || trimmed.startsWith('{')) {
     try {
@@ -988,20 +1667,21 @@ function parseChecklistBackupText(
         parsed.forEach((o) => o && typeof o === 'object' && tryJsonObjects.push(o));
       } else if (parsed && typeof parsed === 'object') {
         if (Array.isArray(parsed.notes)) {
-          parsed.notes.forEach((o: unknown) => o && typeof o === 'object' && tryJsonObjects.push(o as Record<string, unknown>));
+          parsed.notes.forEach(
+            (o: unknown) => o && typeof o === 'object' && tryJsonObjects.push(o as Record<string, unknown>)
+          );
         } else {
           tryJsonObjects.push(parsed);
         }
       }
     } catch {
-      // Try NDJSON line by line
       for (const ln of trimmed.split(/\r?\n/)) {
         const s = ln.trim();
         if (s.startsWith('{') && s.endsWith('}')) {
           try {
             tryJsonObjects.push(JSON.parse(s));
           } catch {
-            // ignore line
+            // Skip malformed NDJSON line
           }
         }
       }
@@ -1028,7 +1708,7 @@ function parseChecklistBackupText(
         String(obj.title || '').trim() ||
         rawNote.split(/\r?\n/)[0]?.slice(0, 60).trim() ||
         `Checklist Note ${idx + 1}`;
-      const body = convertChecklistLines(rawNote);
+      const body = sanitizeImportedMarkdown(convertChecklistLines(rawNote));
       const createdAt = safeIsoDate(obj.created_date ?? obj.createdAt, nowIso);
       const updatedAt = safeIsoDate(obj.modified_date ?? obj.updatedAt, createdAt);
       const deleted = Number(obj.folder_id) === 256 || Number(obj.status) === 256;
@@ -1047,10 +1727,11 @@ function parseChecklistBackupText(
     });
   }
 
-  // Plain .txt checklist export
   const lines = trimmed.split(/\r?\n/);
   const firstLine = lines[0]?.trim() || baseNameWithoutExt(fileName);
-  const body = convertChecklistLines(lines.length > 1 ? lines.slice(1).join('\n') : trimmed);
+  const body = sanitizeImportedMarkdown(
+    convertChecklistLines(lines.length > 1 ? lines.slice(1).join('\n') : trimmed)
+  );
   return [
     {
       title: firstLine.slice(0, 80),
@@ -1067,6 +1748,11 @@ function parseChecklistBackupText(
   ];
 }
 
+function recordSkip(reasons: Map<string, number>, reason: string): number {
+  reasons.set(reason, (reasons.get(reason) ?? 0) + 1);
+  return 1;
+}
+
 export async function parseImportFilesForProvider(
   providerId: ImportProviderId,
   fileList: FileList | File[]
@@ -1074,8 +1760,14 @@ export async function parseImportFilesForProvider(
   const provider =
     IMPORT_PROVIDERS.find((p) => p.id === providerId) ?? IMPORT_PROVIDERS[0];
   const nowIso = new Date().toISOString();
-  const { virtualFiles, warnings } = await flattenUploadedFiles(fileList);
+  const lossReport = createEmptyLossReport();
+  const { virtualFiles, warnings } = await flattenUploadedFiles(
+    fileList,
+    providerId,
+    lossReport
+  );
   const notes: ParsedImportedNote[] = [];
+  let skippedNotesCount = 0;
 
   if (virtualFiles.length === 0) {
     return {
@@ -1088,14 +1780,15 @@ export async function parseImportFilesForProvider(
           ? warnings
           : ['No supported note files were found in the selection.'],
       filesProcessed: 0,
+      skippedNotesCount: 0,
+      lossReport,
     };
   }
 
   if (providerId === 'jex_archive') {
-    const jexNotes = await parseJexFiles(virtualFiles, nowIso);
+    const jexNotes = await parseJexFiles(virtualFiles, nowIso, lossReport, warnings);
     notes.push(...jexNotes);
   } else if (providerId === 'textbundle') {
-    // Group files by bundle folder
     const bundleDirs = new Map<string, VirtualFile[]>();
     for (const f of virtualFiles) {
       const idx = f.path.lastIndexOf('/');
@@ -1107,30 +1800,40 @@ export async function parseImportFilesForProvider(
 
     for (const [dir, group] of bundleDirs.entries()) {
       const infoFile = group.find((g) => g.name.toLowerCase() === 'info.json');
-      const textFile = group.find((g) =>
-        ['text.markdown', 'text.md', 'text.txt'].includes(g.name.toLowerCase())
-      ) || group.find((g) => ['md', 'markdown', 'txt'].includes(g.ext));
+      const textFile =
+        group.find((g) =>
+          ['text.markdown', 'text.md', 'text.txt'].includes(g.name.toLowerCase())
+        ) || group.find((g) => ['md', 'markdown', 'txt'].includes(g.ext));
       if (!textFile) continue;
 
-      let title = dir.split('/').pop()?.replace(/\.textbundle$/i, '') || baseNameWithoutExt(textFile.name);
+      let title =
+        dir.split('/').pop()?.replace(/\.textbundle$/i, '') ||
+        baseNameWithoutExt(textFile.name);
       const tags: string[] = [];
       if (infoFile) {
         try {
           const info = JSON.parse(await infoFile.getText());
-          if (typeof info.title === 'string' && info.title.trim()) title = info.title.trim();
-        } catch {
-          // ignore malformed info.json
+          if (typeof info.title === 'string' && info.title.trim()) {
+            title = info.title.trim();
+          }
+        } catch (err) {
+          warnings.push(
+            `Could not parse metadata ${infoFile.name}: ${
+              err instanceof Error ? err.message : 'invalid JSON'
+            }`
+          );
         }
       }
       const rawBody = await textFile.getText();
       const fm = parseFrontmatter(rawBody);
       if (fm.title) title = fm.title;
-      tags.push(...fm.tags, ...extractInlineHashtags(fm.body));
+      const sanitized = sanitizeImportedMarkdown(fm.body.trim());
+      tags.push(...fm.tags, ...extractInlineHashtags(sanitized));
 
       notes.push({
-        title,
-        content: fm.body.trim(),
-        notebookName: fm.notebook || 'TextBundle',
+        title: stripNotionIdSuffix(title),
+        content: sanitized,
+        notebookName: fm.notebook ? stripNotionIdSuffix(fm.notebook) : 'TextBundle',
         tags: Array.from(new Set(tags)),
         pinned: false,
         favorite: false,
@@ -1141,35 +1844,25 @@ export async function parseImportFilesForProvider(
       });
     }
   } else {
-    // General per-file parsing tailored for each format
     for (const f of virtualFiles) {
-      const text = await f.getText();
-      const trimmed = text.trim();
-      if (!trimmed) continue;
-
-      // Skip Takeout HTML duplicates when matching .json exists
-      if (providerId === 'takeout_archive' && f.ext === 'html') {
-        const jsonTwin = `${f.path.replace(/\.html?$/i, '')}.json`;
-        if (virtualFiles.some((vf) => vf.path.toLowerCase() === jsonTwin.toLowerCase())) {
+      // Ink / SVG / XOPP — ONLY when explicitly using the ink_notes provider
+      if (providerId === 'ink_notes' && (f.ext === 'xopp' || f.ext === 'svg' || f.ext === 'xml')) {
+        let inkText = '';
+        try {
+          inkText = f.ext === 'xopp' ? await readXoppXmlText(f) : await f.getText();
+        } catch (err) {
+          warnings.push(
+            `Skipped ${f.name}: could not read or decompress ink file (${
+              err instanceof Error ? err.message : 'read error'
+            }).`
+          );
+          recordFileLoss(lossReport, f.name, {
+            drawings: 1,
+            note: 'Failed to decompress/read ink file',
+          });
           continue;
         }
-      }
 
-      if (providerId === 'enex_archive' || f.ext === 'enex') {
-        notes.push(...parseEnexArchive(text, f.name, nowIso));
-        continue;
-      }
-
-      if (providerId === 'checklist_backup') {
-        notes.push(...parseChecklistBackupText(text, f.name, nowIso));
-        continue;
-      }
-
-      if (
-        providerId === 'ink_notes' ||
-        f.ext === 'xopp' ||
-        f.ext === 'svg'
-      ) {
         const strokes: Array<{
           tool: 'pen';
           color: string;
@@ -1177,11 +1870,9 @@ export async function parseImportFilesForProvider(
           points: Array<{ x: number; y: number }>;
         }> = [];
 
-        // 1. Parse XML <stroke> elements: <stroke tool="pen" color="#..." width="...">x1 y1 x2 y2 ...</stroke>
-        const strokeRx =
-          /<stroke\b([^>]*)>([\d.\s+-]+)<\/stroke>/gi;
+        const strokeRx = /<stroke\b([^>]*)>([\d.\s+-]+)<\/stroke>/gi;
         let sm: RegExpExecArray | null;
-        while ((sm = strokeRx.exec(text)) !== null) {
+        while ((sm = strokeRx.exec(inkText)) !== null) {
           const attrs = sm[1] || '';
           const coords = (sm[2] || '')
             .trim()
@@ -1206,11 +1897,10 @@ export async function parseImportFilesForProvider(
           }
         }
 
-        // 2. Parse SVG <path d="M x y L x y ..."> or <polyline points="...">
         if (strokes.length === 0) {
           const pathRx = /\bd=["']([^"']+)["']/gi;
           let pm: RegExpExecArray | null;
-          while ((pm = pathRx.exec(text)) !== null) {
+          while ((pm = pathRx.exec(inkText)) !== null) {
             const nums = (pm[1].match(/-?\d+(?:\.\d+)?/g) || []).map(Number);
             const pts: Array<{ x: number; y: number }> = [];
             for (let i = 0; i + 1 < nums.length; i += 2) {
@@ -1230,26 +1920,18 @@ export async function parseImportFilesForProvider(
           }
         }
 
-        const finalStrokes =
-          strokes.length > 0
-            ? strokes.slice(0, 120)
-            : [
-                {
-                  tool: 'pen',
-                  color: '#059669',
-                  size: 3,
-                  points: [
-                    { x: 48, y: 120 },
-                    { x: 140, y: 86 },
-                    { x: 240, y: 136 },
-                    { x: 340, y: 92 },
-                  ],
-                },
-              ];
+        if (strokes.length === 0) {
+          warnings.push(`Skipped ${f.name}: no vector strokes found.`);
+          recordFileLoss(lossReport, f.name, {
+            drawings: 1,
+            note: 'No vector strokes found',
+          });
+          continue;
+        }
 
         notes.push({
           title: baseNameWithoutExt(f.name) || 'Imported Ink Sketch',
-          content: `:::sketch\n${JSON.stringify(finalStrokes)}\n:::`,
+          content: `:::sketch\n${JSON.stringify(strokes.slice(0, 120))}\n:::`,
           notebookName: folderToNotebookName(f.path) || 'Handwriting & Ink',
           tags: ['ink', 'sketch'],
           pinned: false,
@@ -1262,40 +1944,145 @@ export async function parseImportFilesForProvider(
         continue;
       }
 
+      const text = await f.getText();
+      const trimmed = text.trim();
+      if (!trimmed) continue;
+
+      if (providerId === 'takeout_archive' && f.ext === 'html') {
+        const jsonTwin = `${f.path.replace(/\.html?$/i, '')}.json`;
+        if (virtualFiles.some((vf) => vf.path.toLowerCase() === jsonTwin.toLowerCase())) {
+          continue;
+        }
+      }
+
+      if (providerId === 'enex_archive' || f.ext === 'enex') {
+        notes.push(...parseEnexArchive(text, f.name, nowIso, lossReport, warnings));
+        continue;
+      }
+
+      if (providerId === 'checklist_backup') {
+        notes.push(...parseChecklistBackupText(text, f.name, nowIso));
+        continue;
+      }
+
       if (f.ext === 'json' || (!f.ext && trimmed.startsWith('{'))) {
+        let data: Record<string, unknown> | unknown[];
         try {
-          const data = JSON.parse(trimmed);
+          data = JSON.parse(trimmed);
+        } catch (err) {
+          warnings.push(
+            `Invalid JSON in ${f.name}: ${err instanceof Error ? err.message : 'parse error'}`
+          );
+          recordFileLoss(lossReport, f.name, {
+            unsupportedFiles: 1,
+            note: 'Invalid JSON syntax',
+          });
+          continue;
+        }
 
-          // JivanLekh workspace backup manifest (v1/v2) — check BEFORE external JSON formats
-          const isJivanlekhManifest =
-            (typeof data?.format === 'string' &&
-              /^jivanlekh-backup-v\d+$/i.test(data.format)) ||
-            (data?.workspace &&
-              typeof data.workspace === 'object' &&
-              Array.isArray(data.workspace.notes) &&
-              Array.isArray(data.workspace.notebooks));
+        const dataObj = !Array.isArray(data) && data && typeof data === 'object' ? data : null;
+        const skipReasons = new Map<string, number>();
 
-          if (!isJivanlekhManifest && (providerId === 'encrypted_backup' || (data && data.data && Array.isArray(data.data.notes)))) {
-            const root = data.data ?? data;
-            const nnNotes: Record<string, unknown>[] = Array.isArray(root.notes) ? root.notes : [];
-            const nnNotebooks = new Map<string, string>();
-            if (Array.isArray(root.notebooks)) {
-              for (const nb of root.notebooks) {
-                if (nb && typeof nb === 'object' && nb.id && nb.title) {
-                  nnNotebooks.set(String(nb.id), String(nb.title));
+        // Detect encrypted Notesnook payload (no readable notes array)
+        const isNotesnookEncrypted =
+          providerId === 'encrypted_backup' &&
+          dataObj &&
+          !Array.isArray(dataObj.notes) &&
+          !(
+            dataObj.data &&
+            typeof dataObj.data === 'object' &&
+            Array.isArray((dataObj.data as Record<string, unknown>).notes)
+          ) &&
+          (typeof dataObj.cipher === 'string' ||
+            typeof dataObj.iv === 'string' ||
+            (dataObj.data &&
+              typeof dataObj.data === 'object' &&
+              typeof (dataObj.data as Record<string, unknown>).cipher === 'string'));
+
+        if (isNotesnookEncrypted) {
+          warnings.push(
+            `Notesnook import is experimental: ${f.name} appears to be encrypted and cannot be decrypted locally. Export an unencrypted backup instead.`
+          );
+          recordFileLoss(lossReport, f.name, {
+            unsupportedFiles: 1,
+            note: 'Encrypted Notesnook backup cannot be decrypted',
+          });
+          continue;
+        }
+
+        const workspaceObj =
+          dataObj?.workspace && typeof dataObj.workspace === 'object'
+            ? (dataObj.workspace as Record<string, unknown>)
+            : null;
+        const isJivanlekhManifest =
+          Boolean(
+            dataObj &&
+              typeof dataObj.format === 'string' &&
+              /^jivanlekh-backup-v\d+$/i.test(dataObj.format)
+          ) ||
+          Boolean(
+            workspaceObj &&
+              Array.isArray(workspaceObj.notes) &&
+              Array.isArray(workspaceObj.notebooks)
+          );
+
+        // Notesnook / generic data.notes export (experimental)
+        if (
+          !isJivanlekhManifest &&
+          (providerId === 'encrypted_backup' ||
+            (dataObj?.data &&
+              typeof dataObj.data === 'object' &&
+              Array.isArray((dataObj.data as Record<string, unknown>).notes)))
+        ) {
+          const root = (
+            dataObj?.data && typeof dataObj.data === 'object' ? dataObj.data : dataObj
+          ) as Record<string, unknown> | null;
+          const nnNotes: unknown[] = root && Array.isArray(root.notes) ? root.notes : [];
+          if (!root || !Array.isArray(root.notes)) {
+            warnings.push(
+              `Notesnook import is experimental: unrecognized backup structure in ${f.name}.`
+            );
+            recordFileLoss(lossReport, f.name, {
+              unsupportedFiles: 1,
+              note: 'Unrecognized Notesnook backup format',
+            });
+            continue;
+          }
+
+          const nnNotebooks = new Map<string, string>();
+          if (Array.isArray(root.notebooks)) {
+            for (const nb of root.notebooks) {
+              if (nb && typeof nb === 'object') {
+                const nbRec = nb as Record<string, unknown>;
+                if (nbRec.id && nbRec.title) {
+                  nnNotebooks.set(String(nbRec.id), String(nbRec.title));
                 }
               }
             }
-            const nnContent = new Map<string, string>();
-            if (Array.isArray(root.content)) {
-              for (const c of root.content) {
-                if (c && c.noteId && c.data) {
-                  nnContent.set(String(c.noteId), String(c.data));
+          }
+          const nnContent = new Map<string, string>();
+          if (Array.isArray(root.content)) {
+            for (const c of root.content) {
+              if (c && typeof c === 'object') {
+                const cRec = c as Record<string, unknown>;
+                if (cRec.noteId && cRec.data) {
+                  nnContent.set(String(cRec.noteId), String(cRec.data));
                 }
               }
             }
+          }
 
-            for (const n of nnNotes) {
+          for (const rawN of nnNotes) {
+            try {
+              if (!rawN || typeof rawN !== 'object') {
+                skippedNotesCount += recordSkip(skipReasons, 'invalid note entry');
+                continue;
+              }
+              const n = rawN as Record<string, unknown>;
+              if (n.encrypted || n.cipher || n.encryptedPayload) {
+                skippedNotesCount += recordSkip(skipReasons, 'encrypted/undecryptable note');
+                continue;
+              }
               const rawBody =
                 (typeof n.content === 'string'
                   ? n.content
@@ -1304,7 +2091,7 @@ export async function parseImportFilesForProvider(
                 '';
               const body = rawBody.trim().startsWith('<')
                 ? htmlToJivanlekhMarkdown(rawBody).markdown
-                : rawBody.trim();
+                : sanitizeImportedMarkdown(rawBody.trim());
               notes.push({
                 title: String(n.title || 'Imported Note'),
                 content: body,
@@ -1312,7 +2099,9 @@ export async function parseImportFilesForProvider(
                   (n.notebooks as string[] | undefined)?.[0]
                     ? nnNotebooks.get(String((n.notebooks as string[])[0])) ?? 'Imported'
                     : 'Imported',
-                tags: Array.isArray(n.tags) ? n.tags.map((t) => normalizeTag(String(t))).filter(Boolean) : [],
+                tags: Array.isArray(n.tags)
+                  ? n.tags.map((t) => normalizeTag(String(t))).filter(Boolean)
+                  : [],
                 pinned: Boolean(n.pinned),
                 favorite: Boolean(n.favorite),
                 color: mapExternalColor(n.color),
@@ -1320,22 +2109,33 @@ export async function parseImportFilesForProvider(
                 updatedAt: safeIsoDate(n.dateModified ?? n.updatedAt, nowIso),
                 deletedAt: n.deleted ? safeIsoDate(n.dateDeleted, nowIso) : null,
               });
+            } catch (noteErr) {
+              skippedNotesCount += recordSkip(
+                skipReasons,
+                noteErr instanceof Error ? noteErr.message : 'failed to parse note'
+              );
             }
-            continue;
           }
+          warnings.push(...summarizeSkipReasons(skipReasons));
+          continue;
+        }
 
-          // JSON notes.json ({ activeNotes: [], trashedNotes: [] })
-          if (
-            !isJivanlekhManifest &&
-            (Array.isArray(data?.activeNotes) ||
-              Array.isArray(data?.trashedNotes) ||
-              (providerId === 'json_notes' && Array.isArray(data)))
-          ) {
-            const processSnList = (arr: unknown[], trashed: boolean) => {
-              for (const item of arr) {
-                if (!item || typeof item !== 'object') continue;
+        // Simplenote JSON ({ activeNotes: [], trashedNotes: [] }) or array
+        if (
+          !isJivanlekhManifest &&
+          ((dataObj &&
+            (Array.isArray(dataObj.activeNotes) || Array.isArray(dataObj.trashedNotes))) ||
+            (providerId === 'json_notes' && Array.isArray(data)))
+        ) {
+          const processSnList = (arr: unknown[], trashed: boolean) => {
+            for (const item of arr) {
+              try {
+                if (!item || typeof item !== 'object') {
+                  skippedNotesCount += recordSkip(skipReasons, 'invalid note entry');
+                  continue;
+                }
                 const rec = item as Record<string, unknown>;
-                const rawContent = String(rec.content || '').trim();
+                const rawContent = sanitizeImportedMarkdown(String(rec.content || '').trim());
                 const lines = rawContent.split(/\r?\n/);
                 const title =
                   lines[0]?.replace(/^#+\s*/, '').slice(0, 80).trim() ||
@@ -1355,87 +2155,135 @@ export async function parseImportFilesForProvider(
                   updatedAt: safeIsoDate(rec.lastModified, nowIso),
                   deletedAt: trashed ? nowIso : null,
                 });
+              } catch (noteErr) {
+                skippedNotesCount += recordSkip(
+                  skipReasons,
+                  noteErr instanceof Error ? noteErr.message : 'failed to parse note'
+                );
               }
-            };
-            processSnList(Array.isArray(data.activeNotes) ? data.activeNotes : [], false);
-            processSnList(Array.isArray(data.trashedNotes) ? data.trashedNotes : [], true);
-            if (Array.isArray(data)) processSnList(data, false);
-            continue;
+            }
+          };
+          if (dataObj) {
+            processSnList(Array.isArray(dataObj.activeNotes) ? dataObj.activeNotes : [], false);
+            processSnList(Array.isArray(dataObj.trashedNotes) ? dataObj.trashedNotes : [], true);
           }
+          if (Array.isArray(data)) processSnList(data, false);
+          warnings.push(...summarizeSkipReasons(skipReasons));
+          continue;
+        }
 
-          // Takeout JSON note
-          if (
-            providerId === 'takeout_archive' ||
-            'textContent' in data ||
-            'listContent' in data ||
-            'userEditedTimestampUsec' in data
-          ) {
-            const checklistMd = Array.isArray(data.listContent)
-              ? data.listContent
-                  .map(
-                    (li: { text?: string; isChecked?: boolean }) =>
-                      `- [${li.isChecked ? 'x' : ' '}] ${li.text || ''}`
-                  )
-                  .join('\n')
-              : '';
-            const content = [String(data.textContent || '').trim(), checklistMd]
+        // Google Keep Takeout JSON note
+        if (
+          dataObj &&
+          (providerId === 'takeout_archive' ||
+            'textContent' in dataObj ||
+            'listContent' in dataObj ||
+            'userEditedTimestampUsec' in dataObj)
+        ) {
+          const checklistMd = Array.isArray(dataObj.listContent)
+            ? dataObj.listContent
+                .map(
+                  (li: { text?: string; isChecked?: boolean }) =>
+                    `- [${li.isChecked ? 'x' : ' '}] ${li.text || ''}`
+                )
+                .join('\n')
+            : '';
+          const content = sanitizeImportedMarkdown(
+            [String(dataObj.textContent || '').trim(), checklistMd]
               .filter(Boolean)
-              .join('\n\n');
-            const labels: string[] = Array.isArray(data.labels)
-              ? data.labels
-                  .map((l: { name?: string }) => normalizeTag(String(l?.name || '')))
-                  .filter(Boolean)
-              : [];
-            const createdAt = safeIsoDate(data.createdTimestampUsec, nowIso);
-            const updatedAt = safeIsoDate(data.userEditedTimestampUsec, createdAt);
-            notes.push({
-              title: String(data.title || '').trim() || baseNameWithoutExt(f.name),
-              content,
-              notebookName: data.isArchived ? 'Archived Notes' : 'Takeout Notes',
-              tags: labels,
-              pinned: Boolean(data.isPinned),
-              favorite: false,
-              color: mapExternalColor(data.color),
-              createdAt,
-              updatedAt,
-              deletedAt: data.isTrashed ? updatedAt : null,
+              .join('\n\n')
+          );
+
+          if (Array.isArray(dataObj.attachments) && dataObj.attachments.length > 0) {
+            let keepImages = 0;
+            let keepAttachments = 0;
+            for (const att of dataObj.attachments) {
+              const mime = String((att as { mimetype?: string })?.mimetype || '').toLowerCase();
+              if (mime.startsWith('image/')) keepImages += 1;
+              else keepAttachments += 1;
+            }
+            recordFileLoss(lossReport, f.name, {
+              images: keepImages,
+              attachments: keepAttachments,
+              note: 'Keep attachment(s) not imported',
             });
-            continue;
+            warnings.push(
+              `${f.name}: ${dataObj.attachments.length} Keep attachment(s) will not be imported.`
+            );
           }
 
-          // Generic JSON backup or Jivanlekh workspace manifest (v1/v2)
-          const workspaceRoot =
-            data?.workspace && Array.isArray(data.workspace.notes)
-              ? data.workspace
-              : data;
-          if (Array.isArray(workspaceRoot?.notes)) {
-            const nbMap = new Map<string, string>();
-            if (Array.isArray(workspaceRoot.notebooks)) {
-              for (const nb of workspaceRoot.notebooks) {
-                if (nb?.id && (nb.name || nb.title)) {
-                  nbMap.set(String(nb.id), String(nb.name || nb.title));
+          const labels: string[] = Array.isArray(dataObj.labels)
+            ? dataObj.labels
+                .map((l: { name?: string }) => normalizeTag(String(l?.name || '')))
+                .filter(Boolean)
+            : [];
+          const createdAt = safeIsoDate(dataObj.createdTimestampUsec, nowIso);
+          const updatedAt = safeIsoDate(dataObj.userEditedTimestampUsec, createdAt);
+          notes.push({
+            title: String(dataObj.title || '').trim() || baseNameWithoutExt(f.name),
+            content,
+            notebookName: dataObj.isArchived ? 'Archived Notes' : 'Takeout Notes',
+            tags: labels,
+            pinned: Boolean(dataObj.isPinned),
+            favorite: false,
+            color: mapExternalColor(dataObj.color),
+            createdAt,
+            updatedAt,
+            deletedAt: dataObj.isTrashed ? updatedAt : null,
+          });
+          continue;
+        }
+
+        // Generic JSON backup or JivanLekh workspace manifest (v1/v2) with per-note isolation
+        const workspaceRoot =
+          workspaceObj && Array.isArray(workspaceObj.notes)
+            ? workspaceObj
+            : dataObj;
+        if (workspaceRoot && Array.isArray(workspaceRoot.notes)) {
+          const nbMap = new Map<string, string>();
+          if (Array.isArray(workspaceRoot.notebooks)) {
+            for (const nb of workspaceRoot.notebooks) {
+              if (nb && typeof nb === 'object') {
+                const nbRec = nb as Record<string, unknown>;
+                if (nbRec.id && (nbRec.name || nbRec.title)) {
+                  nbMap.set(String(nbRec.id), String(nbRec.name || nbRec.title));
                 }
               }
             }
-            const tagMap = new Map<string, string>();
-            if (Array.isArray(workspaceRoot.tags)) {
-              for (const t of workspaceRoot.tags) {
-                if (t && typeof t === 'object' && t.id && t.name) {
-                  tagMap.set(String(t.id), String(t.name));
+          }
+          const tagMap = new Map<string, string>();
+          if (Array.isArray(workspaceRoot.tags)) {
+            for (const t of workspaceRoot.tags) {
+              if (t && typeof t === 'object') {
+                const tRec = t as Record<string, unknown>;
+                if (tRec.id && tRec.name) {
+                  tagMap.set(String(tRec.id), String(tRec.name));
                 }
               }
             }
-            for (const rawNote of workspaceRoot.notes) {
-              const n =
-                rawNote &&
-                typeof rawNote === 'object' &&
-                (rawNote as NoteItem).encryptedPayload
-                  ? unsealNoteFromStorage(rawNote as NoteItem)
-                  : rawNote;
-              const rawContent = String(n.content || n.markdown || n.html || '');
+          }
+
+          for (const rawNote of workspaceRoot.notes) {
+            try {
+              if (!rawNote || typeof rawNote !== 'object') {
+                skippedNotesCount += recordSkip(skipReasons, 'invalid note entry');
+                continue;
+              }
+              const candidate = rawNote as NoteItem & Record<string, unknown>;
+              const n = candidate.encryptedPayload
+                ? unsealNoteFromStorage(candidate)
+                : candidate;
+              if (n.unreadable || n.encryptedPayload) {
+                skippedNotesCount += recordSkip(skipReasons, 'undecryptable encrypted note');
+                continue;
+              }
+              const nRecord = n as unknown as Record<string, unknown>;
+              const rawContent = String(
+                n.content ?? nRecord.markdown ?? nRecord.html ?? ''
+              );
               const content = rawContent.trim().startsWith('<')
                 ? htmlToJivanlekhMarkdown(rawContent).markdown
-                : rawContent.trim();
+                : sanitizeImportedMarkdown(rawContent.trim());
               notes.push({
                 title: String(n.title || baseNameWithoutExt(f.name)),
                 content,
@@ -1451,20 +2299,33 @@ export async function parseImportFilesForProvider(
                       })
                       .filter(Boolean)
                   : [],
-                pinned: Boolean(n.pinned || n.isPinned),
+                pinned: Boolean(n.pinned || nRecord.isPinned),
                 favorite: Boolean(n.favorite),
                 color: mapExternalColor(n.color),
                 createdAt: safeIsoDate(n.createdAt, nowIso),
                 updatedAt: safeIsoDate(n.updatedAt, nowIso),
                 deletedAt: n.deletedAt ? safeIsoDate(n.deletedAt, nowIso) : null,
               });
+            } catch (noteErr) {
+              const reason =
+                (rawNote as NoteItem)?.encryptedPayload
+                  ? 'undecryptable encrypted note'
+                  : noteErr instanceof Error
+                    ? noteErr.message
+                    : 'failed to read note';
+              skippedNotesCount += recordSkip(skipReasons, reason);
             }
-            continue;
           }
-        } catch (err) {
-          warnings.push(`Skipped invalid JSON in ${f.name}: ${err instanceof Error ? err.message : 'parse error'}`);
+          warnings.push(...summarizeSkipReasons(skipReasons));
           continue;
         }
+
+        warnings.push(`Unrecognized JSON structure in ${f.name}.`);
+        recordFileLoss(lossReport, f.name, {
+          unsupportedFiles: 1,
+          note: 'Unrecognized JSON format',
+        });
+        continue;
       }
 
       if (f.ext === 'canvas') {
@@ -1474,12 +2335,12 @@ export async function parseImportFilesForProvider(
             ? canvas.nodes
                 .filter((n: { text?: string; file?: string }) => n.text || n.file)
                 .map((n: { text?: string; file?: string }) =>
-                  n.text ? n.text : `- [[${n.file}]]`
+                  n.text ? sanitizeImportedMarkdown(n.text) : `- [[${n.file}]]`
                 )
             : [];
           notes.push({
             title: `${baseNameWithoutExt(f.name)} (Canvas)`,
-            content: cards.join('\n\n---\n\n') || trimmed,
+            content: cards.join('\n\n---\n\n') || sanitizeImportedMarkdown(trimmed),
             notebookName: folderToNotebookName(f.path) || 'Canvas',
             tags: ['canvas'],
             pinned: false,
@@ -1489,21 +2350,35 @@ export async function parseImportFilesForProvider(
             updatedAt: nowIso,
             deletedAt: null,
           });
-        } catch {
-          warnings.push(`Could not parse canvas file ${f.name}`);
+        } catch (err) {
+          warnings.push(
+            `Invalid JSON in canvas file ${f.name}: ${
+              err instanceof Error ? err.message : 'parse error'
+            }`
+          );
         }
         continue;
       }
 
       if (f.ext === 'html' || f.ext === 'htm') {
+        const htmlLosses = countHtmlEmbeddedLosses(text);
+        if (htmlLosses.images || htmlLosses.drawings) {
+          recordFileLoss(lossReport, f.name, {
+            images: htmlLosses.images,
+            drawings: htmlLosses.drawings,
+            note: 'Embedded HTML media not copied',
+          });
+        }
         const { titleFromDoc, markdown } = htmlToJivanlekhMarkdown(text);
         notes.push({
           title:
             titleFromDoc && titleFromDoc.toLowerCase() !== 'document'
-              ? titleFromDoc
+              ? stripNotionIdSuffix(titleFromDoc)
               : baseNameWithoutExt(f.name),
           content: markdown,
-          notebookName: folderToNotebookName(f.path) || (providerId === 'html' ? null : provider.name),
+          notebookName:
+            folderToNotebookName(f.path) ||
+            (providerId === 'html' ? null : provider.name),
           tags: extractInlineHashtags(markdown),
           pinned: false,
           favorite: false,
@@ -1517,15 +2392,23 @@ export async function parseImportFilesForProvider(
 
       // Markdown / Text (.md, .markdown, .txt, .text)
       const fm = parseFrontmatter(text);
-      const firstH1 = /^#\s+(.+)$/m.exec(fm.body);
-      const title =
-        fm.title ||
-        firstH1?.[1]?.trim() ||
-        baseNameWithoutExt(f.name);
-      const bodyCleaned =
+      const bodyWithEmbeds =
         providerId === 'vault_canvas'
           ? fm.body.replace(/!\[\[([^\]]+)\]\]/g, '[Attachment: $1]')
           : fm.body;
+      const bodyCleaned = sanitizeImportedMarkdown(bodyWithEmbeds);
+      const mediaLosses = countMarkdownLocalMediaLosses(fm.body);
+      if (mediaLosses.images || mediaLosses.attachments) {
+        recordFileLoss(lossReport, f.name, {
+          images: mediaLosses.images,
+          attachments: mediaLosses.attachments,
+          note: 'Local media reference not copied',
+        });
+      }
+      const firstH1 = /^#\s+(.+)$/m.exec(bodyCleaned);
+      const title = stripNotionIdSuffix(
+        fm.title || firstH1?.[1]?.trim() || baseNameWithoutExt(f.name)
+      );
       const mergedTags = Array.from(
         new Set([...fm.tags, ...extractInlineHashtags(bodyCleaned)])
       );
@@ -1534,7 +2417,7 @@ export async function parseImportFilesForProvider(
         title,
         content: bodyCleaned.trim(),
         notebookName:
-          fm.notebook ||
+          (fm.notebook ? stripNotionIdSuffix(fm.notebook) : null) ||
           folderToNotebookName(f.path) ||
           (providerId === 'markdown' || providerId === 'text' ? null : provider.name),
         tags: mergedTags,
@@ -1562,5 +2445,227 @@ export async function parseImportFilesForProvider(
     tags: Array.from(tagSet),
     warnings,
     filesProcessed: virtualFiles.length,
+    skippedNotesCount,
+    lossReport,
   };
+}
+
+/** Deterministic SHA-256 hex content hash (normalized line endings). */
+export function computeImportedNoteHash(content: string): string {
+  const normalized = content.replace(/\r\n/g, '\n');
+  const digest = sha256(new TextEncoder().encode(normalized));
+  let hex = '';
+  for (let i = 0; i < digest.length; i++) {
+    hex += digest[i].toString(16).padStart(2, '0');
+  }
+  return hex;
+}
+
+export function buildNoteDedupeKey(note: {
+  title: string;
+  createdAt: string;
+  content: string;
+}): string {
+  return `${note.title.trim()}\u0000${note.createdAt}\u0000${computeImportedNoteHash(note.content)}`;
+}
+
+/** Splits incoming parsed notes into unique notes and exact duplicates against active workspace notes. */
+export function partitionDuplicateNotes(
+  incoming: ParsedImportedNote[],
+  existing: NoteItem[]
+): DuplicatePartitionResult {
+  const existingKeys = new Set<string>();
+  for (const n of existing) {
+    if (n.deletedAt || n.unreadable) continue;
+    existingKeys.add(buildNoteDedupeKey(n));
+  }
+
+  const uniqueNotes: ParsedImportedNote[] = [];
+  const duplicateNotes: ParsedImportedNote[] = [];
+  for (const note of incoming) {
+    const key = buildNoteDedupeKey(note);
+    if (existingKeys.has(key)) {
+      duplicateNotes.push(note);
+    } else {
+      uniqueNotes.push(note);
+    }
+  }
+
+  return {
+    uniqueNotes,
+    duplicateNotes,
+    duplicateCount: duplicateNotes.length,
+  };
+}
+
+/** Returns import batches from active notes imported within the last 7 days. */
+export function getRecentImportBatches(
+  notes: NoteItem[],
+  nowMs: number = Date.now()
+): RecentImportBatch[] {
+  const byBatch = new Map<string, { importedAt: string; importedMs: number; noteCount: number }>();
+
+  for (const n of notes) {
+    if (n.deletedAt || !n.importBatchId) continue;
+    const ts = n.importedAt || n.createdAt;
+    const ms = new Date(ts).getTime();
+    if (!Number.isFinite(ms)) continue;
+    if (nowMs - ms > IMPORT_BATCH_UNDO_WINDOW_MS) continue;
+
+    const existing = byBatch.get(n.importBatchId);
+    if (existing) {
+      existing.noteCount += 1;
+      if (ms > existing.importedMs) {
+        existing.importedMs = ms;
+        existing.importedAt = ts;
+      }
+    } else {
+      byBatch.set(n.importBatchId, { importedAt: ts, importedMs: ms, noteCount: 1 });
+    }
+  }
+
+  return Array.from(byBatch.entries())
+    .map(([batchId, info]) => ({
+      batchId,
+      importedAt: info.importedAt,
+      noteCount: info.noteCount,
+    }))
+    .sort((a, b) => new Date(b.importedAt).getTime() - new Date(a.importedAt).getTime());
+}
+
+/** Estimates whether importing `notes` would exceed 70% of remaining storage quota. */
+export async function estimateImportQuotaImpact(
+  notes: ParsedImportedNote[],
+  overrideEstimate?: { quota?: number; usage?: number }
+): Promise<ImportQuotaImpact> {
+  const encoder = new TextEncoder();
+  const incomingBytes = encoder.encode(JSON.stringify(notes)).length;
+
+  let quotaBytes: number | null = null;
+  let usageBytes: number | null = null;
+  let source: ImportQuotaImpact['source'] = 'unknown';
+
+  if (overrideEstimate && typeof overrideEstimate.quota === 'number') {
+    quotaBytes = overrideEstimate.quota;
+    usageBytes = overrideEstimate.usage ?? 0;
+    source = 'estimate';
+  } else if (
+    typeof navigator !== 'undefined' &&
+    navigator.storage &&
+    typeof navigator.storage.estimate === 'function'
+  ) {
+    try {
+      const est = await navigator.storage.estimate();
+      if (typeof est.quota === 'number' && est.quota > 0) {
+        quotaBytes = est.quota;
+        usageBytes = typeof est.usage === 'number' ? est.usage : 0;
+        source = 'estimate';
+      }
+    } catch {
+      // Fall through to localStorage fallback
+    }
+  }
+
+  if (quotaBytes === null && typeof localStorage !== 'undefined') {
+    let used = 0;
+    try {
+      for (let i = 0; i < localStorage.length; i++) {
+        const key = localStorage.key(i);
+        if (!key) continue;
+        const val = localStorage.getItem(key) || '';
+        used += (key.length + val.length) * 2;
+      }
+      quotaBytes = 5 * 1024 * 1024;
+      usageBytes = used;
+      source = 'localStorage-fallback';
+    } catch {
+      quotaBytes = null;
+      usageBytes = null;
+      source = 'unknown';
+    }
+  }
+
+  if (quotaBytes === null || usageBytes === null) {
+    return {
+      incomingBytes,
+      remainingBytes: null,
+      quotaBytes: null,
+      fractionOfRemaining: null,
+      exceedsWarningThreshold: false,
+      exceedsRemaining: false,
+      source: 'unknown',
+    };
+  }
+
+  const remainingBytes = Math.max(0, quotaBytes - usageBytes);
+  const fractionOfRemaining =
+    remainingBytes > 0 ? incomingBytes / remainingBytes : incomingBytes > 0 ? Infinity : 0;
+
+  return {
+    incomingBytes,
+    remainingBytes,
+    quotaBytes,
+    fractionOfRemaining,
+    exceedsWarningThreshold: fractionOfRemaining > IMPORT_QUOTA_WARNING_RATIO,
+    exceedsRemaining: incomingBytes > remainingBytes,
+    source,
+  };
+}
+
+/** Processes items in chunks of `chunkSize`, yielding to the event loop between chunks. */
+export async function chunkedImportRunner<T>(
+  items: T[],
+  onChunk: (chunk: T[], startIndex: number) => void,
+  options?: {
+    chunkSize?: number;
+    onProgress?: (processed: number, total: number) => void;
+    isCancelled?: () => boolean;
+    yieldFn?: () => Promise<void>;
+  }
+): Promise<{ processed: number; cancelled: boolean }> {
+  const chunkSize = Math.max(1, options?.chunkSize ?? IMPORT_CHUNK_SIZE);
+  const yieldFn =
+    options?.yieldFn ?? (() => new Promise<void>((resolve) => setTimeout(resolve, 0)));
+  let processed = 0;
+
+  for (let i = 0; i < items.length; i += chunkSize) {
+    if (options?.isCancelled?.()) {
+      return { processed, cancelled: true };
+    }
+    const chunk = items.slice(i, i + chunkSize);
+    onChunk(chunk, i);
+    processed += chunk.length;
+    options?.onProgress?.(processed, items.length);
+    if (i + chunkSize < items.length) {
+      await yieldFn();
+    }
+  }
+
+  return { processed, cancelled: false };
+}
+
+export interface ParsedNotesImportOptions {
+  targetNotebookId: string | null;
+  autoCreateNotebooks: boolean;
+  preserveTags: boolean;
+  onProgress?: (processed: number, total: number) => void;
+  isCancelled?: () => boolean;
+}
+
+export interface ParsedNotesImportResult {
+  ok: boolean;
+  cancelled?: boolean;
+  batchId?: string;
+  notesCount: number;
+  notebooksCreated: number;
+  tagsCreated: number;
+  safetySnapshotFilename?: string;
+  safetyWarning?: string;
+  error?: string;
+}
+
+export interface UndoImportBatchResult {
+  ok: boolean;
+  undoneCount: number;
+  error?: string;
 }

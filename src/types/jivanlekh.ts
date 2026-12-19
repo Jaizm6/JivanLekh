@@ -97,6 +97,8 @@ export interface NoteItem {
   deletedAt?: string | null;
   unreadable?: boolean;
   unreadableError?: string | null;
+  importBatchId?: string | null;
+  importedAt?: string | null;
 }
 
 export interface ReminderItem {

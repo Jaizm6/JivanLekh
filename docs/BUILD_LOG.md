@@ -107,3 +107,33 @@
   - `src/lib/__tests__/releasePipeline.test.ts`
   - `docs/SECURITY_AUDIT.md`
   - `docs/BUILD_LOG.md`
+
+## 2026-12-18 — PART 4 — Importer correctness and honest reporting
+
+- **What changed**:
+  - Isolated per-note failures across JSON/backup parsers in `src/lib/notesImporter.ts` (JivanLekh/generic JSON, encrypted/Notesnook backup, Simplenote JSON): bad or undecryptable notes no longer abort the file, summary warnings report `"N notes skipped: <reason>"`, and real syntax errors are named `"Invalid JSON in <file>"`.
+  - Gated `.svg`/`.xopp` ink parsing strictly on `providerId === 'ink_notes'`, added gzip decompression via `DecompressionStream('gzip')` (using writer/reader streams for jsdom and WebView compatibility), and removed the invented default stroke fallback (files without strokes are skipped with a warning and recorded in `lossReport`).
+  - Hardened `extractInlineHashtags` to ignore fenced code blocks (` ``` ` / `~~~`), inline code, URLs/markdown link targets, ATX headings, and hex color codes (`#rgb`/`#rgba`/`#rrggbb`/`#rrggbbaa`).
+  - Improved `htmlToJivanlekhMarkdown`: recursive nested lists (2-space indent), multi-paragraph blockquotes (`>` separator lines), inline formatting preserved inside table cells (`|` escaped, `\n` → `<br>`) and list items, plus normalization of XML self-closing ENML `<en-todo/>` tags so todo text is never dropped.
+  - Added `lossReport` (aggregate + per-file counts for images, attachments/resources, drawings, and unsupported files) tracking ENEX `<resource>`, Keep attachments, non-text ZIP/tar entries, Joplin `type_ === 4` resources and `resources/*` files, HTML `<img>`/`<svg>`/`<canvas>`, and local Markdown embeds.
+  - Preserved Joplin JEX folder hierarchies as `"Parent / Child"` notebook names (with cycle guard); added `stripNotionIdSuffix` to strip trailing ` <32 hex>` IDs from file and folder names and skip Notion `.csv` files with a warning.
+  - Added SHA-256 content hashing (`computeImportedNoteHash`) and duplicate partitioning (`partitionDuplicateNotes`) keyed on `(title, createdAt, contentHash)` with `"N duplicates skipped"` and an `"Import anyway"` toggle.
+  - Added `importBatchId` and `importedAt` optional fields to `NoteItem` (`src/types/jivanlekh.ts`) and `getRecentImportBatches` (7-day undo window).
+  - Updated `handleImportAppNotes` (`src/App.tsx`) to run `awaitStartupSnapshotMigration()` and `createPreImportSafetySnapshot()` before every import, chunk note creation in batches of 50 with progress & Cancel support (`chunkedImportRunner`), tag every imported note with `importBatchId`, and flush/verify storage save (`ok: true`) before applying state or reporting success. Added `handleUndoImportBatch` to soft-delete a batch to Trash and flush.
+  - Added `sanitizeImportedHtml` and `sanitizeImportedMarkdown` stripping `<script>`, unsafe tags, `on*=` attributes, and `javascript:`/`vbscript:`/unsafe `data:` URLs.
+  - Labeled Notesnook import (`encrypted_backup`) as experimental (`Notesnook Backup (.nnbackup / .json) — Experimental`) with honest failure messages for encrypted or unrecognized payloads.
+  - Updated `NotesImporterPanel.tsx` and `SettingsView.tsx` with honest loss preview, duplicate toggle, 70% remaining storage quota warning/refusal (`estimateImportQuotaImpact`), chunked progress bar + Cancel, verified-save-gated success banner with **Undo import**, and **Recent imports (7 days)** card with mobile-first `min-h-[44px]` touch targets.
+  - Added `src/lib/__tests__/notesImporterPart4.test.tsx` (12 tests) with in-test synthetic fixtures (POSIX tar builder for JEX, gzipped `.xopp`, ZIP archives, ENEX, Keep Takeout, Simplenote, Markdown frontmatter/fences, Notion names/CSV, XSS fixtures, dedupe, batch undo, quota warning, 50-note chunking/cancel, and `NotesImporterPanel` UI save-failure & undo verification).
+- **Verification**:
+  - `npm test`: 98/98 passed (15 test files)
+  - `npx tsc --noEmit`: ok
+  - `npm run build`: ok
+- **NOT DONE**: None.
+- **Files touched**:
+  - `src/types/jivanlekh.ts`
+  - `src/lib/notesImporter.ts`
+  - `src/components/NotesImporterPanel.tsx`
+  - `src/components/SettingsView.tsx`
+  - `src/App.tsx`
+  - `src/lib/__tests__/notesImporterPart4.test.tsx`
+  - `docs/BUILD_LOG.md`

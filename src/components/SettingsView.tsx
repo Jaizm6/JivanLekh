@@ -64,6 +64,9 @@ import {
 import {
   buildSafeFileAccept,
   type ParsedImportedNote,
+  type ParsedNotesImportOptions,
+  type ParsedNotesImportResult,
+  type UndoImportBatchResult,
 } from '../lib/notesImporter';
 import {
   STORAGE_WARNING_THRESHOLD_PERCENT,
@@ -135,12 +138,9 @@ interface Props {
   onImportMarkdownFiles: (files: { title: string; content: string }[]) => void;
   onImportParsedNotes: (
     notes: ParsedImportedNote[],
-    options: {
-      targetNotebookId: string | null;
-      autoCreateNotebooks: boolean;
-      preserveTags: boolean;
-    }
-  ) => void;
+    options: ParsedNotesImportOptions
+  ) => Promise<ParsedNotesImportResult>;
+  onUndoImportBatch?: (batchId: string) => Promise<UndoImportBatchResult>;
   onLockAppNow: () => void;
   onFlushWorkspaceSave?: () => void;
   activeSubSection?: SettingsSectionId | null;
@@ -371,6 +371,7 @@ export function SettingsView({
   onImportWorkspace,
   onImportMarkdownFiles,
   onImportParsedNotes,
+  onUndoImportBatch,
   onLockAppNow,
   onFlushWorkspaceSave,
   activeSubSection,
@@ -2110,9 +2111,11 @@ export function SettingsView({
             {/* 7. MULTI-FORMAT NOTES IMPORTER */}
             {activeSection === 'importer' && (
               <NotesImporterPanel
+                notes={workspace.notes}
                 notebooks={workspace.notebooks}
                 onImportWorkspace={onImportWorkspace}
                 onImportParsedNotes={onImportParsedNotes}
+                onUndoImportBatch={onUndoImportBatch}
               />
             )}
 

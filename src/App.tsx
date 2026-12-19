@@ -149,7 +149,13 @@ import {
 import { AppLogoProvider, JivanlekhLogo } from './components/JivanlekhLogo';
 import { applyAppLogoFavicon } from './lib/appLogos';
 import { M3Shape } from './components/M3Shape';
-import type { ParsedImportedNote } from './lib/notesImporter';
+import {
+  chunkedImportRunner,
+  type ParsedImportedNote,
+  type ParsedNotesImportOptions,
+  type ParsedNotesImportResult,
+  type UndoImportBatchResult,
+} from './lib/notesImporter';
 
 const NoteEditor = lazy(() =>
   import('./components/NoteEditor').then((m) => ({ default: m.NoteEditor }))
@@ -3744,121 +3750,260 @@ function AppWorkspace({
     });
   };
 
-  const handleImportAppNotes = (
+  const handleImportAppNotes = async (
     importedNotes: ParsedImportedNote[],
-    options: {
-      targetNotebookId: string | null;
-      autoCreateNotebooks: boolean;
-      preserveTags: boolean;
+    options: ParsedNotesImportOptions
+  ): Promise<ParsedNotesImportResult> => {
+    if (importedNotes.length === 0) {
+      return { ok: false, notesCount: 0, notebooksCreated: 0, tagsCreated: 0, error: 'No notes selected to import.' };
     }
-  ): { notesCount: number; notebooksCreated: number; tagsCreated: number } => {
+
+    await awaitStartupSnapshotMigration();
+    const safety = await createPreImportSafetySnapshot(workspaceRef.current);
+    if (!safety.ok && safety.blocked) {
+      const blockMsg =
+        safety.warning ||
+        'Import blocked: could not seal pre-import safety snapshot.';
+      appLog.error('import', 'IMPORT_BLOCKED', blockMsg);
+      setBackupStorageWarning(blockMsg);
+      setStatusNote(blockMsg);
+      return {
+        ok: false,
+        notesCount: 0,
+        notebooksCreated: 0,
+        tagsCreated: 0,
+        error: blockMsg,
+      };
+    }
+    if (safety.warning) {
+      setBackupStorageWarning(safety.warning);
+    }
+
     const nowIso = new Date().toISOString();
+    const batchId = `impbatch_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+    const prevWorkspace = workspaceRef.current;
+    const nextNotebooks = [...prevWorkspace.notebooks];
+    const nextTags = [...prevWorkspace.tags];
+    const createdNotes: NoteItem[] = [];
     let notebooksCreated = 0;
     let tagsCreated = 0;
     let firstActiveNoteId: string | null = null;
 
-    setWorkspace((prev) => {
-      const nextNotebooks = [...prev.notebooks];
-      const nextTags = [...prev.tags];
+    const findOrCreateNotebook = (name: string): string => {
+      const key = name.trim().toLowerCase();
+      const existing = nextNotebooks.find(
+        (nb) =>
+          !nb.deletedAt &&
+          (nb.workspaceId || DEFAULT_WORKSPACE_ID) === activeWorkspaceId &&
+          nb.name.trim().toLowerCase() === key
+      );
+      if (existing) return existing.id;
 
-      const findOrCreateNotebook = (name: string): string => {
-        const key = name.trim().toLowerCase();
-        const existing = nextNotebooks.find(
-          (nb) =>
-            !nb.deletedAt &&
-            (nb.workspaceId || DEFAULT_WORKSPACE_ID) === activeWorkspaceId &&
-            nb.name.trim().toLowerCase() === key
-        );
-        if (existing) return existing.id;
+      const created: NotebookItem = {
+        id: `nb_imp_${Date.now()}_${notebooksCreated}_${Math.random().toString(36).slice(2, 5)}`,
+        name: name.trim(),
+        description: 'Imported notebook',
+        workspaceId: activeWorkspaceId,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+        deletedAt: null,
+      };
+      nextNotebooks.push(created);
+      notebooksCreated += 1;
+      return created.id;
+    };
 
-        const created: NotebookItem = {
-          id: `nb_imp_${Date.now()}_${notebooksCreated}_${Math.random().toString(36).slice(2, 5)}`,
-          name: name.trim(),
-          description: 'Imported notebook',
-          workspaceId: activeWorkspaceId,
+    const ensureTag = (tagName: string) => {
+      const clean = tagName.trim().toLowerCase();
+      if (!clean) return;
+      const exists = nextTags.some(
+        (t) => !t.deletedAt && t.name.trim().toLowerCase() === clean
+      );
+      if (!exists) {
+        nextTags.push({
+          id: `tag_imp_${Date.now()}_${tagsCreated}_${Math.random().toString(36).slice(2, 5)}`,
+          name: clean,
           createdAt: nowIso,
           updatedAt: nowIso,
           deletedAt: null,
-        };
-        nextNotebooks.push(created);
-        notebooksCreated += 1;
-        return created.id;
-      };
+        });
+        tagsCreated += 1;
+      }
+    };
 
-      const ensureTag = (tagName: string) => {
-        const clean = tagName.trim().toLowerCase();
-        if (!clean) return;
-        const exists = nextTags.some(
-          (t) => !t.deletedAt && t.name.trim().toLowerCase() === clean
-        );
-        if (!exists) {
-          nextTags.push({
-            id: `tag_imp_${Date.now()}_${tagsCreated}_${Math.random().toString(36).slice(2, 5)}`,
-            name: clean,
-            createdAt: nowIso,
-            updatedAt: nowIso,
-            deletedAt: null,
+    const chunkResult = await chunkedImportRunner(
+      importedNotes,
+      (chunk, startIndex) => {
+        for (let i = 0; i < chunk.length; i++) {
+          const item = chunk[i];
+          const idx = startIndex + i;
+          let resolvedNotebookId: string | null =
+            options.targetNotebookId ||
+            defaultNotebookForActiveWorkspace?.id ||
+            null;
+          if (options.autoCreateNotebooks && item.notebookName) {
+            resolvedNotebookId = findOrCreateNotebook(item.notebookName);
+          }
+
+          const noteTags = options.preserveTags
+            ? Array.from(new Set(item.tags))
+            : [];
+          noteTags.forEach(ensureTag);
+
+          const id = `note_imp_${Date.now()}_${idx}_${Math.random().toString(36).slice(2, 6)}`;
+          if (!firstActiveNoteId && !item.deletedAt) {
+            firstActiveNoteId = id;
+          }
+
+          createdNotes.push({
+            id,
+            title: item.title || 'Imported Note',
+            content: item.content,
+            workspaceId: activeWorkspaceId,
+            notebookId: resolvedNotebookId,
+            tags: noteTags,
+            pinned: item.pinned,
+            favorite: item.favorite,
+            color: item.color,
+            createdAt: item.createdAt || nowIso,
+            updatedAt: item.updatedAt || nowIso,
+            deletedAt: item.deletedAt || null,
+            importBatchId: batchId,
+            importedAt: nowIso,
           });
-          tagsCreated += 1;
         }
-      };
+      },
+      {
+        onProgress: options.onProgress,
+        isCancelled: options.isCancelled,
+      }
+    );
 
-      const createdNotes: NoteItem[] = importedNotes.map((item, idx) => {
-        let resolvedNotebookId: string | null =
-          options.targetNotebookId ||
-          defaultNotebookForActiveWorkspace?.id ||
-          null;
-        if (options.autoCreateNotebooks && item.notebookName) {
-          resolvedNotebookId = findOrCreateNotebook(item.notebookName);
-        }
-
-        const noteTags = options.preserveTags ? Array.from(new Set(item.tags)) : [];
-        noteTags.forEach(ensureTag);
-
-        const id = `note_imp_${Date.now()}_${idx}_${Math.random().toString(36).slice(2, 6)}`;
-        if (!firstActiveNoteId && !item.deletedAt) {
-          firstActiveNoteId = id;
-        }
-
-        return {
-          id,
-          title: item.title || 'Imported Note',
-          content: item.content,
-          workspaceId: activeWorkspaceId,
-          notebookId: resolvedNotebookId,
-          tags: noteTags,
-          pinned: item.pinned,
-          favorite: item.favorite,
-          color: item.color,
-          createdAt: item.createdAt || nowIso,
-          updatedAt: item.updatedAt || nowIso,
-          deletedAt: item.deletedAt || null,
-        };
+    if (chunkResult.cancelled) {
+      appLog.info('import', 'IMPORT_CANCELLED', 'Structured note import cancelled', {
+        processed: chunkResult.processed,
+        total: importedNotes.length,
       });
-
       return {
-        ...prev,
-        notebooks: nextNotebooks,
-        tags: nextTags,
-        notes: [...createdNotes, ...prev.notes],
+        ok: false,
+        cancelled: true,
+        notesCount: 0,
+        notebooksCreated: 0,
+        tagsCreated: 0,
       };
-    });
+    }
+
+    const nextWorkspace: JivanlekhWorkspaceData = {
+      ...prevWorkspace,
+      notebooks: nextNotebooks,
+      tags: nextTags,
+      notes: [...createdNotes, ...prevWorkspace.notes],
+    };
+
+    const ctrl = autosaveControllerRef.current;
+    editorFlushRef.current?.();
+    let saveRes = null;
+    if (ctrl) {
+      ctrl.schedule(nextWorkspace);
+      saveRes = ctrl.flush();
+    } else {
+      saveRes = saveWorkspaceData(nextWorkspace);
+    }
+
+    if (!saveRes || !saveRes.ok) {
+      const errMsg =
+        saveRes?.error ||
+        'Could not save imported notes to local storage. No changes were applied.';
+      appLog.error('import', 'IMPORT_SAVE_FAILED', errMsg, {
+        quotaExceeded: saveRes?.quotaExceeded ? 1 : 0,
+        notesCount: createdNotes.length,
+      });
+      setStatusNote(errMsg);
+      return {
+        ok: false,
+        notesCount: 0,
+        notebooksCreated: 0,
+        tagsCreated: 0,
+        error: errMsg,
+      };
+    }
+
+    workspaceRef.current = nextWorkspace;
+    setWorkspace(nextWorkspace);
 
     if (firstActiveNoteId) {
       setSelectedNoteId(firstActiveNoteId);
     }
 
     appLog.info('import', 'IMPORT_NOTES_OK', 'Structured note import completed', {
-      notesCount: importedNotes.length,
+      notesCount: createdNotes.length,
       notebooksCreated,
       tagsCreated,
+      bytesWritten: saveRes.bytesWritten,
     });
 
     return {
-      notesCount: importedNotes.length,
+      ok: true,
+      batchId,
+      notesCount: createdNotes.length,
       notebooksCreated,
       tagsCreated,
+      safetySnapshotFilename: safety.filename,
+      safetyWarning: safety.warning,
     };
+  };
+
+  const handleUndoImportBatch = async (
+    batchId: string
+  ): Promise<UndoImportBatchResult> => {
+    const nowIso = new Date().toISOString();
+    const prevWorkspace = workspaceRef.current;
+    let undoneCount = 0;
+    const nextNotes = prevWorkspace.notes.map((n) => {
+      if (n.importBatchId === batchId && !n.deletedAt) {
+        undoneCount += 1;
+        return { ...n, deletedAt: nowIso, updatedAt: nowIso };
+      }
+      return n;
+    });
+
+    if (undoneCount === 0) {
+      return {
+        ok: false,
+        undoneCount: 0,
+        error: 'No active notes found for that import batch.',
+      };
+    }
+
+    const nextWorkspace: JivanlekhWorkspaceData = {
+      ...prevWorkspace,
+      notes: nextNotes,
+    };
+
+    const ctrl = autosaveControllerRef.current;
+    editorFlushRef.current?.();
+    let saveRes = null;
+    if (ctrl) {
+      ctrl.schedule(nextWorkspace);
+      saveRes = ctrl.flush();
+    } else {
+      saveRes = saveWorkspaceData(nextWorkspace);
+    }
+
+    if (!saveRes || !saveRes.ok) {
+      const errMsg = saveRes?.error || 'Could not save undo changes to storage.';
+      appLog.error('import', 'IMPORT_UNDO_FAILED', errMsg, { undoneCount });
+      setStatusNote(errMsg);
+      return { ok: false, undoneCount: 0, error: errMsg };
+    }
+
+    workspaceRef.current = nextWorkspace;
+    setWorkspace(nextWorkspace);
+    appLog.info('import', 'IMPORT_UNDO_OK', 'Import batch moved to Trash', {
+      undoneCount,
+    });
+    setStatusNote(`Moved ${undoneCount} imported note(s) to Trash.`);
+    return { ok: true, undoneCount };
   };
 
   const activeSyncLabel =
@@ -4681,6 +4826,7 @@ function AppWorkspace({
               onImportWorkspace={handleRestoreWorkspace}
               onImportMarkdownFiles={handleImportMarkdownFiles}
               onImportParsedNotes={handleImportAppNotes}
+              onUndoImportBatch={handleUndoImportBatch}
               onLockAppNow={() => {
                 flushPendingWorkspaceSave();
                 setAppLocked(true);
