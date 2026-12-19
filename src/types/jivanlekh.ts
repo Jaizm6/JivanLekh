@@ -179,6 +179,10 @@ export interface WorkspaceSettings {
   id: string;
   theme: 'light' | 'dark';
   themePresetId?: string;
+  skinId?: 'warm-cream' | 'emerald-classic' | 'monochrome-red' | 'minimal' | 'funky-stitch';
+  themeMode?: 'light' | 'dark' | 'amoled';
+  stitchLevel?: 'off' | 'where-it-fits' | 'everywhere';
+  customAccentColor?: string | null;
   appLogoId?: AppLogoId;
   activeWorkspaceId?: string;
   compactNoteList?: boolean;

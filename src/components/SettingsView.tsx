@@ -38,6 +38,16 @@ import {
   type ThemePalette,
 } from '../lib/themePresets';
 import {
+  THEME_SKINS,
+  getSkinById,
+  parseExportedSkinJson,
+  resolveEffectiveThemeConfig,
+  serializeSkinConfig,
+  type StitchLevel,
+  type ThemeMode,
+} from '../lib/themeSkins';
+import { PageHeader } from './ui/PageHeader';
+import {
   getProviderName,
   hasConnectedPrimaryProvider,
 } from '../lib/providerCatalog';
@@ -148,7 +158,7 @@ interface Props {
   isSyncLockFree?: () => boolean;
 }
 
-/** JivanOS compact single-row subpage header: title + optional right action (Back is handled by the unified Global Top Bar) */
+/** JivanOS compact single-row subpage header: eyebrow + large title + optional right action (Back is handled by the unified Global Top Bar) */
 function SettingsSubpageHeader({
   title,
   actions,
@@ -158,12 +168,12 @@ function SettingsSubpageHeader({
   actions?: React.ReactNode;
 }) {
   return (
-    <div className="flex items-center justify-between gap-2 min-h-[36px] pb-1 w-full min-w-0">
-      <h1 className="text-[17px] sm:text-lg font-bold tracking-tight text-slate-900 dark:text-white leading-tight truncate">
-        {title}
-      </h1>
-      {actions && <div className="flex items-center gap-2 shrink-0">{actions}</div>}
-    </div>
+    <PageHeader
+      eyebrow="Settings"
+      title={title}
+      actions={actions}
+      className="pb-1"
+    />
   );
 }
 
@@ -178,11 +188,11 @@ function SettingsCard({
   return (
     <div className="space-y-1.5">
       {caption && (
-        <p className="px-3 text-[11px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+        <p className="px-3 text-[11px] font-bold uppercase tracking-wider text-[var(--jl-muted)]">
           {caption}
         </p>
       )}
-      <div className="rounded-[22px] bg-white dark:bg-slate-900 jl-surface border border-slate-200/85 dark:border-slate-800 jl-border overflow-hidden divide-y divide-slate-100 dark:divide-slate-800/80 shadow-2xs">
+      <div className="rounded-[22px] jl-panel-card jl-stitch-ui border overflow-hidden divide-y divide-[var(--jl-outline-variant)] shadow-2xs">
         {children}
       </div>
     </div>
@@ -439,6 +449,89 @@ export function SettingsView({
   const connectedProviderCount = Object.values(providers).filter(
     (p) => p.connected
   ).length;
+  const [skinTransferMessage, setSkinTransferMessage] = useState<{
+    kind: 'success' | 'error';
+    text: string;
+  } | null>(null);
+
+  const effectiveTheme = useMemo(
+    () => resolveEffectiveThemeConfig(settings),
+    [
+      settings.theme,
+      settings.themePresetId,
+      settings.skinId,
+      settings.themeMode,
+      settings.stitchLevel,
+      settings.customAccentColor,
+    ]
+  );
+  const activeSkinDef = useMemo(
+    () => getSkinById(effectiveTheme.skinId),
+    [effectiveTheme.skinId]
+  );
+
+  const handleExportSkinJson = () => {
+    try {
+      const json = serializeSkinConfig({
+        skinId: effectiveTheme.skinId,
+        themeMode: effectiveTheme.mode,
+        stitchLevel: effectiveTheme.stitchLevel,
+        customAccentColor: effectiveTheme.customAccentColor,
+      });
+      const blob = new Blob([json], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `jivanlekh-skin-${effectiveTheme.skinId}.json`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      setSkinTransferMessage({
+        kind: 'success',
+        text: `Exported "${activeSkinDef.name}" skin configuration.`,
+      });
+    } catch (err) {
+      setSkinTransferMessage({
+        kind: 'error',
+        text: `Export failed: ${err instanceof Error ? err.message : 'unknown error'}`,
+      });
+    }
+  };
+
+  const handleImportSkinFile = async (
+    event: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const parsed = parseExportedSkinJson(text);
+      if (!parsed.ok) {
+        setSkinTransferMessage({ kind: 'error', text: parsed.error });
+        return;
+      }
+      const next = parsed.config;
+      onUpdateSettings({
+        skinId: next.skinId,
+        themeMode: next.themeMode,
+        theme: next.themeMode === 'light' ? 'light' : 'dark',
+        stitchLevel: next.stitchLevel,
+        customAccentColor: next.customAccentColor,
+      });
+      setSkinTransferMessage({
+        kind: 'success',
+        text: `Imported "${getSkinById(next.skinId).name}" (${next.themeMode}, stitch: ${next.stitchLevel}).`,
+      });
+    } catch (err) {
+      setSkinTransferMessage({
+        kind: 'error',
+        text: `Could not read skin file: ${err instanceof Error ? err.message : 'unknown error'}`,
+      });
+    }
+  };
+
   const hasUnsavedTheme = draftPalette.id !== activePalette.id;
 
   const fontShort =
@@ -462,9 +555,9 @@ export function SettingsView({
         id: 'appearance',
         group: 'personalize',
         title: 'Display & appearance',
-        rightValue: activePalette.name,
+        rightValue: activeSkinDef.name,
         keywords:
-          'theme dark light warm sepia sage lavender midnight olive periwinkle coral oled black palette compact list appearance logo app icon brand',
+          'theme dark light amoled warm cream emerald monochrome minimal funky stitch skin warm sepia sage lavender midnight olive periwinkle coral oled black palette compact list appearance logo app icon brand',
         circleBg: 'bg-amber-500',
         icon: Palette,
       },
@@ -998,13 +1091,14 @@ export function SettingsView({
   };
 
   return (
-    <div className="flex-1 h-full overflow-y-auto bg-slate-50/80 dark:bg-slate-950 jl-surface-secondary">
+    <div className="flex-1 h-full overflow-y-auto jl-panel-bg">
       <div className="max-w-2xl mx-auto px-3.5 sm:px-6 py-4 sm:py-6 pb-16 w-full min-w-0">
         {activeSection === null ? (
           /* ===================== JIVANOS SETTINGS HUB ===================== */
           <div className="space-y-3.5 w-full min-w-0 m3-page-enter">
+            <PageHeader eyebrow="Preferences" title="Settings" />
             {/* Pill Search Bar */}
-            <div className="h-11 px-3.5 rounded-full bg-white dark:bg-slate-900 jl-surface border border-slate-200/90 dark:border-slate-800 jl-border flex items-center gap-2.5 shadow-2xs focus-within:ring-2 focus-within:ring-emerald-500/25 focus-within:border-emerald-400 transition">
+            <div className="h-11 px-3.5 rounded-full jl-panel-card jl-stitch-ui border flex items-center gap-2.5 shadow-2xs focus-within:ring-2 focus-within:ring-[var(--jl-primary)]/25 focus-within:border-[var(--jl-primary)] transition">
               <Search className="w-4 h-4 text-slate-400 shrink-0 pointer-events-none" />
               <input
                 type="text"
@@ -1130,28 +1224,308 @@ export function SettingsView({
             />
 
 
-            {/* 2. DISPLAY & APPEARANCE (JivanOS Visual Previews + JivanLekh-Next 10 Palettes) */}
+            {/* 2. DISPLAY & APPEARANCE (Skins, Mode, Stitch, Accent, JSON Export/Import & Legacy Palettes) */}
             {activeSection === 'appearance' && (
               <div className="space-y-4">
-                {/* Visual Light / Dark Mode Preview Card */}
+                {/* Color Mode: Light / Dark / AMOLED */}
                 <SettingsCard caption="Color Mode">
-                  <div className="p-4 grid grid-cols-2 gap-3.5">
-                    <MiniWorkspacePreview
-                      palette={lightPreviewPalette}
-                      active={activePalette.colorScheme === 'light'}
-                      onClick={() => {
-                        setDraftPalette(lightPreviewPalette);
-                        onSelectThemePalette(lightPreviewPalette);
-                      }}
-                    />
-                    <MiniWorkspacePreview
-                      palette={darkPreviewPalette}
-                      active={activePalette.colorScheme === 'dark'}
-                      onClick={() => {
-                        setDraftPalette(darkPreviewPalette);
-                        onSelectThemePalette(darkPreviewPalette);
-                      }}
-                    />
+                  <div className="p-3.5 space-y-3">
+                    <div
+                      role="radiogroup"
+                      aria-label="Color mode"
+                      className="grid grid-cols-3 gap-2"
+                    >
+                      {(
+                        [
+                          { id: 'light', label: 'Light' },
+                          { id: 'dark', label: 'Dark' },
+                          { id: 'amoled', label: 'AMOLED' },
+                        ] as Array<{ id: ThemeMode; label: string }>
+                      ).map((modeOpt) => {
+                        const selected = effectiveTheme.mode === modeOpt.id;
+                        return (
+                          <button
+                            key={modeOpt.id}
+                            type="button"
+                            role="radio"
+                            aria-checked={selected}
+                            onClick={() =>
+                              onUpdateSettings({
+                                themeMode: modeOpt.id,
+                                theme: modeOpt.id === 'light' ? 'light' : 'dark',
+                              })
+                            }
+                            className={`min-h-[44px] px-3 rounded-xl border text-[13px] font-bold inline-flex items-center justify-center gap-1.5 transition-transform active:scale-95 ${
+                              selected
+                                ? 'jl-primary-btn border-transparent'
+                                : 'jl-panel-bg border-[var(--jl-outline-variant)] text-[var(--jl-on-surface)]'
+                            }`}
+                          >
+                            {modeOpt.id === 'light' ? (
+                              <Sun className="w-3.5 h-3.5 shrink-0" />
+                            ) : (
+                              <Moon className="w-3.5 h-3.5 shrink-0" />
+                            )}
+                            <span>{modeOpt.label}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-3.5">
+                      <MiniWorkspacePreview
+                        palette={lightPreviewPalette}
+                        active={effectiveTheme.mode === 'light'}
+                        onClick={() => {
+                          onUpdateSettings({
+                            themeMode: 'light',
+                            theme: 'light',
+                          });
+                        }}
+                      />
+                      <MiniWorkspacePreview
+                        palette={darkPreviewPalette}
+                        active={effectiveTheme.mode !== 'light'}
+                        onClick={() => {
+                          onUpdateSettings({
+                            themeMode:
+                              effectiveTheme.mode === 'amoled'
+                                ? 'amoled'
+                                : 'dark',
+                            theme: 'dark',
+                          });
+                        }}
+                      />
+                    </div>
+                  </div>
+                </SettingsCard>
+
+                {/* Skins Picker with Live Previews */}
+                <SettingsCard caption="Theme Skin">
+                  <div className="p-3.5 sm:p-4 space-y-2.5">
+                    <p className="text-xs text-[var(--jl-muted)]">
+                      Switch the workspace surface, header slabs, and accent tokens. Note editor body typography stays unchanged.
+                    </p>
+                    <div
+                      role="radiogroup"
+                      aria-label="Theme skin"
+                      className="grid grid-cols-1 sm:grid-cols-2 gap-2.5"
+                    >
+                      {THEME_SKINS.map((skin) => {
+                        const isSelected = effectiveTheme.skinId === skin.id;
+                        const preview = skin.modes[effectiveTheme.mode];
+                        return (
+                          <button
+                            key={skin.id}
+                            type="button"
+                            role="radio"
+                            aria-checked={isSelected}
+                            onClick={() =>
+                              onUpdateSettings({
+                                skinId: skin.id,
+                                customAccentColor: null,
+                              })
+                            }
+                            style={{
+                              backgroundColor: preview.surface,
+                              borderColor: isSelected
+                                ? preview.primary
+                                : preview.outlineVariant,
+                              borderStyle:
+                                skin.defaultStitch !== 'off'
+                                  ? 'dashed'
+                                  : 'solid',
+                            }}
+                            className={`relative min-h-[44px] p-3 rounded-2xl border-2 text-left space-y-2 transition-transform active:scale-[0.98] ${
+                              isSelected ? 'ring-2 ring-[var(--jl-primary)]/40' : ''
+                            }`}
+                          >
+                            <div
+                              style={{
+                                backgroundColor: preview.surfaceCard,
+                                borderColor: preview.outlineVariant,
+                              }}
+                              className="rounded-xl border p-2.5 space-y-1.5"
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <span
+                                  style={{
+                                    color: preview.heading,
+                                    fontWeight: skin.boldTitles ? 800 : 700,
+                                  }}
+                                  className="text-[13px] leading-tight truncate"
+                                >
+                                  {skin.name}
+                                </span>
+                                {isSelected && (
+                                  <span
+                                    style={{
+                                      backgroundColor: preview.primary,
+                                      color: preview.onPrimary,
+                                    }}
+                                    className="w-5 h-5 rounded-full inline-flex items-center justify-center shrink-0"
+                                  >
+                                    <Check className="w-3 h-3" />
+                                  </span>
+                                )}
+                              </div>
+                              <div className="flex items-center gap-1.5">
+                                <span
+                                  style={{
+                                    backgroundColor: preview.primary,
+                                    color: preview.onPrimary,
+                                  }}
+                                  className="px-2 py-0.5 rounded-full text-[10px] font-bold"
+                                >
+                                  Action
+                                </span>
+                                <span
+                                  style={{
+                                    backgroundColor: preview.primaryContainer,
+                                    color: preview.onPrimaryContainer,
+                                    borderColor:
+                                      skin.defaultStitch !== 'off'
+                                        ? preview.outline
+                                        : preview.outlineVariant,
+                                    borderStyle:
+                                      skin.defaultStitch !== 'off'
+                                        ? 'dashed'
+                                        : 'solid',
+                                  }}
+                                  className="px-2 py-0.5 rounded-full border text-[10px] font-semibold"
+                                >
+                                  Chip
+                                </span>
+                              </div>
+                            </div>
+                            <p
+                              style={{ color: preview.muted }}
+                              className="text-[11px] leading-snug"
+                            >
+                              {skin.description}
+                            </p>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </SettingsCard>
+
+                {/* Stitch Details Selector */}
+                <SettingsCard caption="Stitch Details">
+                  <div className="p-3.5 space-y-2.5">
+                    <p className="text-xs text-[var(--jl-muted)]">
+                      Dashed stitched borders, patch-style chips, and dashed thumbnail frames. &ldquo;Where it fits&rdquo; applies only to Notebooks, Tags, Journal, and empty states.
+                    </p>
+                    <div
+                      role="radiogroup"
+                      aria-label="Stitch details"
+                      className="grid grid-cols-3 gap-2"
+                    >
+                      {(
+                        [
+                          { id: 'off', label: 'Off' },
+                          { id: 'where-it-fits', label: 'Where it fits' },
+                          { id: 'everywhere', label: 'Everywhere' },
+                        ] as Array<{ id: StitchLevel; label: string }>
+                      ).map((opt) => {
+                        const selected = effectiveTheme.stitchLevel === opt.id;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            role="radio"
+                            aria-checked={selected}
+                            onClick={() =>
+                              onUpdateSettings({ stitchLevel: opt.id })
+                            }
+                            className={`min-h-[44px] px-2 rounded-xl border text-[12px] font-bold transition-transform active:scale-95 ${
+                              selected
+                                ? 'jl-primary-btn border-transparent'
+                                : 'jl-panel-bg border-[var(--jl-outline-variant)] text-[var(--jl-on-surface)]'
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </SettingsCard>
+
+                {/* Custom Accent Color & Skin Export/Import */}
+                <SettingsCard caption="Custom Accent & Share Skin">
+                  <CardRow
+                    title="Custom Accent Color"
+                    description="Overrides the skin primary and accent color with automatic contrast foreground."
+                    control={
+                      <div className="flex items-center gap-2 shrink-0">
+                        <input
+                          type="color"
+                          aria-label="Custom accent color"
+                          value={
+                            effectiveTheme.customAccentColor ??
+                            activeSkinDef.modes[effectiveTheme.mode].primary
+                          }
+                          onChange={(e) =>
+                            onUpdateSettings({
+                              customAccentColor: e.target.value.toUpperCase(),
+                            })
+                          }
+                          className="w-11 h-11 rounded-xl border border-[var(--jl-outline-variant)] bg-transparent cursor-pointer p-0.5"
+                        />
+                        {effectiveTheme.customAccentColor && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onUpdateSettings({ customAccentColor: null })
+                            }
+                            className="min-h-[44px] px-3 rounded-xl border border-[var(--jl-outline-variant)] text-xs font-semibold text-[var(--jl-on-surface)]"
+                          >
+                            Reset
+                          </button>
+                        )}
+                      </div>
+                    }
+                  />
+                  <div className="p-3.5 space-y-2.5">
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        onClick={handleExportSkinJson}
+                        className="min-h-[44px] px-4 rounded-xl jl-primary-btn text-xs font-bold inline-flex items-center gap-1.5"
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                        <span>Export Skin JSON</span>
+                      </button>
+                      <label className="min-h-[44px] px-4 rounded-xl border border-[var(--jl-outline-variant)] jl-panel-bg text-[var(--jl-on-surface)] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer">
+                        <Upload className="w-3.5 h-3.5" />
+                        <span>Import Skin JSON</span>
+                        <input
+                          type="file"
+                          accept=".json,application/json"
+                          aria-label="Import skin JSON file"
+                          onChange={handleImportSkinFile}
+                          className="sr-only"
+                        />
+                      </label>
+                    </div>
+                    {skinTransferMessage && (
+                      <p
+                        role={
+                          skinTransferMessage.kind === 'error'
+                            ? 'alert'
+                            : 'status'
+                        }
+                        className={`text-xs font-medium ${
+                          skinTransferMessage.kind === 'error'
+                            ? 'text-[var(--jl-danger)]'
+                            : 'text-[var(--jl-success)]'
+                        }`}
+                      >
+                        {skinTransferMessage.text}
+                      </p>
+                    )}
                   </div>
                 </SettingsCard>
 

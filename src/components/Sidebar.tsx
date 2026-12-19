@@ -354,11 +354,11 @@ export function Sidebar({
         data-drawer-sidebar="true"
         data-open={isOpen ? 'true' : 'false'}
         aria-hidden={!isOpen}
-        className="fixed inset-y-0 left-0 z-[80] w-[292px] sm:w-[308px] rounded-r-[28px] bg-[#edf2fa] dark:bg-[#090b10] jl-surface-secondary border-r border-slate-200/90 dark:border-zinc-800/90 jl-border flex flex-col select-none touch-pan-y overscroll-contain shadow-[10px_0_34px_-10px_rgba(15,23,42,0.22)] overflow-hidden"
+        className="fixed inset-y-0 left-0 z-[80] w-[292px] sm:w-[308px] rounded-r-[28px] jl-sidebar-bg border-r flex flex-col select-none touch-pan-y overscroll-contain shadow-[10px_0_34px_-10px_rgba(15,23,42,0.22)] overflow-hidden jl-stitch-ui"
       >
         <div className="flex flex-col h-full min-h-0 p-2.5 sm:p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] gap-2 overflow-hidden">
           {/* 1. M3 EXPRESSIVE TOP HEADER CARD: Current Brand Emblem + Pill Reminders & Close */}
-          <div className="flex items-center justify-between gap-1.5 px-2.5 py-2 rounded-[24px] bg-white/95 dark:bg-zinc-900/95 jl-surface border border-slate-200/80 dark:border-zinc-800/85 jl-border shadow-xs shrink-0">
+          <div className="flex items-center justify-between gap-1.5 px-2.5 py-2 rounded-[24px] jl-panel-card border shadow-xs shrink-0 jl-stitch-ui">
             <button
               type="button"
               id="btn-sidebar-profile"
@@ -393,10 +393,10 @@ export function Sidebar({
                 aria-label="Open Reminders"
                 className={`relative w-9 h-9 rounded-full flex items-center justify-center m3-spring active:scale-90 shrink-0 ${
                   activeSection === 'reminders'
-                    ? 'bg-emerald-600 text-white shadow-xs'
+                    ? 'jl-primary-btn shadow-xs'
                     : remindersCount > 0
-                    ? 'bg-amber-100/90 dark:bg-amber-950/70 text-amber-700 dark:text-amber-300 ring-1 ring-amber-300/80 dark:ring-amber-800/70'
-                    : 'bg-[#eef2fb] dark:bg-zinc-800/90 hover:bg-emerald-100/80 dark:hover:bg-zinc-700/80 text-slate-700 dark:text-zinc-300'
+                    ? 'jl-tonal-chip ring-1'
+                    : 'jl-sidebar-pill border'
                 }`}
               >
                 <Bell className="w-4 h-4" />
@@ -413,7 +413,7 @@ export function Sidebar({
                 onClick={onClose}
                 title="Close Panel (Ctrl+B or Swipe Left)"
                 aria-label="Close Left Panel"
-                className="w-9 h-9 rounded-full bg-[#eef2fb] dark:bg-zinc-800/90 hover:bg-emerald-100/80 dark:hover:bg-zinc-700/80 text-slate-700 dark:text-zinc-300 flex items-center justify-center m3-spring active:scale-90 shrink-0"
+                className="w-9 h-9 rounded-full jl-sidebar-pill border flex items-center justify-center m3-spring active:scale-90 shrink-0"
               >
                 <PanelLeftClose className="w-4 h-4" />
               </button>

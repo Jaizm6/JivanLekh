@@ -211,6 +211,11 @@ import {
   getThemePaletteById,
   type ThemePalette,
 } from './lib/themePresets';
+import {
+  applySkinToDocument,
+  resolveEffectiveThemeConfig,
+  resolveSkinFromLegacyPresetId,
+} from './lib/themeSkins';
 
 function hasRealNoteChange(base: NoteItem, patch: Partial<NoteItem>): boolean {
   for (const key of Object.keys(patch) as (keyof NoteItem)[]) {
@@ -1243,7 +1248,19 @@ function AppWorkspace({
     };
   }, [setStorageErrorForLabel, clearStorageErrorForLabel]);
 
-  // Apply built-in JivanLekh-Next theme palette (Warm Sepia, Soft Sage, Midnight Blue, etc.)
+  // Apply built-in theme skin (Warm Cream default), mode (light/dark/amoled), and stitch level
+  const effectiveThemeConfig = useMemo(
+    () => resolveEffectiveThemeConfig(workspace.settings),
+    [
+      workspace.settings?.theme,
+      workspace.settings?.themePresetId,
+      workspace.settings?.skinId,
+      workspace.settings?.themeMode,
+      workspace.settings?.stitchLevel,
+      workspace.settings?.customAccentColor,
+    ]
+  );
+
   const activePalette = useMemo(() => {
     const presetId =
       workspace.settings?.themePresetId ??
@@ -1251,13 +1268,15 @@ function AppWorkspace({
     return getThemePaletteById(presetId);
   }, [workspace.settings?.themePresetId, workspace.settings?.theme]);
 
-  const theme = activePalette.colorScheme;
+  const theme: 'light' | 'dark' =
+    effectiveThemeConfig.mode === 'light' ? 'light' : 'dark';
   const compactNoteList = Boolean(workspace.settings?.compactNoteList);
   const readOnlyByDefault = workspace.settings?.readOnlyByDefault !== false;
 
   useEffect(() => {
     applyThemePaletteToDocument(activePalette);
-  }, [activePalette]);
+    applySkinToDocument(effectiveThemeConfig);
+  }, [activePalette, effectiveThemeConfig]);
 
   useEffect(() => {
     applyAppLogoFavicon(workspace.settings?.appLogoId);
@@ -3674,7 +3693,7 @@ function AppWorkspace({
       settings: {
         ...prev.settings,
         theme: nextIsDark ? 'dark' : 'light',
-        themePresetId: nextIsDark ? 'midnight-blue' : 'warm-sepia',
+        themeMode: nextIsDark ? 'dark' : 'light',
         updatedAt: nowIso,
       },
     }));
@@ -3682,12 +3701,16 @@ function AppWorkspace({
 
   const handleSelectThemePalette = (palette: ThemePalette) => {
     const nowIso = new Date().toISOString();
+    const mapped = resolveSkinFromLegacyPresetId(palette.id, palette.colorScheme);
     setWorkspace((prev) => ({
       ...prev,
       settings: {
         ...prev.settings,
         theme: palette.colorScheme,
+        themeMode: mapped.mode,
+        skinId: mapped.skinId,
         themePresetId: palette.id,
+        customAccentColor: palette.accent,
         updatedAt: nowIso,
       },
     }));

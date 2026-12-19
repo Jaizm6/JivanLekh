@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { PageHeader } from './ui/PageHeader';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -549,10 +550,40 @@ export function NotebooksTagsManagerView({
   };
 
   return (
-    <div className="flex-1 h-full overflow-y-auto bg-slate-50/70 dark:bg-zinc-950 jl-surface-secondary">
-      <div className="max-w-6xl mx-auto px-2.5 sm:px-5 py-2 sm:py-3.5 space-y-2.5">
-        {/* Compact 2-Row Manager Header (Notebooks & Tags) */}
-        <div className="rounded-2xl border border-slate-200/90 dark:border-zinc-800 bg-white dark:bg-zinc-900 jl-surface p-2 sm:p-2.5 shadow-2xs space-y-1.5">
+    <div
+      data-stitch-zone="craft"
+      className="flex-1 h-full overflow-y-auto jl-panel-bg"
+    >
+      <div className="max-w-6xl mx-auto px-3 sm:px-5 py-3 sm:py-4 space-y-3">
+        {/* Eyebrow + Large Title Page Header */}
+        <PageHeader
+          eyebrow={initialTab === 'notebooks' ? 'Library' : 'Taxonomy'}
+          title={initialTab === 'notebooks' ? 'Notebooks' : 'Tags'}
+          subtitle={
+            initialTab === 'notebooks'
+              ? `${notebooks.length} ${notebooks.length === 1 ? 'notebook' : 'notebooks'} organized locally.`
+              : `${tags.length} ${tags.length === 1 ? 'tag' : 'tags'} across your notes.`
+          }
+          actions={
+            <button
+              type="button"
+              onClick={() => {
+                if (initialTab === 'notebooks') {
+                  setCreatingNotebook((v) => !v);
+                } else {
+                  setCreatingTag((v) => !v);
+                }
+              }}
+              className="min-h-[44px] px-4 rounded-xl jl-primary-btn text-xs font-bold inline-flex items-center gap-1.5 shadow-2xs whitespace-nowrap"
+            >
+              <Plus className="w-4 h-4 shrink-0" />
+              <span>{initialTab === 'notebooks' ? 'New Notebook' : 'New Tag'}</span>
+            </button>
+          }
+        />
+
+        {/* Compact 2-Row Manager Controls (Notebooks & Tags) */}
+        <div className="rounded-2xl border jl-panel-card jl-stitch-box p-2 sm:p-2.5 shadow-2xs space-y-1.5">
           {/* Row 1: Mode Switcher + Primary Add Action */}
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-1.5 min-w-0">

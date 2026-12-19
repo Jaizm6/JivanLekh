@@ -337,20 +337,20 @@ const ProgressPill = React.memo(function ProgressPill({
       title={title}
       aria-label={title}
       style={{ minWidth: `${minW}px` }}
-      className={`h-[20px] ${compact ? 'px-[5px]' : 'px-[6px]'} rounded-[6px] inline-flex flex-col items-stretch justify-center gap-[2.5px] shrink-0 select-none overflow-hidden ${
+      className={`h-[20px] ${compact ? 'px-[5px]' : 'px-[6px]'} rounded-[6px] inline-flex flex-col items-stretch justify-center gap-[2.5px] shrink-0 select-none overflow-hidden border border-[var(--jl-outline-variant)] bg-[var(--jl-surface-container)] ${
         isExpense
-          ? 'bg-[#FDF3E7] dark:bg-[#431407]/65 text-[#B45309] dark:text-[#FCD34D]'
-          : 'bg-[#E9F7EF] dark:bg-[#022C22]/65 text-[#047857] dark:text-[#6EE7B7]'
+          ? 'text-[var(--jl-warning)]'
+          : 'text-[var(--jl-success)]'
       }`}
     >
-      <div className="w-full h-[3px] rounded-[1px] overflow-hidden bg-[#94A3B8] dark:bg-[#64748B]">
+      <div className="w-full h-[3px] rounded-[1px] overflow-hidden bg-[var(--jl-outline-variant)]">
         {clampedPct > 0 && (
           <div
             style={{ width: `${clampedPct}%` }}
             className={`h-full ${
               isExpense
-                ? 'bg-[#B45309] dark:bg-[#FBBF24]'
-                : 'bg-[#047857] dark:bg-[#34D399]'
+                ? 'bg-[var(--jl-warning)]'
+                : 'bg-[var(--jl-success)]'
             }`}
           />
         )}
@@ -1839,14 +1839,14 @@ export const NoteList = React.memo(function NoteList({
           aria-label="Open filter and sort sheet"
           className={`relative h-[22px] px-2 rounded-full inline-flex items-center gap-1 text-[10.5px] font-bold m3-spring active:scale-90 ${
             activeQuickFilterCount > 0
-              ? 'bg-emerald-500 text-white shadow-2xs'
-              : 'bg-white/14 hover:bg-white/24 text-white border border-white/20'
+              ? 'jl-primary-btn shadow-2xs'
+              : 'bg-[var(--jl-surface-container)] hover:bg-[var(--jl-surface-container-high)] text-[var(--jl-on-surface)] border border-[var(--jl-outline-variant)]'
           }`}
         >
           <SlidersHorizontal className="w-3 h-3 shrink-0" />
           <span>Filter</span>
           {activeQuickFilterCount > 0 && (
-            <span className="min-w-[14px] h-[14px] px-1 rounded-full bg-amber-400 text-slate-950 text-[9px] font-black inline-flex items-center justify-center leading-none tabular-nums">
+            <span className="min-w-[14px] h-[14px] px-1 rounded-full bg-[var(--jl-accent)] text-[var(--jl-on-accent)] text-[9px] font-black inline-flex items-center justify-center leading-none tabular-nums">
               {activeQuickFilterCount}
             </span>
           )}
@@ -1869,8 +1869,8 @@ export const NoteList = React.memo(function NoteList({
           aria-label="Toggle multi-select mode"
           className={`w-6 h-6 rounded-full flex items-center justify-center transition-colors ${
             selectMode
-              ? 'bg-emerald-500 text-white'
-              : 'text-white/85 hover:bg-white/16 hover:text-white'
+              ? 'jl-primary-btn'
+              : 'text-[var(--jl-on-surface)] hover:bg-[var(--jl-surface-container-high)]'
           }`}
         >
           <CheckSquare className="w-3.5 h-3.5" />
@@ -1888,8 +1888,8 @@ export const NoteList = React.memo(function NoteList({
             aria-label="Sort notes"
             className={`w-6 h-6 rounded-full flex items-center justify-center transition-colors ${
               sortMenuOpen
-                ? 'bg-white/22 text-white'
-                : 'text-white/85 hover:bg-white/16 hover:text-white'
+                ? 'bg-[var(--jl-surface-container-high)] text-[var(--jl-heading)]'
+                : 'text-[var(--jl-on-surface)] hover:bg-[var(--jl-surface-container-high)]'
             }`}
           >
             <ArrowUpDown className="w-3.5 h-3.5" />
@@ -1897,8 +1897,8 @@ export const NoteList = React.memo(function NoteList({
         </TooltipHint>
 
         {sortMenuOpen && (
-          <div className="absolute right-0 top-full mt-1.5 w-40 rounded-xl border border-slate-200/90 dark:border-zinc-700 bg-white dark:bg-zinc-900 shadow-xl py-1 z-50">
-            <div className="px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+          <div className="absolute right-0 top-full mt-1.5 w-40 rounded-xl border jl-panel-card shadow-xl py-1 z-50">
+            <div className="px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-[var(--jl-muted)]">
               Sort By
             </div>
             {(
@@ -1917,8 +1917,8 @@ export const NoteList = React.memo(function NoteList({
                 }}
                 className={`w-full px-2.5 py-1.5 text-left text-xs flex items-center justify-between transition-colors ${
                   sortBy === opt.id
-                    ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 font-semibold'
-                    : 'text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-zinc-800'
+                    ? 'jl-tonal-chip font-semibold'
+                    : 'text-[var(--jl-on-surface)] hover:bg-[var(--jl-surface-container)]'
                 }`}
               >
                 <span>{opt.label}</span>
@@ -1943,8 +1943,8 @@ export const NoteList = React.memo(function NoteList({
           aria-label="Toggle compact note list"
           className={`w-6 h-6 rounded-full flex items-center justify-center transition-colors ${
             compact
-              ? 'bg-white/22 text-white'
-              : 'text-white/85 hover:bg-white/16 hover:text-white'
+              ? 'bg-[var(--jl-surface-container-high)] text-[var(--jl-heading)]'
+              : 'text-[var(--jl-on-surface)] hover:bg-[var(--jl-surface-container-high)]'
           }`}
         >
           {compact ? (
@@ -1960,18 +1960,21 @@ export const NoteList = React.memo(function NoteList({
   const contextColorDot = getColorDot(contextColor);
 
   return (
-    <div className="w-full md:w-76 lg:w-80 border-r border-slate-200/90 dark:border-slate-800 jl-border bg-[#eff3fa] dark:bg-[#0b0e14] jl-surface-secondary flex flex-col h-full shrink-0">
+    <div className="w-full md:w-76 lg:w-80 border-r border-[var(--jl-outline-variant)] jl-panel-bg flex flex-col h-full shrink-0">
       {!dockPage && onBack && (
-        <div className="px-1.5 pt-1.5 pb-0.5 shrink-0">
+        <div
+          data-stitch-zone={
+            contextKind === 'notebook' || contextKind === 'tag'
+              ? 'craft'
+              : undefined
+          }
+          className="px-1.5 pt-1.5 pb-0.5 shrink-0"
+        >
           <div
-            className={`px-2.5 py-2 rounded-[18px] border flex items-center justify-between gap-2 shadow-[0_3px_12px_rgba(15,23,42,0.2)] ${
-              contextKind === 'favorites'
-                ? 'bg-[#33220c] dark:bg-[#3d290f] border-[#593c16]/90 dark:border-[#6e4b1c]/80'
-                : contextKind === 'notebook'
-                  ? 'bg-[#1e1b4b] dark:bg-[#221f54] border-[#312e81]/90 dark:border-[#3d3999]/80'
-                  : contextKind === 'tag'
-                    ? 'bg-[#11333b] dark:bg-[#133b44] border-[#1c525e]/90 dark:border-[#246675]/80'
-                    : 'bg-[#1d2436] dark:bg-[#232b40] border-[#2e3852]/90 dark:border-[#374363]/80'
+            className={`px-2.5 py-2 rounded-[18px] border flex items-center justify-between gap-2 jl-stitch-box ${
+              contextKind === 'favorites' || contextKind === 'notebook'
+                ? 'jl-header-slab-accent'
+                : 'jl-header-slab'
             }`}
           >
             <div className="flex items-center gap-2 min-w-0">
@@ -1981,24 +1984,24 @@ export const NoteList = React.memo(function NoteList({
                     <NotebookCoverArt
                       notebook={contextNotebook}
                       size="xs"
-                      className="shadow-2xs ring-1 ring-white/20"
+                      className="shadow-2xs ring-1 ring-[var(--jl-outline-variant)] jl-stitch-thumb"
                     />
                   ) : (
                     <M3Shape
                       shape="clover"
                       className="w-6.5 h-6.5 shrink-0"
-                      fillClassName="text-indigo-400/20"
+                      fillClassName="text-[var(--jl-primary)]/15"
                     >
-                      <BookOpen className="w-3.5 h-3.5 text-indigo-200" />
+                      <BookOpen className="w-3.5 h-3.5 text-[var(--jl-on-primary-container)]" />
                     </M3Shape>
                   ))}
                 {contextKind === 'favorites' && (
                   <M3Shape
                     shape="flower"
                     className="w-6.5 h-6.5 shrink-0"
-                    fillClassName="text-amber-400/25"
+                    fillClassName="text-[var(--jl-accent)]/20"
                   >
-                    <Star className="w-3.5 h-3.5 text-amber-300 fill-amber-300" />
+                    <Star className="w-3.5 h-3.5 text-[var(--jl-on-primary-container)] fill-current" />
                   </M3Shape>
                 )}
                 {contextKind === 'tag' &&
@@ -2013,9 +2016,9 @@ export const NoteList = React.memo(function NoteList({
                     <M3Shape
                       shape="soft-burst"
                       className="w-6.5 h-6.5 shrink-0"
-                      fillClassName="text-teal-400/20"
+                      fillClassName="text-[var(--jl-primary)]/15"
                     >
-                      <Tag className="w-3.5 h-3.5 text-teal-200" />
+                      <Tag className="w-3.5 h-3.5 text-[var(--jl-primary)]" />
                     </M3Shape>
                   ))}
                 {contextKind === 'color' && contextColorDot && (
@@ -2028,12 +2031,12 @@ export const NoteList = React.memo(function NoteList({
                     }
                   />
                 )}
-                <h2 className="font-display text-[13.5px] font-extrabold tracking-tight text-white truncate">
+                <h2 className="font-display text-[13.5px] font-extrabold tracking-tight truncate">
                   {heading}
                 </h2>
               </div>
             </div>
-            <span className="min-w-[24px] h-6 px-2 rounded-full bg-white/14 border border-white/15 text-[11px] font-bold text-white tabular-nums inline-flex items-center justify-center shrink-0">
+            <span className="min-w-[24px] h-6 px-2 rounded-full bg-[var(--jl-surface-card)] border border-[var(--jl-outline-variant)] text-[11px] font-bold text-[var(--jl-heading)] tabular-nums inline-flex items-center justify-center shrink-0">
               {notes.length}
             </span>
           </div>
@@ -2222,7 +2225,14 @@ export const NoteList = React.memo(function NoteList({
         /* Full-Height Material 3 Expressive In-Panel Pages (replaces floating pop cards) */
         <div
           key={dockPage}
-          className="m3-page-enter flex-1 min-h-0 flex flex-col overflow-hidden bg-[#f2f6fc]/80 dark:bg-zinc-950/90 jl-surface-secondary"
+          data-stitch-zone={
+            dockPage === 'notebooks' ||
+            dockPage === 'tags' ||
+            dockPage === 'calendar'
+              ? 'craft'
+              : undefined
+          }
+          className="m3-page-enter flex-1 min-h-0 flex flex-col overflow-hidden jl-panel-bg"
         >
           {/* 1. NOTEBOOKS FULL PAGE */}
           {dockPage === 'notebooks' &&
@@ -2234,22 +2244,22 @@ export const NoteList = React.memo(function NoteList({
 
               return (
                 <>
-                  {/* M3 Expressive Dark Page Header Card */}
+                  {/* Token-driven Page Header Card */}
                   <div className="px-2 pt-2 pb-2 shrink-0">
-                    <div className="px-2.5 py-2 rounded-[20px] bg-[#1e1b4b] dark:bg-[#221f54] border border-[#312e81]/90 dark:border-[#3d3999]/80 shadow-[0_3px_12px_rgba(30,27,75,0.24)] flex items-center justify-between gap-2">
+                    <div className="px-2.5 py-2 rounded-[20px] border jl-header-slab-accent jl-stitch-box flex items-center justify-between gap-2">
                       <div className="flex items-center gap-2 min-w-0">
                         <M3Shape
                           shape="clover"
                           className="w-9 h-9 shrink-0 m3-shape-interactive"
-                          fillClassName="text-indigo-400/20"
+                          fillClassName="text-[var(--jl-primary)]/15"
                         >
-                          <BookOpen className="w-4 h-4 text-indigo-200" />
+                          <BookOpen className="w-4 h-4 text-[var(--jl-on-primary-container)]" />
                         </M3Shape>
                         <div className="min-w-0">
-                          <h2 className="font-display text-[15px] font-extrabold tracking-tight text-white leading-tight truncate">
+                          <h2 className="font-display text-[15px] font-extrabold tracking-tight text-[var(--jl-on-primary-container)] leading-tight truncate">
                             Notebooks
                           </h2>
-                          <p className="text-[11px] font-medium text-indigo-200/85 tabular-nums">
+                          <p className="text-[11px] font-medium text-[var(--jl-on-primary-container)] opacity-80 tabular-nums">
                             {notebooks.length}{' '}
                             {notebooks.length === 1 ? 'notebook' : 'notebooks'}
                           </p>
@@ -2263,7 +2273,7 @@ export const NoteList = React.memo(function NoteList({
                             setDockPage(null);
                             onOpenNotebooksManager();
                           }}
-                          className="h-8 px-3 rounded-full bg-indigo-500 hover:bg-indigo-400 text-white border border-indigo-300/30 text-[11.5px] font-bold inline-flex items-center gap-1 shadow-xs m3-spring active:scale-95 shrink-0"
+                          className="h-8 px-3 rounded-full jl-primary-btn text-[11.5px] font-bold inline-flex items-center gap-1 shadow-xs shrink-0"
                         >
                           <span>Manage</span>
                           <ChevronRight className="w-3.5 h-3.5" />
@@ -2406,22 +2416,22 @@ export const NoteList = React.memo(function NoteList({
 
               return (
                 <>
-                  {/* M3 Expressive Dark Page Header Card */}
+                  {/* Token-driven Page Header Card */}
                   <div className="px-2 pt-2 pb-2 shrink-0">
-                    <div className="px-2.5 py-2 rounded-[20px] bg-[#11333b] dark:bg-[#133b44] border border-[#1c525e]/90 dark:border-[#246675]/80 shadow-[0_3px_12px_rgba(17,51,59,0.24)] flex items-center justify-between gap-2">
+                    <div className="px-2.5 py-2 rounded-[20px] border jl-header-slab-accent jl-stitch-box flex items-center justify-between gap-2">
                       <div className="flex items-center gap-2 min-w-0">
                         <M3Shape
                           shape="soft-burst"
                           className="w-9 h-9 shrink-0 m3-shape-interactive"
-                          fillClassName="text-teal-400/20"
+                          fillClassName="text-[var(--jl-primary)]/15"
                         >
-                          <Tag className="w-4 h-4 text-teal-200" />
+                          <Tag className="w-4 h-4 text-[var(--jl-on-primary-container)]" />
                         </M3Shape>
                         <div className="min-w-0">
-                          <h2 className="font-display text-[15px] font-extrabold tracking-tight text-white leading-tight truncate">
+                          <h2 className="font-display text-[15px] font-extrabold tracking-tight text-[var(--jl-on-primary-container)] leading-tight truncate">
                             Tags
                           </h2>
-                          <p className="text-[11px] font-medium text-teal-200/85 tabular-nums">
+                          <p className="text-[11px] font-medium text-[var(--jl-on-primary-container)] opacity-80 tabular-nums">
                             {tags.length} {tags.length === 1 ? 'tag' : 'tags'}
                           </p>
                         </div>
@@ -2434,7 +2444,7 @@ export const NoteList = React.memo(function NoteList({
                             setDockPage(null);
                             onOpenTagsManager();
                           }}
-                          className="h-8 px-3 rounded-full bg-teal-500 hover:bg-teal-400 text-white border border-teal-300/30 text-[11.5px] font-bold inline-flex items-center gap-1 shadow-xs m3-spring active:scale-95 shrink-0"
+                          className="h-8 px-3 rounded-full jl-primary-btn text-[11.5px] font-bold inline-flex items-center gap-1 shadow-xs shrink-0"
                         >
                           <span>Manage</span>
                           <ChevronRight className="w-3.5 h-3.5" />
@@ -2690,22 +2700,22 @@ export const NoteList = React.memo(function NoteList({
 
               return (
                 <>
-                  {/* M3 Expressive Dark Page Header Card */}
+                  {/* Token-driven Page Header Card */}
                   <div className="px-2 pt-2 pb-2 shrink-0">
-                    <div className="px-2.5 py-2 rounded-[20px] bg-[#18283b] dark:bg-[#1d3047] border border-[#284261]/90 dark:border-[#32537a]/80 shadow-[0_3px_12px_rgba(24,40,59,0.24)] flex items-center justify-between gap-2">
+                    <div className="px-2.5 py-2 rounded-[20px] border jl-header-slab-accent jl-stitch-box flex items-center justify-between gap-2">
                       <div className="flex items-center gap-2 min-w-0">
                         <M3Shape
                           shape="arch"
                           className="w-9 h-9 shrink-0 m3-shape-interactive"
-                          fillClassName="text-emerald-400/20"
+                          fillClassName="text-[var(--jl-primary)]/15"
                         >
-                          <Calendar className="w-4 h-4 text-emerald-300" />
+                          <Calendar className="w-4 h-4 text-[var(--jl-on-primary-container)]" />
                         </M3Shape>
                         <div className="min-w-0">
-                          <h2 className="font-display text-[15px] font-extrabold tracking-tight text-white leading-tight truncate">
+                          <h2 className="font-display text-[15px] font-extrabold tracking-tight text-[var(--jl-on-primary-container)] leading-tight truncate">
                             Day Notes
                           </h2>
-                          <p className="text-[11px] font-medium text-slate-300/90 truncate">
+                          <p className="text-[11px] font-medium text-[var(--jl-on-primary-container)] opacity-80 truncate">
                             {monthName}
                           </p>
                         </div>
@@ -2718,7 +2728,7 @@ export const NoteList = React.memo(function NoteList({
                             setDockPage(null);
                             onSelectDayNotes();
                           }}
-                          className="h-8 px-3 rounded-full bg-emerald-500 hover:bg-emerald-400 text-white border border-emerald-300/30 text-[11.5px] font-bold inline-flex items-center gap-1 shadow-xs m3-spring active:scale-95 shrink-0"
+                          className="h-8 px-3 rounded-full jl-primary-btn text-[11.5px] font-bold inline-flex items-center gap-1 shadow-xs shrink-0"
                         >
                           <span>Journal</span>
                           <ChevronRight className="w-3.5 h-3.5" />
@@ -2918,20 +2928,20 @@ export const NoteList = React.memo(function NoteList({
                   sortMenuOpen ? 'z-30' : 'z-20'
                 }`}
               >
-                <div className="px-2.5 py-2 rounded-[20px] bg-[#0c3b31] dark:bg-[#0e4237] border border-[#165c4d]/90 dark:border-[#1e7562]/80 shadow-[0_3px_12px_rgba(12,59,49,0.24)] flex items-center justify-between gap-2">
+                <div className="px-2.5 py-2 rounded-[20px] border jl-header-slab flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2 min-w-0">
                     <M3Shape
                       shape="cookie"
                       className="w-8.5 h-8.5 shrink-0 m3-shape-interactive"
-                      fillClassName="text-emerald-400/20"
+                      fillClassName="text-[var(--jl-primary)]/15"
                     >
-                      <Pin className="w-3.5 h-3.5 text-emerald-300 fill-current" />
+                      <Pin className="w-3.5 h-3.5 text-[var(--jl-primary)] fill-current" />
                     </M3Shape>
                     <div className="min-w-0">
-                      <h2 className="font-display text-[14px] font-extrabold tracking-tight text-white leading-tight truncate">
+                      <h2 className="font-display text-[14px] font-extrabold tracking-tight text-[var(--jl-heading)] leading-tight truncate">
                         Pinned Notes
                       </h2>
-                      <p className="text-[10.5px] font-medium text-emerald-200/85 tabular-nums">
+                      <p className="text-[10.5px] font-medium jl-header-slab-muted tabular-nums">
                         {dockPinnedList.length}{' '}
                         {dockPinnedList.length === 1 ? 'note' : 'notes'} pinned
                       </p>
@@ -3084,17 +3094,17 @@ export const NoteList = React.memo(function NoteList({
           <>
             <div className="px-1.5 pt-1.5 pb-1">
               <div
-                className={`relative h-[30px] pl-3 pr-1.5 rounded-full border border-[#2e3852] dark:border-[#374363] bg-[#1d2436] dark:bg-[#232b40] flex items-center justify-between shadow-[0_2px_8px_rgba(15,23,42,0.2)] ${
+                className={`relative h-[30px] pl-3 pr-1.5 rounded-full border jl-header-slab flex items-center justify-between ${
                   sortMenuOpen ? 'z-30' : 'z-20'
                 }`}
               >
-                <span className="text-[10.5px] leading-none font-extrabold uppercase tracking-wider text-slate-100">
+                <span className="text-[10.5px] leading-none font-extrabold uppercase tracking-wider text-[var(--jl-heading)]">
                   {contextKind === 'favorites' ? 'FAVORITES' : 'ALL'}
                 </span>
                 {renderSectionControls()}
               </div>
             </div>
-            <div className="p-7 text-center flex flex-col items-center gap-2.5">
+            <div data-stitch-zone="craft" className="p-7 text-center flex flex-col items-center gap-2.5 mx-2 mt-2 rounded-2xl border jl-panel-card jl-stitch-box">
               {activeQuickFilterCount > 0 ? (
                 <>
                   <M3Shape
@@ -3170,13 +3180,13 @@ export const NoteList = React.memo(function NoteList({
 
             const sectionHeader = isFirstPinned ? (
               <div
-                className={`sticky top-0 px-1.5 pt-1.5 pb-1 bg-[#eff3fa] dark:bg-[#0b0e14] jl-surface-secondary ${
+                className={`sticky top-0 px-1.5 pt-1.5 pb-1 jl-panel-bg ${
                   sortMenuOpen ? 'z-30' : 'z-20'
                 }`}
               >
-                <div className="h-[30px] pl-3 pr-1.5 rounded-full border border-[#165c4d] dark:border-[#1e7562] bg-[#0c3b31] dark:bg-[#0e4237] flex items-center justify-between shadow-[0_2px_8px_rgba(12,59,49,0.24)]">
-                  <span className="inline-flex items-center gap-1.5 text-[10.5px] leading-none font-extrabold uppercase tracking-wider text-emerald-50">
-                    <Pin className="w-3 h-3 text-emerald-300 fill-current shrink-0" />
+                <div className="h-[30px] pl-3 pr-1.5 rounded-full border jl-header-slab-accent flex items-center justify-between">
+                  <span className="inline-flex items-center gap-1.5 text-[10.5px] leading-none font-extrabold uppercase tracking-wider text-[var(--jl-on-primary-container)]">
+                    <Pin className="w-3 h-3 text-[var(--jl-on-primary-container)] fill-current shrink-0" />
                     <span>PINNED · {pinnedNotes.length}</span>
                   </span>
                   {renderSectionControls()}
@@ -3184,18 +3194,18 @@ export const NoteList = React.memo(function NoteList({
               </div>
             ) : isFirstAll ? (
               <div
-                className={`sticky top-0 px-1.5 pt-1.5 pb-1 bg-[#eff3fa] dark:bg-[#0b0e14] jl-surface-secondary ${
+                className={`sticky top-0 px-1.5 pt-1.5 pb-1 jl-panel-bg ${
                   pinnedNotes.length === 0 && sortMenuOpen ? 'z-30' : 'z-10'
                 }`}
               >
-                <div className="h-[30px] pl-3 pr-1.5 rounded-full border border-[#2e3852] dark:border-[#374363] bg-[#1d2436] dark:bg-[#232b40] flex items-center justify-between shadow-[0_2px_8px_rgba(15,23,42,0.24)]">
-                  <span className="text-[10.5px] leading-none font-extrabold uppercase tracking-wider text-slate-100">
+                <div className="h-[30px] pl-3 pr-1.5 rounded-full border jl-header-slab flex items-center justify-between">
+                  <span className="text-[10.5px] leading-none font-extrabold uppercase tracking-wider text-[var(--jl-heading)]">
                     ALL
                   </span>
                   {pinnedNotes.length === 0 ? (
                     renderSectionControls()
                   ) : (
-                    <span className="px-2 py-0.5 rounded-full bg-white/14 border border-white/15 text-[10px] leading-none font-bold text-slate-100 tabular-nums">
+                    <span className="px-2 py-0.5 rounded-full bg-[var(--jl-surface-container)] border border-[var(--jl-outline-variant)] text-[10px] leading-none font-bold text-[var(--jl-heading)] tabular-nums">
                       {regularNotes.length}
                     </span>
                   )}
@@ -3288,7 +3298,8 @@ export const NoteList = React.memo(function NoteList({
         return (
           <div
             ref={dockRef}
-            className="relative shrink-0 bg-gradient-to-t from-[#eff3fa] via-[#eff3fa]/95 to-transparent dark:from-[#0b0e14] dark:via-[#0b0e14]/95 px-2.5 pt-1.5 pb-[max(0.55rem,env(safe-area-inset-bottom))] select-none z-30"
+            style={{ background: 'linear-gradient(to top, var(--jl-surface), transparent)' }}
+            className="relative shrink-0 px-2.5 pt-1.5 pb-[max(0.55rem,env(safe-area-inset-bottom))] select-none z-30"
           >
             {/* M3 Expressive Floating Stadium 6-Icon Dock: All Notes | Notebooks | Tags | Calendar | Pinned | Favorites */}
             <div className="relative h-[52px] rounded-full bg-white dark:bg-zinc-900 jl-surface border border-slate-200/90 dark:border-zinc-700/85 jl-border shadow-[0_8px_22px_-6px_rgba(15,23,42,0.16)] grid grid-cols-6 items-center px-1.5 overflow-hidden">

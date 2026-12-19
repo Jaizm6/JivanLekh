@@ -137,3 +137,35 @@
   - `src/App.tsx`
   - `src/lib/__tests__/notesImporterPart4.test.tsx`
   - `docs/BUILD_LOG.md`
+
+## 2026-12-18 — PART 5 — Theme tokens, Warm Cream default, Funky skin, stitch level
+
+- **What changed**:
+  - Added theme skin engine (`src/lib/themeSkins.ts`) defining 18 canonical CSS custom property roles (`--jl-surface`, `--jl-surface-container`, `--jl-surface-container-high`, `--jl-surface-card`, `--jl-on-surface`, `--jl-heading`, `--jl-muted`, `--jl-outline`, `--jl-outline-variant`, `--jl-primary`, `--jl-on-primary`, `--jl-primary-container`, `--jl-on-primary-container`, `--jl-accent`, `--jl-on-accent`, `--jl-success`, `--jl-warning`, `--jl-danger`) across 5 skins (`warm-cream`, `emerald-classic`, `monochrome-red`, `minimal`, `funky-stitch`) × 3 modes (`light`, `dark`, `amoled` = 15 combinations).
+  - Set `warm-cream` (`#F6F4E5` cream surface, `#FFFFFF` cards, `#5C3A21` espresso primary, peach/yellow containers, bolder titles) + `light` + `where-it-fits` stitch level as the new default in `src/lib/themeSkins.ts`, `src/lib/storage.ts`, and `src/index.css`; mapped all 15 legacy `themePresetId` presets via `resolveSkinFromLegacyPresetId` / `resolveEffectiveThemeConfig` for seamless migration.
+  - Added CSS-only `data-skin`, `data-theme-mode`, and `data-stitch` (`off` / `where-it-fits` / `everywhere`) rules in `src/index.css` with dashed borders, patch-style chips, dashed dividers, sewn-button checkboxes, dashed thumbnail frames, `linear()` spring easing on `transform`/`opacity`, `prefers-reduced-motion` support, zero blur, and zero external URLs. Note editor body styles were left untouched.
+  - Replaced hard-coded dark navy/teal/brown header slabs, pale blue backgrounds, and hex progress/reminder colors with CSS tokens and `data-stitch-zone="craft"` markers across `Sidebar.tsx`, `NoteList.tsx`, `NotebooksTagsManagerView.tsx`, and `DayNotesCalendarView.tsx` (including bottom dock gradient).
+  - Added reusable eyebrow label + large title `PageHeader` (`src/components/ui/PageHeader.tsx`) and applied it to Notebooks, Tags, Journal (`DayNotesCalendarView`), and Settings (`SettingsView` hub + subpages).
+  - Extended `WorkspaceSettings` (`src/types/jivanlekh.ts`) with optional `skinId`, `themeMode`, `stitchLevel`, and `customAccentColor`; wired `applySkinToDocument` and legacy preset sync in `src/App.tsx`.
+  - Upgraded **Settings → Display & appearance** (`src/components/SettingsView.tsx`) with Light/Dark/AMOLED mode selector, 5-skin picker with live mini-preview cards, stitch details selector (`Off` / `Where it fits` / `Everywhere`), custom accent color picker with accessible foreground calculation + Reset, and JSON skin export/import with validation and visible status/error feedback (`min-h-[44px]` touch targets).
+  - Added `src/lib/__tests__/themeSystemPart5.test.tsx` (9 tests) verifying defaults, all 15 × 18 hex tokens, WCAG 2.1 contrast (≥ 4.5:1 text, ≥ 3.0:1 borders), `src/index.css` parity & reduced motion, idempotent legacy preset migration, JSON round-trip & malformed rejection, `applySkinToDocument`, hard-coded chrome hex removal, and `SettingsView` appearance controls.
+- **Verification**:
+  - `npm test`: 107/107 passed (16 test files)
+  - `npx tsc --noEmit`: ok
+  - `npm run build`: ok
+- **NOT DONE**: None.
+- **Files touched**:
+  - `src/lib/themeSkins.ts`
+  - `src/components/ui/PageHeader.tsx`
+  - `src/types/jivanlekh.ts`
+  - `src/lib/storage.ts`
+  - `src/index.css`
+  - `src/App.tsx`
+  - `src/components/Sidebar.tsx`
+  - `src/components/NoteList.tsx`
+  - `src/components/NotebooksTagsManagerView.tsx`
+  - `src/components/DayNotesCalendarView.tsx`
+  - `src/components/SettingsView.tsx`
+  - `src/lib/__tests__/themeSystemPart5.test.tsx`
+  - `docs/BUILD_LOG.md`
+

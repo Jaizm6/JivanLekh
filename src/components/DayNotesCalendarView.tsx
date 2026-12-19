@@ -11,6 +11,7 @@ import {
   Sparkles,
 } from 'lucide-react';
 import type { NoteItem, ReminderItem } from '../types/jivanlekh';
+import { PageHeader } from './ui/PageHeader';
 
 interface Props {
   notes: NoteItem[];
@@ -114,28 +115,33 @@ export function DayNotesCalendarView({
   const selectedDayReminders = remindersByIso.get(selectedIso) ?? [];
 
   return (
-    <div className="flex-1 flex flex-col min-w-0 h-full bg-slate-50 dark:bg-slate-950 overflow-y-auto">
-      {/* Sub-header action bar */}
-      <div className="px-4 py-2.5 bg-white dark:bg-slate-900 border-b border-slate-200/80 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
-          <Calendar className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
-          <span>Select any date on the calendar to view or write that day&apos;s journal entry.</span>
-        </div>
-
-        <button
-          type="button"
-          onClick={() => onOpenOrCreateDayNote(todayIso)}
-          className="h-8 px-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 shadow-2xs"
-        >
-          <Sparkles className="w-3.5 h-3.5" />
-          <span>Open Today&apos;s Note ({todayIso})</span>
-        </button>
+    <div
+      data-stitch-zone="craft"
+      className="flex-1 flex flex-col min-w-0 h-full jl-panel-bg overflow-y-auto"
+    >
+      {/* Eyebrow + Large Title Journal Header */}
+      <div className="px-4 sm:px-5 pt-4 pb-3 border-b jl-panel-card jl-stitch-divider">
+        <PageHeader
+          eyebrow="Journal"
+          title="Day Notes"
+          subtitle="Select any date on the calendar to view or write that day's journal entry."
+          actions={
+            <button
+              type="button"
+              onClick={() => onOpenOrCreateDayNote(todayIso)}
+              className="min-h-[44px] px-4 rounded-xl jl-primary-btn text-xs font-semibold inline-flex items-center gap-1.5 shadow-2xs"
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              <span>Today ({todayIso})</span>
+            </button>
+          }
+        />
       </div>
 
       {/* Main Content Grid */}
       <div className="p-3 sm:p-5 max-w-5xl w-full mx-auto grid grid-cols-1 lg:grid-cols-12 gap-4">
         {/* Compact Week Strip + Collapsible Month Calendar Card */}
-        <div className="lg:col-span-7 rounded-2xl border border-slate-200/90 dark:border-slate-800 bg-white dark:bg-slate-900 p-3.5 shadow-2xs space-y-3">
+        <div className="lg:col-span-7 rounded-2xl border jl-panel-card jl-stitch-box p-3.5 shadow-2xs space-y-3">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2 min-w-0">
               <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100 truncate">
@@ -268,7 +274,8 @@ export function DayNotesCalendarView({
                     {remCount > 0 && (
                       <span
                         title={`${remCount} reminder(s)`}
-                        className="w-1.5 h-1.5 rounded-full bg-[#f27f29]"
+                        style={{ backgroundColor: 'var(--jl-accent)' }}
+                        className="w-1.5 h-1.5 rounded-full"
                       />
                     )}
                   </div>
