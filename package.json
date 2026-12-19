@@ -33,6 +33,9 @@
     "roughjs": "^4.6.6"
   },
   "devDependencies": {
+    "@capacitor/android": "7.6.11",
+    "@capacitor/cli": "7.6.11",
+    "@capacitor/core": "7.6.11",
     "@tailwindcss/vite": "^4.3.3",
     "@types/katex": "^0.16.8",
     "@types/node": "^22.14.0",

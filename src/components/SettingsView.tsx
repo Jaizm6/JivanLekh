@@ -2514,6 +2514,14 @@ export function SettingsView({
                         Unlocked notes are sealed in local storage using a device key stored on this device next to the data. That protects against casual reading of browser storage, but it does not protect against someone who has full access to this device or browser profile.
                       </p>
                     </div>
+                    <div>
+                      <p className="font-semibold text-slate-900 dark:text-slate-100">
+                        Android automatic backup
+                      </p>
+                      <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
+                        On Android, the system&apos;s automatic app backup, if enabled in your phone settings, may copy this app&apos;s data, including the device key, to your Google account backup.
+                      </p>
+                    </div>
                   </div>
                 </SettingsCard>
 

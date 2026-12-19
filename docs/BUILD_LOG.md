@@ -66,3 +66,44 @@
   - `src/lib/workspaceAutosave.ts`
   - `src/lib/__tests__/autosaveLoadGate.test.tsx`
   - `docs/BUILD_LOG.md`
+
+## 2026-12-18 — PART 3 — Release pipeline hardening
+
+- **What changed**:
+  - Hardened `.github/workflows/build-native-apps.yml`:
+    - Workflow-level permissions set to `contents: read`; `contents: write` granted only on `publish-release`.
+    - Removed fallback password (`jivanlekh123`) and `keytool -genkeypair`/`-dname`.
+    - Tag builds (`refs/tags/v*`) validate all 4 required secrets (`ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`), decode the keystore into `${RUNNER_TEMP}/release-keystore.jks` (`chmod 600`), sign APK via `apksigner` using `--ks-pass env:` / `--key-pass env:`, sign and verify AAB via `jarsigner -storepass:env` / `-keypass:env` + `jarsigner -verify`, never echo secrets, and delete temporary keystore files in `if: always()`.
+    - Non-tag branch pushes build only a debug APK and upload it as a workflow artifact (`retention-days: 7`).
+    - Gated `publish-release` strictly on `startsWith(github.ref, 'refs/tags/v')`; removed rolling `latest` delete/recreate (`gh release delete`); excluded debug APKs from release uploads and attached AAB only after signature verification.
+    - Deleted `_npx` symlink script; Android sync runs `npx --no-install cap` from `node_modules`.
+    - Replaced `npx --yes electron-builder@...` with `npm_config_yes: "true"` + `npx electron-builder@25.1.8` (no `npx --yes`, no `npm install`).
+    - Pinned `softprops/action-gh-release` to verified commit SHA `3bb12739c298aeb8a4eeaf626c5b8d85266b0e65` (`v2.6.2`, verified via `git ls-remote`). Note: `android-actions/setup-android` (verified SHA `9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407` for `v3.2.2`) is not invoked because the workflow uses the runner's built-in `sdkmanager` step directly to avoid the prior `chmod sdkmanager` permission error.
+    - Re-enabled Linux desktop build (`ubuntu-latest`, `--linux AppImage deb`, uploading `release/*.AppImage` and `release/*.deb` with `retention-days: 7`).
+  - Added exact-pinned MIT `devDependencies` (`@capacitor/core`, `@capacitor/cli`, `@capacitor/android` at `7.6.11`, published `2026-11-25`, 23 days old), synced `package-lock.json` (`npm install --package-lock-only`), and verified `npm ci --dry-run` passes.
+  - Ran `npm audit fix` (without `--force`) and documented results in `docs/SECURITY_AUDIT.md`: 0 critical vulnerabilities, 0 production vulnerabilities (`npm audit --omit=dev`), 1 remaining dev-only high advisory (`tar@7.5.24` transitive via `@capacitor/cli@7.6.11`, not shipped or reachable at runtime).
+  - Updated `.gitignore` with `*.jks`, `*.keystore`, `keystore.properties`, `local.properties`, `google-services.json` (`bun.lock` already ignored).
+  - Updated `src/lib/__tests__/legalHousekeeping.test.ts` lockfile check to require `package-lock.json`, forbid `yarn.lock`/`pnpm-lock.yaml`/`npm-shrinkwrap.json`, require `bun.lock` in `.gitignore`, and tolerate a locally regenerated `bun.lock`.
+  - Hardened `electron/main.cjs`: enabled `sandbox: true` (alongside `contextIsolation: true`, `nodeIntegration: false`), restricted `setWindowOpenHandler` and `jivanos:open-external-pdf` `shell.openExternal` calls to `https:` only while denying all other window opens, and added `will-navigate` blocking off-origin navigation (with ephemeral `127.0.0.1` OAuth loopback bridge noted in `docs/SECURITY_AUDIT.md`).
+  - Updated `electron-builder.yml` copyright to `Copyright © 2026 Jaizm6 and contributors`.
+  - Added Android automatic app backup disclosure to `PRIVACY.md` and **Settings → About → Privacy** (`src/components/SettingsView.tsx`).
+  - Added `src/lib/__tests__/releasePipeline.test.ts` (9 static security & release pipeline checks).
+- **Verification**:
+  - `npm test`: 86/86 passed (14 test files)
+  - `npx tsc --noEmit`: ok
+  - `npm run build`: ok
+- **NOT DONE**:
+  - `android-actions/setup-android` SHA pin not added to workflow because that action is not used (workflow uses runner `sdkmanager` directly; real `v3.2.2` SHA noted above).
+- **Files touched**:
+  - `.github/workflows/build-native-apps.yml`
+  - `.gitignore`
+  - `package.json`
+  - `package-lock.json`
+  - `electron/main.cjs`
+  - `electron-builder.yml`
+  - `PRIVACY.md`
+  - `src/components/SettingsView.tsx`
+  - `src/lib/__tests__/legalHousekeeping.test.ts`
+  - `src/lib/__tests__/releasePipeline.test.ts`
+  - `docs/SECURITY_AUDIT.md`
+  - `docs/BUILD_LOG.md`

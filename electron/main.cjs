@@ -42,20 +42,71 @@ function createMainWindow() {
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
       nodeIntegration: false,
-      sandbox: false,
+      sandbox: true,
     },
   });
 
-  // Open external links in the user's default OS browser / handler
-  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
-    if (url.startsWith('http://') || url.startsWith('https://') || url.startsWith('mailto:')) {
-      shell.openExternal(url);
-      return { action: 'deny' };
+  const devServerUrl = process.env.ELECTRON_START_URL;
+  const allowedOrigin = (() => {
+    if (!devServerUrl) return null;
+    try {
+      return new URL(devServerUrl).origin;
+    } catch {
+      return null;
     }
-    return { action: 'allow' };
+  })();
+  const distDir = path.resolve(__dirname, '../dist');
+
+  function isHttpsUrl(rawUrl) {
+    try {
+      return new URL(String(rawUrl)).protocol === 'https:';
+    } catch {
+      return false;
+    }
+  }
+
+  function isAllowedAppUrl(rawUrl) {
+    try {
+      const parsed = new URL(String(rawUrl));
+      if (allowedOrigin) {
+        return parsed.origin === allowedOrigin;
+      }
+      if (parsed.protocol === 'file:') {
+        const targetPath = path.resolve(decodeURIComponent(parsed.pathname));
+        // On Windows file URLs produce leading /C:/...
+        const normalizedTarget =
+          process.platform === 'win32' && /^\/[A-Za-z]:/.test(targetPath)
+            ? path.resolve(targetPath.slice(1))
+            : targetPath;
+        return (
+          normalizedTarget === path.join(distDir, 'index.html') ||
+          normalizedTarget.startsWith(distDir + path.sep)
+        );
+      }
+      return false;
+    } catch {
+      return false;
+    }
+  }
+
+  // Open only https: external links in the OS browser; deny all other window opens
+  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+    if (isHttpsUrl(url)) {
+      shell.openExternal(url);
+    }
+    return { action: 'deny' };
   });
 
-  const devServerUrl = process.env.ELECTRON_START_URL;
+  // Block any off-origin navigation inside the Electron window
+  mainWindow.webContents.on('will-navigate', (event, url) => {
+    if (!isAllowedAppUrl(url)) {
+      event.preventDefault();
+      if (isHttpsUrl(url)) {
+        shell.openExternal(url);
+      }
+    }
+  });
+
   if (devServerUrl) {
     mainWindow.loadURL(devServerUrl);
   } else {
@@ -169,9 +220,18 @@ ipcMain.handle('jivanos:open-external-pdf', async (_event, payload) => {
   try {
     const url = String(payload?.url || '');
     if (!url) return false;
-    if (url.startsWith('http://') || url.startsWith('https://')) {
+    let parsed = null;
+    try {
+      parsed = new URL(url);
+    } catch {
+      parsed = null;
+    }
+    if (parsed && parsed.protocol === 'https:') {
       await shell.openExternal(url);
       return true;
+    }
+    if (parsed && parsed.protocol === 'http:') {
+      return false;
     }
     if (url.startsWith('file://')) {
       await shell.openPath(url.replace(/^file:\/\//, ''));

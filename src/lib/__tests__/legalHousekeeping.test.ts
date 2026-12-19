@@ -213,20 +213,21 @@ describe('Step 8b: license, dependency hygiene, asset cleanup, and neutral provi
 });
 
 describe('Step 8c: single lockfile, CI npm ci hygiene, and single version source', () => {
-  it('(a) repo root has exactly one lockfile (package-lock.json)', () => {
+  it('(a) repo requires package-lock.json, forbids yarn.lock/pnpm-lock.yaml, and ignores bun.lock', () => {
     const rootDir = process.cwd();
-    const lockfileCandidates = [
-      'package-lock.json',
-      'bun.lock',
-      'bun.lockb',
-      'yarn.lock',
-      'pnpm-lock.yaml',
-      'npm-shrinkwrap.json',
-    ];
-    const present = lockfileCandidates.filter((name) =>
+    expect(fs.existsSync(path.join(rootDir, 'package-lock.json'))).toBe(true);
+
+    const forbiddenLockfiles = ['yarn.lock', 'pnpm-lock.yaml', 'npm-shrinkwrap.json'];
+    const presentForbidden = forbiddenLockfiles.filter((name) =>
       fs.existsSync(path.join(rootDir, name))
     );
-    expect(present).toEqual(['package-lock.json']);
+    expect(presentForbidden).toEqual([]);
+
+    const gitignoreLines = fs
+      .readFileSync(path.join(rootDir, '.gitignore'), 'utf8')
+      .split(/\r?\n/)
+      .map((line) => line.trim());
+    expect(gitignoreLines).toContain('bun.lock');
   });
 
   it('(b) CI workflow files use npm ci and do not use npm install', () => {
