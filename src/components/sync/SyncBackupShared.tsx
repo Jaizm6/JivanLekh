@@ -905,8 +905,12 @@ export function SyncBackupAdvancedSection({
         </span>
       </button>
 
-      {open && (
-        <div className="space-y-3 pt-1">
+      <div
+        data-expanded={open ? 'true' : 'false'}
+        aria-hidden={!open}
+        className="jl-collapse-grid"
+      >
+        <div className="jl-collapse-inner space-y-3 pt-1">
           <div className="rounded-2xl border jl-panel-card divide-y divide-[var(--jl-outline-variant)] overflow-hidden">
             <div className="p-3.5 flex items-center justify-between gap-3">
               <div className="min-w-0">
@@ -919,6 +923,7 @@ export function SyncBackupAdvancedSection({
               </div>
               <button
                 type="button"
+                tabIndex={open ? undefined : -1}
                 onClick={onOpenSyncRules}
                 className="min-h-[44px] px-3.5 rounded-xl border border-[var(--jl-outline-variant)] jl-panel-bg text-[var(--jl-heading)] text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
               >
@@ -939,6 +944,7 @@ export function SyncBackupAdvancedSection({
               </div>
               <button
                 type="button"
+                tabIndex={open ? undefined : -1}
                 onClick={onOpenBackupRules}
                 className="min-h-[44px] px-3.5 rounded-xl border border-[var(--jl-outline-variant)] jl-panel-bg text-[var(--jl-heading)] text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
               >
@@ -959,6 +965,7 @@ export function SyncBackupAdvancedSection({
                 </div>
                 <button
                   type="button"
+                  tabIndex={open ? undefined : -1}
                   onClick={onOpenDiagnostics}
                   className="min-h-[44px] px-3.5 rounded-xl border border-[var(--jl-outline-variant)] jl-panel-bg text-[var(--jl-heading)] text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
                 >
@@ -971,7 +978,7 @@ export function SyncBackupAdvancedSection({
 
           {children}
         </div>
-      )}
+      </div>
     </section>
   );
 }

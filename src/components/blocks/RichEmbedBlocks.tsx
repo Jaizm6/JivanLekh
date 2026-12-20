@@ -1227,7 +1227,7 @@ export function MermaidDiagramBlock({
                   type="button"
                   onClick={() => onChangePayload(preset.code)}
                   title={preset.hint}
-                  className={`flex flex-col items-center justify-center gap-0.5 px-1 py-1.5 rounded-xl border text-center transition-all min-w-0 ${
+                  className={`flex flex-col items-center justify-center gap-0.5 px-1 py-1.5 rounded-xl border text-center m3-spring min-w-0 ${
                     isSelected
                       ? 'border-teal-500 bg-teal-50/80 dark:bg-teal-950/40 text-teal-800 dark:text-teal-200 shadow-2xs ring-1 ring-teal-500/30'
                       : 'border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900/70 text-slate-600 dark:text-slate-400 hover:border-slate-300 dark:hover:border-slate-700'

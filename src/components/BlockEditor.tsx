@@ -96,6 +96,7 @@ import {
   convertNetworkPayloadToExcaliScene,
   convertSketchStrokesToExcaliScene,
 } from './blocks/excaliself/legacyBridge';
+import { spawnCompletionBurst } from '../utils/motion';
 export {
   BULLET_LIST_STYLES,
   type BlockType,
@@ -4461,11 +4462,13 @@ function ColumnsBlock({
                                   type="checkbox"
                                   disabled={readOnly}
                                   checked={Boolean(child.checked)}
-                                  onChange={(e) =>
+                                  onChange={(e) => {
+                                    const nextChecked = e.target.checked;
+                                    if (nextChecked) spawnCompletionBurst(e.currentTarget);
                                     updateInnerBlock(colIdx, child.id, {
-                                      checked: e.target.checked,
-                                    })
-                                  }
+                                      checked: nextChecked,
+                                    });
+                                  }}
                                   className="mt-1.5 h-3.5 w-3.5 accent-emerald-600 shrink-0"
                                 />
                               )}
@@ -4559,7 +4562,7 @@ function ColumnsBlock({
                           {isSlashHere && (
                             <div
                               data-col-slash-menu="true"
-                              className="absolute left-0 top-full mt-1 w-60 max-w-[82vw] rounded-xl border border-slate-200 dark:border-slate-700 bg-white/98 dark:bg-slate-900/98 backdrop-blur-md shadow-xl p-1 z-50 max-h-56 overflow-y-auto grid grid-cols-2 gap-0.5"
+                              className="absolute left-0 top-full mt-1 w-60 max-w-[82vw] rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-xl p-1 z-50 max-h-56 overflow-y-auto grid grid-cols-2 gap-0.5"
                             >
                               {filteredChildSlash.length === 0 ? (
                                 <p className="col-span-2 px-2 py-1.5 text-[11px] text-slate-400">
@@ -4956,7 +4959,7 @@ const BlockRow = memo(function BlockRow({
       onPointerDownCapture={(e) => onRowPointerDownCapture(e, block.id)}
       onClick={(e) => onRowClick(e, block.id)}
       onContextMenu={(e) => onRowContextMenu(e, block.id)}
-      className={`group relative flex items-start gap-1 rounded-lg px-1 -mx-1 transition-all ${
+      className={`group relative flex items-start gap-1 rounded-lg px-1 -mx-1 transition-opacity ${
         isSlashHere || isMenuOpen ? '' : 'jl-block-cv '
       }${
         isDragged
@@ -5683,9 +5686,11 @@ const BlockRow = memo(function BlockRow({
                   type="checkbox"
                   disabled={readOnly}
                   checked={Boolean(block.checked)}
-                  onChange={(e) =>
-                    onUpdateBlock(block.id, { checked: e.target.checked })
-                  }
+                  onChange={(e) => {
+                    const nextChecked = e.target.checked;
+                    if (nextChecked) spawnCompletionBurst(e.currentTarget);
+                    onUpdateBlock(block.id, { checked: nextChecked });
+                  }}
                   className="h-4 w-4 accent-emerald-600 shrink-0"
                 />
               </span>
@@ -5802,7 +5807,7 @@ const BlockRow = memo(function BlockRow({
               slashMenuState.placement === 'up'
                 ? 'bottom-full mb-1.5'
                 : 'top-full mt-1.5'
-            } w-[308px] sm:w-[372px] max-w-[calc(100vw-24px)] rounded-2xl border border-slate-200 dark:border-slate-700 bg-white/98 dark:bg-slate-900/98 backdrop-blur-md shadow-2xl py-1.5 z-50 max-h-68 overflow-y-auto`}
+            } w-[308px] sm:w-[372px] max-w-[calc(100vw-24px)] rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-2xl py-1.5 z-50 max-h-68 overflow-y-auto`}
           >
             <div className="px-3 py-1 flex items-center justify-between border-b border-slate-100 dark:border-slate-800">
               <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
@@ -10144,7 +10149,7 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
           data-selection-bar="true"
           onPointerDown={(e) => e.preventDefault()}
           onMouseDown={(e) => e.preventDefault()}
-          className="sticky bottom-2 z-30 mt-3 px-2.5 py-1.5 rounded-2xl bg-sky-50/95 dark:bg-sky-950/95 border border-sky-200 dark:border-sky-800/80 text-xs text-sky-900 dark:text-sky-100 flex items-center justify-between gap-1.5 shadow-lg backdrop-blur-sm select-none"
+          className="sticky bottom-2 z-30 mt-3 px-2.5 py-1.5 rounded-2xl bg-sky-50 dark:bg-sky-950 border border-sky-200 dark:border-sky-800/80 text-xs text-sky-900 dark:text-sky-100 flex items-center justify-between gap-1.5 shadow-lg select-none"
         >
           <span className="font-semibold tabular-nums truncate pl-1 text-[11px]">
             {selectedBlockIds.length > 0
@@ -10329,7 +10334,7 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
             top: `${Math.max(56, Math.min(window.innerHeight - 60, activeLinkBar.top))}px`,
             left: `${activeLinkBar.left}px`,
           }}
-          className="fixed z-50 max-w-[calc(100vw-24px)] rounded-xl border border-slate-200/90 dark:border-slate-700 bg-white/98 dark:bg-slate-900/98 backdrop-blur-md shadow-xl px-2 py-1.5 flex items-center gap-1.5 text-xs"
+          className="fixed z-50 max-w-[calc(100vw-24px)] rounded-xl border border-slate-200/90 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-xl px-2 py-1.5 flex items-center gap-1.5 text-xs"
         >
           {activeLinkBar.noteId ? (
             <button

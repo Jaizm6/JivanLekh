@@ -983,7 +983,7 @@ export const NetworkTopologyBlock = React.memo(function NetworkTopologyBlock({
                 setLocalUnlock(true);
                 onRequestUnlockEdit?.();
               }}
-              className="pointer-events-auto h-8 px-3.5 rounded-full border border-emerald-400/80 bg-white/95 dark:bg-slate-900/95 hover:bg-emerald-50 dark:hover:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 shadow-lg text-xs font-semibold inline-flex items-center gap-1.5 backdrop-blur-sm"
+              className="pointer-events-auto h-8 px-3.5 rounded-full border border-emerald-400/80 bg-white dark:bg-slate-900 hover:bg-emerald-50 dark:hover:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 shadow-lg text-xs font-semibold inline-flex items-center gap-1.5"
             >
               <Unlock className="w-3.5 h-3.5" />
               <span>Tap to Edit</span>

@@ -230,8 +230,8 @@ export function VoiceMemoBlock({
           {waveform.map((h, idx) => (
             <span
               key={idx}
-              className="w-1 rounded-full bg-rose-500 transition-all duration-100"
-              style={{ height: `${h}px` }}
+              className="w-1 h-7 rounded-full bg-rose-500 transition-transform duration-100 origin-center"
+              style={{ transform: `scaleY(${Math.max(0.12, Math.min(1, h / 28)).toFixed(3)})` }}
             />
           ))}
         </div>

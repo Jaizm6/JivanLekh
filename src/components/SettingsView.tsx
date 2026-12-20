@@ -46,6 +46,11 @@ import {
   type StitchLevel,
   type ThemeMode,
 } from '../lib/themeSkins';
+import {
+  applyPerformanceModeToDocument,
+  shouldEnablePerfLite,
+  type PerformanceModeSetting,
+} from '../utils/motion';
 import { PageHeader } from './ui/PageHeader';
 import {
   getProviderName,
@@ -285,7 +290,7 @@ function MiniWorkspacePreview({
       className="flex flex-col items-center gap-2 group w-full text-left"
     >
       <div
-        className={`w-full rounded-[18px] border-2 overflow-hidden transition-all shadow-xs ${
+        className={`w-full rounded-[18px] border-2 overflow-hidden transition-opacity shadow-xs ${
           active
             ? 'border-emerald-500 ring-2 ring-emerald-500/20'
             : 'border-slate-200 dark:border-slate-700 opacity-85 group-hover:opacity-100'
@@ -1222,7 +1227,7 @@ export function SettingsView({
           </div>
         ) : (
           /* ===================== JIVANOS IN-PAGE SUBSCREENS ===================== */
-          <div key={activeSection} className="space-y-4 w-full min-w-0 m3-page-enter">
+          <div key={activeSection} className="space-y-4 w-full min-w-0 jl-detail-tab-panel">
             <SettingsSubpageHeader
               title={sectionTitles[activeSection]}
               onBack={() =>
@@ -1581,7 +1586,7 @@ export function SettingsView({
                             onClick={() =>
                               onUpdateSettings({ appLogoId: logo.id })
                             }
-                            className={`relative flex flex-col items-center gap-2 p-3 rounded-2xl border text-center transition-all ${
+                            className={`relative flex flex-col items-center gap-2 p-3 rounded-2xl border text-center m3-spring ${
                               isSelected
                                 ? 'border-emerald-500 ring-2 ring-emerald-500/80 bg-emerald-50/60 dark:bg-emerald-950/30'
                                 : 'border-slate-200 dark:border-slate-700/80 bg-slate-50/70 dark:bg-slate-800/40 hover:border-slate-300 dark:hover:border-slate-600'
@@ -1627,7 +1632,7 @@ export function SettingsView({
                             setDraftPalette(pal);
                             onSelectThemePalette(pal);
                           }}
-                          className={`p-2.5 rounded-2xl border text-left transition-all m3-spring active:scale-[0.97] space-y-2 ${
+                          className={`p-2.5 rounded-2xl border text-left m3-spring space-y-2 ${
                             isActive
                               ? 'ring-2 ring-emerald-500 border-emerald-500 shadow-xs'
                               : 'border-slate-200 dark:border-slate-700 hover:border-slate-300'
@@ -1684,7 +1689,7 @@ export function SettingsView({
                             setDraftPalette(pal);
                             onSelectThemePalette(pal);
                           }}
-                          className={`p-2.5 rounded-2xl border text-left transition-all m3-spring active:scale-[0.97] space-y-2 ${
+                          className={`p-2.5 rounded-2xl border text-left m3-spring space-y-2 ${
                             isActive
                               ? 'ring-2 ring-emerald-500 border-emerald-500 shadow-xs'
                               : 'border-slate-200 dark:border-slate-700 hover:border-slate-600'
@@ -1743,6 +1748,63 @@ export function SettingsView({
                       />
                     }
                   />
+                </SettingsCard>
+
+                {/* Motion & Performance Lite */}
+                <SettingsCard caption="Motion & Performance">
+                  <div className="p-3.5 sm:p-4 space-y-2.5">
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <p className="text-[13.5px] font-semibold text-[var(--jl-heading)]">
+                          Performance Lite
+                        </p>
+                        <p className="text-[11.5px] text-[var(--jl-muted)]">
+                          Plain 150ms ease-out transitions with stagger and bursts off. Auto enables on low-end devices.
+                        </p>
+                      </div>
+                      <span className="text-[11px] font-bold px-2 py-0.5 rounded-md bg-[var(--jl-surface-container)] text-[var(--jl-heading)] shrink-0">
+                        {shouldEnablePerfLite(settings.performanceMode ?? 'auto')
+                          ? 'Lite active'
+                          : 'Standard'}
+                      </span>
+                    </div>
+                    <div
+                      role="radiogroup"
+                      aria-label="Performance Lite mode"
+                      className="grid grid-cols-3 gap-2"
+                    >
+                      {(
+                        [
+                          { id: 'auto', label: 'Auto' },
+                          { id: 'on', label: 'On' },
+                          { id: 'off', label: 'Off' },
+                        ] as Array<{ id: PerformanceModeSetting; label: string }>
+                      ).map((opt) => {
+                        const currentPref = settings.performanceMode ?? 'auto';
+                        const selected = currentPref === opt.id;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            role="radio"
+                            aria-checked={selected}
+                            data-testid={`perf-mode-${opt.id}`}
+                            onClick={() => {
+                              applyPerformanceModeToDocument(opt.id);
+                              onUpdateSettings({ performanceMode: opt.id });
+                            }}
+                            className={`min-h-[44px] px-3 rounded-xl border text-xs font-bold m3-spring ${
+                              selected
+                                ? 'jl-primary-btn border-transparent'
+                                : 'jl-panel-bg border-[var(--jl-outline-variant)] text-[var(--jl-on-surface)]'
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
                 </SettingsCard>
               </div>
             )}
@@ -2278,17 +2340,24 @@ export function SettingsView({
                           </span>
                         </div>
 
-                        <div className="h-2.5 w-full rounded-full bg-[var(--jl-surface-container)] overflow-hidden flex gap-0.5 p-0.5">
-                          {vaultStorageBreakdown.segments.map((seg) =>
-                            seg.bytes > 0 ? (
+                        <div className="h-2.5 w-full rounded-full bg-[var(--jl-surface-container)] overflow-hidden p-0.5 relative">
+                          {vaultStorageBreakdown.segments.map((seg, idx) => {
+                            if (seg.bytes <= 0) return null;
+                            const priorPct = vaultStorageBreakdown.segments
+                              .slice(0, idx)
+                              .reduce((sum, item) => sum + (item.bytes > 0 ? item.pct : 0), 0);
+                            return (
                               <div
                                 key={seg.id}
-                                className={`h-full rounded-full ${seg.colorClass} transition-all duration-300`}
-                                style={{ width: `${seg.pct}%` }}
+                                className={`h-full rounded-full ${seg.colorClass} jl-progress-fill absolute inset-y-0.5 left-0.5 right-0.5`}
+                                style={{
+                                  transform: `translate3d(${priorPct}%, 0, 0) scaleX(${Math.max(0.02, Math.min(1, seg.pct / 100))})`,
+                                  transformOrigin: 'left center',
+                                }}
                                 title={`${seg.label}: ${vaultStorageBreakdown.formatBytes(seg.bytes)}`}
                               />
-                            ) : null
-                          )}
+                            );
+                          })}
                         </div>
 
                         <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
@@ -2345,7 +2414,8 @@ export function SettingsView({
                           <div className="h-2.5 w-full rounded-full bg-[var(--jl-surface-container)] overflow-hidden p-0.5">
                             <div
                               style={{
-                                width: `${Math.max(2, localStorageUsage.percentUsed)}%`,
+                                transform: `scaleX(${Math.max(0.02, Math.min(1, localStorageUsage.percentUsed / 100))})`,
+                                transformOrigin: 'left center',
                                 backgroundColor:
                                   localStorageUsage.percentUsed >= 90
                                     ? 'var(--jl-danger)'
@@ -2353,7 +2423,7 @@ export function SettingsView({
                                       ? 'var(--jl-warning)'
                                       : 'var(--jl-success)',
                               }}
-                              className="h-full rounded-full transition-all duration-300"
+                              className="h-full rounded-full jl-progress-fill"
                             />
                           </div>
                         </div>

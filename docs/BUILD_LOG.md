@@ -234,3 +234,66 @@
   - `src/components/Sidebar.tsx`
   - `src/lib/__tests__/taxonomyAndMdzPart7.test.tsx`
   - `docs/BUILD_LOG.md`
+
+## 2026-12-20 — PART 8 — Shared Motion & 1:1 Gesture System
+
+- **What changed**:
+  - Created shared zero-dependency compositor motion & 1:1 gesture engine (`src/utils/motion.ts`) using WAAPI + CSS transitions:
+    - Shared durations & easings (`micro: 140ms`, `press: 160ms`, `tab: 160ms`, `detailTab: 160ms`, `drawerOpen/sheetOpen: 260ms`, `drawerClose/sheetClose: 225ms`, `toastOpen: 240ms`, `toastClose: 200ms`, `badgePop: 180ms`, `burst: 600ms`, `reducedFade: 100ms`, `lite: 150ms`).
+    - Overshoot floating spring (`cubic-bezier(0.34, 1.56, 0.64, 1)`) restricted strictly to floating controls; edge-anchored drawers/sheets use critically damped `cubic-bezier(0.22, 1, 0.36, 1)` clamped strictly `[0, 1]`.
+    - Unified `createGestureSheetController` state machine (`closed`, `dragging`, `opening`, `open`, `closing`) driving both button open/close and 1:1 Pointer Capture swipe open/close, settling on velocity `> 0.5 px/ms` or travel `> 38%` with mid-flight interruption and stale-pause guard.
+    - Completion burst helper (`spawnCompletionBurst`, max 20 particles, 600ms, transform/opacity only) and star/badge pop (`popStarOrBadge`, 180ms).
+    - First-render-only list stagger helpers (`<= 12` items, `20ms` step) and synchronous image cache helpers (`isImageCachedSync`, `markImageCached`, `preloadImageEagerSync`).
+    - Low-end device detection + Performance Lite (`auto`/`on`/`off`) document attribute (`data-perf="lite"`).
+  - Updated `src/index.css` with compositor-only motion tokens, press `:active { transform: scale(0.97) }`, tab/detail-tab keyframes, `grid-template-rows: 0fr -> 1fr` collapse, `scaleX`/`scaleY` progress bars, `html[data-perf="lite"]` (`150ms ease-out`, zero stagger/bursts), and `@media (prefers-reduced-motion: reduce)` (`100ms` opacity fades only, zero springs/stagger/particles), while preserving `--jl-spring-linear` CSS `linear(...)` parity for Part 5.
+  - Added reusable `SwipeableSheet` (`src/components/ui/SwipeableSheet.tsx`) and `SwipeableToast` (`src/components/ui/SwipeableToast.tsx`) powered by `createGestureSheetController` + Pointer Capture, and updated `useDrawerSwipe.ts`, modal sheets (`BackupRulesModal`, `SyncRulesModal`, `ProviderConnectModal`, `RestoreSnapshotModal`, `NoteList` Filter & Sort sheet), and `NoteEditor` toast/star/tabs/ToC indicator.
+  - Removed all `backdrop-blur-*` and `transition-all` classes across `src/` components and converted width/height/left/top animations & progress/meter bars to compositor `transform: scaleX/Y` and `grid-template-rows: 0fr -> 1fr` (`SyncBackupShared`, `SettingsView`, `NoteList`, `ExcalidrawCanvas`, `ExpenseChecklistBlock`, `VoiceMemoBlock`, `MindMapExtras`, `ChartBlock`, `VideoEmbedBlock`, etc.).
+  - Updated `NoteList.tsx` to pre-bucket `[...pinned, ...regular]` for O(1) filter switching, keep the main list and visited dock tab containers mounted across tab switches with per-tab `scrollTop` preservation, stagger only on initial render, and use `loading="eager"` + synchronous decoded image cache in `notebookCovers.tsx`, `JivanlekhLogo.tsx`, `MindMapBlock.tsx`, and `MindMapExtras.tsx`.
+  - Added `performanceMode?: 'auto' | 'on' | 'off'` setting in `WorkspaceSettings` (`src/types/jivanlekh.ts`), `App.tsx`, and **Settings → Appearance → Motion & Performance** (`SettingsView.tsx`).
+  - Wired completion bursts on task completion (`BlockEditor.tsx`, `ExpenseChecklistBlock.tsx`).
+  - Added `src/lib/__tests__/motionSystem.test.tsx` (13 tests) covering duration/easing tokens, WAAPI compositor transforms, reduced motion & lite profiles, completion bursts, unified gesture state machine & mid-flight interruption, `SwipeableSheet`, `SwipeableToast`, first-render stagger, synchronous image cache, keep-mounted `NoteList` tabs, `SettingsView` Performance Lite toggle, and codebase-wide CSS invariants (`zero backdrop-blur-*`, `zero transition-all`).
+- **Verification**:
+  - `npm test`: 135/135 passed (19 test files)
+  - `npx tsc --noEmit`: ok
+  - `npm run build`: ok
+- **NOT DONE**: None.
+- **Files touched**:
+  - `src/utils/motion.ts`
+  - `src/index.css`
+  - `src/types/jivanlekh.ts`
+  - `src/App.tsx`
+  - `src/hooks/useDrawerSwipe.ts`
+  - `src/components/ui/SwipeableSheet.tsx`
+  - `src/components/ui/SwipeableToast.tsx`
+  - `src/components/NoteList.tsx`
+  - `src/components/NoteEditor.tsx`
+  - `src/components/SettingsView.tsx`
+  - `src/components/BlockEditor.tsx`
+  - `src/components/BackupRulesModal.tsx`
+  - `src/components/SyncRulesModal.tsx`
+  - `src/components/ProviderConnectModal.tsx`
+  - `src/components/RestoreSnapshotModal.tsx`
+  - `src/components/sync/SyncBackupShared.tsx`
+  - `src/components/DayNotesCalendarView.tsx`
+  - `src/components/DeleteWorkspaceModal.tsx`
+  - `src/components/FloatingPopupNote.tsx`
+  - `src/components/JivanlekhLogo.tsx`
+  - `src/components/KnowledgeGraphView.tsx`
+  - `src/components/NotebooksTagsManagerView.tsx`
+  - `src/components/Sidebar.tsx`
+  - `src/components/ThemePickerModal.tsx`
+  - `src/components/TrashBinView.tsx`
+  - `src/components/ui/CustomColorCodeButton.tsx`
+  - `src/components/blocks/ChartBlock.tsx`
+  - `src/components/blocks/ExpenseChecklistBlock.tsx`
+  - `src/components/blocks/MindMapBlock.tsx`
+  - `src/components/blocks/mindmap/MindMapExtras.tsx`
+  - `src/components/blocks/NetworkTopologyBlock.tsx`
+  - `src/components/blocks/RichEmbedBlocks.tsx`
+  - `src/components/blocks/SketchpadBlock.tsx`
+  - `src/components/blocks/VideoEmbedBlock.tsx`
+  - `src/components/blocks/VoiceMemoBlock.tsx`
+  - `src/components/blocks/excaliself/ExcalidrawCanvas.tsx`
+  - `src/lib/notebookCovers.tsx`
+  - `src/lib/__tests__/motionSystem.test.tsx`
+  - `docs/BUILD_LOG.md`

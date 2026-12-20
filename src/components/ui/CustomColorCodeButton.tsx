@@ -585,7 +585,7 @@ export const CustomColorCodeButton: React.FC<CustomColorCodeButtonProps> = ({
             onMouseDown={(e) => e.stopPropagation()}
             onClick={(e) => e.stopPropagation()}
             style={{ top: `${coords.top}px`, left: `${coords.left}px` }}
-            className="fixed z-[9999] w-[256px] rounded-2xl border border-slate-200 dark:border-slate-700 bg-white/98 dark:bg-slate-900/98 backdrop-blur-md shadow-2xl p-3 text-[11px]"
+            className="fixed z-[9999] w-[256px] rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-2xl p-3 text-[11px]"
           >
             <ModernColorPickerPanel
               value={safeHex}

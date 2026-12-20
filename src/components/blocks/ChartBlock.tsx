@@ -1362,9 +1362,9 @@ export const ChartBlock = React.memo(function ChartBlock({
                 </div>
                 <div className="h-3 rounded-full bg-slate-200/75 dark:bg-slate-800 overflow-hidden relative">
                   <div
-                    className="h-full rounded-full transition-all duration-300"
+                    className="h-full w-full rounded-full jl-progress-fill"
                     style={{
-                      width: `${pctOfMax}%`,
+                      transform: `scaleX(${Math.max(0, Math.min(1, pctOfMax / 100))})`,
                       backgroundColor: d.color,
                     }}
                   />
@@ -1373,8 +1373,8 @@ export const ChartBlock = React.memo(function ChartBlock({
                   <div className="mt-1 flex items-center gap-2">
                     <div className="flex-1 h-1.5 rounded-full bg-slate-200/50 dark:bg-slate-800 overflow-hidden">
                       <div
-                        className="h-full rounded-full bg-slate-400 dark:bg-slate-500"
-                        style={{ width: `${pct2}%` }}
+                        className="h-full w-full rounded-full bg-slate-400 dark:bg-slate-500 jl-progress-fill"
+                        style={{ transform: `scaleX(${Math.max(0, Math.min(1, pct2 / 100))})` }}
                       />
                     </div>
                     <span className="text-[10px] font-mono text-slate-400">
@@ -2458,7 +2458,7 @@ export const ChartBlock = React.memo(function ChartBlock({
                   type="button"
                   onClick={() => commit({ variant: opt.id })}
                   title={opt.hint}
-                  className={`flex flex-col items-center justify-center gap-0.5 px-1 py-1.5 rounded-xl border text-center transition-all min-w-0 ${
+                  className={`flex flex-col items-center justify-center gap-0.5 px-1 py-1.5 rounded-xl border text-center m3-spring min-w-0 ${
                     isSelected
                       ? 'border-emerald-500 bg-emerald-50/90 dark:bg-emerald-950/50 text-emerald-800 dark:text-teal-200 shadow-2xs ring-1 ring-emerald-500/30'
                       : 'border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900/70 text-slate-600 dark:text-slate-400 hover:border-slate-300 dark:hover:border-slate-700'

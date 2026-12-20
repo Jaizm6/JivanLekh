@@ -320,7 +320,7 @@ export function FloatingPopupNote({
     return (
       <div
         data-no-drawer-swipe="true"
-        className="fixed bottom-11 right-4 z-40 rounded-2xl border border-slate-200 dark:border-slate-700 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md shadow-xl px-3 py-2 flex items-center gap-2.5"
+        className="fixed bottom-11 right-4 z-40 rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-xl px-3 py-2 flex items-center gap-2.5"
       >
         <StickyNote className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
         <span className="text-xs font-semibold text-slate-800 dark:text-slate-100">
@@ -349,7 +349,7 @@ export function FloatingPopupNote({
   return (
     <div
       data-no-drawer-swipe="true"
-      className="fixed bottom-11 right-3 sm:right-5 z-40 w-[min(22rem,calc(100vw-1.5rem))] rounded-2xl border border-slate-200/90 dark:border-slate-700/90 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md shadow-2xl flex flex-col overflow-hidden"
+      className="fixed bottom-11 right-3 sm:right-5 z-40 w-[min(22rem,calc(100vw-1.5rem))] rounded-2xl border border-slate-200/90 dark:border-slate-700/90 bg-white dark:bg-slate-900 shadow-2xl flex flex-col overflow-hidden"
     >
       {/* Compact Header */}
       <div className="px-3 py-2 border-b border-slate-200/80 dark:border-slate-800 flex items-center justify-between gap-2 bg-slate-50/80 dark:bg-slate-950/60">

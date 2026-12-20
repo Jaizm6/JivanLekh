@@ -1060,7 +1060,7 @@ export function Sidebar({
                     }`}
                   />
                   <span>Notebooks</span>
-                  <ChevronRight className="w-3 h-3 opacity-50 group-hover:opacity-100 group-hover:translate-x-0.5 transition-all" />
+                  <ChevronRight className="w-3 h-3 opacity-50 group-hover:opacity-100 group-hover:translate-x-0.5 transition-[transform,opacity] duration-150" />
                 </button>
                 <span className="w-6 text-center text-[11px] font-bold text-slate-400 dark:text-zinc-500 tabular-nums shrink-0">
                   {notebooks.length}

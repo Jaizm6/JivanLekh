@@ -6,6 +6,7 @@ import {
   summarizeExpenseRows,
   type ExpenseChecklistRow,
 } from '../../lib/expenseParser';
+import { spawnCompletionBurst } from '../../utils/motion';
 
 interface Props {
   currency: string;
@@ -120,8 +121,11 @@ export function ExpenseChecklistBlock({
       {/* Progress Bar */}
       <div className="h-1 w-full bg-blue-200/70 dark:bg-blue-950/60 overflow-hidden">
         <div
-          className="h-full bg-blue-600 dark:bg-blue-500 transition-all duration-300"
-          style={{ width: `${progressPct}%` }}
+          className="h-full bg-blue-600 dark:bg-blue-500 jl-progress-fill"
+          style={{
+            transform: `scaleX(${Math.max(0, Math.min(1, progressPct / 100))})`,
+            transformOrigin: 'left center',
+          }}
         />
       </div>
 
@@ -138,7 +142,11 @@ export function ExpenseChecklistBlock({
                 type="checkbox"
                 disabled={readOnly}
                 checked={row.checked}
-                onChange={(e) => updateRow(row.id, { checked: e.target.checked })}
+                onChange={(e) => {
+                  const nextChecked = e.target.checked;
+                  if (nextChecked) spawnCompletionBurst(e.currentTarget);
+                  updateRow(row.id, { checked: nextChecked });
+                }}
                 className="h-4 w-4 accent-blue-600 shrink-0"
               />
               <input

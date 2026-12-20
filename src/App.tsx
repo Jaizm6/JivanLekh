@@ -224,6 +224,7 @@ import {
   resolveEffectiveThemeConfig,
   resolveSkinFromLegacyPresetId,
 } from './lib/themeSkins';
+import { applyPerformanceModeToDocument } from './utils/motion';
 
 function hasRealNoteChange(base: NoteItem, patch: Partial<NoteItem>): boolean {
   for (const key of Object.keys(patch) as (keyof NoteItem)[]) {
@@ -1285,6 +1286,10 @@ function AppWorkspace({
     applyThemePaletteToDocument(activePalette);
     applySkinToDocument(effectiveThemeConfig);
   }, [activePalette, effectiveThemeConfig]);
+
+  useEffect(() => {
+    applyPerformanceModeToDocument(workspace.settings?.performanceMode ?? 'auto');
+  }, [workspace.settings?.performanceMode]);
 
   useEffect(() => {
     applyAppLogoFavicon(workspace.settings?.appLogoId);
@@ -6285,7 +6290,7 @@ function AppWorkspace({
 
         return (
           <div
-            className="fixed inset-0 z-[100] bg-slate-950/55 backdrop-blur-xs flex items-center justify-center p-4"
+            className="fixed inset-0 z-[100] bg-slate-950/60 jl-backdrop-enter flex items-center justify-center p-4"
             onClick={() => setPendingDeleteNoteIds(null)}
           >
             <div
@@ -6346,7 +6351,7 @@ function AppWorkspace({
 
       {/* Local App Lock Screen Overlay */}
       {appLocked && workspace.settings?.appLockEnabled && (
-        <div className="fixed inset-0 z-50 bg-slate-950/90 backdrop-blur-md flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-slate-950/92 flex items-center justify-center p-4">
           <form
             onSubmit={async (e) => {
               e.preventDefault();

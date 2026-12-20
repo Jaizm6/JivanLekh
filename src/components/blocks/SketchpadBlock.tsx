@@ -2641,7 +2641,7 @@ export function SketchpadBlock({
       className={`${
         isFullscreen
           ? 'fixed inset-0 sm:inset-3 z-[120] h-[100dvh] sm:h-auto rounded-none sm:rounded-xl bg-slate-50 dark:bg-slate-900 shadow-2xl flex flex-col p-2 sm:p-2.5 gap-1.5 sm:gap-2'
-          : 'my-1.5 relative flex flex-col rounded-xl bg-slate-50/95 dark:bg-slate-900/95 backdrop-blur-md p-2.5 gap-2'
+          : 'my-1.5 relative flex flex-col rounded-xl bg-slate-50 dark:bg-slate-900 p-2.5 gap-2'
       } border border-slate-200 dark:border-slate-800 outline-none overflow-visible`}
     >
       {/* Top Studio Header & Ribbon Toolbar */}
@@ -4232,7 +4232,7 @@ export function SketchpadBlock({
                 setLocalUnlock(true);
                 onRequestUnlockEdit?.();
               }}
-              className="pointer-events-auto h-8 px-3.5 rounded-full border border-purple-400/80 bg-white/95 dark:bg-slate-900/95 hover:bg-purple-50 dark:hover:bg-purple-950/60 text-purple-700 dark:text-purple-300 shadow-lg text-xs font-semibold inline-flex items-center gap-1.5 backdrop-blur-sm"
+              className="pointer-events-auto h-8 px-3.5 rounded-full border border-purple-400/80 bg-white dark:bg-slate-900 hover:bg-purple-50 dark:hover:bg-purple-950/60 text-purple-700 dark:text-purple-300 shadow-lg text-xs font-semibold inline-flex items-center gap-1.5"
             >
               <Unlock className="w-3.5 h-3.5" />
               <span>Tap to Edit</span>
@@ -5256,7 +5256,7 @@ export function SketchpadBlock({
           <div
             data-studio-dropdown="true"
             style={{ left: kritaPopupPalette.x, top: kritaPopupPalette.y }}
-            className="absolute z-50 w-60 rounded-2xl border border-slate-200 dark:border-slate-700 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md shadow-2xl p-2.5 space-y-2"
+            className="absolute z-50 w-60 rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-2xl p-2.5 space-y-2"
           >
             <div className="flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-purple-600 dark:text-purple-400">
               <span>Krita Pop-up Palette</span>

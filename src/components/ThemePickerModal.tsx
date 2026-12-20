@@ -26,7 +26,7 @@ function PaletteCard({
     <button
       type="button"
       onClick={onSelect}
-      className={`text-left rounded-xl p-3 border transition-all flex flex-col gap-2.5 ${
+      className={`text-left rounded-xl p-3 border m3-spring flex flex-col gap-2.5 ${
         active
           ? 'ring-2 ring-emerald-500 border-emerald-500 shadow-sm'
           : 'border-slate-200 dark:border-slate-700 hover:border-slate-300 dark:hover:border-slate-600'
@@ -118,7 +118,7 @@ export function ThemePickerModal({
   if (!open) return null;
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4">
+    <div className="fixed inset-0 z-50 bg-slate-950/65 jl-backdrop-enter flex items-center justify-center p-3 sm:p-4">
       <div className="w-full max-w-2xl max-h-[88dvh] rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xl flex flex-col overflow-hidden">
         <div className="px-4 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0">

@@ -182,6 +182,7 @@ export interface WorkspaceSettings {
   skinId?: 'warm-cream' | 'emerald-classic' | 'monochrome-red' | 'minimal' | 'funky-stitch';
   themeMode?: 'light' | 'dark' | 'amoled';
   stitchLevel?: 'off' | 'where-it-fits' | 'everywhere';
+  performanceMode?: 'auto' | 'on' | 'off';
   customAccentColor?: string | null;
   appLogoId?: AppLogoId;
   activeWorkspaceId?: string;

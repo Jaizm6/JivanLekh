@@ -906,7 +906,7 @@ export function KnowledgeGraphView({
           </svg>
 
           {/* Simple Layman Legend Pill at Bottom-Left */}
-          <div className="absolute left-3 bottom-3 z-20 px-3 py-1.5 rounded-xl bg-white/95 dark:bg-slate-900/95 backdrop-blur-xs border border-slate-200/85 dark:border-slate-800 shadow-2xs flex flex-wrap items-center gap-3 text-[11px] text-slate-600 dark:text-slate-300">
+          <div className="absolute left-3 bottom-3 z-20 px-3 py-1.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200/85 dark:border-slate-800 shadow-2xs flex flex-wrap items-center gap-3 text-[11px] text-slate-600 dark:text-slate-300">
             <span className="inline-flex items-center gap-1.5 font-medium">
               <span className="w-3.5 h-0.5 bg-emerald-600 inline-block rounded-full" />
               <span>Linked Notes</span>

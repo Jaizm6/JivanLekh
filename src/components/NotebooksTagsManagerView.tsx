@@ -215,7 +215,7 @@ function NotebookCoverPickerBody({
               key={cat.id}
               type="button"
               onClick={() => setCategory(cat.id)}
-              className={`px-2.5 py-1.5 rounded-lg text-[11.5px] transition-all whitespace-nowrap shrink-0 ${
+              className={`px-2.5 py-1.5 rounded-lg text-[11.5px] m3-spring whitespace-nowrap shrink-0 ${
                 active
                   ? 'bg-white dark:bg-zinc-900 text-slate-900 dark:text-zinc-100 font-semibold shadow-2xs border border-slate-200/70 dark:border-zinc-700'
                   : 'text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-100 font-medium'
@@ -239,7 +239,7 @@ function NotebookCoverPickerBody({
               title={spec.label}
               aria-label={`Select cover ${spec.label}`}
               aria-pressed={isSelected}
-              className={`group flex flex-col items-center gap-1.5 rounded-xl p-1.5 text-center transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 ${
+              className={`group flex flex-col items-center gap-1.5 rounded-xl p-1.5 text-center m3-spring focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 ${
                 isSelected
                   ? 'bg-emerald-50/90 dark:bg-emerald-950/50 ring-2 ring-emerald-600 dark:ring-emerald-500'
                   : 'hover:bg-slate-100/80 dark:hover:bg-zinc-800/70'

@@ -32,8 +32,25 @@
   --jl-border: var(--jl-outline-variant);
   --jl-hover: var(--jl-surface-container-high);
 
-  /* CSS-only spring easing (transform/opacity) */
-  --jl-spring-easing: linear(0, 0.28, 0.72, 1.03, 1.02, 0.99, 1);
+  /* Shared zero-dependency motion durations & easings (compositor-only: transform & opacity) */
+  --jl-dur-micro: 140ms;
+  --jl-dur-press: 160ms;
+  --jl-dur-tab: 160ms;
+  --jl-dur-detail-tab: 160ms;
+  --jl-dur-drawer-open: 260ms;
+  --jl-dur-drawer-close: 225ms;
+  --jl-dur-sheet-open: 260ms;
+  --jl-dur-sheet-close: 225ms;
+  --jl-dur-toast-open: 240ms;
+  --jl-dur-toast-close: 200ms;
+  --jl-dur-pop: 180ms;
+  --jl-dur-burst: 600ms;
+  --jl-dur-collapse: 220ms;
+  --jl-dur-progress: 220ms;
+  --jl-ease-floating-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+  --jl-ease-edge-clamped: cubic-bezier(0.22, 1, 0.36, 1);
+  --jl-spring-linear: linear(0, 0.009, 0.035 2.1%, 0.141, 0.281 6.7%, 0.723 12.9%, 0.938 16.7%, 1.017, 1.077, 1.121, 1.149 24.3%, 1.159, 1.163, 1.161, 1.154 29.9%, 1.129 32.8%, 1.051 39.6%, 1.017 43.1%, 0.991, 0.977 51%, 0.974 53.8%, 0.975 57.1%, 0.997 69.8%, 1.003 76.9%, 1.004 83.8%, 1);
+  --jl-spring-easing: var(--jl-ease-floating-spring);
   --jl-title-weight: 800;
 }
 
@@ -116,7 +133,7 @@ html[data-jl-theme]:not([data-jl-theme="light-default"]):not([data-jl-theme="dar
   height: 0;
 }
 
-/* JivanOS Crisp Slide-Over Left Panel Drawer & Scrim (Compositor-Only 60fps Transform/Opacity) */
+/* JivanOS Crisp Slide-Over Left Panel Drawer & Scrim (Compositor-Only Transform/Opacity, edge-clamped [0, 1]) */
 [data-drawer-sidebar="true"] {
   contain: layout style paint;
   will-change: transform;
@@ -125,13 +142,13 @@ html[data-jl-theme]:not([data-jl-theme="light-default"]):not([data-jl-theme="dar
 [data-drawer-sidebar="true"][data-open="true"] {
   transform: translate3d(0, 0, 0);
   pointer-events: auto;
-  transition: transform 200ms cubic-bezier(0.2, 0, 0, 1);
+  transition: transform var(--jl-dur-drawer-open, 260ms) var(--jl-ease-edge-clamped);
 }
 
 [data-drawer-sidebar="true"][data-open="false"] {
   transform: translate3d(-100%, 0, 0);
   pointer-events: none;
-  transition: transform 160ms cubic-bezier(0.3, 0, 0.8, 0.15);
+  transition: transform var(--jl-dur-drawer-close, 225ms) var(--jl-ease-edge-clamped);
 }
 
 [data-drawer-backdrop="true"] {
@@ -143,50 +160,49 @@ html[data-jl-theme]:not([data-jl-theme="light-default"]):not([data-jl-theme="dar
   opacity: 1;
   visibility: visible;
   pointer-events: auto;
-  transition: opacity 180ms cubic-bezier(0.2, 0, 0, 1), visibility 0ms linear 0ms;
+  transition: opacity var(--jl-dur-drawer-open, 260ms) var(--jl-ease-edge-clamped), visibility 0ms linear 0ms;
 }
 
 [data-drawer-backdrop="true"][data-open="false"] {
   opacity: 0;
   visibility: hidden;
   pointer-events: none;
-  transition: opacity 150ms cubic-bezier(0.3, 0, 0.8, 0.15), visibility 0ms linear 150ms;
+  transition: opacity var(--jl-dur-drawer-close, 225ms) var(--jl-ease-edge-clamped), visibility 0ms linear var(--jl-dur-drawer-close, 225ms);
 }
 
-@media (prefers-reduced-motion: reduce) {
-  [data-drawer-sidebar="true"][data-open="true"],
-  [data-drawer-sidebar="true"][data-open="false"],
-  [data-drawer-backdrop="true"][data-open="true"],
-  [data-drawer-backdrop="true"][data-open="false"],
-  .m3-page-enter,
-  .m3-spring,
-  .jl-sheet-enter,
-  .jl-indeterminate-bar,
-  .jl-float-gentle,
-  .jl-dock-pill-glide {
-    transition-duration: 1ms !important;
-    animation-duration: 1ms !important;
-  }
-}
-
-/* Smooth, expressive button & surface transitions (compositor-friendly) */
+/* Pressable & floating spring buttons (compositor transform & opacity only) */
 .m3-spring {
-  transition-property: transform, background-color, color, border-color, border-radius, box-shadow, opacity;
-  transition-duration: 180ms;
-  transition-timing-function: cubic-bezier(0.2, 0, 0, 1);
+  transition-property: transform, opacity;
+  transition-duration: var(--jl-dur-press, 160ms);
+  transition-timing-function: var(--jl-ease-floating-spring);
+}
+
+.m3-spring:active,
+.jl-press:active {
+  transform: scale(0.97);
+}
+
+.jl-press {
+  transition-property: transform, opacity;
+  transition-duration: var(--jl-dur-press, 160ms);
+  transition-timing-function: var(--jl-ease-floating-spring);
+}
+
+.jl-micro {
+  transition-property: transform, opacity;
+  transition-duration: var(--jl-dur-micro, 140ms);
+  transition-timing-function: var(--jl-ease-edge-clamped);
 }
 
 .jl-dock-pill-glide {
-  transition:
-    transform 280ms cubic-bezier(0.34, 1.24, 0.64, 1),
-    background-color 200ms cubic-bezier(0.2, 0, 0, 1);
-  will-change: transform;
+  transition: transform var(--jl-dur-tab, 160ms) var(--jl-ease-floating-spring), opacity var(--jl-dur-tab, 160ms) ease-out;
+  will-change: transform, opacity;
 }
 
 @keyframes jl-m3-page-enter {
   0% {
     opacity: 0;
-    transform: translate3d(0, 8px, 0);
+    transform: translate3d(0, 6px, 0);
   }
   100% {
     opacity: 1;
@@ -195,13 +211,75 @@ html[data-jl-theme]:not([data-jl-theme="light-default"]):not([data-jl-theme="dar
 }
 
 .m3-page-enter {
-  animation: jl-m3-page-enter 200ms cubic-bezier(0.2, 0, 0, 1) both;
+  animation: jl-m3-page-enter var(--jl-dur-tab, 160ms) var(--jl-ease-edge-clamped) both;
 }
 
+/* Bottom / Top tab cross-fade + 6px translate (160ms) */
+@keyframes jl-tab-switch-in {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.jl-tab-panel {
+  animation: jl-tab-switch-in var(--jl-dur-tab, 160ms) var(--jl-ease-edge-clamped) both;
+  will-change: transform, opacity;
+}
+
+/* Inner detail tab 160ms fade + 8px slide (never remount container) */
+@keyframes jl-detail-tab-in {
+  0% {
+    opacity: 0;
+    transform: translate3d(8px, 0, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.jl-detail-tab-panel {
+  animation: jl-detail-tab-in var(--jl-dur-detail-tab, 160ms) var(--jl-ease-edge-clamped) both;
+  will-change: transform, opacity;
+}
+
+/* Bottom sheets — critically damped clamped [0, 1], zero overshoot past screen edges */
 @keyframes jl-sheet-slide-up {
   0% {
     opacity: 0;
-    transform: translate3d(0, 24px, 0) scale(0.985);
+    transform: translate3d(0, 100%, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.jl-sheet-enter {
+  animation: jl-sheet-slide-up var(--jl-dur-sheet-open, 260ms) var(--jl-ease-edge-clamped) both;
+  will-change: transform, opacity;
+}
+
+@keyframes jl-backdrop-fade-in {
+  0% { opacity: 0; }
+  100% { opacity: 1; }
+}
+
+.jl-backdrop-enter {
+  animation: jl-backdrop-fade-in var(--jl-dur-sheet-open, 260ms) var(--jl-ease-edge-clamped) both;
+  will-change: opacity;
+}
+
+/* Toasts: 240ms open / 200ms close */
+@keyframes jl-toast-in {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 12px, 0) scale(0.96);
   }
   100% {
     opacity: 1;
@@ -209,9 +287,70 @@ html[data-jl-theme]:not([data-jl-theme="light-default"]):not([data-jl-theme="dar
   }
 }
 
-.jl-sheet-enter {
-  animation: jl-sheet-slide-up 230ms cubic-bezier(0.22, 1, 0.36, 1) both;
+.jl-toast-enter {
+  animation: jl-toast-in var(--jl-dur-toast-open, 240ms) var(--jl-ease-floating-spring) both;
   will-change: transform, opacity;
+}
+
+/* Expand / collapse via grid-template-rows: 0fr -> 1fr */
+.jl-collapse-grid {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition:
+    grid-template-rows var(--jl-dur-collapse, 220ms) var(--jl-ease-edge-clamped),
+    opacity var(--jl-dur-collapse, 220ms) var(--jl-ease-edge-clamped);
+}
+
+.jl-collapse-grid[data-expanded="true"] {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+
+.jl-collapse-inner {
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* Compositor-only progress bar fill via transform: scaleX(...) */
+.jl-progress-fill {
+  width: 100%;
+  transform-origin: left center;
+  transition: transform var(--jl-dur-progress, 220ms) var(--jl-ease-edge-clamped);
+  will-change: transform;
+}
+
+/* First-render-only list item stagger (max 12 items, 20ms apart) */
+@keyframes jl-list-stagger-in {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.jl-list-stagger-item {
+  animation: jl-list-stagger-in var(--jl-dur-tab, 160ms) var(--jl-ease-edge-clamped) both;
+  animation-delay: var(--jl-stagger-delay, 0ms);
+}
+
+/* Star / badge pop (180ms floating spring) */
+@keyframes jl-star-pop-anim {
+  0% {
+    transform: scale(0.8);
+    opacity: 0.7;
+  }
+  100% {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+
+.jl-star-pop {
+  animation: jl-star-pop-anim var(--jl-dur-pop, 180ms) var(--jl-ease-floating-spring) both;
 }
 
 @keyframes jl-indeterminate-bar {
@@ -247,7 +386,7 @@ html[data-jl-theme]:not([data-jl-theme="light-default"]):not([data-jl-theme="dar
 }
 
 .m3-shape-interactive svg {
-  transition: transform 180ms cubic-bezier(0.34, 1.3, 0.64, 1);
+  transition: transform var(--jl-dur-pop, 180ms) var(--jl-ease-floating-spring);
 }
 
 [data-block-id][data-row-empty="true"] .jl-gutter-grip {
@@ -533,12 +672,12 @@ html[data-jl-theme]:not([data-jl-theme="light-default"]):not([data-jl-theme="dar
 .dark [data-block-bg="red"] { background-color: rgba(224, 62, 62, 0.2); }
 
 @keyframes jl-block-flash {
-  0% { box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.65); background-color: rgba(59, 130, 246, 0.16); }
-  100% { box-shadow: 0 0 0 0 rgba(37, 99, 235, 0); }
+  0% { opacity: 0.45; transform: scale(0.99); }
+  100% { opacity: 1; transform: scale(1); }
 }
 
 .jl-block-anchor-flash {
-  animation: jl-block-flash 1.4s cubic-bezier(0.16, 1, 0.3, 1);
+  animation: jl-block-flash 260ms var(--jl-ease-edge-clamped);
 }
 
 /* Material 3 Smooth Touch/Click Expanding Ripple Glow for Note List Rows */
@@ -1278,7 +1417,7 @@ html[data-skin="funky-stitch"][data-theme-mode="amoled"] {
 .jl-primary-btn {
   background-color: var(--jl-primary);
   color: var(--jl-on-primary);
-  transition: transform 240ms var(--jl-spring-easing), opacity 160ms ease;
+  transition: transform var(--jl-dur-press, 160ms) var(--jl-ease-floating-spring), opacity var(--jl-dur-micro, 140ms) ease-out;
 }
 
 .jl-primary-btn:hover {
@@ -1286,7 +1425,7 @@ html[data-skin="funky-stitch"][data-theme-mode="amoled"] {
 }
 
 .jl-primary-btn:active {
-  transform: scale(0.96);
+  transform: scale(0.97);
 }
 
 .jl-tonal-chip {
@@ -1314,9 +1453,9 @@ html[data-skin="funky-stitch"][data-theme-mode="amoled"] {
   color: var(--jl-heading);
 }
 
-/* Skin-aware spring utility (transform + opacity only) */
+/* Skin-aware floating spring utility (transform + opacity only) */
 .jl-spring-pop {
-  transition: transform 280ms var(--jl-spring-easing), opacity 180ms ease;
+  transition: transform var(--jl-dur-pop, 180ms) var(--jl-ease-floating-spring), opacity var(--jl-dur-micro, 140ms) ease-out;
 }
 
 /* Stitch Details System (data-stitch="off" | "where-it-fits" | "everywhere") */
@@ -1395,11 +1534,112 @@ html[data-stitch="off"] .jl-stitch-ui,
   box-shadow: none !important;
 }
 
+/* Performance Lite Mode (data-perf="lite"): plain 150ms ease-out, zero overshoot, zero stagger, zero particles */
+html[data-perf="lite"] {
+  --jl-dur-micro: 150ms;
+  --jl-dur-press: 150ms;
+  --jl-dur-tab: 150ms;
+  --jl-dur-detail-tab: 150ms;
+  --jl-dur-drawer-open: 150ms;
+  --jl-dur-drawer-close: 150ms;
+  --jl-dur-sheet-open: 150ms;
+  --jl-dur-sheet-close: 150ms;
+  --jl-dur-toast-open: 150ms;
+  --jl-dur-toast-close: 150ms;
+  --jl-dur-pop: 150ms;
+  --jl-dur-collapse: 150ms;
+  --jl-dur-progress: 150ms;
+  --jl-ease-floating-spring: ease-out;
+  --jl-ease-edge-clamped: ease-out;
+  --jl-spring-linear: ease-out;
+  --jl-spring-easing: ease-out;
+}
+
+html[data-perf="lite"] .jl-list-stagger-item {
+  animation-delay: 0ms !important;
+  animation-duration: 150ms !important;
+  animation-timing-function: ease-out !important;
+}
+
+html[data-perf="lite"] .jl-float-gentle {
+  animation: none !important;
+}
+
+html[data-perf="lite"] .jl-completion-particle,
+html[data-perf="lite"] [data-jl-completion-burst="true"] {
+  display: none !important;
+}
+
+/* prefers-reduced-motion: disable springs, stagger & particles; 100ms opacity fades only */
+@keyframes jl-reduced-opacity-fade {
+  0% { opacity: 0; }
+  100% { opacity: 1; }
+}
+
 @media (prefers-reduced-motion: reduce) {
+  :root,
+  html[data-perf="lite"] {
+    --jl-dur-micro: 100ms;
+    --jl-dur-press: 100ms;
+    --jl-dur-tab: 100ms;
+    --jl-dur-detail-tab: 100ms;
+    --jl-dur-drawer-open: 100ms;
+    --jl-dur-drawer-close: 100ms;
+    --jl-dur-sheet-open: 100ms;
+    --jl-dur-sheet-close: 100ms;
+    --jl-dur-toast-open: 100ms;
+    --jl-dur-toast-close: 100ms;
+    --jl-dur-pop: 100ms;
+    --jl-dur-collapse: 100ms;
+    --jl-dur-progress: 100ms;
+    --jl-ease-floating-spring: linear;
+    --jl-ease-edge-clamped: linear;
+    --jl-spring-linear: linear;
+    --jl-spring-easing: linear;
+  }
+
+  .m3-page-enter,
+  .jl-tab-panel,
+  .jl-detail-tab-panel,
+  .jl-sheet-enter,
+  .jl-toast-enter,
+  .jl-backdrop-enter,
+  .jl-list-stagger-item,
+  .jl-star-pop {
+    animation: jl-reduced-opacity-fade 100ms linear both !important;
+    animation-delay: 0ms !important;
+  }
+
+  .m3-spring,
+  .jl-press,
+  .jl-micro,
   .jl-primary-btn,
-  .jl-spring-pop {
-    transition-duration: 1ms !important;
-    animation-duration: 1ms !important;
+  .jl-spring-pop,
+  .jl-dock-pill-glide,
+  [data-drawer-sidebar="true"][data-open="true"],
+  [data-drawer-sidebar="true"][data-open="false"],
+  [data-drawer-backdrop="true"][data-open="true"],
+  [data-drawer-backdrop="true"][data-open="false"] {
+    transition-property: opacity !important;
+    transition-duration: 100ms !important;
+    transition-timing-function: linear !important;
+  }
+
+  .m3-spring:active,
+  .jl-press:active,
+  .jl-primary-btn:active {
+    transform: none !important;
+  }
+
+  .jl-indeterminate-bar,
+  .jl-float-gentle {
+    animation: none !important;
+  }
+
+  .jl-completion-particle,
+  [data-jl-completion-burst="true"] {
+    display: none !important;
   }
 }
+
 

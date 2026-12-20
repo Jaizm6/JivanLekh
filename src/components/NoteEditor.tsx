@@ -125,6 +125,8 @@ const BlockEditor = lazy(() =>
 import { resolveTagColorPreset, TagIconBadge } from '../lib/notebookIcons';
 import { NotebookCoverArt } from '../lib/notebookCovers';
 import { NOTE_COLORS } from './Sidebar';
+import { SwipeableToast } from './ui/SwipeableToast';
+import { popStarOrBadge } from '../utils/motion';
 import type { BlockEditorHandle, MarkdownChangeMeta } from './BlockEditor';
 import {
   HISTORY_TYPING_IDLE_MS,
@@ -2502,12 +2504,14 @@ export const NoteEditor = React.memo(function NoteEditor({
             )}
           </div>
 
-          {headerToastMsg && (
-            <span className="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300 truncate max-w-56">
-              <Check className="w-3 h-3 shrink-0" />
-              <span className="truncate">{headerToastMsg}</span>
-            </span>
-          )}
+          <SwipeableToast
+            visible={Boolean(headerToastMsg)}
+            onDismiss={() => setHeaderToastMsg(null)}
+            className="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300 truncate max-w-56"
+          >
+            <Check className="w-3 h-3 shrink-0" />
+            <span className="truncate">{headerToastMsg}</span>
+          </SwipeableToast>
         </div>
 
         {/* Compact Single-Row Icon-Only Action Cluster: Lock | Undo | Redo | Study Masking Tape | [Markdown/Block] | 3-dot */}
@@ -2970,11 +2974,12 @@ export const NoteEditor = React.memo(function NoteEditor({
 
                   <button
                     type="button"
-                    onClick={() => {
+                    onClick={(e) => {
+                      popStarOrBadge(e.currentTarget);
                       onUpdateNote(note.id, { pinned: !note.pinned });
                       setShowMoreMenu(false);
                     }}
-                    className={`px-2.5 py-1.5 rounded-lg text-left flex items-center justify-between gap-1 transition-colors ${
+                    className={`px-2.5 py-1.5 rounded-lg text-left flex items-center justify-between gap-1 m3-spring ${
                       note.pinned
                         ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300'
                         : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100/80 dark:hover:bg-slate-800'
@@ -2983,23 +2988,24 @@ export const NoteEditor = React.memo(function NoteEditor({
                     <span className="inline-flex items-center gap-2 min-w-0">
                       <Pin
                         className={`w-3.5 h-3.5 shrink-0 ${
-                          note.pinned ? 'text-emerald-600 dark:text-emerald-400' : ''
+                          note.pinned ? 'text-emerald-600 dark:text-emerald-400 jl-star-pop' : ''
                         }`}
                       />
                       <span className="truncate font-medium">
                         {note.pinned ? 'Pinned' : 'Pin Note'}
                       </span>
                     </span>
-                    {note.pinned && <Check className="w-3 h-3 shrink-0" />}
+                    {note.pinned && <Check className="w-3 h-3 shrink-0 jl-star-pop" />}
                   </button>
 
                   <button
                     type="button"
-                    onClick={() => {
+                    onClick={(e) => {
+                      popStarOrBadge(e.currentTarget);
                       onUpdateNote(note.id, { favorite: !note.favorite });
                       setShowMoreMenu(false);
                     }}
-                    className={`px-2.5 py-1.5 rounded-lg text-left flex items-center justify-between gap-1 transition-colors ${
+                    className={`px-2.5 py-1.5 rounded-lg text-left flex items-center justify-between gap-1 m3-spring ${
                       note.favorite
                         ? 'bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300'
                         : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100/80 dark:hover:bg-slate-800'
@@ -3008,12 +3014,12 @@ export const NoteEditor = React.memo(function NoteEditor({
                     <span className="inline-flex items-center gap-2 min-w-0">
                       <Star
                         className={`w-3.5 h-3.5 shrink-0 ${
-                          note.favorite ? 'text-amber-500 fill-amber-500' : ''
+                          note.favorite ? 'text-amber-500 fill-amber-500 jl-star-pop' : ''
                         }`}
                       />
                       <span className="truncate font-medium">Favorite</span>
                     </span>
-                    {note.favorite && <Check className="w-3 h-3 shrink-0 text-amber-500" />}
+                    {note.favorite && <Check className="w-3 h-3 shrink-0 text-amber-500 jl-star-pop" />}
                   </button>
 
                   <button
@@ -4601,7 +4607,7 @@ export const NoteEditor = React.memo(function NoteEditor({
                     handleApplyTextColor(null);
                     setActiveToolbarMenu(null);
                   }}
-                  className={`h-8 rounded-lg border flex items-center justify-center text-xs font-bold transition-all ${
+                  className={`h-8 rounded-lg border flex items-center justify-center text-xs font-bold m3-spring ${
                     activeSelectionColors.textColor === null
                       ? 'border-slate-400 dark:border-slate-500 bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-100 ring-1 ring-slate-400/50'
                       : 'border-slate-200 dark:border-slate-700 bg-slate-50/80 dark:bg-slate-800/60 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
@@ -4626,7 +4632,7 @@ export const NoteEditor = React.memo(function NoteEditor({
                         handleApplyTextColor(c.id);
                         setActiveToolbarMenu(null);
                       }}
-                      className={`relative h-8 rounded-lg border flex items-center justify-center text-xs font-extrabold transition-all ${
+                      className={`relative h-8 rounded-lg border flex items-center justify-center text-xs font-extrabold m3-spring ${
                         isActive
                           ? 'border-slate-400 dark:border-slate-500 bg-slate-100/90 dark:bg-slate-800 ring-2 ring-offset-1 ring-offset-white dark:ring-offset-slate-900'
                           : 'border-slate-200/80 dark:border-slate-700/80 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800'
@@ -4671,7 +4677,7 @@ export const NoteEditor = React.memo(function NoteEditor({
                     handleApplyHighlightColor(null);
                     setActiveToolbarMenu(null);
                   }}
-                  className={`h-8 rounded-lg border flex items-center justify-center transition-all ${
+                  className={`h-8 rounded-lg border flex items-center justify-center m3-spring ${
                     activeSelectionColors.highlightColor === null
                       ? 'border-slate-400 dark:border-slate-500 bg-slate-100 dark:bg-slate-800 ring-1 ring-slate-400/50'
                       : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800'
@@ -4695,7 +4701,7 @@ export const NoteEditor = React.memo(function NoteEditor({
                         handleApplyHighlightColor(c.id);
                         setActiveToolbarMenu(null);
                       }}
-                      className={`relative h-8 rounded-lg border flex items-center justify-center transition-all ${
+                      className={`relative h-8 rounded-lg border flex items-center justify-center m3-spring ${
                         isActive
                           ? 'border-slate-500 dark:border-slate-400 ring-2 ring-offset-1 ring-offset-white dark:ring-offset-slate-900'
                           : 'border-black/10 dark:border-white/15 hover:scale-[1.04]'
@@ -4734,7 +4740,7 @@ export const NoteEditor = React.memo(function NoteEditor({
                     setLinkTab('web');
                     setLinkUrlError(null);
                   }}
-                  className={`h-7 rounded-md text-xs font-semibold flex items-center justify-center gap-1.5 transition-all ${
+                  className={`h-7 rounded-md text-xs font-semibold flex items-center justify-center gap-1.5 m3-spring ${
                     linkTab === 'web'
                       ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-2xs'
                       : 'text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200'
@@ -4749,7 +4755,7 @@ export const NoteEditor = React.memo(function NoteEditor({
                     setLinkTab('note');
                     setLinkUrlError(null);
                   }}
-                  className={`h-7 rounded-md text-xs font-semibold flex items-center justify-center gap-1.5 transition-all ${
+                  className={`h-7 rounded-md text-xs font-semibold flex items-center justify-center gap-1.5 m3-spring ${
                     linkTab === 'note'
                       ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-2xs'
                       : 'text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200'
@@ -4760,7 +4766,10 @@ export const NoteEditor = React.memo(function NoteEditor({
                 </button>
               </div>
 
-              {linkTab === 'web' ? (
+              <div
+                hidden={linkTab !== 'web'}
+                className={linkTab === 'web' ? 'jl-detail-tab-panel' : undefined}
+              >
                 <form
                   onSubmit={(e) => {
                     e.preventDefault();
@@ -4833,8 +4842,12 @@ export const NoteEditor = React.memo(function NoteEditor({
                     </div>
                   </div>
                 </form>
-              ) : (
-                <div className="space-y-2">
+              </div>
+
+              <div
+                hidden={linkTab !== 'note'}
+                className={`space-y-2 ${linkTab === 'note' ? 'jl-detail-tab-panel' : ''}`}
+              >
                   <div className="relative">
                     <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                     <input
@@ -4944,8 +4957,7 @@ export const NoteEditor = React.memo(function NoteEditor({
                       </button>
                     </div>
                   )}
-                </div>
-              )}
+              </div>
             </div>
           )}
 
@@ -5801,7 +5813,7 @@ export const NoteEditor = React.memo(function NoteEditor({
                   onClick={() => setTocMinimized(false)}
                   title={`Expand Table of Contents (${tocHeadings.length})`}
                   aria-label="Expand Table of Contents"
-                  className="group w-6 py-2 px-1 rounded-l-xl rounded-r-md border border-slate-200/90 dark:border-slate-700/90 bg-white/95 dark:bg-slate-900/95 hover:bg-emerald-50/90 dark:hover:bg-slate-800 backdrop-blur-md shadow-md flex flex-col items-center gap-1.5 transition-all"
+                  className="group w-6 py-2 px-1 rounded-l-xl rounded-r-md border border-slate-200/90 dark:border-slate-700/90 bg-white dark:bg-slate-900 hover:bg-emerald-50/90 dark:hover:bg-slate-800 shadow-md flex flex-col items-center gap-1.5 m3-spring"
                 >
                   <ListTree className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
                   {tocHeadings.length > 0 && (
@@ -5809,9 +5821,10 @@ export const NoteEditor = React.memo(function NoteEditor({
                       {tocHeadings.slice(0, 6).map((h) => (
                         <span
                           key={h.id}
-                          className="h-[2px] rounded-full transition-all"
+                          className="h-[2px] w-full rounded-full transition-transform duration-150"
                           style={{
-                            width: `${Math.max(45, 100 - (h.level - 1) * 12)}%`,
+                            transform: `scaleX(${Math.max(0.45, 1 - (h.level - 1) * 0.12)})`,
+                            transformOrigin: 'right center',
                             backgroundColor:
                               HEADING_LEVEL_COLORS[h.level] ?? '#64748b',
                           }}
@@ -5824,7 +5837,7 @@ export const NoteEditor = React.memo(function NoteEditor({
                   </span>
                 </button>
               ) : (
-                <div className="w-56 sm:w-64 max-h-[55vh] rounded-2xl border border-slate-200/90 dark:border-slate-700/90 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md shadow-xl flex flex-col overflow-hidden">
+                <div className="w-56 sm:w-64 max-h-[55vh] rounded-2xl border border-slate-200/90 dark:border-slate-700/90 bg-white dark:bg-slate-900 shadow-xl flex flex-col overflow-hidden">
                   <div className="px-3 py-2 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between gap-2">
                     <button
                       type="button"
@@ -6102,8 +6115,11 @@ export const NoteEditor = React.memo(function NoteEditor({
                       <button
                         type="button"
                         title={attr.promoted ? 'Unpin from Promoted Bar' : 'Promote to Form Bar'}
-                        onClick={() => handleTogglePromoteAttribute(attr.id)}
-                        className={attr.promoted ? 'text-amber-500' : 'text-slate-400 hover:text-amber-500'}
+                        onClick={(e) => {
+                          popStarOrBadge(e.currentTarget);
+                          handleTogglePromoteAttribute(attr.id);
+                        }}
+                        className={attr.promoted ? 'text-amber-500 jl-star-pop' : 'text-slate-400 hover:text-amber-500'}
                       >
                         <Star className={`w-2.5 h-2.5 ${attr.promoted ? 'fill-amber-400' : ''}`} />
                       </button>
@@ -6472,7 +6488,7 @@ export const NoteEditor = React.memo(function NoteEditor({
 
       {/* Note Templates Modal (Built-in + Save Custom Template) */}
       {showTemplatesModal && (
-        <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-slate-950/65 jl-backdrop-enter flex items-center justify-center p-4">
           <div className="w-full max-w-lg rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-4 shadow-2xl space-y-3 max-h-[82vh] flex flex-col">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
@@ -6616,7 +6632,7 @@ export const NoteEditor = React.memo(function NoteEditor({
 
       {/* 3rd-Party PDF Reader Chooser Modal (Zero-Bloat External Handoff) */}
       {pdfPromptTarget && (
-        <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-slate-950/65 jl-backdrop-enter flex items-center justify-center p-4">
           <div className="w-full max-w-sm rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-4 shadow-2xl space-y-3">
             <div className="flex items-center justify-between gap-2">
               <div>

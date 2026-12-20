@@ -5,6 +5,11 @@ import {
   getAppLogoOption,
   type AppLogoOption,
 } from '../lib/appLogos';
+import {
+  isImageCachedSync,
+  markImageCached,
+  preloadImageEagerSync,
+} from '../utils/motion';
 
 const AppLogoContext = createContext<AppLogoId>(DEFAULT_APP_LOGO_ID);
 
@@ -50,6 +55,8 @@ export function JivanlekhLogo({
       ? 'rounded-[24%] shadow-2xs'
       : 'rounded-[24%] shadow-xs ring-1 ring-black/5 dark:ring-white/10';
 
+  const isCached = isImageCachedSync(option.src) || preloadImageEagerSync(option.src);
+
   return (
     <div
       className={`inline-flex items-center justify-center shrink-0 overflow-hidden select-none ${shapeClass} ${className}`}
@@ -58,6 +65,9 @@ export function JivanlekhLogo({
         src={option.src}
         alt={`JivanLekh ${option.name} logo`}
         draggable={false}
+        loading="eager"
+        decoding={isCached ? 'sync' : 'async'}
+        onLoad={() => markImageCached(option.src)}
         className="w-full h-full object-cover scale-[1.03]"
       />
     </div>

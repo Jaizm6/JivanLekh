@@ -97,7 +97,7 @@ export function DeleteWorkspaceModal({
 
   return (
     <div
-      className="fixed inset-0 z-[110] bg-slate-950/55 backdrop-blur-[2px] flex items-center justify-center p-4"
+      className="fixed inset-0 z-[110] bg-slate-950/60 jl-backdrop-enter flex items-center justify-center p-4"
       onClick={onClose}
     >
       <div

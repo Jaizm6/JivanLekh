@@ -1,4 +1,5 @@
 import React from 'react';
+import { isImageCachedSync, markImageCached } from '../utils/motion';
 import type { NotebookItem } from '../types/jivanlekh';
 
 export type NotebookCoverCategory =
@@ -1163,6 +1164,9 @@ export function NotebookCoverArt({
           src={customImageSrc}
           alt=""
           draggable={false}
+          loading="eager"
+          decoding={isImageCachedSync(customImageSrc) ? 'sync' : 'async'}
+          onLoad={() => markImageCached(customImageSrc)}
           className="absolute inset-0 w-full h-full object-cover pointer-events-none"
         />
       ) : (

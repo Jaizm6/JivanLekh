@@ -68,6 +68,8 @@ import {
 } from '../lib/taxonomyUtils';
 import { M3Shape } from './M3Shape';
 import { NOTE_COLORS } from './Sidebar';
+import { SwipeableSheet } from './ui/SwipeableSheet';
+import { getFirstRenderStaggerDelayMs } from '../utils/motion';
 
 let NOTE_PREVIEW_CACHE = new WeakMap<NoteItem, string>();
 
@@ -354,8 +356,10 @@ const ProgressPill = React.memo(function ProgressPill({
       <div className="w-full h-[3px] rounded-[1px] overflow-hidden bg-[var(--jl-outline-variant)]">
         {clampedPct > 0 && (
           <div
-            style={{ width: `${clampedPct}%` }}
-            className={`h-full ${
+            style={{
+              transform: `scaleX(${Math.max(0, Math.min(1, clampedPct / 100))})`,
+            }}
+            className={`h-full w-full jl-progress-fill ${
               isExpense
                 ? 'bg-[var(--jl-warning)]'
                 : 'bg-[var(--jl-success)]'
@@ -897,6 +901,7 @@ interface NoteCardProps {
   groupLength: number;
   openRowMenu: FloatingRowMenuPos | null;
   lazyProgressTick: number;
+  initialStaggerDelayMs?: number;
   rowMenuRef?: React.RefObject<HTMLDivElement | null>;
   onCardClick: (noteId: string, variant: 'list' | 'dock', allowSelect: boolean) => void;
   onTogglePinNote?: (noteId: string) => void;
@@ -931,6 +936,7 @@ const NoteCard = React.memo(function NoteCard({
   groupLength,
   openRowMenu,
   lazyProgressTick: _lazyProgressTick,
+  initialStaggerDelayMs = 0,
   rowMenuRef,
   onCardClick,
   onTogglePinNote,
@@ -1012,7 +1018,7 @@ const NoteCard = React.memo(function NoteCard({
                 <span aria-hidden="true" className="w-3.5 h-3.5 shrink-0" />
               )}
               <p
-                className={`text-[11px] text-slate-500 dark:text-zinc-400 truncate leading-[16px] min-w-0 flex-1 transition-all ${
+                className={`text-[11px] text-slate-500 dark:text-zinc-400 truncate leading-[16px] min-w-0 flex-1 transition-opacity ${
                   privacyMode ? 'blur-xs group-hover:blur-none select-none' : ''
                 }`}
               >
@@ -1233,8 +1239,13 @@ const NoteCard = React.memo(function NoteCard({
       style={{
         contentVisibility: openRowMenu ? 'visible' : 'auto',
         containIntrinsicSize: `auto ${rowHeightPx}px`,
+        ...(initialStaggerDelayMs > 0
+          ? ({ '--jl-stagger-delay': `${initialStaggerDelayMs}ms` } as React.CSSProperties)
+          : undefined),
       }}
       className={`relative mx-1.5 box-border ${
+        initialStaggerDelayMs > 0 ? 'jl-list-stagger-item' : ''
+      } ${
         compact ? 'mb-1 h-[46px]' : preview ? 'mb-1.5 h-[66px]' : 'mb-1.5 h-[50px]'
       }`}
     >
@@ -1605,47 +1616,144 @@ export const NoteList = React.memo(function NoteList({
     );
   };
 
+  const hasAnimatedInitialListRef = useRef(false);
+  const visitedDockTabsRef = useRef<Set<'notebooks' | 'tags' | 'calendar' | 'pinned'>>(
+    new Set()
+  );
+  if (dockPage) {
+    visitedDockTabsRef.current.add(dockPage);
+  }
+  const tabScrollContainerRefs = useRef<Record<string, HTMLDivElement | null>>({});
+  const tabScrollPositionsRef = useRef<Map<string, number>>(new Map());
+  const activeViewKey = dockPage ?? 'notes';
+
+  const handleTabScroll = useCallback(
+    (tabKey: string, e: React.UIEvent<HTMLDivElement>) => {
+      tabScrollPositionsRef.current.set(tabKey, e.currentTarget.scrollTop);
+    },
+    []
+  );
+
+  useEffect(() => {
+    const el = tabScrollContainerRefs.current[activeViewKey];
+    const saved = tabScrollPositionsRef.current.get(activeViewKey) ?? 0;
+    if (el && saved > 0 && typeof window !== 'undefined') {
+      const rafId = window.requestAnimationFrame(() => {
+        if (el) el.scrollTop = saved;
+      });
+      return () => window.cancelAnimationFrame(rafId);
+    }
+    return undefined;
+  }, [activeViewKey]);
+
+  const matchesQuickBlock = (
+    n: NoteItem,
+    blockFilter: 'tasks' | 'media'
+  ): boolean => {
+    const c = n.content || '';
+    if (blockFilter === 'tasks') {
+      return (
+        c.includes(':::expense') ||
+        c.includes('- [ ]') ||
+        c.includes('- [x]') ||
+        c.includes('- [X]')
+      );
+    }
+    return (
+      c.includes(':::sketch') ||
+      c.includes(':::voice') ||
+      c.includes(':::mindmap') ||
+      c.includes(':::canvas') ||
+      c.includes(':::network') ||
+      c.includes(':::video')
+    );
+  };
+
+  // Pre-bucket & pre-partition sorted arrays so switching single filter tabs/chips is O(1).
+  const preBucketedNotes = useMemo(() => {
+    const all: NoteItem[] = [];
+    const pinned: NoteItem[] = [];
+    const favorites: NoteItem[] = [];
+    const vaulted: NoteItem[] = [];
+    const tasks: NoteItem[] = [];
+    const media: NoteItem[] = [];
+
+    for (const n of notes) {
+      all.push(n);
+      if (n.pinned) pinned.push(n);
+      if (n.favorite) favorites.push(n);
+      if (n.locked) vaulted.push(n);
+      if (matchesQuickBlock(n, 'tasks')) tasks.push(n);
+      if (matchesQuickBlock(n, 'media')) media.push(n);
+    }
+
+    return {
+      buckets: {
+        all,
+        pinned,
+        favorites,
+        vaulted,
+        tasks,
+        media,
+      },
+      partitions: {
+        all: partitionPinnedAndRegularNotes(all),
+        pinned: partitionPinnedAndRegularNotes(pinned),
+        favorites: partitionPinnedAndRegularNotes(favorites),
+        vaulted: partitionPinnedAndRegularNotes(vaulted),
+        tasks: partitionPinnedAndRegularNotes(tasks),
+        media: partitionPinnedAndRegularNotes(media),
+      },
+    };
+  }, [notes]);
+
   const matchesQuickFilters = (n: NoteItem) => {
     if (quickStatusFilter === 'vaulted' && !n.locked) return false;
     if (quickStatusFilter === 'pinned' && !n.pinned) return false;
     if (quickStatusFilter === 'favorites' && !n.favorite) return false;
-    if (quickBlockFilter === 'tasks') {
-      const c = n.content || '';
-      const hasTasks =
-        c.includes(':::expense') ||
-        c.includes('- [ ]') ||
-        c.includes('- [x]') ||
-        c.includes('- [X]');
-      if (!hasTasks) return false;
-    }
-    if (quickBlockFilter === 'media') {
-      const c = n.content || '';
-      const hasMedia =
-        c.includes(':::sketch') ||
-        c.includes(':::voice') ||
-        c.includes(':::mindmap') ||
-        c.includes(':::canvas') ||
-        c.includes(':::network') ||
-        c.includes(':::video');
-      if (!hasMedia) return false;
+    if (quickBlockFilter !== 'all' && !matchesQuickBlock(n, quickBlockFilter)) {
+      return false;
     }
     return true;
   };
 
-  const displayedNotes = useMemo(() => {
-    if (quickStatusFilter === 'all' && quickBlockFilter === 'all') {
-      return notes;
+  const {
+    displayedNotes,
+    pinnedNotes,
+    regularNotes,
+    orderedNotes,
+    groupIndexMap,
+  } = useMemo(() => {
+    if (quickBlockFilter === 'all') {
+      return {
+        displayedNotes: preBucketedNotes.buckets[quickStatusFilter],
+        ...preBucketedNotes.partitions[quickStatusFilter],
+      };
     }
-    return notes.filter(matchesQuickFilters);
-  }, [notes, quickStatusFilter, quickBlockFilter]);
+    if (quickStatusFilter === 'all') {
+      return {
+        displayedNotes: preBucketedNotes.buckets[quickBlockFilter],
+        ...preBucketedNotes.partitions[quickBlockFilter],
+      };
+    }
+    const baseBucket = preBucketedNotes.buckets[quickStatusFilter];
+    const intersected = baseBucket.filter((n) =>
+      matchesQuickBlock(n, quickBlockFilter)
+    );
+    return {
+      displayedNotes: intersected,
+      ...partitionPinnedAndRegularNotes(intersected),
+    };
+  }, [preBucketedNotes, quickStatusFilter, quickBlockFilter]);
+
+  useEffect(() => {
+    if (!hasAnimatedInitialListRef.current && orderedNotes.length > 0) {
+      hasAnimatedInitialListRef.current = true;
+    }
+  }, [orderedNotes.length]);
 
   const activeQuickFilterCount =
     (quickStatusFilter !== 'all' ? 1 : 0) + (quickBlockFilter !== 'all' ? 1 : 0);
-
-  const { pinnedNotes, regularNotes, orderedNotes, groupIndexMap } = useMemo(
-    () => partitionPinnedAndRegularNotes(displayedNotes),
-    [displayedNotes]
-  );
 
   const rawDockPinnedList =
     allWorkspacePinnedNotes && allWorkspacePinnedNotes.length > 0
@@ -2172,10 +2280,9 @@ export const NoteList = React.memo(function NoteList({
         </div>
       )}
 
-      {dockPage ? (
-        /* Full-Height Material 3 Expressive In-Panel Pages (replaces floating pop cards) */
+      {(dockPage || visitedDockTabsRef.current.size > 0) && (
+        /* Full-Height Material 3 Expressive In-Panel Pages — kept mounted once visited with per-tab scroll preservation */
         <div
-          key={dockPage}
           data-stitch-zone={
             dockPage === 'notebooks' ||
             dockPage === 'tags' ||
@@ -2183,11 +2290,14 @@ export const NoteList = React.memo(function NoteList({
               ? 'craft'
               : undefined
           }
-          className="m3-page-enter flex-1 min-h-0 flex flex-col overflow-hidden jl-panel-bg"
+          className={`${
+            dockPage ? 'flex flex-1 min-h-0 flex-col overflow-hidden jl-panel-bg' : 'hidden'
+          }`}
         >
           {/* 1. NOTEBOOKS FULL PAGE */}
-          {dockPage === 'notebooks' &&
+          {(dockPage === 'notebooks' || visitedDockTabsRef.current.has('notebooks')) &&
             (() => {
+              const isActiveTab = dockPage === 'notebooks';
               const q = dockFilterQuery.trim().toLowerCase();
               const activeNotebooks = notebooks.filter((nb) => !nb.deletedAt);
               const filteredNotebooks = q
@@ -2197,7 +2307,15 @@ export const NoteList = React.memo(function NoteList({
                 : activeNotebooks;
 
               return (
-                <>
+                <div
+                  key="dock-tab-notebooks"
+                  aria-hidden={!isActiveTab}
+                  className={
+                    isActiveTab
+                      ? 'jl-tab-panel flex-1 min-h-0 flex flex-col overflow-hidden'
+                      : 'hidden'
+                  }
+                >
                   {/* Token-driven Page Header Card */}
                   <div className="px-2 pt-2 pb-2 shrink-0">
                     <div className="px-2.5 py-2 rounded-[20px] border jl-header-slab-accent jl-stitch-box flex items-center justify-between gap-2">
@@ -2261,7 +2379,13 @@ export const NoteList = React.memo(function NoteList({
                     </div>
                   )}
 
-                  <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-3 pb-4">
+                  <div
+                    ref={(el) => {
+                      tabScrollContainerRefs.current.notebooks = el;
+                    }}
+                    onScroll={(e) => handleTabScroll('notebooks', e)}
+                    className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-3 pb-4"
+                  >
                     {filteredNotebooks.length > 0 ? (
                       <div className="grid grid-cols-3 gap-2">
                         {filteredNotebooks.map((nb) => {
@@ -2353,13 +2477,14 @@ export const NoteList = React.memo(function NoteList({
                       </div>
                     )}
                   </div>
-                </>
+                </div>
               );
             })()}
 
           {/* 2. TAGS & COLOR FILTERS FULL PAGE */}
-          {dockPage === 'tags' &&
+          {(dockPage === 'tags' || visitedDockTabsRef.current.has('tags')) &&
             (() => {
+              const isActiveTab = dockPage === 'tags';
               const q = dockFilterQuery.trim().toLowerCase();
               const activeTags = tags.filter((t) => !t.deletedAt);
               const sortedTags = [...activeTags]
@@ -2370,7 +2495,15 @@ export const NoteList = React.memo(function NoteList({
                 .filter((t) => !q || t.name.toLowerCase().includes(q));
 
               return (
-                <>
+                <div
+                  key="dock-tab-tags"
+                  aria-hidden={!isActiveTab}
+                  className={
+                    isActiveTab
+                      ? 'jl-tab-panel flex-1 min-h-0 flex flex-col overflow-hidden'
+                      : 'hidden'
+                  }
+                >
                   {/* Token-driven Page Header Card */}
                   <div className="px-2 pt-2 pb-2 shrink-0">
                     <div className="px-2.5 py-2 rounded-[20px] border jl-header-slab-accent jl-stitch-box flex items-center justify-between gap-2">
@@ -2408,7 +2541,13 @@ export const NoteList = React.memo(function NoteList({
                     </div>
                   </div>
 
-                  <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-3 pb-4 space-y-3">
+                  <div
+                    ref={(el) => {
+                      tabScrollContainerRefs.current.tags = el;
+                    }}
+                    onScroll={(e) => handleTabScroll('tags', e)}
+                    className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-3 pb-4 space-y-3"
+                  >
                     {/* M3 Expressive Color Filter Card */}
                     {onSelectColor && (
                       <div className="p-3 rounded-[24px] bg-white dark:bg-zinc-900/95 jl-surface border border-slate-200/75 dark:border-zinc-800/80 jl-border space-y-2">
@@ -2613,13 +2752,14 @@ export const NoteList = React.memo(function NoteList({
                       </div>
                     )}
                   </div>
-                </>
+                </div>
               );
             })()}
 
           {/* 3. CALENDAR & DAY NOTES FULL PAGE */}
-          {dockPage === 'calendar' &&
+          {(dockPage === 'calendar' || visitedDockTabsRef.current.has('calendar')) &&
             (() => {
+              const isActiveTab = dockPage === 'calendar';
               const calYear = calCursor.getFullYear();
               const calMonth = calCursor.getMonth();
               const monthName = calCursor.toLocaleDateString(undefined, {
@@ -2662,7 +2802,15 @@ export const NoteList = React.memo(function NoteList({
                   });
 
               return (
-                <>
+                <div
+                  key="dock-tab-calendar"
+                  aria-hidden={!isActiveTab}
+                  className={
+                    isActiveTab
+                      ? 'jl-tab-panel flex-1 min-h-0 flex flex-col overflow-hidden'
+                      : 'hidden'
+                  }
+                >
                   {/* Token-driven Page Header Card */}
                   <div className="px-2 pt-2 pb-2 shrink-0">
                     <div className="px-2.5 py-2 rounded-[20px] border jl-header-slab-accent jl-stitch-box flex items-center justify-between gap-2">
@@ -2700,7 +2848,13 @@ export const NoteList = React.memo(function NoteList({
                     </div>
                   </div>
 
-                  <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-3 pb-4 space-y-3">
+                  <div
+                    ref={(el) => {
+                      tabScrollContainerRefs.current.calendar = el;
+                    }}
+                    onScroll={(e) => handleTabScroll('calendar', e)}
+                    className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-3 pb-4 space-y-3"
+                  >
                     {/* Compact 1-Row Week Strip (expandable to Full Month Calendar on tap) */}
                     <div className="p-2.5 rounded-[22px] bg-white dark:bg-zinc-900/95 jl-surface border border-slate-200/75 dark:border-zinc-800/80 jl-border space-y-2 shadow-2xs">
                       <div className="flex items-center justify-between gap-1.5 px-0.5">
@@ -2878,13 +3032,21 @@ export const NoteList = React.memo(function NoteList({
                       )}
                     </div>
                   </div>
-                </>
+                </div>
               );
             })()}
 
           {/* 4. PINNED NOTES FULL PAGE */}
-          {dockPage === 'pinned' && (
-            <>
+          {(dockPage === 'pinned' || visitedDockTabsRef.current.has('pinned')) && (
+            <div
+              key="dock-tab-pinned"
+              aria-hidden={dockPage !== 'pinned'}
+              className={
+                dockPage === 'pinned'
+                  ? 'jl-tab-panel flex-1 min-h-0 flex flex-col overflow-hidden'
+                  : 'hidden'
+              }
+            >
               {/* M3 Expressive Dark Page Header Card with Filter, Multi-Select, Sort & Compact */}
               <div
                 className={`relative px-1.5 pt-1.5 pb-1.5 shrink-0 ${
@@ -2955,7 +3117,13 @@ export const NoteList = React.memo(function NoteList({
                 </div>
               )}
 
-              <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain pb-4">
+              <div
+                ref={(el) => {
+                  tabScrollContainerRefs.current.pinned = el;
+                }}
+                onScroll={(e) => handleTabScroll('pinned', e)}
+                className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain pb-4"
+              >
                 {dockPinnedList.length > 0 ? (
                   <div className="pt-0.5">
                     {dockPinnedList.map((pn) =>
@@ -3008,11 +3176,24 @@ export const NoteList = React.memo(function NoteList({
                   </div>
                 )}
               </div>
-            </>
+            </div>
           )}
         </div>
-      ) : (
-        <div className="flex-1 overflow-y-auto overflow-x-hidden pb-2">
+      )}
+
+      {/* Main Notes Virtualized Container — stays mounted across tab switches & preserves scrollTop */}
+      <div
+        ref={(el) => {
+          tabScrollContainerRefs.current.notes = el;
+        }}
+        onScroll={(e) => handleTabScroll('notes', e)}
+        aria-hidden={Boolean(dockPage)}
+        className={
+          dockPage
+            ? 'hidden'
+            : 'jl-tab-panel flex-1 overflow-y-auto overflow-x-hidden pb-2'
+        }
+      >
         {activeQuickFilterCount > 0 && (
           <div className="px-2 py-1.5 border-b border-slate-200/75 dark:border-zinc-800/80 jl-border bg-white/85 dark:bg-zinc-900/85 jl-surface flex items-center justify-between gap-1.5 text-[10.5px]">
             <div className="flex flex-wrap items-center gap-1 min-w-0">
@@ -3211,6 +3392,10 @@ export const NoteList = React.memo(function NoteList({
                   groupLength={groupList.length}
                   openRowMenu={rowMenuPos}
                   lazyProgressTick={lazyProgressTicks[note.id] ?? 0}
+                  initialStaggerDelayMs={getFirstRenderStaggerDelayMs(
+                    idx,
+                    hasAnimatedInitialListRef.current
+                  )}
                   rowMenuRef={rowMenuRef}
                   onCardClick={handleCardClick}
                   onTogglePinNote={onTogglePinNote ? handleCardTogglePin : undefined}
@@ -3229,7 +3414,6 @@ export const NoteList = React.memo(function NoteList({
           })
         )}
       </div>
-      )}
 
       {/* Sticky Bottom Selection Action Bar */}
       {(!dockPage || dockPage === 'pinned') && selectMode && selectedIds.length > 0 && (
@@ -3561,147 +3745,147 @@ export const NoteList = React.memo(function NoteList({
         );
       })()}
 
-      {/* Slide-Up Filter & Sort Bottom Sheet (Portaled to document.body) */}
-      {filterSheetOpen &&
-        typeof document !== 'undefined' &&
+      {/* Unified 1:1 Pointer-Capture Swipeable Filter & Sort Bottom Sheet (Portaled to document.body) */}
+      {typeof document !== 'undefined' &&
         createPortal(
-          <div className="fixed inset-0 z-[120] flex items-end sm:items-center justify-center bg-black/50 p-0 sm:p-4">
-            <div
-              className="absolute inset-0"
-              onClick={() => setFilterSheetOpen(false)}
-            />
-            <div className="relative z-10 w-full max-w-md rounded-t-3xl sm:rounded-3xl bg-white dark:bg-zinc-900 jl-surface border border-slate-200/90 dark:border-zinc-800 jl-border p-5 pb-6 shadow-2xl space-y-4 jl-sheet-enter">
-              <div className="w-10 h-1 rounded-full bg-slate-300 dark:bg-zinc-700 mx-auto sm:hidden" />
-
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  <span className="px-2.5 py-1 rounded-full bg-emerald-100 dark:bg-emerald-950/80 text-emerald-800 dark:text-emerald-200 text-[10.5px] font-extrabold uppercase tracking-wider inline-flex items-center gap-1.5">
-                    <SlidersHorizontal className="w-3 h-3" />
-                    Filter &amp; Sort
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setFilterSheetOpen(false)}
-                  aria-label="Close filter sheet"
-                  className="w-7 h-7 rounded-full bg-slate-100 dark:bg-zinc-800 text-slate-600 dark:text-zinc-300 flex items-center justify-center m3-spring active:scale-90"
-                >
-                  <X className="w-4 h-4" />
-                </button>
+          <SwipeableSheet
+            open={filterSheetOpen}
+            onClose={() => setFilterSheetOpen(false)}
+            zIndexClass="z-[120]"
+            alignClass="flex items-end sm:items-center justify-center p-0 sm:p-4"
+            backdropClassName="bg-black/50"
+            sheetClassName="w-full max-w-md rounded-t-3xl sm:rounded-3xl bg-white dark:bg-zinc-900 jl-surface border border-slate-200/90 dark:border-zinc-800 jl-border p-5 pt-2 pb-6 shadow-2xl space-y-4"
+            role="dialog"
+            ariaLabel="Filter and Sort Notes"
+          >
+            <div className="flex items-center justify-between pt-2">
+              <div className="flex items-center gap-2">
+                <span className="px-2.5 py-1 rounded-full bg-emerald-100 dark:bg-emerald-950/80 text-emerald-800 dark:text-emerald-200 text-[10.5px] font-extrabold uppercase tracking-wider inline-flex items-center gap-1.5">
+                  <SlidersHorizontal className="w-3 h-3" />
+                  Filter &amp; Sort
+                </span>
               </div>
+              <button
+                type="button"
+                onClick={() => setFilterSheetOpen(false)}
+                aria-label="Close filter sheet"
+                className="w-7 h-7 rounded-full bg-slate-100 dark:bg-zinc-800 text-slate-600 dark:text-zinc-300 flex items-center justify-center m3-spring active:scale-90"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
 
-              {/* Status Filter */}
-              <div className="space-y-2">
-                <div className="text-[10.5px] font-extrabold uppercase tracking-wider text-slate-500 dark:text-zinc-400">
-                  Note Status
-                </div>
-                <div className="flex flex-wrap gap-1.5">
-                  {(
-                    [
-                      { id: 'all', label: 'All in View' },
-                      { id: 'pinned', label: 'Pinned' },
-                      { id: 'favorites', label: 'Favorites' },
-                      { id: 'vaulted', label: 'Vaulted / Locked' },
-                    ] as const
-                  ).map((opt) => (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      onClick={() => setQuickStatusFilter(opt.id)}
-                      className={`px-3 py-1.5 rounded-full text-xs font-semibold border m3-spring active:scale-95 ${
-                        quickStatusFilter === opt.id
-                          ? 'bg-emerald-600 text-white border-emerald-600 shadow-2xs'
-                          : 'bg-slate-50 dark:bg-zinc-800/80 jl-surface-secondary text-slate-700 dark:text-zinc-200 border-slate-200/80 dark:border-zinc-700/80 jl-border'
-                      }`}
-                    >
-                      {opt.label}
-                    </button>
-                  ))}
-                </div>
+            {/* Status Filter */}
+            <div className="space-y-2">
+              <div className="text-[10.5px] font-extrabold uppercase tracking-wider text-slate-500 dark:text-zinc-400">
+                Note Status
               </div>
-
-              {/* Content / Block Filter */}
-              <div className="space-y-2">
-                <div className="text-[10.5px] font-extrabold uppercase tracking-wider text-slate-500 dark:text-zinc-400">
-                  Contains Blocks
-                </div>
-                <div className="flex flex-wrap gap-1.5">
-                  {(
-                    [
-                      { id: 'all', label: 'Any Content' },
-                      { id: 'tasks', label: 'Checklists & Expenses' },
-                      { id: 'media', label: 'Sketches, Voice & Diagrams' },
-                    ] as const
-                  ).map((opt) => (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      onClick={() => setQuickBlockFilter(opt.id)}
-                      className={`px-3 py-1.5 rounded-full text-xs font-semibold border m3-spring active:scale-95 ${
-                        quickBlockFilter === opt.id
-                          ? 'bg-indigo-600 text-white border-indigo-600 shadow-2xs'
-                          : 'bg-slate-50 dark:bg-zinc-800/80 jl-surface-secondary text-slate-700 dark:text-zinc-200 border-slate-200/80 dark:border-zinc-700/80 jl-border'
-                      }`}
-                    >
-                      {opt.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              {/* Sort Order */}
-              <div className="space-y-2">
-                <div className="text-[10.5px] font-extrabold uppercase tracking-wider text-slate-500 dark:text-zinc-400">
-                  Sort By
-                </div>
-                <div className="grid grid-cols-3 gap-1.5">
-                  {(
-                    [
-                      { id: 'updated', label: 'Last Edited' },
-                      { id: 'created', label: 'Created' },
-                      { id: 'title', label: 'Title (A–Z)' },
-                    ] as const
-                  ).map((opt) => (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      onClick={() => onSortChange(opt.id)}
-                      className={`h-9 px-2 rounded-full text-xs font-semibold border flex items-center justify-center gap-1 m3-spring active:scale-95 ${
-                        sortBy === opt.id
-                          ? 'bg-emerald-600 text-white border-emerald-600 shadow-2xs'
-                          : 'bg-slate-50 dark:bg-zinc-800/80 jl-surface-secondary text-slate-700 dark:text-zinc-200 border-slate-200/80 dark:border-zinc-700/80 jl-border'
-                      }`}
-                    >
-                      {sortBy === opt.id && <Check className="w-3 h-3 shrink-0" />}
-                      <span className="truncate">{opt.label}</span>
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div className="flex items-center gap-2 pt-1">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setQuickStatusFilter('all');
-                    setQuickBlockFilter('all');
-                  }}
-                  className="flex-1 h-10 rounded-full border border-slate-200 dark:border-zinc-700 jl-border text-xs font-semibold text-slate-700 dark:text-zinc-200 flex items-center justify-center gap-1.5 m3-spring active:scale-95"
-                >
-                  <RotateCcw className="w-3.5 h-3.5" />
-                  Reset
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setFilterSheetOpen(false)}
-                  className="flex-1 h-10 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-xs m3-spring active:scale-95"
-                >
-                  Show {displayedNotes.length}{' '}
-                  {displayedNotes.length === 1 ? 'Note' : 'Notes'}
-                </button>
+              <div className="flex flex-wrap gap-1.5">
+                {(
+                  [
+                    { id: 'all', label: 'All in View' },
+                    { id: 'pinned', label: 'Pinned' },
+                    { id: 'favorites', label: 'Favorites' },
+                    { id: 'vaulted', label: 'Vaulted / Locked' },
+                  ] as const
+                ).map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => setQuickStatusFilter(opt.id)}
+                    className={`px-3 py-1.5 rounded-full text-xs font-semibold border m3-spring active:scale-95 ${
+                      quickStatusFilter === opt.id
+                        ? 'bg-emerald-600 text-white border-emerald-600 shadow-2xs'
+                        : 'bg-slate-50 dark:bg-zinc-800/80 jl-surface-secondary text-slate-700 dark:text-zinc-200 border-slate-200/80 dark:border-zinc-700/80 jl-border'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
               </div>
             </div>
-          </div>,
+
+            {/* Content / Block Filter */}
+            <div className="space-y-2">
+              <div className="text-[10.5px] font-extrabold uppercase tracking-wider text-slate-500 dark:text-zinc-400">
+                Contains Blocks
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {(
+                  [
+                    { id: 'all', label: 'Any Content' },
+                    { id: 'tasks', label: 'Checklists & Expenses' },
+                    { id: 'media', label: 'Sketches, Voice & Diagrams' },
+                  ] as const
+                ).map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => setQuickBlockFilter(opt.id)}
+                    className={`px-3 py-1.5 rounded-full text-xs font-semibold border m3-spring active:scale-95 ${
+                      quickBlockFilter === opt.id
+                        ? 'bg-indigo-600 text-white border-indigo-600 shadow-2xs'
+                        : 'bg-slate-50 dark:bg-zinc-800/80 jl-surface-secondary text-slate-700 dark:text-zinc-200 border-slate-200/80 dark:border-zinc-700/80 jl-border'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Sort Order */}
+            <div className="space-y-2">
+              <div className="text-[10.5px] font-extrabold uppercase tracking-wider text-slate-500 dark:text-zinc-400">
+                Sort By
+              </div>
+              <div className="grid grid-cols-3 gap-1.5">
+                {(
+                  [
+                    { id: 'updated', label: 'Last Edited' },
+                    { id: 'created', label: 'Created' },
+                    { id: 'title', label: 'Title (A–Z)' },
+                  ] as const
+                ).map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => onSortChange(opt.id)}
+                    className={`h-9 px-2 rounded-full text-xs font-semibold border flex items-center justify-center gap-1 m3-spring active:scale-95 ${
+                      sortBy === opt.id
+                        ? 'bg-emerald-600 text-white border-emerald-600 shadow-2xs'
+                        : 'bg-slate-50 dark:bg-zinc-800/80 jl-surface-secondary text-slate-700 dark:text-zinc-200 border-slate-200/80 dark:border-zinc-700/80 jl-border'
+                    }`}
+                  >
+                    {sortBy === opt.id && <Check className="w-3 h-3 shrink-0" />}
+                    <span className="truncate">{opt.label}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setQuickStatusFilter('all');
+                  setQuickBlockFilter('all');
+                }}
+                className="flex-1 h-10 rounded-full border border-slate-200 dark:border-zinc-700 jl-border text-xs font-semibold text-slate-700 dark:text-zinc-200 flex items-center justify-center gap-1.5 m3-spring active:scale-95"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                Reset
+              </button>
+              <button
+                type="button"
+                onClick={() => setFilterSheetOpen(false)}
+                className="flex-1 h-10 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-xs m3-spring active:scale-95"
+              >
+                Show {displayedNotes.length}{' '}
+                {displayedNotes.length === 1 ? 'Note' : 'Notes'}
+              </button>
+            </div>
+          </SwipeableSheet>,
           document.body
         )}
     </div>

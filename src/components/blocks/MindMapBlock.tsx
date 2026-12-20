@@ -7,6 +7,7 @@ import React, {
   useState,
 } from 'react';
 import { createPortal } from 'react-dom';
+import { isImageCachedSync, markImageCached } from '../../utils/motion';
 import {
   AlertCircle,
   ArrowDown,
@@ -2089,7 +2090,7 @@ export const MindMapBlock = React.memo(function MindMapBlock({
           if (isActiveMenu) setBranchAddMenu(null);
           else openBranchAddPicker(nodeId, side, e.currentTarget);
         }}
-        className={`absolute ${posClass} w-5 h-5 rounded-full border shadow-xs flex items-center justify-center transition-all z-20 ${
+        className={`absolute ${posClass} w-5 h-5 rounded-full border shadow-xs flex items-center justify-center m3-spring z-20 ${
           isActiveMenu
             ? 'bg-emerald-600 text-white border-emerald-600 scale-110 opacity-100 ring-2 ring-emerald-400/50'
             : 'bg-white dark:bg-slate-900 border-slate-300 dark:border-slate-600 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-600 hover:text-white hover:border-emerald-600 dark:hover:bg-emerald-500'
@@ -2919,7 +2920,7 @@ export const MindMapBlock = React.memo(function MindMapBlock({
                   setLocalUnlock(true);
                   onRequestUnlockEdit?.();
                 }}
-                className="pointer-events-auto h-8 px-3.5 rounded-full border border-emerald-400/80 bg-white/95 dark:bg-slate-900/95 hover:bg-emerald-50 dark:hover:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 shadow-lg text-xs font-semibold inline-flex items-center gap-1.5 backdrop-blur-sm"
+                className="pointer-events-auto h-8 px-3.5 rounded-full border border-emerald-400/80 bg-white dark:bg-slate-900 hover:bg-emerald-50 dark:hover:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 shadow-lg text-xs font-semibold inline-flex items-center gap-1.5"
               >
                 <Unlock className="w-3.5 h-3.5" />
                 <span>Tap to Edit</span>
@@ -2952,7 +2953,7 @@ export const MindMapBlock = React.memo(function MindMapBlock({
                     backgroundColor: `${col}12`,
                     borderRadius: cb.boundary.variant === 'cloud' ? '28px' : '14px',
                   }}
-                  className={`absolute border-2 border-dashed transition-all ${
+                  className={`absolute border-2 border-dashed transition-opacity ${
                     isSelectedBnd ? 'ring-2 ring-offset-1 ring-sky-400' : ''
                   }`}
                 >
@@ -3442,6 +3443,9 @@ export const MindMapBlock = React.memo(function MindMapBlock({
                     <img
                       src={pn.node.imageDataUrl}
                       alt={pn.node.text || 'Node image'}
+                      loading="eager"
+                      decoding={isImageCachedSync(pn.node.imageDataUrl) ? 'sync' : 'async'}
+                      onLoad={() => markImageCached(pn.node.imageDataUrl)}
                       className="mt-1 max-h-14 rounded-md object-contain mx-auto border border-black/10"
                     />
                   )}
@@ -3553,7 +3557,7 @@ export const MindMapBlock = React.memo(function MindMapBlock({
                   onPointerDown={(e) => e.stopPropagation()}
                   onTouchStart={(e) => e.stopPropagation()}
                   style={{ left: `${clampedLeft}px`, top: `${clampedTop}px`, width: `${menuW}px` }}
-                  className="absolute z-40 rounded-2xl border border-slate-200 dark:border-slate-700 bg-white/98 dark:bg-slate-900/98 shadow-xl p-2.5 flex flex-col gap-2 backdrop-blur-xs"
+                  className="absolute z-40 rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-xl p-2.5 flex flex-col gap-2"
                 >
                   <div className="flex items-center justify-between gap-1.5">
                     <div className="flex items-center gap-1.5 min-w-0">
@@ -3629,7 +3633,7 @@ export const MindMapBlock = React.memo(function MindMapBlock({
                         onClick={() =>
                           addChildNode(branchAddMenu.nodeId, branchAddMenu.side, opt.flow, starterTreeMode)
                         }
-                        className={`group/opt p-1.5 rounded-xl border text-left flex items-center gap-2 transition-all ${
+                        className={`group/opt p-1.5 rounded-xl border text-left flex items-center gap-2 m3-spring ${
                           opt.recommended
                             ? 'border-emerald-500/60 bg-emerald-50/50 dark:bg-emerald-950/30'
                             : 'border-slate-200 dark:border-slate-700/80 bg-slate-50/60 dark:bg-slate-800/50 hover:border-emerald-400'

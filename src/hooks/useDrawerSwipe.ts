@@ -1,4 +1,13 @@
 import { useEffect, useRef } from 'react';
+import {
+  MOTION_DURATIONS,
+  animateCompositor,
+  cancelCompositorChannel,
+  createGestureSheetController,
+  tryCapturePointer,
+  tryReleasePointer,
+  type GestureSheetController,
+} from '../utils/motion';
 
 interface UseDrawerSwipeOptions {
   isOpen: boolean;
@@ -6,20 +15,15 @@ interface UseDrawerSwipeOptions {
   disabled?: boolean;
 }
 
-interface DragState {
+interface DragSession {
   active: boolean;
-  mode: 'touch' | 'mouse';
   pointerId: number | null;
+  targetEl: Element | null;
   startOpen: boolean;
   startX: number;
   startY: number;
-  lastX: number;
-  lastTime: number;
-  velocityX: number;
-  startOffsetPx: number;
   drawerWidth: number;
   axis: 'none' | 'x' | 'y';
-  hasMoved: boolean;
 }
 
 function hasHorizontalScrollableAncestor(target: EventTarget | null, dirX: number): boolean {
@@ -31,9 +35,7 @@ function hasHorizontalScrollableAncestor(target: EventTarget | null, dirX: numbe
     const style = window.getComputedStyle(el);
     const overflowX = style.overflowX;
     if ((overflowX === 'auto' || overflowX === 'scroll') && el.scrollWidth > el.clientWidth + 4) {
-      // When swiping right (dirX > 0), only yield if the element can still scroll left
       if (dirX > 0 && el.scrollLeft > 2) return true;
-      // When swiping left (dirX < 0), only yield if the element can still scroll right
       if (dirX < 0 && el.scrollLeft + el.clientWidth < el.scrollWidth - 2) return true;
     }
     el = el.parentElement;
@@ -58,27 +60,11 @@ function isOptedOutTarget(target: EventTarget | null, isOpen: boolean): boolean 
   return false;
 }
 
-function getCurrentDrawerOffsetPx(sidebarEl: HTMLElement, drawerWidth: number, fallbackOpen: boolean): number {
-  try {
-    const tf = window.getComputedStyle(sidebarEl).transform;
-    if (tf && tf !== 'none') {
-      const matrix = new DOMMatrixReadOnly(tf);
-      const offset = drawerWidth + matrix.m41;
-      if (Number.isFinite(offset)) {
-        return Math.max(0, Math.min(drawerWidth, offset));
-      }
-    }
-  } catch {
-    // Fallback below
-  }
-  return fallbackOpen ? drawerWidth : 0;
-}
-
 /**
- * JivanOS-style 60fps GPU-composited Left Drawer swipe controller.
- * Supports:
- * - Touch swipe left -> right from left edge / thumb zone to open, right -> left anywhere on drawer/backdrop to close
- * - Mouse/pointer press-and-drag left -> right from left edge strip (or left 64px) to open, right -> left on drawer/backdrop to close
+ * Unified 60fps GPU-composited Left Drawer controller.
+ * - Drives BOTH button open/close AND 1:1 Pointer Capture swipe open/close through the same GestureSheetController state machine ('closed' | 'dragging' | 'opening' | 'open' | 'closing')
+ * - Clamps strictly to [0, 1] with critically damped edge settling (260ms open / 225ms close; NO overshoot past the screen edge)
+ * - Dismisses/opens by velocity (> 0.5 px/ms) or distance (> 38%), interruptible mid-flight
  * - Ctrl+B / Cmd+B keyboard toggle and Escape to close
  */
 export function useDrawerSwipe({ isOpen, setIsOpen, disabled = false }: UseDrawerSwipeOptions) {
@@ -91,7 +77,7 @@ export function useDrawerSwipe({ isOpen, setIsOpen, disabled = false }: UseDrawe
   const setIsOpenRef = useRef(setIsOpen);
   setIsOpenRef.current = setIsOpen;
 
-  const settleTimerRef = useRef<number | null>(null);
+  const controllerRef = useRef<GestureSheetController | null>(null);
   const suppressClickUntilRef = useRef<number>(0);
 
   // Keyboard shortcuts: Ctrl+B / Cmd+B toggle, Escape close
@@ -99,7 +85,6 @@ export function useDrawerSwipe({ isOpen, setIsOpen, disabled = false }: UseDrawe
     const onKeyDown = (e: KeyboardEvent) => {
       if (disabledRef.current) return;
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'b') {
-        // Don't hijack Ctrl+B bold formatting while typing inside a note editor/input
         const active = document.activeElement as HTMLElement | null;
         const isTyping = Boolean(
           active &&
@@ -109,9 +94,17 @@ export function useDrawerSwipe({ isOpen, setIsOpen, disabled = false }: UseDrawe
         );
         if (isTyping) return;
         e.preventDefault();
-        setIsOpenRef.current(!isOpenRef.current);
+        if (controllerRef.current) {
+          controllerRef.current.toggle();
+        } else {
+          setIsOpenRef.current(!isOpenRef.current);
+        }
       } else if (e.key === 'Escape' && isOpenRef.current) {
-        setIsOpenRef.current(false);
+        if (controllerRef.current) {
+          controllerRef.current.close();
+        } else {
+          setIsOpenRef.current(false);
+        }
       }
     };
 
@@ -119,28 +112,40 @@ export function useDrawerSwipe({ isOpen, setIsOpen, disabled = false }: UseDrawe
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
 
-  // Touch + Mouse/Pointer real-time drag physics
+  // Sync external button-triggered isOpen prop changes through the SAME state machine
   useEffect(() => {
-    const drag: DragState = {
-      active: false,
-      mode: 'touch',
-      pointerId: null,
-      startOpen: false,
-      startX: 0,
-      startY: 0,
-      lastX: 0,
-      lastTime: 0,
-      velocityX: 0,
-      startOffsetPx: 0,
-      drawerWidth: 296,
-      axis: 'none',
-      hasMoved: false,
-    };
+    controllerRef.current?.syncExternalOpen(isOpen);
+  }, [isOpen]);
 
+  useEffect(() => {
     const getElements = () => {
       const sidebar = document.querySelector<HTMLElement>('[data-drawer-sidebar="true"]');
       const backdrop = document.querySelector<HTMLElement>('[data-drawer-backdrop="true"]');
       return { sidebar, backdrop };
+    };
+
+    const getWidth = () => {
+      const { sidebar } = getElements();
+      return Math.max(240, sidebar?.getBoundingClientRect().width || 296);
+    };
+
+    const renderFrame = (progress: number) => {
+      const { sidebar, backdrop } = getElements();
+      const width = getWidth();
+      const clamped = Math.max(0, Math.min(1, progress));
+      const translateX = (clamped - 1) * width;
+
+      if (sidebar) {
+        sidebar.style.transition = 'none';
+        sidebar.style.transform = `translate3d(${translateX}px, 0, 0)`;
+        sidebar.style.pointerEvents = clamped > 0.02 ? 'auto' : 'none';
+      }
+      if (backdrop) {
+        backdrop.style.transition = 'none';
+        backdrop.style.visibility = clamped > 0.005 ? 'visible' : 'hidden';
+        backdrop.style.opacity = String(clamped);
+        backdrop.style.pointerEvents = clamped > 0.05 ? 'auto' : 'none';
+      }
     };
 
     const clearInlineStyles = () => {
@@ -159,170 +164,179 @@ export function useDrawerSwipe({ isOpen, setIsOpen, disabled = false }: UseDrawe
       }
     };
 
-    const applyDragFrame = (offsetPx: number, drawerWidth: number) => {
-      const { sidebar, backdrop } = getElements();
-      const clamped = Math.max(0, Math.min(drawerWidth, offsetPx));
-      const progress = clamped / drawerWidth;
+    const controller = createGestureSheetController({
+      initialOpen: isOpenRef.current,
+      distancePx: getWidth(),
+      openSign: 1,
+      openDurationMs: MOTION_DURATIONS.drawerOpen,
+      closeDurationMs: MOTION_DURATIONS.drawerClose,
+      edgeAnchored: true,
+      onRenderFrame: (progress, state) => {
+        if (state === 'dragging') {
+          renderFrame(progress);
+        } else if (state === 'open' || state === 'closed') {
+          clearInlineStyles();
+        }
+      },
+      onCommitOpenChange: (nextOpen) => {
+        if (nextOpen !== isOpenRef.current) {
+          setIsOpenRef.current(nextOpen);
+        }
+      },
+      runAnimation: (fromProgress, toProgress, durationMs, easing, onDone) => {
+        const { sidebar, backdrop } = getElements();
+        const width = getWidth();
+        const fromX = (fromProgress - 1) * width;
+        const toX = toProgress >= 0.5 ? 0 : -width;
 
-      if (sidebar) {
+        if (!sidebar) {
+          onDone();
+          return () => {};
+        }
+
         sidebar.style.transition = 'none';
-        sidebar.style.transform = `translate3d(${clamped - drawerWidth}px, 0, 0)`;
-        sidebar.style.pointerEvents = 'auto';
-      }
-      if (backdrop) {
-        backdrop.style.transition = 'none';
-        backdrop.style.visibility = progress > 0.005 ? 'visible' : 'hidden';
-        backdrop.style.opacity = String(progress);
-        backdrop.style.pointerEvents = progress > 0.05 ? 'auto' : 'none';
-      }
+        if (backdrop) {
+          backdrop.style.transition = 'none';
+          backdrop.style.visibility = 'visible';
+        }
+
+        const sidebarHandle = animateCompositor(
+          sidebar,
+          [
+            { transform: `translate3d(${fromX}px, 0, 0)` },
+            { transform: `translate3d(${toX}px, 0, 0)` },
+          ],
+          {
+            channel: 'drawer-slide',
+            duration: durationMs,
+            easing,
+            floating: false,
+          }
+        );
+
+        const backdropHandle = animateCompositor(
+          backdrop,
+          [{ opacity: fromProgress }, { opacity: toProgress }],
+          {
+            channel: 'drawer-backdrop',
+            duration: durationMs,
+            easing,
+            floating: false,
+          }
+        );
+
+        let cancelled = false;
+        void sidebarHandle.finished.then(() => {
+          if (!cancelled) {
+            onDone();
+          }
+        });
+
+        return () => {
+          cancelled = true;
+          sidebarHandle.cancel();
+          backdropHandle.cancel();
+        };
+      },
+    });
+
+    controllerRef.current = controller;
+
+    const drag: DragSession = {
+      active: false,
+      pointerId: null,
+      targetEl: null,
+      startOpen: false,
+      startX: 0,
+      startY: 0,
+      drawerWidth: 296,
+      axis: 'none',
     };
 
-    const settleDrawer = (targetOpen: boolean) => {
-      document.body.style.userSelect = '';
-      const { sidebar, backdrop } = getElements();
-      if (settleTimerRef.current !== null) {
-        window.clearTimeout(settleTimerRef.current);
-        settleTimerRef.current = null;
+    const cleanupSession = () => {
+      if (drag.pointerId !== null && drag.targetEl) {
+        tryReleasePointer(drag.targetEl, drag.pointerId);
       }
-
-      const durationMs = targetOpen ? 240 : 190;
-      const easing = targetOpen
-        ? 'cubic-bezier(0.05, 0.7, 0.1, 1)'
-        : 'cubic-bezier(0.2, 0, 0, 1)';
-
-      if (sidebar) {
-        sidebar.style.transition = `transform ${durationMs}ms ${easing}`;
-        sidebar.style.transform = targetOpen
-          ? 'translate3d(0, 0, 0)'
-          : 'translate3d(-100%, 0, 0)';
-      }
-      if (backdrop) {
-        backdrop.style.transition = `opacity ${durationMs}ms ${easing}`;
-        backdrop.style.opacity = targetOpen ? '1' : '0';
-        backdrop.style.visibility = targetOpen ? 'visible' : 'visible';
-      }
-
-      if (targetOpen !== isOpenRef.current) {
-        setIsOpenRef.current(targetOpen);
-      }
-
-      settleTimerRef.current = window.setTimeout(() => {
-        settleTimerRef.current = null;
-        clearInlineStyles();
-      }, durationMs + 30);
-    };
-
-    const abortDrag = () => {
-      if (!drag.active) return;
       drag.active = false;
-      drag.axis = 'none';
       drag.pointerId = null;
-      detachActiveListeners();
-      clearInlineStyles();
+      drag.targetEl = null;
+      drag.axis = 'none';
+      document.body.style.userSelect = '';
     };
 
-    const startTracking = (
-      mode: 'touch' | 'mouse',
-      clientX: number,
-      clientY: number,
-      target: EventTarget | null,
-      pointerId: number | null
-    ): boolean => {
-      if (disabledRef.current) return false;
+    const onPointerDown = (e: PointerEvent) => {
+      if (disabledRef.current) return;
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+
       const { sidebar } = getElements();
-      if (!sidebar) return false;
+      if (!sidebar) return;
 
-      const currentlyOpen = isOpenRef.current;
-      if (isOptedOutTarget(target, currentlyOpen)) return false;
+      const snap = controller.getSnapshot();
+      const currentlyOpen = snap.isOpen;
+      if (isOptedOutTarget(e.target, currentlyOpen)) return;
 
-      const elTarget = target instanceof Element ? target : null;
+      const elTarget = e.target instanceof Element ? e.target : null;
       const onEdgeSensor = Boolean(elTarget?.closest('[data-drawer-edge-sensor="true"]'));
       const onSidebarOrBackdrop = Boolean(
         elTarget?.closest('[data-drawer-sidebar="true"], [data-drawer-backdrop="true"]')
       );
 
-      if (!currentlyOpen) {
-        // Opening swipe left -> right
+      if (!currentlyOpen && snap.state === 'closed') {
         const insideEditor = Boolean(elTarget?.closest('[data-block-editor="true"]'));
         const touchThumbZone = insideEditor
           ? 20
           : Math.max(96, Math.min(132, Math.round(window.innerWidth * 0.3)));
         const mouseEdgeZone = insideEditor ? 20 : 96;
-        const allowedZone = mode === 'touch' ? touchThumbZone : mouseEdgeZone;
-        if (!onEdgeSensor && clientX > allowedZone) {
-          return false;
+        const allowedZone = e.pointerType === 'mouse' ? mouseEdgeZone : touchThumbZone;
+        if (!onEdgeSensor && e.clientX > allowedZone) {
+          return;
         }
-      } else {
-        // Closing swipe right -> left: allow anywhere on open drawer or backdrop
-        if (!onSidebarOrBackdrop) return false;
+      } else if (!onSidebarOrBackdrop) {
+        return;
       }
 
-      if (settleTimerRef.current !== null) {
-        window.clearTimeout(settleTimerRef.current);
-        settleTimerRef.current = null;
-      }
-
-      const drawerWidth = Math.max(240, sidebar.getBoundingClientRect().width || 296);
-      const startOffsetPx = getCurrentDrawerOffsetPx(sidebar, drawerWidth, currentlyOpen);
+      const drawerWidth = getWidth();
+      controller.setDistancePx(drawerWidth);
 
       drag.active = true;
-      drag.mode = mode;
-      drag.pointerId = pointerId;
+      drag.pointerId = e.pointerId;
+      drag.targetEl = elTarget;
       drag.startOpen = currentlyOpen;
-      drag.startX = clientX;
-      drag.startY = clientY;
-      drag.lastX = clientX;
-      drag.lastTime = performance.now();
-      drag.velocityX = 0;
-      drag.startOffsetPx = startOffsetPx;
+      drag.startX = e.clientX;
+      drag.startY = e.clientY;
       drag.drawerWidth = drawerWidth;
       drag.axis = 'none';
-      drag.hasMoved = false;
-
-      return true;
     };
 
-    const handleMove = (clientX: number, clientY: number, target: EventTarget | null, preventDefault: () => void) => {
-      if (!drag.active) return;
-
-      const dx = clientX - drag.startX;
-      const dy = clientY - drag.startY;
+    const onPointerMove = (e: PointerEvent) => {
+      if (!drag.active || drag.pointerId !== e.pointerId) return;
+      const dx = e.clientX - drag.startX;
+      const dy = e.clientY - drag.startY;
       const absDx = Math.abs(dx);
       const absDy = Math.abs(dy);
 
       if (drag.axis === 'none') {
         if (absDx < 8 && absDy < 8) return;
-
-        // Vertical scroll wins immediately
         if (absDy > absDx * 0.9) {
-          drag.axis = 'y';
-          drag.active = false;
-          detachActiveListeners();
+          cleanupSession();
           return;
         }
-
-        // Direction sanity check
         if (!drag.startOpen && dx <= 0) {
-          drag.active = false;
-          detachActiveListeners();
+          cleanupSession();
           return;
         }
         if (drag.startOpen && dx >= 0) {
-          drag.active = false;
-          detachActiveListeners();
+          cleanupSession();
           return;
         }
-
-        // Respect inner horizontal scrollers (e.g. editor toolbar)
-        if (hasHorizontalScrollableAncestor(target, dx)) {
-          drag.active = false;
-          detachActiveListeners();
+        if (hasHorizontalScrollableAncestor(e.target, dx)) {
+          cleanupSession();
           return;
         }
 
         drag.axis = 'x';
-        drag.hasMoved = true;
-        if (drag.mode === 'mouse') {
+        tryCapturePointer(drag.targetEl, e.pointerId);
+        if (e.pointerType === 'mouse') {
           document.body.style.userSelect = 'none';
           try {
             window.getSelection()?.removeAllRanges();
@@ -330,109 +344,31 @@ export function useDrawerSwipe({ isOpen, setIsOpen, disabled = false }: UseDrawe
             // ignore
           }
         }
+        controller.startDrag(drag.startX, e.pointerId);
       }
 
       if (drag.axis === 'x') {
-        preventDefault();
-        const now = performance.now();
-        const dt = Math.max(1, now - drag.lastTime);
-        drag.velocityX = (clientX - drag.lastX) / dt; // px/ms
-        drag.lastX = clientX;
-        drag.lastTime = now;
-
-        const nextOffset = drag.startOffsetPx + dx;
-        applyDragFrame(nextOffset, drag.drawerWidth);
-      }
-    };
-
-    const handleEnd = (clientX: number) => {
-      if (!drag.active) return;
-      const wasHorizontal = drag.axis === 'x';
-      const dx = clientX - drag.startX;
-      const vx = drag.velocityX;
-      const { startOpen, startOffsetPx, drawerWidth } = drag;
-
-      drag.active = false;
-      drag.axis = 'none';
-      drag.pointerId = null;
-      detachActiveListeners();
-
-      if (wasHorizontal) {
-        suppressClickUntilRef.current = performance.now() + 260;
-        const offsetPx = Math.max(0, Math.min(drawerWidth, startOffsetPx + dx));
-        const progress = offsetPx / drawerWidth;
-
-        if (!startOpen) {
-          const shouldOpen =
-            (dx >= 32 || (vx >= 0.2 && dx >= 12) || progress >= 0.22) && vx > -0.2;
-          settleDrawer(shouldOpen);
-        } else {
-          const shouldClose =
-            (dx <= -32 || (vx <= -0.2 && dx <= -12) || progress <= 0.78) && vx < 0.2;
-          settleDrawer(!shouldClose);
-        }
-      } else {
-        clearInlineStyles();
-      }
-    };
-
-    // Touch listeners
-    const onTouchMove = (e: TouchEvent) => {
-      if (!drag.active || drag.mode !== 'touch' || e.touches.length !== 1) return;
-      const t = e.touches[0];
-      handleMove(t.clientX, t.clientY, e.target, () => {
         if (e.cancelable) e.preventDefault();
-      });
-    };
-
-    const onTouchEndOrCancel = (e: TouchEvent) => {
-      if (!drag.active || drag.mode !== 'touch') return;
-      const t = e.changedTouches[0];
-      handleEnd(t ? t.clientX : drag.lastX);
-    };
-
-    // Mouse listeners (desktop press-and-swipe support)
-    const onMouseMove = (e: MouseEvent) => {
-      if (!drag.active || drag.mode !== 'mouse') return;
-      if ((e.buttons & 1) === 0) {
-        handleEnd(e.clientX);
-        return;
-      }
-      handleMove(e.clientX, e.clientY, e.target, () => {
-        e.preventDefault();
-      });
-    };
-
-    const onMouseUp = (e: MouseEvent) => {
-      if (!drag.active || drag.mode !== 'mouse') return;
-      handleEnd(e.clientX);
-    };
-
-    const detachActiveListeners = () => {
-      window.removeEventListener('touchmove', onTouchMove, { capture: true });
-      window.removeEventListener('touchend', onTouchEndOrCancel, { capture: true });
-      window.removeEventListener('touchcancel', onTouchEndOrCancel, { capture: true });
-      window.removeEventListener('mousemove', onMouseMove, { capture: true });
-      window.removeEventListener('mouseup', onMouseUp, { capture: true });
-    };
-
-    const onTouchStart = (e: TouchEvent) => {
-      if (e.touches.length !== 1) return;
-      const t = e.touches[0];
-      if (startTracking('touch', t.clientX, t.clientY, e.target, t.identifier)) {
-        window.addEventListener('touchmove', onTouchMove, { passive: false, capture: true });
-        window.addEventListener('touchend', onTouchEndOrCancel, { passive: true, capture: true });
-        window.addEventListener('touchcancel', onTouchEndOrCancel, { passive: true, capture: true });
+        controller.moveDrag(e.clientX);
       }
     };
 
-    const onMouseDown = (e: MouseEvent) => {
-      if (e.button !== 0) return;
-      if (startTracking('mouse', e.clientX, e.clientY, e.target, null)) {
-        window.addEventListener('mousemove', onMouseMove, { capture: true });
-        window.addEventListener('mouseup', onMouseUp, { capture: true });
+    const onPointerUpOrCancel = (e: PointerEvent, cancelled: boolean) => {
+      if (!drag.active || drag.pointerId !== e.pointerId) return;
+      const wasHorizontal = drag.axis === 'x';
+      cleanupSession();
+      if (wasHorizontal) {
+        suppressClickUntilRef.current = performance.now() + 240;
+        if (cancelled) {
+          controller.cancelDrag();
+        } else {
+          controller.endDrag(e.clientX);
+        }
       }
     };
+
+    const onPointerUp = (e: PointerEvent) => onPointerUpOrCancel(e, false);
+    const onPointerCancel = (e: PointerEvent) => onPointerUpOrCancel(e, true);
 
     const onClickCapture = (e: MouseEvent) => {
       if (performance.now() < suppressClickUntilRef.current) {
@@ -441,26 +377,40 @@ export function useDrawerSwipe({ isOpen, setIsOpen, disabled = false }: UseDrawe
       }
     };
 
-    const onVisibilityChange = () => {
-      if (document.hidden) abortDrag();
+    const onBlurOrHidden = () => {
+      if (drag.active) {
+        const wasHorizontal = drag.axis === 'x';
+        cleanupSession();
+        if (wasHorizontal) controller.cancelDrag();
+      }
     };
 
-    window.addEventListener('touchstart', onTouchStart, { passive: true, capture: true });
-    window.addEventListener('mousedown', onMouseDown, { capture: true });
+    const onVisibilityChange = () => {
+      if (document.hidden) onBlurOrHidden();
+    };
+
+    window.addEventListener('pointerdown', onPointerDown, { capture: true });
+    window.addEventListener('pointermove', onPointerMove, { capture: true, passive: false });
+    window.addEventListener('pointerup', onPointerUp, { capture: true });
+    window.addEventListener('pointercancel', onPointerCancel, { capture: true });
     window.addEventListener('click', onClickCapture, { capture: true });
-    window.addEventListener('blur', abortDrag);
+    window.addEventListener('blur', onBlurOrHidden);
     document.addEventListener('visibilitychange', onVisibilityChange);
 
     return () => {
-      if (settleTimerRef.current !== null) {
-        window.clearTimeout(settleTimerRef.current);
-      }
-      detachActiveListeners();
+      cleanupSession();
+      const { sidebar, backdrop } = getElements();
+      cancelCompositorChannel(sidebar, 'drawer-slide');
+      cancelCompositorChannel(backdrop, 'drawer-backdrop');
+      controller.destroy();
+      controllerRef.current = null;
       clearInlineStyles();
-      window.removeEventListener('touchstart', onTouchStart, { capture: true });
-      window.removeEventListener('mousedown', onMouseDown, { capture: true });
+      window.removeEventListener('pointerdown', onPointerDown, { capture: true });
+      window.removeEventListener('pointermove', onPointerMove, { capture: true });
+      window.removeEventListener('pointerup', onPointerUp, { capture: true });
+      window.removeEventListener('pointercancel', onPointerCancel, { capture: true });
       window.removeEventListener('click', onClickCapture, { capture: true });
-      window.removeEventListener('blur', abortDrag);
+      window.removeEventListener('blur', onBlurOrHidden);
       document.removeEventListener('visibilitychange', onVisibilityChange);
     };
   }, []);

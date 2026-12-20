@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import type { ComputedLayout } from './layouts';
 import type { MindMapNode, MindMapVoiceNote } from './types';
+import { isImageCachedSync, markImageCached } from '../../../utils/motion';
 
 export function KatexNodeFormula({ formula, inverted = false }: { formula: string; inverted?: boolean }) {
   const elRef = useRef<HTMLDivElement | null>(null);
@@ -294,7 +295,7 @@ export function MindMapMiniMap({
     <div
       onPointerDown={(e) => e.stopPropagation()}
       onTouchStart={(e) => e.stopPropagation()}
-      className="hidden sm:block absolute bottom-2.5 left-2.5 z-20 w-36 h-24 rounded-xl border border-slate-200/90 dark:border-slate-700/90 bg-white/92 dark:bg-slate-900/92 shadow-md overflow-hidden backdrop-blur-xs"
+      className="hidden sm:block absolute bottom-2.5 left-2.5 z-20 w-36 h-24 rounded-xl border border-slate-200/90 dark:border-slate-700/90 bg-white/95 dark:bg-slate-900/95 shadow-md overflow-hidden"
       title="Mini-Map Radar (click or drag to pan)"
     >
       <svg
@@ -484,6 +485,9 @@ export function MindMapPitchOverlay({
           <img
             src={current.node.imageDataUrl}
             alt={current.node.text}
+            loading="eager"
+            decoding={isImageCachedSync(current.node.imageDataUrl) ? 'sync' : 'async'}
+            onLoad={() => markImageCached(current.node.imageDataUrl)}
             className="max-h-48 rounded-xl border border-slate-700 object-contain"
           />
         )}
@@ -533,8 +537,11 @@ export function MindMapPitchOverlay({
       <div className="flex flex-col gap-3">
         <div className="w-full h-1 rounded-full bg-slate-800 overflow-hidden">
           <div
-            style={{ width: `${progressPct}%`, backgroundColor: accent }}
-            className="h-full transition-all duration-200"
+            style={{
+              transform: `scaleX(${Math.max(0, Math.min(1, progressPct / 100))})`,
+              backgroundColor: accent,
+            }}
+            className="h-full w-full jl-progress-fill"
           />
         </div>
         <div className="flex items-center justify-between">

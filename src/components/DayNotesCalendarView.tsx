@@ -252,7 +252,7 @@ export function DayNotesCalendarView({
                   type="button"
                   onClick={() => setSelectedIso(cell.iso!)}
                   onDoubleClick={() => onOpenOrCreateDayNote(cell.iso!)}
-                  className={`h-11 rounded-xl border p-1 flex flex-col items-center justify-between transition-all ${
+                  className={`h-11 rounded-xl border p-1 flex flex-col items-center justify-between m3-spring ${
                     isSelected
                       ? 'border-emerald-500 bg-emerald-50/80 dark:bg-emerald-950/50 text-emerald-800 dark:text-emerald-200 ring-1 ring-emerald-500/40'
                       : isToday

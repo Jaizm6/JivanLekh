@@ -434,7 +434,7 @@ export function VideoEmbedBlock({
   return (
     <div
       onClick={() => onFocus?.()}
-      className={`group/video my-2 ${widthClass} transition-all`}
+      className={`group/video my-2 ${widthClass} transition-opacity`}
     >
       <div className="relative rounded-xl overflow-hidden border border-slate-200/90 dark:border-slate-800 bg-slate-950 shadow-xs">
         {/* Compact Top Bar (Provider badge + width toggle + Open + Replace) */}

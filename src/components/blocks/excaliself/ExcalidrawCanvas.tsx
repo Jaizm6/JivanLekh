@@ -4631,7 +4631,7 @@ export function ExcalidrawCanvas({
                 setLocalUnlock(true);
                 onRequestUnlockEdit?.();
               }}
-              className="pointer-events-auto h-8 px-3.5 rounded-full border border-indigo-400/80 bg-white/95 dark:bg-slate-900/95 hover:bg-indigo-50 dark:hover:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 shadow-lg text-xs font-semibold inline-flex items-center gap-1.5 backdrop-blur-sm"
+              className="pointer-events-auto h-8 px-3.5 rounded-full border border-indigo-400/80 bg-white dark:bg-slate-900 hover:bg-indigo-50 dark:hover:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 shadow-lg text-xs font-semibold inline-flex items-center gap-1.5"
             >
               <Unlock className="w-3.5 h-3.5" />
               <span>Tap to Edit</span>
@@ -4664,7 +4664,7 @@ export function ExcalidrawCanvas({
         {/* Compact Mobile-Optimized All-in-One Grouped Dropdown Dock */}
         {!effectiveReadOnly && !zenMode && (
           <div className="pointer-events-none absolute top-2 inset-x-1.5 flex justify-center z-20">
-            <div className="pointer-events-auto relative px-1 py-1 rounded-xl border border-slate-200/90 dark:border-slate-700/90 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md shadow-lg flex flex-wrap items-center justify-center gap-0.5 max-w-full">
+            <div className="pointer-events-auto relative px-1 py-1 rounded-xl border border-slate-200/90 dark:border-slate-700/90 bg-white dark:bg-slate-900 shadow-lg flex flex-wrap items-center justify-center gap-0.5 max-w-full">
               {/* Selection Dropdown (Rect Marquee, Free Lasso, Magic Wand) */}
               <button
                 type="button"
@@ -4909,7 +4909,7 @@ export function ExcalidrawCanvas({
 
         {/* Dropdown Panel: SHAPES & CURVES (Grouped Box per Shape with 3 Live Crisp / Sketch / Wild Previews) */}
         {openMenu === 'shapes' && !effectiveReadOnly && (
-          <div className="absolute top-12 left-1/2 -translate-x-1/2 z-30 w-[22.5rem] sm:w-[27.5rem] max-w-[calc(100%-1rem)] max-h-[calc(100%-4.25rem)] overflow-y-auto no-scrollbar rounded-xl border border-slate-200 dark:border-slate-700 bg-white/98 dark:bg-slate-900/98 backdrop-blur-md shadow-2xl p-2 space-y-2">
+          <div className="absolute top-12 left-1/2 -translate-x-1/2 z-30 w-[22.5rem] sm:w-[27.5rem] max-w-[calc(100%-1rem)] max-h-[calc(100%-4.25rem)] overflow-y-auto no-scrollbar rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-2xl p-2 space-y-2">
             <div className="flex items-center justify-between px-1">
               <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
                 Shapes, Curves &amp; Flowchart · Pick Style Box
@@ -5075,7 +5075,7 @@ export function ExcalidrawCanvas({
 
         {/* Dropdown Panel: MULTIPLE SELECTION MODES (Photoshop & MS Paint Style) */}
         {openMenu === 'selection' && !effectiveReadOnly && (
-          <div className="absolute top-12 left-1/2 -translate-x-1/2 z-30 w-72 max-w-[calc(100%-1rem)] max-h-[calc(100%-4.25rem)] overflow-y-auto no-scrollbar rounded-xl border border-slate-200 dark:border-slate-700 bg-white/98 dark:bg-slate-900/98 backdrop-blur-md shadow-2xl p-2 space-y-2">
+          <div className="absolute top-12 left-1/2 -translate-x-1/2 z-30 w-72 max-w-[calc(100%-1rem)] max-h-[calc(100%-4.25rem)] overflow-y-auto no-scrollbar rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-2xl p-2 space-y-2">
             <div className="flex items-center justify-between px-0.5">
               <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
                 Selection Tools
@@ -5197,7 +5197,7 @@ export function ExcalidrawCanvas({
 
         {/* Dropdown Panel: PHOTOSHOP, PAINT & KRITA STUDIO (26 Brushes + Live Visual Specimens, Integer Drag Slider) */}
         {openMenu === 'paint' && !effectiveReadOnly && (
-          <div className="absolute top-12 left-1/2 -translate-x-1/2 z-30 w-[22.5rem] sm:w-[25rem] max-w-[calc(100%-1rem)] max-h-[calc(100%-4.25rem)] overflow-y-auto no-scrollbar rounded-xl border border-slate-200 dark:border-slate-700 bg-white/98 dark:bg-slate-900/98 backdrop-blur-md shadow-2xl p-2 space-y-2">
+          <div className="absolute top-12 left-1/2 -translate-x-1/2 z-30 w-[22.5rem] sm:w-[25rem] max-w-[calc(100%-1rem)] max-h-[calc(100%-4.25rem)] overflow-y-auto no-scrollbar rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-2xl p-2 space-y-2">
             <div className="flex items-center justify-between px-1">
               <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
                 Pens, Pencils &amp; Paint Brushes
@@ -5436,7 +5436,7 @@ export function ExcalidrawCanvas({
 
         {/* Dropdown Panel: DEDICATED SYMMETRY & MANDALA STUDIO */}
         {openMenu === 'symmetry' && !effectiveReadOnly && (
-          <div className="absolute top-12 left-1/2 -translate-x-1/2 z-30 w-72 max-w-[calc(100%-1rem)] max-h-[calc(100%-4.25rem)] overflow-y-auto no-scrollbar rounded-xl border border-slate-200 dark:border-slate-700 bg-white/98 dark:bg-slate-900/98 backdrop-blur-md shadow-2xl p-2.5 space-y-2">
+          <div className="absolute top-12 left-1/2 -translate-x-1/2 z-30 w-72 max-w-[calc(100%-1rem)] max-h-[calc(100%-4.25rem)] overflow-y-auto no-scrollbar rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-2xl p-2.5 space-y-2">
             <div className="flex items-center justify-between">
               <span className="text-xs font-bold text-slate-800 dark:text-slate-100 inline-flex items-center gap-1.5">
                 <SymmetryToolIcon className="w-3.5 h-3.5 text-violet-600" />
@@ -5494,7 +5494,7 @@ export function ExcalidrawCanvas({
 
         {/* Dropdown Panel: DEDICATED LAYERS MANAGER (L1 - L4) */}
         {openMenu === 'layers' && !effectiveReadOnly && (
-          <div className="absolute top-12 left-1/2 -translate-x-1/2 z-30 w-72 max-w-[calc(100%-1rem)] max-h-[calc(100%-4.25rem)] overflow-y-auto no-scrollbar rounded-xl border border-slate-200 dark:border-slate-700 bg-white/98 dark:bg-slate-900/98 backdrop-blur-md shadow-2xl p-2.5 space-y-2">
+          <div className="absolute top-12 left-1/2 -translate-x-1/2 z-30 w-72 max-w-[calc(100%-1rem)] max-h-[calc(100%-4.25rem)] overflow-y-auto no-scrollbar rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-2xl p-2.5 space-y-2">
             <div className="flex items-center justify-between">
               <span className="text-xs font-bold text-slate-800 dark:text-slate-100 inline-flex items-center gap-1.5">
                 <Layers className="w-3.5 h-3.5 text-sky-600" />
@@ -5593,7 +5593,7 @@ export function ExcalidrawCanvas({
 
         {/* Dropdown Panel: DEDICATED ERASER (MS Paint Path Eraser vs Whole Object + PX Size + Clear All Canvas) */}
         {openMenu === 'eraser' && !effectiveReadOnly && (
-          <div className="absolute top-12 left-1/2 -translate-x-1/2 z-30 w-76 max-w-[calc(100%-1rem)] max-h-[calc(100%-4.25rem)] overflow-y-auto no-scrollbar rounded-xl border border-slate-200 dark:border-slate-700 bg-white/98 dark:bg-slate-900/98 backdrop-blur-md shadow-2xl p-2.5 space-y-2.5">
+          <div className="absolute top-12 left-1/2 -translate-x-1/2 z-30 w-76 max-w-[calc(100%-1rem)] max-h-[calc(100%-4.25rem)] overflow-y-auto no-scrollbar rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-2xl p-2.5 space-y-2.5">
             <div className="flex items-center justify-between">
               <span className="text-xs font-bold text-slate-800 dark:text-slate-100 inline-flex items-center gap-1.5">
                 <PaintToolIcon tool="eraser" className="w-3.5 h-3.5 text-rose-600" />
@@ -5769,7 +5769,7 @@ export function ExcalidrawCanvas({
 
         {/* Dropdown Panel: ALL-IN-ONE INSERT (Sticky + Colors, Resizable Card, Frame Collection, Live Note, Mind Map, Flowchart, Chart, Network) */}
         {openMenu === 'insert' && !effectiveReadOnly && (
-          <div className="absolute top-12 left-1/2 -translate-x-1/2 z-30 w-76 max-w-[calc(100%-1rem)] max-h-[calc(100%-4.25rem)] overflow-y-auto no-scrollbar rounded-xl border border-slate-200 dark:border-slate-700 bg-white/98 dark:bg-slate-900/98 backdrop-blur-md shadow-2xl p-1.5 space-y-1.5">
+          <div className="absolute top-12 left-1/2 -translate-x-1/2 z-30 w-76 max-w-[calc(100%-1rem)] max-h-[calc(100%-4.25rem)] overflow-y-auto no-scrollbar rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-2xl p-1.5 space-y-1.5">
             <div className="flex items-center justify-between px-2 pt-0.5">
               <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
                 Insert onto Canvas
@@ -6126,7 +6126,7 @@ export function ExcalidrawCanvas({
           };
 
           return (
-            <div className="absolute top-12 left-1/2 -translate-x-1/2 z-30 w-84 max-w-[calc(100%-1rem)] max-h-[calc(100%-4.25rem)] overflow-y-auto no-scrollbar rounded-xl border border-slate-200 dark:border-slate-700 bg-white/98 dark:bg-slate-900/98 backdrop-blur-md shadow-2xl p-2 space-y-2">
+            <div className="absolute top-12 left-1/2 -translate-x-1/2 z-30 w-84 max-w-[calc(100%-1rem)] max-h-[calc(100%-4.25rem)] overflow-y-auto no-scrollbar rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-2xl p-2 space-y-2">
               <div className="flex items-center justify-between">
                 <span className="text-xs font-bold text-slate-800 dark:text-slate-100 inline-flex items-center gap-1.5">
                   <Shield className="w-3.5 h-3.5 text-rose-600" />
@@ -6411,7 +6411,7 @@ export function ExcalidrawCanvas({
 
         {/* Photoshop-Style Separate COLOR TOOLS Dropdown */}
         {openMenu === 'color' && !effectiveReadOnly && (
-          <div className="absolute top-12 left-1/2 -translate-x-1/2 z-30 w-80 max-w-[calc(100%-0.75rem)] max-h-[calc(100%-4.5rem)] overflow-y-auto no-scrollbar rounded-xl border border-slate-200/90 dark:border-slate-700/90 bg-white/98 dark:bg-slate-900/98 backdrop-blur-md shadow-2xl p-3 space-y-2.5 text-[11px]">
+          <div className="absolute top-12 left-1/2 -translate-x-1/2 z-30 w-80 max-w-[calc(100%-0.75rem)] max-h-[calc(100%-4.5rem)] overflow-y-auto no-scrollbar rounded-xl border border-slate-200/90 dark:border-slate-700/90 bg-white dark:bg-slate-900 shadow-2xl p-3 space-y-2.5 text-[11px]">
             <div className="flex items-center justify-between">
               <div className="inline-flex items-center gap-2">
                 <PhotoshopColorToolIcon
@@ -6439,7 +6439,7 @@ export function ExcalidrawCanvas({
                 <button
                   type="button"
                   onClick={() => setActiveColorTarget('stroke')}
-                  className={`p-1.5 rounded-lg border text-left flex items-center gap-1.5 transition-all ${
+                  className={`p-1.5 rounded-lg border text-left flex items-center gap-1.5 m3-spring ${
                     activeColorTarget === 'stroke'
                       ? 'border-indigo-600 bg-indigo-50/90 dark:bg-indigo-950/60 ring-2 ring-indigo-500/25 shadow-2xs'
                       : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800'
@@ -6471,7 +6471,7 @@ export function ExcalidrawCanvas({
                 <button
                   type="button"
                   onClick={() => setActiveColorTarget('fill')}
-                  className={`p-1.5 rounded-lg border text-left flex items-center gap-1.5 transition-all ${
+                  className={`p-1.5 rounded-lg border text-left flex items-center gap-1.5 m3-spring ${
                     activeColorTarget === 'fill'
                       ? 'border-indigo-600 bg-indigo-50/90 dark:bg-indigo-950/60 ring-2 ring-indigo-500/25 shadow-2xs'
                       : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800'
@@ -6679,7 +6679,7 @@ export function ExcalidrawCanvas({
 
         {/* Broad Popover: STYLE, PAPER & CONTEXTUAL INSPECTOR */}
         {openMenu === 'style' && !effectiveReadOnly && (
-          <div className="absolute top-12 right-1.5 sm:right-2.5 z-30 w-[348px] sm:w-[372px] max-w-[calc(100%-0.75rem)] max-h-[calc(100%-4.5rem)] overflow-y-auto no-scrollbar rounded-xl border border-slate-200/90 dark:border-slate-700/90 bg-white/98 dark:bg-slate-900/98 backdrop-blur-md shadow-2xl p-3 space-y-2.5 text-[11px]">
+          <div className="absolute top-12 right-1.5 sm:right-2.5 z-30 w-[348px] sm:w-[372px] max-w-[calc(100%-0.75rem)] max-h-[calc(100%-4.5rem)] overflow-y-auto no-scrollbar rounded-xl border border-slate-200/90 dark:border-slate-700/90 bg-white dark:bg-slate-900 shadow-2xl p-3 space-y-2.5 text-[11px]">
             <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-1.5">
               <span className="text-xs font-bold text-slate-800 dark:text-slate-100">
                 {primarySelected
@@ -7033,7 +7033,7 @@ export function ExcalidrawCanvas({
                 <button
                   type="button"
                   onClick={() => setActiveColorTarget('stroke')}
-                  className={`px-2 py-1 rounded-lg border text-left flex items-center gap-1.5 transition-all ${
+                  className={`px-2 py-1 rounded-lg border text-left flex items-center gap-1.5 m3-spring ${
                     activeColorTarget === 'stroke'
                       ? 'border-indigo-600 bg-indigo-50/90 dark:bg-indigo-950/60 ring-1 ring-indigo-500/30'
                       : 'border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/60 hover:bg-slate-100/80'
@@ -7062,7 +7062,7 @@ export function ExcalidrawCanvas({
                 <button
                   type="button"
                   onClick={() => setActiveColorTarget('fill')}
-                  className={`px-2 py-1 rounded-lg border text-left flex items-center gap-1.5 transition-all ${
+                  className={`px-2 py-1 rounded-lg border text-left flex items-center gap-1.5 m3-spring ${
                     activeColorTarget === 'fill'
                       ? 'border-indigo-600 bg-indigo-50/90 dark:bg-indigo-950/60 ring-1 ring-indigo-500/30'
                       : 'border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/60 hover:bg-slate-100/80'
@@ -7651,7 +7651,7 @@ export function ExcalidrawCanvas({
 
         {/* In-Drawing Search Bar */}
         {searchOpen && (
-          <div className="absolute top-12 right-2.5 z-30 w-64 max-w-[calc(100%-1.25rem)] rounded-xl border border-slate-200 dark:border-slate-700 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md shadow-xl p-1.5 flex items-center gap-1">
+          <div className="absolute top-12 right-2.5 z-30 w-64 max-w-[calc(100%-1.25rem)] rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-xl p-1.5 flex items-center gap-1">
             <Search className="w-3.5 h-3.5 text-slate-400 ml-1 shrink-0" />
             <input
               type="text"
@@ -7760,7 +7760,7 @@ export function ExcalidrawCanvas({
             <div
               style={{ left: `${left}px`, top: `${top}px` }}
               onPointerDown={(e) => e.stopPropagation()}
-              className="absolute z-40 w-[246px] rounded-xl border border-slate-200 dark:border-slate-700 bg-white/98 dark:bg-slate-900/98 backdrop-blur-md shadow-2xl p-1.5 space-y-1.5"
+              className="absolute z-40 w-[246px] rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-2xl p-1.5 space-y-1.5"
             >
               <div className="flex items-center gap-1">
                 <button
@@ -7831,7 +7831,7 @@ export function ExcalidrawCanvas({
 
         {/* Bottom-Left Compact Zoom Bar (Undo/Redo moved to Top Header) */}
         <div className="absolute bottom-2 left-2 z-20 flex items-center gap-1">
-          <div className="px-0.5 py-0.5 rounded-lg border border-slate-200/90 dark:border-slate-700/90 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md shadow-sm flex items-center gap-0.5">
+          <div className="px-0.5 py-0.5 rounded-lg border border-slate-200/90 dark:border-slate-700/90 bg-white dark:bg-slate-900 shadow-sm flex items-center gap-0.5">
             <button
               type="button"
               onClick={() =>
@@ -8022,7 +8022,7 @@ export function ExcalidrawCanvas({
         )}
 
         {toastMsg && (
-          <div className="pointer-events-none absolute top-12 left-1/2 -translate-x-1/2 z-40 px-3 py-1 rounded-lg bg-slate-900/90 dark:bg-slate-100/95 text-white dark:text-slate-900 text-[11px] font-semibold shadow-lg">
+          <div className="pointer-events-none absolute top-12 left-1/2 -translate-x-1/2 z-40 px-3 py-1 rounded-lg bg-slate-900/95 dark:bg-slate-100 text-white dark:text-slate-900 text-[11px] font-semibold shadow-lg jl-toast-enter">
             {toastMsg}
           </div>
         )}

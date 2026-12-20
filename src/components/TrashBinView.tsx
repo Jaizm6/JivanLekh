@@ -258,7 +258,7 @@ export function TrashBinView({
       {/* Permanent Delete Confirmation Modal */}
       {pendingForeverDelete && (
         <div
-          className="fixed inset-0 z-[100] bg-slate-950/55 backdrop-blur-xs flex items-center justify-center p-4"
+          className="fixed inset-0 z-[100] bg-slate-950/60 jl-backdrop-enter flex items-center justify-center p-4"
           onClick={() => setPendingForeverDelete(null)}
         >
           <div

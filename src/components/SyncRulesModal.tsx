@@ -16,6 +16,7 @@ import {
   isSyncKeyVerified,
 } from '../lib/cryptoBackup';
 import { ProviderLogo } from './ProviderLogos';
+import { SwipeableSheet } from './ui/SwipeableSheet';
 
 export type SyncRulesSaveAction =
   | 'save_rules'
@@ -335,8 +336,13 @@ export function SyncRulesModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-950/50 backdrop-blur-xs p-0 sm:p-4">
-      <div className="w-full sm:max-w-lg rounded-t-2xl sm:rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xl max-h-[90vh] flex flex-col">
+    <SwipeableSheet
+      open={true}
+      onClose={() => {
+        if (!isSaving) onClose();
+      }}
+      sheetClassName="w-full sm:max-w-lg rounded-t-2xl sm:rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xl max-h-[90vh] flex flex-col"
+    >
         <div className="flex items-center justify-between px-4 sm:px-5 py-3.5 border-b border-slate-200 dark:border-slate-800">
           <div className="flex items-center gap-2">
             <RefreshCw className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
@@ -1056,7 +1062,6 @@ export function SyncRulesModal({
             </button>
           </div>
         </form>
-      </div>
-    </div>
+    </SwipeableSheet>
   );
 }
