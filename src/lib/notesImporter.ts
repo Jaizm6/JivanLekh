@@ -6,6 +6,7 @@ export type ImportProviderId =
   | 'jivanlekh_backup'
   | 'enex_archive'
   | 'markdown'
+  | 'mdzip'
   | 'text'
   | 'html'
   | 'takeout_archive'
@@ -59,6 +60,7 @@ const BASE_SAFE_ACCEPT_TOKENS = [
   '.zip',
   'application/zip',
   '.md',
+  '.mdz',
   'text/markdown',
 ];
 
@@ -107,12 +109,23 @@ export const IMPORT_PROVIDERS: ImportProviderMeta[] = [
   {
     id: 'markdown',
     name: 'Markdown (.md)',
-    accept: '.md,.markdown,.txt,.zip',
-    extensionsLabel: '.md, .markdown, .zip',
+    accept: '.md,.markdown,.mdz,.txt,.zip',
+    extensionsLabel: '.md, .markdown, .mdz, .zip',
     supportsZip: true,
     instructions: [
-      'Select one or more .md / .markdown files or a .zip archive containing folders of Markdown notes.',
+      'Select one or more .md / .markdown files, .mdz (MDZip) documents, or a .zip archive containing folders of Markdown notes.',
       'YAML frontmatter tags & folder hierarchy will automatically map to JivanLekh tags and notebooks.',
+    ],
+  },
+  {
+    id: 'mdzip',
+    name: 'MDZip Document (.mdz)',
+    accept: '.mdz,.zip,.md,.markdown',
+    extensionsLabel: '.mdz, .zip',
+    supportsZip: true,
+    instructions: [
+      'Select one or more .mdz (MDZip) archives exported from JivanLekh or other MDZip-compatible tools.',
+      'Markdown notes, YAML frontmatter, tags, and notebook folders are imported locally; bundled images/diagrams are reported in the preview.',
     ],
   },
   {
@@ -341,6 +354,14 @@ interface VirtualFile {
   ext: string;
   getText: () => Promise<string>;
   getBytes: () => Promise<Uint8Array>;
+  mdzMeta?: {
+    title?: string;
+    archiveTitle?: string;
+    notebook?: string;
+    tags?: string[];
+    isEntry?: boolean;
+  };
+  archiveAssetPaths?: Set<string>;
 }
 
 const VALID_NOTE_COLORS = new Set<NoteColorId>([
@@ -828,6 +849,38 @@ async function readXoppXmlText(file: VirtualFile): Promise<string> {
   return new TextDecoder('utf-8').decode(bytes);
 }
 
+function normalizeSafeArchiveEntryPath(rawPath: string): string | null {
+  const normalized = rawPath.replace(/\\/g, '/').replace(/^\.\//, '');
+  if (!normalized || normalized.startsWith('/') || /^[a-zA-Z]:/.test(normalized)) {
+    return null;
+  }
+  const segments = normalized.split('/');
+  if (segments.some((seg) => seg === '..' || seg === '\0')) {
+    return null;
+  }
+  return segments.filter(Boolean).join('/');
+}
+
+function resolveRelativeArchivePath(notePath: string, relRef: string): string | null {
+  const cleanRef = relRef.split(/[?#]/)[0].replace(/\\/g, '/').trim();
+  if (!cleanRef || /^https?:\/\//i.test(cleanRef) || /^data:/i.test(cleanRef)) {
+    return null;
+  }
+  const dirParts = notePath.split('/').slice(0, -1);
+  const refParts = cleanRef.replace(/^\.\//, '').split('/');
+  const resolved = [...dirParts];
+  for (const part of refParts) {
+    if (!part || part === '.') continue;
+    if (part === '..') {
+      if (resolved.length === 0) return null;
+      resolved.pop();
+    } else {
+      resolved.push(part);
+    }
+  }
+  return resolved.join('/');
+}
+
 async function flattenUploadedFiles(
   files: FileList | File[],
   providerId: ImportProviderId,
@@ -849,17 +902,124 @@ async function flattenUploadedFiles(
       continue;
     }
 
-    if (lower.endsWith('.zip') || lower.endsWith('.textpack') || lower.endsWith('.nnbackup')) {
+    if (
+      lower.endsWith('.zip') ||
+      lower.endsWith('.mdz') ||
+      lower.endsWith('.textpack') ||
+      lower.endsWith('.nnbackup')
+    ) {
       try {
         const { default: JSZip } = await import('jszip');
         const zip = await JSZip.loadAsync(file);
-        const entries = Object.values(zip.files);
-        for (const entry of entries) {
+        const rawEntries = Object.values(zip.files);
+
+        const safeEntries: Array<{
+          entry: (typeof rawEntries)[number];
+          safePath: string;
+          name: string;
+          ext: string;
+        }> = [];
+
+        for (const entry of rawEntries) {
           if (entry.dir) continue;
           if (entry.name.startsWith('__MACOSX/') || entry.name.includes('/.DS_Store')) continue;
-          const name = entry.name.split('/').pop() || entry.name;
+          const safePath = normalizeSafeArchiveEntryPath(entry.name);
+          if (!safePath) {
+            warnings.push(
+              `Skipped unsafe path "${entry.name}" inside ${file.name}.`
+            );
+            recordFileLoss(lossReport, file.name, {
+              unsupportedFiles: 1,
+              note: 'Unsafe path traversal entry skipped',
+            });
+            continue;
+          }
+          const name = safePath.split('/').pop() || safePath;
           const extMatch = /\.([^.]+)$/.exec(name.toLowerCase());
           const ext = extMatch ? extMatch[1] : '';
+          safeEntries.push({ entry, safePath, name, ext });
+        }
+
+        const manifestCandidate = safeEntries.find(
+          (item) => item.safePath.toLowerCase() === 'manifest.json'
+        );
+        let mdzManifest: {
+          isMdz: boolean;
+          mode?: 'single' | 'project';
+          entryPath?: string;
+          title?: string;
+          notebook?: string;
+          tags?: string[];
+        } = { isMdz: lower.endsWith('.mdz') || providerId === 'mdzip' };
+
+        let skipManifestFile = false;
+        if (manifestCandidate && (lower.endsWith('.mdz') || providerId === 'mdzip' || providerId === 'markdown')) {
+          try {
+            const parsedManifest = JSON.parse(
+              await manifestCandidate.entry.async('string')
+            ) as Record<string, unknown>;
+            if (
+              parsedManifest &&
+              typeof parsedManifest === 'object' &&
+              (parsedManifest.format === 'mdzip' || lower.endsWith('.mdz') || providerId === 'mdzip')
+            ) {
+              skipManifestFile = true;
+              const rawEntry =
+                typeof parsedManifest.entry === 'string'
+                  ? normalizeSafeArchiveEntryPath(parsedManifest.entry) ?? undefined
+                  : undefined;
+              const rawTags = Array.isArray(parsedManifest.tags)
+                ? parsedManifest.tags.map((t) => normalizeTag(String(t))).filter(Boolean)
+                : undefined;
+              mdzManifest = {
+                isMdz: true,
+                mode:
+                  parsedManifest.mode === 'project' || parsedManifest.mode === 'single'
+                    ? parsedManifest.mode
+                    : undefined,
+                entryPath: rawEntry || 'index.md',
+                title:
+                  typeof parsedManifest.title === 'string' && parsedManifest.title.trim()
+                    ? parsedManifest.title.trim()
+                    : undefined,
+                notebook:
+                  typeof parsedManifest.notebook === 'string' && parsedManifest.notebook.trim()
+                    ? parsedManifest.notebook.trim()
+                    : undefined,
+                tags: rawTags,
+              };
+            }
+          } catch (manifestErr) {
+            if (lower.endsWith('.mdz') || providerId === 'mdzip') {
+              skipManifestFile = true;
+              warnings.push(
+                `Could not parse manifest.json in ${file.name}: ${
+                  manifestErr instanceof Error ? manifestErr.message : 'invalid JSON'
+                }`
+              );
+            }
+          }
+        }
+
+        const entryLookupPath = (mdzManifest.entryPath || 'index.md').toLowerCase();
+        const markdownEntriesCount = safeEntries.filter(
+          (item) => item.ext === 'md' || item.ext === 'markdown'
+        ).length;
+        const skipCatalogIndex =
+          mdzManifest.isMdz &&
+          mdzManifest.mode === 'project' &&
+          markdownEntriesCount > 1;
+
+        const archiveAssetPaths = new Set<string>();
+        const pendingVirtuals: VirtualFile[] = [];
+
+        for (const { entry, safePath, name, ext } of safeEntries) {
+          if (skipManifestFile && safePath.toLowerCase() === 'manifest.json') {
+            continue;
+          }
+          if (skipCatalogIndex && safePath.toLowerCase() === entryLookupPath) {
+            continue;
+          }
 
           if (ext === 'csv') {
             classifyUnsupportedExt('csv', `${file.name}:${name}`, lossReport, warnings);
@@ -874,21 +1034,39 @@ async function flattenUploadedFiles(
               drawings: 1,
               note: `Skipped .${ext} outside Handwriting & Ink importer`,
             });
+            archiveAssetPaths.add(safePath.toLowerCase());
             continue;
           }
 
           if (SUPPORTED_TEXT_EXTS.has(ext)) {
-            virtualFiles.push({
-              path: entry.name,
+            const isEntry =
+              mdzManifest.isMdz && safePath.toLowerCase() === entryLookupPath;
+            pendingVirtuals.push({
+              path: safePath,
               name,
               ext,
               getText: () => entry.async('string'),
               getBytes: () => entry.async('uint8array'),
+              ...(mdzManifest.isMdz
+                ? {
+                    mdzMeta: {
+                      ...(isEntry && mdzManifest.title ? { title: mdzManifest.title } : {}),
+                      ...(isEntry ? { archiveTitle: baseNameWithoutExt(file.name) } : {}),
+                      ...(mdzManifest.notebook ? { notebook: mdzManifest.notebook } : {}),
+                      ...(isEntry && mdzManifest.tags ? { tags: mdzManifest.tags } : {}),
+                      isEntry,
+                    },
+                    archiveAssetPaths,
+                  }
+                : {}),
             });
           } else {
+            archiveAssetPaths.add(safePath.toLowerCase());
             classifyUnsupportedExt(ext, file.name, lossReport, warnings);
           }
         }
+
+        virtualFiles.push(...pendingVirtuals);
       } catch (err) {
         if (lower.endsWith('.nnbackup')) {
           virtualFiles.push({
@@ -1287,6 +1465,9 @@ function parseFrontmatter(raw: string): {
   notebook?: string;
   createdAt?: string;
   updatedAt?: string;
+  pinned?: boolean;
+  favorite?: boolean;
+  color?: NoteColorId | null;
   body: string;
 } {
   const fmMatch = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/.exec(raw);
@@ -1300,6 +1481,9 @@ function parseFrontmatter(raw: string): {
   let notebook: string | undefined;
   let createdAt: string | undefined;
   let updatedAt: string | undefined;
+  let pinned: boolean | undefined;
+  let favorite: boolean | undefined;
+  let color: NoteColorId | null | undefined;
 
   const lines = yaml.split(/\r?\n/);
   let inTagsList = false;
@@ -1325,6 +1509,9 @@ function parseFrontmatter(raw: string): {
       notebook = val.replace(/^\[|\]$/g, '').split(',')[0].trim();
     } else if (key === 'created' || key === 'date') createdAt = val;
     else if (key === 'updated' || key === 'modified') updatedAt = val;
+    else if (key === 'pinned') pinned = val.toLowerCase() === 'true';
+    else if (key === 'favorite') favorite = val.toLowerCase() === 'true';
+    else if (key === 'color' && val) color = mapExternalColor(val);
     else if (key === 'tags' || key === 'tag') {
       if (!val) {
         inTagsList = true;
@@ -1339,7 +1526,7 @@ function parseFrontmatter(raw: string): {
     }
   }
 
-  return { title, tags, notebook, createdAt, updatedAt, body };
+  return { title, tags, notebook, createdAt, updatedAt, pinned, favorite, color, body };
 }
 
 /**
@@ -1372,7 +1559,11 @@ export function extractInlineHashtags(markdown: string): string[] {
   return Array.from(tags);
 }
 
-function countMarkdownLocalMediaLosses(markdown: string): {
+function countMarkdownLocalMediaLosses(
+  markdown: string,
+  notePath?: string,
+  archiveAssetPaths?: Set<string>
+): {
   images: number;
   attachments: number;
 } {
@@ -1383,6 +1574,13 @@ function countMarkdownLocalMediaLosses(markdown: string): {
   while ((m = mdImgRx.exec(markdown)) !== null) {
     const src = m[1].trim();
     if (src && !/^https?:\/\//i.test(src) && !/^data:/i.test(src)) {
+      if (notePath && archiveAssetPaths && archiveAssetPaths.size > 0) {
+        const resolved = resolveRelativeArchivePath(notePath, src);
+        if (resolved && archiveAssetPaths.has(resolved.toLowerCase())) {
+          // Already accounted for when scanning the archive's binary entries
+          continue;
+        }
+      }
       images += 1;
     }
   }
@@ -2390,14 +2588,18 @@ export async function parseImportFilesForProvider(
         continue;
       }
 
-      // Markdown / Text (.md, .markdown, .txt, .text)
+      // Markdown / Text (.md, .markdown, .txt, .text) & MDZip entries
       const fm = parseFrontmatter(text);
       const bodyWithEmbeds =
         providerId === 'vault_canvas'
           ? fm.body.replace(/!\[\[([^\]]+)\]\]/g, '[Attachment: $1]')
           : fm.body;
       const bodyCleaned = sanitizeImportedMarkdown(bodyWithEmbeds);
-      const mediaLosses = countMarkdownLocalMediaLosses(fm.body);
+      const mediaLosses = countMarkdownLocalMediaLosses(
+        fm.body,
+        f.path,
+        f.archiveAssetPaths
+      );
       if (mediaLosses.images || mediaLosses.attachments) {
         recordFileLoss(lossReport, f.name, {
           images: mediaLosses.images,
@@ -2406,11 +2608,22 @@ export async function parseImportFilesForProvider(
         });
       }
       const firstH1 = /^#\s+(.+)$/m.exec(bodyCleaned);
+      const fallbackTitle =
+        f.mdzMeta?.isEntry && f.mdzMeta.archiveTitle && f.name.toLowerCase() === 'index.md'
+          ? f.mdzMeta.archiveTitle
+          : baseNameWithoutExt(f.name);
       const title = stripNotionIdSuffix(
-        fm.title || firstH1?.[1]?.trim() || baseNameWithoutExt(f.name)
+        fm.title ||
+          (f.mdzMeta?.isEntry && f.mdzMeta.title ? f.mdzMeta.title : undefined) ||
+          firstH1?.[1]?.trim() ||
+          fallbackTitle
       );
       const mergedTags = Array.from(
-        new Set([...fm.tags, ...extractInlineHashtags(bodyCleaned)])
+        new Set([
+          ...fm.tags,
+          ...(f.mdzMeta?.tags ?? []),
+          ...extractInlineHashtags(bodyCleaned),
+        ])
       );
 
       notes.push({
@@ -2419,11 +2632,14 @@ export async function parseImportFilesForProvider(
         notebookName:
           (fm.notebook ? stripNotionIdSuffix(fm.notebook) : null) ||
           folderToNotebookName(f.path) ||
-          (providerId === 'markdown' || providerId === 'text' ? null : provider.name),
+          (f.mdzMeta?.notebook ? stripNotionIdSuffix(f.mdzMeta.notebook) : null) ||
+          (providerId === 'markdown' || providerId === 'text' || providerId === 'mdzip'
+            ? null
+            : provider.name),
         tags: mergedTags,
-        pinned: false,
-        favorite: false,
-        color: null,
+        pinned: fm.pinned ?? false,
+        favorite: fm.favorite ?? false,
+        color: fm.color ?? null,
         createdAt: safeIsoDate(fm.createdAt, nowIso),
         updatedAt: safeIsoDate(fm.updatedAt, nowIso),
         deletedAt: null,

@@ -346,7 +346,7 @@ export function Sidebar({
         data-open={isOpen ? 'true' : 'false'}
         aria-hidden="true"
         onClick={onClose}
-        className="fixed inset-0 z-[70] bg-slate-950/38 backdrop-blur-[2px]"
+        className="fixed inset-0 z-[70] bg-slate-950/45"
       />
 
       {/* Always-Mounted JivanOS M3 Expressive Slide-Over Left Navigation Panel */}

@@ -11,6 +11,7 @@ import {
   Sparkles,
 } from 'lucide-react';
 import type { NoteItem, ReminderItem } from '../types/jivanlekh';
+import { formatLocalIsoDate, toLocalIsoDateKey } from '../lib/taxonomyUtils';
 import { PageHeader } from './ui/PageHeader';
 
 interface Props {
@@ -38,10 +39,7 @@ const MONTHS = [
 ];
 
 export function formatIsoDateLocal(d: Date): string {
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  return `${y}-${m}-${day}`;
+  return formatLocalIsoDate(d);
 }
 
 export function DayNotesCalendarView({
@@ -75,18 +73,23 @@ export function DayNotesCalendarView({
           dayMap.set(titleDate[1], n);
         }
       }
-      const createdDay = n.createdAt.slice(0, 10);
-      const list = activityMap.get(createdDay) ?? [];
-      list.push(n);
-      activityMap.set(createdDay, list);
+      const createdDay =
+        toLocalIsoDateKey(n.dayDate) || toLocalIsoDateKey(n.createdAt);
+      if (createdDay) {
+        const list = activityMap.get(createdDay) ?? [];
+        list.push(n);
+        activityMap.set(createdDay, list);
+      }
     }
 
     for (const r of reminders) {
       if (r.deletedAt) continue;
-      const dueDay = r.dueAt.slice(0, 10);
-      const list = remMap.get(dueDay) ?? [];
-      list.push(r);
-      remMap.set(dueDay, list);
+      const dueDay = toLocalIsoDateKey(r.dueAt);
+      if (dueDay) {
+        const list = remMap.get(dueDay) ?? [];
+        list.push(r);
+        remMap.set(dueDay, list);
+      }
     }
 
     return {
@@ -163,20 +166,21 @@ export function DayNotesCalendarView({
             <div className="flex items-center gap-1 shrink-0">
               <button
                 type="button"
+                aria-label={showFullMonth ? 'Previous month' : 'Previous week'}
                 onClick={() => {
                   if (showFullMonth) {
                     setCursorDate(new Date(year, month - 1, 1));
                   } else {
                     const base = new Date(`${selectedIso}T12:00:00`);
                     base.setDate(base.getDate() - 7);
-                    const nextIso = `${base.getFullYear()}-${String(base.getMonth() + 1).padStart(2, '0')}-${String(base.getDate()).padStart(2, '0')}`;
+                    const nextIso = formatLocalIsoDate(base);
                     setSelectedIso(nextIso);
                     setCursorDate(base);
                   }
                 }}
-                className="w-7 h-7 rounded-lg border border-slate-200 dark:border-slate-700 flex items-center justify-center hover:bg-slate-100 dark:hover:bg-slate-800"
+                className="min-w-[44px] min-h-[44px] rounded-xl border border-[var(--jl-outline-variant)] flex items-center justify-center hover:bg-[var(--jl-surface-container)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--jl-primary)]"
               >
-                <ChevronLeft className="w-3.5 h-3.5" />
+                <ChevronLeft className="w-4 h-4" />
               </button>
               <button
                 type="button"
@@ -185,26 +189,27 @@ export function DayNotesCalendarView({
                   setCursorDate(now);
                   setSelectedIso(todayIso);
                 }}
-                className="h-7 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-800"
+                className="min-h-[44px] px-3 rounded-xl border border-[var(--jl-outline-variant)] text-xs font-semibold hover:bg-[var(--jl-surface-container)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--jl-primary)]"
               >
                 Today
               </button>
               <button
                 type="button"
+                aria-label={showFullMonth ? 'Next month' : 'Next week'}
                 onClick={() => {
                   if (showFullMonth) {
                     setCursorDate(new Date(year, month + 1, 1));
                   } else {
                     const base = new Date(`${selectedIso}T12:00:00`);
                     base.setDate(base.getDate() + 7);
-                    const nextIso = `${base.getFullYear()}-${String(base.getMonth() + 1).padStart(2, '0')}-${String(base.getDate()).padStart(2, '0')}`;
+                    const nextIso = formatLocalIsoDate(base);
                     setSelectedIso(nextIso);
                     setCursorDate(base);
                   }
                 }}
-                className="w-7 h-7 rounded-lg border border-slate-200 dark:border-slate-700 flex items-center justify-center hover:bg-slate-100 dark:hover:bg-slate-800"
+                className="min-w-[44px] min-h-[44px] rounded-xl border border-[var(--jl-outline-variant)] flex items-center justify-center hover:bg-[var(--jl-surface-container)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--jl-primary)]"
               >
-                <ChevronRight className="w-3.5 h-3.5" />
+                <ChevronRight className="w-4 h-4" />
               </button>
             </div>
           </div>
@@ -227,7 +232,7 @@ export function DayNotesCalendarView({
                   return Array.from({ length: 7 }, (_, i) => {
                     const d = new Date(sunday);
                     d.setDate(sunday.getDate() + i);
-                    const iso = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+                    const iso = formatLocalIsoDate(d);
                     return { iso, dayNum: d.getDate() };
                   });
                 })()

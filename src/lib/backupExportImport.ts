@@ -438,6 +438,302 @@ export async function exportWorkspaceAsMarkdownZipFile(
   return filename;
 }
 
+export interface MdzManifest {
+  format: 'mdzip';
+  version: '1.0';
+  entry: string;
+  mode: 'single' | 'project';
+  title: string;
+  generator: 'JivanLekh';
+  createdAt: string;
+  notesCount: number;
+  notebook?: string;
+  tags?: string[];
+  assets?: string[];
+}
+
+function decodeBase64ToBytes(b64: string): Uint8Array {
+  const normalized = b64.replace(/\s+/g, '');
+  const binary = atob(normalized);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes;
+}
+
+function extractEmbeddedRasterImagesToZip(
+  zip: JSZip,
+  markdown: string,
+  relativePrefix: string,
+  counterStart = 1
+): { markdown: string; extractedPaths: string[]; nextCounter: number } {
+  if (!markdown || !markdown.includes('data:image/')) {
+    return { markdown, extractedPaths: [], nextCounter: counterStart };
+  }
+  let counter = counterStart;
+  const extractedPaths: string[] = [];
+  const dataImgRx =
+    /(!\[[^\]]*\]\()\s*data:image\/(png|jpeg|jpg|webp|gif);base64,([A-Za-z0-9+/=\s]+)\s*\)/gi;
+
+  const rewritten = markdown.replace(
+    dataImgRx,
+    (full, prefix: string, rawExt: string, b64: string) => {
+      try {
+        const bytes = decodeBase64ToBytes(b64);
+        if (bytes.length === 0) return full;
+        const ext = rawExt.toLowerCase() === 'jpeg' ? 'jpg' : rawExt.toLowerCase();
+        const assetPath = `images/image-${counter}.${ext}`;
+        counter += 1;
+        zip.file(assetPath, bytes);
+        extractedPaths.push(assetPath);
+        return `${prefix}${relativePrefix}${assetPath})`;
+      } catch {
+        return full;
+      }
+    }
+  );
+
+  return { markdown: rewritten, extractedPaths, nextCounter: counter };
+}
+
+function sanitizeMdzDownloadSlug(title: string, fallback = 'note'): string {
+  const slug = title
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 64);
+  return slug || fallback;
+}
+
+/**
+ * Builds an MDZip (`.mdz`) archive for a single note containing `index.md`,
+ * `manifest.json`, and any extracted inline raster images under `images/`.
+ */
+export async function buildNoteMdzArchive(
+  note: NoteItem,
+  options?: {
+    notebookName?: string;
+    tagNames?: string[];
+    liveBodyOverride?: string;
+  }
+): Promise<{
+  blob: Blob;
+  filename: string;
+  extractedImages: number;
+  manifest: MdzManifest;
+}> {
+  if (note.locked || note.unreadable) {
+    throw new Error('Locked or unreadable notes cannot be exported to an unencrypted .mdz archive.');
+  }
+  const cleanNote = note.encryptedPayload ? unsealNoteFromStorage(note) : note;
+  const noteTitle = cleanNote.title?.trim() || 'Untitled Note';
+  const notebookName = sanitizePathSegment(
+    options?.notebookName || 'General',
+    'General'
+  );
+  const tagNames = (options?.tagNames ?? cleanNote.tags ?? []).filter(Boolean);
+  const rawBody = options?.liveBodyOverride ?? cleanNote.content ?? '';
+
+  const zip = new JSZip();
+  const { markdown: bodyWithAssetLinks, extractedPaths } =
+    extractEmbeddedRasterImagesToZip(zip, rawBody, './', 1);
+
+  const noteForFrontmatter: NoteItem = {
+    ...cleanNote,
+    title: noteTitle,
+    content: bodyWithAssetLinks,
+  };
+  const indexMd = formatNoteWithFrontmatter(noteForFrontmatter, notebookName, tagNames);
+  zip.file('index.md', indexMd);
+
+  const manifest: MdzManifest = {
+    format: 'mdzip',
+    version: '1.0',
+    entry: 'index.md',
+    mode: 'single',
+    title: noteTitle,
+    generator: 'JivanLekh',
+    createdAt: new Date().toISOString(),
+    notesCount: 1,
+    notebook: notebookName,
+    ...(tagNames.length > 0 ? { tags: tagNames } : {}),
+    ...(extractedPaths.length > 0 ? { assets: extractedPaths } : {}),
+  };
+  zip.file('manifest.json', JSON.stringify(manifest, null, 2));
+
+  const blob = await zip.generateAsync({
+    type: 'blob',
+    compression: 'DEFLATE',
+    compressionOptions: { level: 6 },
+  });
+  const filename = `${sanitizeMdzDownloadSlug(noteTitle, 'note')}.mdz`;
+  return {
+    blob,
+    filename,
+    extractedImages: extractedPaths.length,
+    manifest,
+  };
+}
+
+/**
+ * Exports a single unlocked note as an `.mdz` (MDZip) archive download.
+ */
+export async function exportNoteAsMdzFile(
+  note: NoteItem,
+  options?: {
+    notebookName?: string;
+    tagNames?: string[];
+    liveBodyOverride?: string;
+  }
+): Promise<string> {
+  const { blob, filename } = await buildNoteMdzArchive(note, options);
+  triggerBlobDownload(blob, filename);
+  return filename;
+}
+
+/**
+ * Builds an MDZip (`.mdz`) archive containing all unlocked active notes,
+ * a root `index.md` catalog, `manifest.json`, and extracted `images/` assets.
+ */
+export async function buildWorkspaceMdzArchive(
+  workspace: JivanlekhWorkspaceData
+): Promise<{
+  blob: Blob;
+  filename: string;
+  notesCount: number;
+  extractedImages: number;
+  manifest: MdzManifest;
+}> {
+  const zip = new JSZip();
+  const cleanWorkspace = prepareWorkspaceForBackupOrExport(workspace);
+
+  const notebookMap = new Map<string, string>();
+  for (const nb of cleanWorkspace.notebooks) {
+    if (!nb.deletedAt) {
+      notebookMap.set(nb.id, nb.name || 'Notebook');
+    }
+  }
+
+  const tagMap = new Map<string, string>();
+  for (const tag of cleanWorkspace.tags) {
+    if (!tag.deletedAt) {
+      tagMap.set(tag.id, tag.name);
+    }
+  }
+
+  const usedPaths = new Set<string>(['index.md', 'manifest.json']);
+  const activeNotes = cleanWorkspace.notes.filter(
+    (n) => !n.deletedAt && !n.locked && !n.unreadable
+  );
+
+  const catalogByNotebook = new Map<string, Array<{ title: string; path: string }>>();
+  const allExtractedPaths: string[] = [];
+  let imageCounter = 1;
+
+  for (const note of activeNotes) {
+    const nbName = sanitizePathSegment(
+      (note.notebookId ? notebookMap.get(note.notebookId) : undefined) || 'General',
+      'General'
+    );
+    const baseTitle = sanitizePathSegment(
+      note.title || 'Untitled Note',
+      'Untitled Note'
+    );
+
+    let candidatePath = `${nbName}/${baseTitle}.md`;
+    let suffix = 2;
+    while (usedPaths.has(candidatePath.toLowerCase())) {
+      candidatePath = `${nbName}/${baseTitle} (${suffix}).md`;
+      suffix++;
+    }
+    usedPaths.add(candidatePath.toLowerCase());
+
+    const depth = Math.max(0, candidatePath.split('/').length - 1);
+    const relPrefix = depth > 0 ? '../'.repeat(depth) : './';
+    const { markdown: bodyWithAssetLinks, extractedPaths, nextCounter } =
+      extractEmbeddedRasterImagesToZip(
+        zip,
+        note.content || '',
+        relPrefix,
+        imageCounter
+      );
+    imageCounter = nextCounter;
+    allExtractedPaths.push(...extractedPaths);
+
+    const resolvedTags = (note.tags || [])
+      .map((tId) => tagMap.get(tId) || tId)
+      .filter(Boolean);
+
+    const mdContent = formatNoteWithFrontmatter(
+      { ...note, content: bodyWithAssetLinks },
+      nbName,
+      resolvedTags
+    );
+    zip.file(candidatePath, mdContent);
+
+    const group = catalogByNotebook.get(nbName) ?? [];
+    group.push({ title: note.title || 'Untitled Note', path: candidatePath });
+    catalogByNotebook.set(nbName, group);
+  }
+
+  const indexLines: string[] = [
+    '# JivanLekh Notes Export',
+    '',
+    `Exported ${activeNotes.length} unlocked note${activeNotes.length === 1 ? '' : 's'} on ${new Date().toISOString().slice(0, 10)}.`,
+    '',
+  ];
+  for (const [nbName, entries] of catalogByNotebook.entries()) {
+    indexLines.push(`## ${nbName}`, '');
+    for (const entry of entries) {
+      indexLines.push(`- [${entry.title}](./${encodeURI(entry.path)})`);
+    }
+    indexLines.push('');
+  }
+  zip.file('index.md', indexLines.join('\n'));
+
+  const nowIso = new Date().toISOString();
+  const manifest: MdzManifest = {
+    format: 'mdzip',
+    version: '1.0',
+    entry: 'index.md',
+    mode: 'project',
+    title: 'JivanLekh Notes Export',
+    generator: 'JivanLekh',
+    createdAt: nowIso,
+    notesCount: activeNotes.length,
+    ...(allExtractedPaths.length > 0 ? { assets: allExtractedPaths } : {}),
+  };
+  zip.file('manifest.json', JSON.stringify(manifest, null, 2));
+
+  const dateStamp = nowIso.slice(0, 10);
+  const filename = `Jivanlekh-notes-${dateStamp}.mdz`;
+  const blob = await zip.generateAsync({
+    type: 'blob',
+    compression: 'DEFLATE',
+    compressionOptions: { level: 6 },
+  });
+
+  return {
+    blob,
+    filename,
+    notesCount: activeNotes.length,
+    extractedImages: allExtractedPaths.length,
+    manifest,
+  };
+}
+
+/**
+ * Exports all unlocked workspace notes as an `.mdz` (MDZip) archive download.
+ */
+export async function exportWorkspaceAsMdzFile(
+  workspace: JivanlekhWorkspaceData
+): Promise<string> {
+  const { blob, filename } = await buildWorkspaceMdzArchive(workspace);
+  triggerBlobDownload(blob, filename);
+  return filename;
+}
+
 // ============================================================================
 // 5. IMPORT PIPELINE (Parsing, Decryption, Validation, Preview)
 // ============================================================================

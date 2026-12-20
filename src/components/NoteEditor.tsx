@@ -43,6 +43,7 @@ import {
   Minimize2,
   Minus,
   MoreVertical,
+  Package,
   Paperclip,
   PenTool,
   Pencil,
@@ -2205,17 +2206,29 @@ export const NoteEditor = React.memo(function NoteEditor({
 
   const handleAddTag = (e: React.FormEvent) => {
     e.preventDefault();
-    const cleaned = tagDraft.trim().toLowerCase().replace(/^#/, '');
-    if (!cleaned || note.tags.includes(cleaned)) {
+    const rawCleaned = tagDraft.trim().replace(/^#+/, '');
+    if (!rawCleaned) {
       setTagDraft('');
       return;
     }
-    onUpdateNote(note.id, { tags: [...note.tags, cleaned] });
+    const cleanedLower = rawCleaned.toLowerCase();
+    if (note.tags.some((t) => t.toLowerCase() === cleanedLower)) {
+      setTagDraft('');
+      return;
+    }
+    const existingTag = tags.find(
+      (t) => !t.deletedAt && t.name.toLowerCase() === cleanedLower
+    );
+    const canonicalName = existingTag ? existingTag.name : rawCleaned;
+    onUpdateNote(note.id, { tags: [...note.tags, canonicalName] });
     setTagDraft('');
   };
 
   const handleRemoveTag = (tag: string) => {
-    onUpdateNote(note.id, { tags: note.tags.filter((t) => t !== tag) });
+    const targetLower = tag.toLowerCase();
+    onUpdateNote(note.id, {
+      tags: note.tags.filter((t) => t.toLowerCase() !== targetLower),
+    });
   };
 
   const handleAddAttribute = (e: React.FormEvent) => {
@@ -2319,6 +2332,26 @@ export const NoteEditor = React.memo(function NoteEditor({
     a.click();
     document.body.removeChild(a);
     URL.revokeObjectURL(url);
+  };
+
+  const handleExportMdz = async () => {
+    try {
+      flushActiveEditor();
+      const liveBody = getLiveBody();
+      const { exportNoteAsMdzFile } = await import('../lib/backupExportImport');
+      const filename = await exportNoteAsMdzFile(note, {
+        notebookName,
+        tagNames: note.tags,
+        liveBodyOverride: liveBody,
+      });
+      showBriefToast(`Exported ${filename}`);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to export .mdz';
+      showBriefToast(msg);
+      void import('../lib/appLog').then(({ appLog }) => {
+        appLog.error('editor', 'mdz_export_failed', msg);
+      });
+    }
   };
 
   const handleVaultSubmit = async (e: React.FormEvent) => {
@@ -3211,6 +3244,18 @@ export const NoteEditor = React.memo(function NoteEditor({
                   >
                     <Download className="w-3.5 h-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
                     <span className="truncate font-medium">Export .MD</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void handleExportMdz();
+                      setShowMoreMenu(false);
+                    }}
+                    className="px-2.5 py-1.5 rounded-lg text-left flex items-center gap-2 text-slate-700 dark:text-slate-200 hover:bg-slate-100/80 dark:hover:bg-slate-800 transition-colors"
+                  >
+                    <Package className="w-3.5 h-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                    <span className="truncate font-medium">Export .MDZ</span>
                   </button>
 
                   <button
@@ -5412,6 +5457,14 @@ export const NoteEditor = React.memo(function NoteEditor({
             >
               <Download className="w-3.5 h-3.5" />
               Export Markdown (.md)
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleExportMdz()}
+              className="h-7.5 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1.5"
+            >
+              <Package className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+              Export MDZip (.mdz)
             </button>
             <button
               type="button"

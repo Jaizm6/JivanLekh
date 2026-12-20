@@ -79,6 +79,14 @@ import { APP_VERSION } from './lib/appConfig';
 import { appLog } from './lib/appLog';
 import { clearNoteProgressCache } from './lib/expenseParser';
 import {
+  computeCaseInsensitiveTagCounts,
+  mergeDuplicateTagsInState,
+  normalizeTagKey,
+  normalizeTagName,
+  softDeleteNotebookInState,
+  softDeleteUnusedTagsInState,
+} from './lib/taxonomyUtils';
+import {
   SCHEDULED_BACKUP_STUCK_MS,
   SYNC_LOCK_STUCK_MS,
   exitSafeMode,
@@ -2563,15 +2571,10 @@ function AppWorkspace({
     return counts;
   }, [activeNotes]);
 
-  const tagCounts = useMemo(() => {
-    const counts: Record<string, number> = {};
-    for (const n of activeNotes) {
-      for (const t of n.tags) {
-        counts[t] = (counts[t] ?? 0) + 1;
-      }
-    }
-    return counts;
-  }, [activeNotes]);
+  const tagCounts = useMemo(
+    () => computeCaseInsensitiveTagCounts(activeNotes),
+    [activeNotes]
+  );
 
   const colorCounts = useMemo(() => {
     const counts: Partial<Record<NoteColorId, number>> = {};
@@ -2595,7 +2598,10 @@ function AppWorkspace({
           (n.clonedNotebookIds || []).includes(selectedNotebookId)
       );
     } else if (activeSection === 'tag' && selectedTagName) {
-      base = base.filter((n) => n.tags.includes(selectedTagName));
+      const targetTagKey = normalizeTagKey(selectedTagName);
+      base = base.filter((n) =>
+        n.tags.some((t) => normalizeTagKey(t) === targetTagKey)
+      );
     } else if (activeSection === 'color' && selectedColor) {
       base = base.filter((n) => (n.color || 'gray') === selectedColor);
     }
@@ -2689,7 +2695,7 @@ function AppWorkspace({
         (n) =>
           n.dayDate === isoDate ||
           n.title.startsWith(isoDate) ||
-          n.tags.includes(`day:${isoDate}`)
+          n.tags.some((t) => normalizeTagKey(t) === `day:${isoDate}`)
       );
       if (existing) {
         setSelectedNoteId(existing.id);
@@ -3106,9 +3112,14 @@ function AppWorkspace({
     const mergedContent = selectedNotes
       .map((n) => `## ${n.title || 'Untitled Note'}\n\n${n.content}`)
       .join('\n\n---\n\n');
-    const mergedTags = Array.from(
-      new Set(selectedNotes.flatMap((n) => n.tags))
-    );
+    const mergedTagsSeen = new Set<string>();
+    const mergedTags: string[] = [];
+    for (const rawTag of selectedNotes.flatMap((n) => n.tags)) {
+      const key = normalizeTagKey(rawTag);
+      if (!key || mergedTagsSeen.has(key)) continue;
+      mergedTagsSeen.add(key);
+      mergedTags.push(rawTag);
+    }
     const mergedNote: NoteItem = {
       id: `note_${Date.now()}_merged`,
       title: mergedTitle,
@@ -3190,14 +3201,18 @@ function AppWorkspace({
     name: string,
     options?: { color?: string; iconId?: string }
   ) => {
-    const cleaned = name.trim().replace(/^#+/, '');
+    const cleaned = normalizeTagName(name);
     if (!cleaned) return;
+    const cleanedKey = normalizeTagKey(cleaned);
     const nowIso = new Date().toISOString();
     setWorkspace((prev) => {
       const existing = prev.tags.find(
-        (t) => t.name.toLowerCase() === cleaned.toLowerCase()
+        (t) => normalizeTagKey(t.name) === cleanedKey
       );
       if (existing) {
+        if (!existing.deletedAt) {
+          return prev;
+        }
         return {
           ...prev,
           tags: prev.tags.map((t) =>
@@ -3236,18 +3251,18 @@ function AppWorkspace({
     const nowIso = new Date().toISOString();
     const currentTag = workspaceRef.current.tags.find((t) => t.id === id);
     const oldName = currentTag?.name;
+    const oldKey = oldName ? normalizeTagKey(oldName) : '';
     const nextName =
-      patch.name !== undefined
-        ? patch.name.trim().replace(/^#+/, '')
-        : undefined;
+      patch.name !== undefined ? normalizeTagName(patch.name) : undefined;
+    const nextKey = nextName ? normalizeTagKey(nextName) : '';
 
     const conflictingTarget =
-      oldName && nextName && oldName !== nextName
+      oldName && nextName && oldKey !== nextKey
         ? workspaceRef.current.tags.find(
             (t) =>
               t.id !== id &&
               !t.deletedAt &&
-              t.name.toLowerCase() === nextName.toLowerCase()
+              normalizeTagKey(t.name) === nextKey
           )
         : undefined;
 
@@ -3273,11 +3288,19 @@ function AppWorkspace({
 
       let updatedNotes = prev.notes;
       if (oldName && targetCanonicalName && oldName !== targetCanonicalName) {
+        const targetKey = normalizeTagKey(targetCanonicalName);
         updatedNotes = prev.notes.map((n) => {
-          if (!n.tags.includes(oldName)) return n;
-          const replaced = Array.from(
-            new Set(n.tags.map((t) => (t === oldName ? targetCanonicalName : t)))
-          );
+          if (!n.tags.some((t) => normalizeTagKey(t) === oldKey)) return n;
+          const seen = new Set<string>();
+          const replaced: string[] = [];
+          for (const t of n.tags) {
+            const tKey = normalizeTagKey(t);
+            const candidate = tKey === oldKey ? targetCanonicalName : t;
+            const cKey = tKey === oldKey ? targetKey : tKey;
+            if (!cKey || seen.has(cKey)) continue;
+            seen.add(cKey);
+            replaced.push(candidate);
+          }
           return { ...n, tags: replaced, updatedAt: nowIso };
         });
       }
@@ -3293,7 +3316,8 @@ function AppWorkspace({
       oldName &&
       nextName &&
       oldName !== nextName &&
-      selectedTagName === oldName
+      selectedTagName &&
+      normalizeTagKey(selectedTagName) === oldKey
     ) {
       setSelectedTagName(conflictingTarget ? conflictingTarget.name : nextName);
     }
@@ -3302,17 +3326,25 @@ function AppWorkspace({
   const handleMergeTags = (sourceId: string, targetTagName: string) => {
     const nowIso = new Date().toISOString();
     const sourceTag = workspaceRef.current.tags.find((t) => t.id === sourceId);
-    if (!sourceTag || sourceTag.name === targetTagName) return;
+    if (!sourceTag) return;
+    const sourceKey = normalizeTagKey(sourceTag.name);
+    const targetKey = normalizeTagKey(targetTagName);
+    if (!targetKey) return;
 
     setWorkspace((prev) => ({
       ...prev,
       notes: prev.notes.map((n) => {
-        if (!n.tags.includes(sourceTag.name)) return n;
-        const merged = Array.from(
-          new Set(
-            n.tags.map((t) => (t === sourceTag.name ? targetTagName : t))
-          )
-        );
+        if (!n.tags.some((t) => normalizeTagKey(t) === sourceKey)) return n;
+        const seen = new Set<string>();
+        const merged: string[] = [];
+        for (const t of n.tags) {
+          const tKey = normalizeTagKey(t);
+          const nextTag = tKey === sourceKey ? targetTagName : t;
+          const nextKey = tKey === sourceKey ? targetKey : tKey;
+          if (!nextKey || seen.has(nextKey)) continue;
+          seen.add(nextKey);
+          merged.push(nextTag);
+        }
         return { ...n, tags: merged, updatedAt: nowIso };
       }),
       tags: prev.tags.map((t) =>
@@ -3320,7 +3352,7 @@ function AppWorkspace({
       ),
     }));
 
-    if (selectedTagName === sourceTag.name) {
+    if (selectedTagName && normalizeTagKey(selectedTagName) === sourceKey) {
       setSelectedTagName(targetTagName);
     }
   };
@@ -3329,14 +3361,15 @@ function AppWorkspace({
     const nowIso = new Date().toISOString();
     const targetTag = workspaceRef.current.tags.find((t) => t.id === id);
     if (!targetTag) return;
+    const targetKey = normalizeTagKey(targetTag.name);
 
     setWorkspace((prev) => ({
       ...prev,
       notes: prev.notes.map((n) =>
-        n.tags.includes(targetTag.name)
+        n.tags.some((t) => normalizeTagKey(t) === targetKey)
           ? {
               ...n,
-              tags: n.tags.filter((t) => t !== targetTag.name),
+              tags: n.tags.filter((t) => normalizeTagKey(t) !== targetKey),
               updatedAt: nowIso,
             }
           : n
@@ -3346,10 +3379,48 @@ function AppWorkspace({
       ),
     }));
 
-    if (selectedTagName === targetTag.name) {
+    if (selectedTagName && normalizeTagKey(selectedTagName) === targetKey) {
       setActiveSection('all_notes');
       setSelectedTagName(null);
     }
+  };
+
+  const handleMergeDuplicateTags = () => {
+    const nowIso = new Date().toISOString();
+    let renamedSelectedTo: string | null = null;
+    setWorkspace((prev) => {
+      const res = mergeDuplicateTagsInState(prev.tags, prev.notes, nowIso);
+      if (res.mergedCount === 0) return prev;
+      if (selectedTagName) {
+        const canonical = res.renamedKeys.get(normalizeTagKey(selectedTagName));
+        if (canonical) renamedSelectedTo = canonical;
+      }
+      return {
+        ...prev,
+        tags: res.tags,
+        notes: res.notes,
+      };
+    });
+    if (renamedSelectedTo) {
+      setSelectedTagName(renamedSelectedTo);
+    }
+  };
+
+  const handleDeleteUnusedTags = (tagIds?: string[]) => {
+    const nowIso = new Date().toISOString();
+    setWorkspace((prev) => {
+      const res = softDeleteUnusedTagsInState(
+        prev.tags,
+        activeNotes,
+        tagIds,
+        nowIso
+      );
+      if (res.deletedIds.length === 0) return prev;
+      return {
+        ...prev,
+        tags: res.tags,
+      };
+    });
   };
 
   // Workspaces Management (Create, Switch, Rename, Safeguarded Move + Delete)
@@ -3515,33 +3586,18 @@ function AppWorkspace({
     const targetNb = workspace.notebooks.find((nb) => nb.id === id);
     if (!targetNb || targetNb.isDefault) return;
     const nowIso = new Date().toISOString();
-    const targetWsId = targetNb.workspaceId || DEFAULT_WORKSPACE_ID;
     setWorkspace((prev) => {
-      const fallbackDefaultId =
-        prev.notebooks.find(
-          (nb) =>
-            !nb.deletedAt &&
-            nb.id !== id &&
-            (nb.workspaceId || DEFAULT_WORKSPACE_ID) === targetWsId &&
-            nb.isDefault
-        )?.id ??
-        prev.notebooks.find(
-          (nb) =>
-            !nb.deletedAt &&
-            nb.id !== id &&
-            (nb.workspaceId || DEFAULT_WORKSPACE_ID) === targetWsId
-        )?.id ??
-        null;
+      const res = softDeleteNotebookInState(
+        prev.notebooks,
+        prev.notes,
+        id,
+        nowIso
+      );
+      if (!res.deleted) return prev;
       return {
         ...prev,
-        notebooks: prev.notebooks.map((nb) =>
-          nb.id === id ? { ...nb, deletedAt: nowIso, updatedAt: nowIso } : nb
-        ),
-        notes: prev.notes.map((n) =>
-          n.notebookId === id
-            ? { ...n, notebookId: fallbackDefaultId, updatedAt: nowIso }
-            : n
-        ),
+        notebooks: res.notebooks,
+        notes: res.notes,
       };
     });
     if (selectedNotebookId === id) {
@@ -4913,6 +4969,8 @@ function AppWorkspace({
               onUpdateTag={handleUpdateTag}
               onMergeTags={handleMergeTags}
               onDeleteTag={handleDeleteTag}
+              onMergeDuplicateTags={handleMergeDuplicateTags}
+              onDeleteUnusedTags={handleDeleteUnusedTags}
               onBack={handleNavigateBack}
             />
           </Suspense>
@@ -4994,11 +5052,16 @@ function AppWorkspace({
                   }
                   contextTag={
                     activeSection === 'tag'
-                      ? activeTags.find((t) => t.name === selectedTagName) ?? null
+                      ? activeTags.find(
+                          (t) =>
+                            normalizeTagKey(t.name) ===
+                            normalizeTagKey(selectedTagName ?? '')
+                        ) ?? null
                       : null
                   }
                   backTooltip={backTooltip}
                   notes={visibleNotes}
+                  calendarNotes={activeNotes}
                   notebooks={activeNotebooks}
                   notebookViewMode={
                     workspace.settings?.notebookViewMode ?? 'covers'

@@ -257,7 +257,11 @@ export function NotesImporterPanel({
           file.type === 'text/plain' ||
           !lowerName.includes('.');
 
-        if (looksLikeJsonFile && !lowerName.endsWith('.zip')) {
+        if (
+          looksLikeJsonFile &&
+          !lowerName.endsWith('.zip') &&
+          !lowerName.endsWith('.mdz')
+        ) {
           try {
             const text = await file.text();
             const detected = detectJivanlekhBackupPayload(text);

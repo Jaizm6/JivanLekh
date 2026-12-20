@@ -72,6 +72,7 @@ import {
   exportWorkspaceAsEncryptedFile,
   exportWorkspaceAsJsonFile,
   exportWorkspaceAsMarkdownZipFile,
+  exportWorkspaceAsMdzFile,
   formatBackupPreviewCounts,
   inspectWorkspaceBackupFile,
   type WorkspaceBackupPreview,
@@ -848,6 +849,24 @@ export function SettingsView({
           err instanceof Error
             ? err.message
             : 'Failed to export Markdown ZIP archive.',
+      });
+    }
+  };
+
+  const handleExportMdz = async () => {
+    onFlushWorkspaceSave?.();
+    setImportStatus(null);
+    try {
+      const filename = await exportWorkspaceAsMdzFile(workspace);
+      setImportStatus({
+        kind: 'success',
+        message: `Exported MDZip bundle: ${filename}`,
+      });
+    } catch (err) {
+      setImportStatus({
+        kind: 'error',
+        message:
+          err instanceof Error ? err.message : 'Failed to export MDZip (.mdz) bundle.',
       });
     }
   };
@@ -2367,6 +2386,20 @@ export function SettingsView({
                       >
                         <Download className="w-3.5 h-3.5" />
                         ZIP (.md)
+                      </button>
+                    }
+                  />
+                  <CardRow
+                    title="Export MDZip Bundle (.mdz)"
+                    description="Download all unlocked notes as a portable MDZip (.mdz) document archive with index.md, manifest.json, and extracted images."
+                    control={
+                      <button
+                        type="button"
+                        onClick={() => void handleExportMdz()}
+                        className="min-h-[44px] px-3.5 rounded-full border border-slate-200 dark:border-slate-700 text-xs font-semibold inline-flex items-center gap-1.5"
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                        MDZip (.mdz)
                       </button>
                     }
                   />

@@ -198,4 +198,39 @@
   - `src/lib/__tests__/syncBackupRedesignPart6.test.tsx`
   - `docs/BUILD_LOG.md`
 
+## 2026-12-19 — PART 7 — Notebooks, tags and note list polish + logic fixes (plus .mdz single-note export)
 
+- **What changed**:
+  - Wired single-note `.mdz` (MDZip) export UI actions in `src/components/NoteEditor.tsx` (`Export .MDZ` in More menu and `Export MDZip (.mdz)` in the footer export bar calling `exportNoteAsMdzFile`) and updated `handleAddTag`/`handleRemoveTag` to check and canonicalize tags case-insensitively.
+  - Added pure taxonomy, count, partitioning, and local-timezone date helpers in `src/lib/taxonomyUtils.ts`:
+    - `formatLocalIsoDate` / `toLocalIsoDateKey` / `formatShortLocalDate` (local-date grouping, never slicing UTC timestamps).
+    - `computeCaseInsensitiveTagCounts`, `getTagCountCaseInsensitive`, `findDuplicateTagByCase`, `computeTagRecentUseMap`, `findCaseDuplicateTagGroups`, `mergeDuplicateTagsInState`, `softDeleteUnusedTagsInState`.
+    - `computeNotebookStats` (strictly excluding trashed `deletedAt` notes), `softDeleteNotebookInState` (reassigned primary notes & pruned `clonedNotebookIds` to workspace default notebook while protecting `isDefault`).
+    - `partitionPinnedAndRegularNotes` (`[...pinned, ...regular]` grouping independent of parent sort order).
+  - Updated `src/App.tsx` to use case-insensitive tag counts/filters/CRUD (`handleCreateTag`, `handleUpdateTag`, `handleMergeTags`, `handleDeleteTag`, `handleMergeDuplicateTags`, `handleDeleteUnusedTags`), non-trashed counts everywhere, `softDeleteNotebookInState` on notebook deletion, and `calendarNotes={activeNotes}` passed to `NoteList`.
+  - Updated `src/components/NotebooksTagsManagerView.tsx`:
+    - Added Grid/List layout toggle with stitched thumbnail list rows (cover thumbnail + note-count badge, title, `"Updated <day Mon> · <N> pinned"`, round open button) and `PageHeader` (eyebrow + large title).
+    - Enforced `min-h-[44px]`/`min-w-[44px]` touch targets, CSS theme tokens, focus-visible rings, and removed `backdrop-blur`.
+    - Added case-insensitive tag identity & duplicate prevention, `"Merge duplicates"` button + confirmation modal, `"Recent use"` sort mode, `"Unused tags"` filter + bulk `"Delete unused"` confirmation, and interactive tag pill chips with counts.
+  - Updated `src/components/NoteList.tsx`:
+    - Added top filter chips row (`All`, `Pinned`, `Checklists`, `Media`, `Vaulted`) mapped to existing quick filters.
+    - Moved batch selection action bar to sticky bottom (`"{N} selected"` + `Pin`, `Star`, `Move`, `Duplicate`, `Merge`, `Bin`).
+    - Built list from `partitionPinnedAndRegularNotes(displayedNotes)` (`[...pinned, ...regular]`), kept token-driven section headers, resolved dock tag counts case-insensitively, and grouped dock calendar using `calendarNotes` and `toLocalIsoDateKey`.
+    - Added `role="button"`, `tabIndex={0}`, keyboard `Enter`/`Space` open, `aria-label`s, and `focus-visible` outlines on note rows; removed `backdrop-blur-[2px]` in `NoteList.tsx` and `Sidebar.tsx`.
+  - Updated `src/components/DayNotesCalendarView.tsx` to group notes and reminders by `toLocalIsoDateKey`, added `aria-label`s and `min-h-[44px]`/`min-w-[44px]` + `focus-visible` rings on calendar nav buttons.
+  - Added `src/lib/__tests__/taxonomyAndMdzPart7.test.tsx` (11 tests covering case-insensitive tags, duplicate merge, unused bulk delete, non-trashed counts, notebook deletion reassignment, `[...pinned, ...regular]` ordering, filter chips, sticky bottom selection bar, keyboard open, `TZ=Asia/Kolkata` & `TZ=America/Los_Angeles` local date grouping, full-workspace calendar notes, stitched notebook list rows, and `.mdz` export).
+- **Verification**:
+  - `npm test`: 122/122 passed (18 test files; also verified `TZ=Asia/Kolkata` and `TZ=America/Los_Angeles` runs)
+  - `npx tsc --noEmit`: ok
+  - `npm run build`: ok
+- **NOT DONE**: None.
+- **Files touched**:
+  - `src/lib/taxonomyUtils.ts`
+  - `src/App.tsx`
+  - `src/components/NotebooksTagsManagerView.tsx`
+  - `src/components/NoteList.tsx`
+  - `src/components/DayNotesCalendarView.tsx`
+  - `src/components/NoteEditor.tsx`
+  - `src/components/Sidebar.tsx`
+  - `src/lib/__tests__/taxonomyAndMdzPart7.test.tsx`
+  - `docs/BUILD_LOG.md`

@@ -59,6 +59,13 @@ import {
 } from '../lib/notebookIcons';
 import { NotebookCoverArt } from '../lib/notebookCovers';
 import { stripInlineFormatting } from '../lib/inlineRichText';
+import {
+  formatLocalIsoDate,
+  getTagCountCaseInsensitive,
+  normalizeTagKey,
+  partitionPinnedAndRegularNotes,
+  toLocalIsoDateKey,
+} from '../lib/taxonomyUtils';
 import { M3Shape } from './M3Shape';
 import { NOTE_COLORS } from './Sidebar';
 
@@ -192,6 +199,7 @@ interface Props {
   activeWorkspaceId?: string;
   workspaceNoteCounts?: Record<string, number>;
   pinnedNotes?: NoteItem[];
+  calendarNotes?: NoteItem[];
   remindersCount?: number;
   deletedCount?: number;
   theme?: 'light' | 'dark';
@@ -800,7 +808,15 @@ function NoteRippleRow({
 
       <div
         ref={rowElRef}
+        role="button"
+        tabIndex={0}
         onMouseDown={handleMouseDown}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            onClick();
+          }
+        }}
         onContextMenu={(e) => {
           if (!onOpenActionsMenu) return;
           e.preventDefault();
@@ -828,7 +844,7 @@ function NoteRippleRow({
           transition:
             'transform 220ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 220ms ease, border-radius 220ms ease',
         }}
-        className={`jl-note-row touch-pan-y relative z-20 isolate w-full h-full overflow-hidden transition-colors duration-200 ${
+        className={`jl-note-row touch-pan-y relative z-20 isolate w-full h-full overflow-hidden transition-colors duration-200 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--jl-primary)] ${
           pressed ? 'brightness-[0.97] dark:brightness-[1.08]' : ''
         } ${className}`}
       >
@@ -1125,6 +1141,7 @@ const NoteCard = React.memo(function NoteCard({
         <div
           role="button"
           tabIndex={0}
+          aria-label={`Open note ${note.title || 'Untitled Note'}`}
           onClick={() => onCardClick(note.id, 'dock', selectMode)}
           onKeyDown={(e) => {
             if (e.key === 'Enter' || e.key === ' ') {
@@ -1132,7 +1149,7 @@ const NoteCard = React.memo(function NoteCard({
               onCardClick(note.id, 'dock', selectMode);
             }
           }}
-          className={`relative group h-full py-0 cursor-pointer transition-colors active:scale-[0.988] ${
+          className={`relative group h-full py-0 cursor-pointer transition-colors active:scale-[0.988] focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--jl-primary)] ${
             isChecked
               ? 'bg-emerald-50/95 dark:bg-emerald-950/50'
               : selected
@@ -1411,6 +1428,7 @@ export const NoteList = React.memo(function NoteList({
   activeWorkspaceId,
   workspaceNoteCounts = {},
   pinnedNotes: allWorkspacePinnedNotes,
+  calendarNotes,
   remindersCount = 0,
   deletedCount = 0,
   theme = 'light',
@@ -1488,12 +1506,7 @@ export const NoteList = React.memo(function NoteList({
   }, []);
   const [dockFilterQuery, setDockFilterQuery] = useState('');
   const [calendarExpanded, setCalendarExpanded] = useState(false);
-  const todayIso = useMemo(() => {
-    const d = new Date();
-    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(
-      d.getDate()
-    ).padStart(2, '0')}`;
-  }, []);
+  const todayIso = useMemo(() => formatLocalIsoDate(new Date()), []);
   const [calCursor, setCalCursor] = useState(() => new Date());
   const [selectedCalIso, setSelectedCalIso] = useState<string>(todayIso);
   const [openRowMenu, setOpenRowMenu] = useState<{
@@ -1511,7 +1524,7 @@ export const NoteList = React.memo(function NoteList({
     [notebooks]
   );
   const tagMap = useMemo(
-    () => new Map(tags.map((t) => [t.name.toLowerCase(), t])),
+    () => new Map(tags.filter((t) => !t.deletedAt).map((t) => [normalizeTagKey(t.name), t])),
     [tags]
   );
 
@@ -1629,21 +1642,10 @@ export const NoteList = React.memo(function NoteList({
   const activeQuickFilterCount =
     (quickStatusFilter !== 'all' ? 1 : 0) + (quickBlockFilter !== 'all' ? 1 : 0);
 
-  const { pinnedNotes, regularNotes, groupIndexMap } = useMemo(() => {
-    const pinned: NoteItem[] = [];
-    const regular: NoteItem[] = [];
-    const idxMap = new Map<string, number>();
-    for (const n of displayedNotes) {
-      if (n.pinned) {
-        idxMap.set(n.id, pinned.length);
-        pinned.push(n);
-      } else {
-        idxMap.set(n.id, regular.length);
-        regular.push(n);
-      }
-    }
-    return { pinnedNotes: pinned, regularNotes: regular, groupIndexMap: idxMap };
-  }, [displayedNotes]);
+  const { pinnedNotes, regularNotes, orderedNotes, groupIndexMap } = useMemo(
+    () => partitionPinnedAndRegularNotes(displayedNotes),
+    [displayedNotes]
+  );
 
   const rawDockPinnedList =
     allWorkspacePinnedNotes && allWorkspacePinnedNotes.length > 0
@@ -2092,134 +2094,83 @@ export const NoteList = React.memo(function NoteList({
                     {selectionHeaderBar}
                   </div>
                 )}
-
-            {selectedIds.length > 0 && (
-              <div className="mx-2 mt-1.5 mb-0.5 px-2.5 py-1.5 rounded-2xl border border-emerald-200/80 dark:border-emerald-900/70 bg-emerald-50/90 dark:bg-emerald-950/55 flex items-center justify-between gap-1 shrink-0 shadow-2xs m3-page-enter">
-              <div className="flex items-center gap-1">
-                {onBatchUpdateNotes && (
-                  <>
-                    <TooltipHint label="Pin / Unpin Selected" description="Toggle pinned status for selected notes">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const allPinned = activeSelectableNotes
-                            .filter((n) => selectedIds.includes(n.id))
-                            .every((n) => n.pinned);
-                          onBatchUpdateNotes(selectedIds, { pinned: !allPinned });
-                        }}
-                        className="h-6 px-1.5 rounded bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-[10.5px] font-semibold text-slate-700 dark:text-slate-200 hover:bg-emerald-50 inline-flex items-center gap-1"
-                      >
-                        <Pin className="w-3 h-3 text-emerald-600" />
-                        <span>Pin</span>
-                      </button>
-                    </TooltipHint>
-
-                    <TooltipHint label="Favorite Selected" description="Toggle favorite star for selected notes">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const allFav = activeSelectableNotes
-                            .filter((n) => selectedIds.includes(n.id))
-                            .every((n) => n.favorite);
-                          onBatchUpdateNotes(selectedIds, { favorite: !allFav });
-                        }}
-                        className="h-6 px-1.5 rounded bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-[10.5px] font-semibold text-slate-700 dark:text-slate-200 hover:bg-amber-50 inline-flex items-center gap-1"
-                      >
-                        <Star className="w-3 h-3 text-amber-500" />
-                        <span>Star</span>
-                      </button>
-                    </TooltipHint>
-
-                    <div ref={moveMenuRef} className="relative">
-                      <TooltipHint label="Move to Notebook" description="Assign selected notes to a notebook">
-                        <button
-                          type="button"
-                          onClick={() => setMoveMenuOpen((v) => !v)}
-                          className="h-6 px-1.5 rounded bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-[10.5px] font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 inline-flex items-center gap-1"
-                        >
-                          <FolderInput className="w-3 h-3 text-indigo-500" />
-                          <span>Move</span>
-                        </button>
-                      </TooltipHint>
-                      {moveMenuOpen && (
-                        <div className="absolute left-0 top-full mt-1 w-44 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-xl py-1 z-50 max-h-52 overflow-y-auto">
-                          <div className="px-2.5 py-1 text-[9.5px] font-bold uppercase tracking-wider text-slate-400">
-                            Move {selectedIds.length} to Notebook
-                          </div>
-                          {notebooks.map((nb) => (
-                            <button
-                              key={nb.id}
-                              type="button"
-                              onClick={() => {
-                                onBatchUpdateNotes(selectedIds, { notebookId: nb.id });
-                                setMoveMenuOpen(false);
-                              }}
-                              className="w-full px-2.5 py-1.5 text-left text-xs text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 truncate"
-                            >
-                              {nb.name}
-                            </button>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  </>
-                )}
-
-                {onBatchDuplicateNotes && (
-                  <TooltipHint label="Duplicate Selected" description="Create copies of selected notes">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onBatchDuplicateNotes(selectedIds);
-                        exitSelectMode();
-                      }}
-                      className="h-6 px-1.5 rounded bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-[10.5px] font-semibold text-slate-700 dark:text-slate-200 hover:bg-emerald-50 inline-flex items-center gap-1"
-                    >
-                      <Copy className="w-3 h-3 text-emerald-600" />
-                      <span>Duplicate</span>
-                    </button>
-                  </TooltipHint>
-                )}
-
-                {onBatchMergeNotes && selectedIds.length >= 2 && (
-                  <TooltipHint label="Merge Notes" description="Combine selected notes into a single note">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onBatchMergeNotes(selectedIds);
-                        exitSelectMode();
-                      }}
-                      className="h-6 px-1.5 rounded bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-[10.5px] font-semibold text-slate-700 dark:text-slate-200 hover:bg-sky-50 inline-flex items-center gap-1"
-                    >
-                      <Combine className="w-3 h-3 text-sky-600" />
-                      <span>Merge</span>
-                    </button>
-                  </TooltipHint>
-                )}
-              </div>
-
-              <TooltipHint label="Move Selected to Bin" description="Soft-delete selected notes to Bin">
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (onBatchSoftDeleteNotes) {
-                      onBatchSoftDeleteNotes(selectedIds);
-                    } else {
-                      selectedIds.forEach((id) => onSoftDeleteNote(id));
-                    }
-                    exitSelectMode();
-                  }}
-                  className="h-6 px-1.5 rounded bg-rose-600 hover:bg-rose-700 text-white text-[10.5px] font-semibold inline-flex items-center gap-1"
-                >
-                  <Trash2 className="w-3 h-3" />
-                  <span>Bin</span>
-                </button>
-              </TooltipHint>
-              </div>
-            )}
           </>
         );
       })()}
+
+      {/* Top Filter Chips Row (All, Pinned, Checklists, Media, Vaulted) */}
+      {!dockPage && (
+        <div
+          role="group"
+          aria-label="Quick note filters"
+          className="px-2 pt-1.5 pb-1 flex items-center gap-1.5 overflow-x-auto no-scrollbar shrink-0"
+        >
+          {(
+            [
+              {
+                id: 'all',
+                label: 'All',
+                active:
+                  quickStatusFilter === 'all' && quickBlockFilter === 'all',
+                onClick: () => {
+                  setQuickStatusFilter('all');
+                  setQuickBlockFilter('all');
+                },
+              },
+              {
+                id: 'pinned',
+                label: 'Pinned',
+                active: quickStatusFilter === 'pinned',
+                onClick: () =>
+                  setQuickStatusFilter((cur) =>
+                    cur === 'pinned' ? 'all' : 'pinned'
+                  ),
+              },
+              {
+                id: 'tasks',
+                label: 'Checklists',
+                active: quickBlockFilter === 'tasks',
+                onClick: () =>
+                  setQuickBlockFilter((cur) =>
+                    cur === 'tasks' ? 'all' : 'tasks'
+                  ),
+              },
+              {
+                id: 'media',
+                label: 'Media',
+                active: quickBlockFilter === 'media',
+                onClick: () =>
+                  setQuickBlockFilter((cur) =>
+                    cur === 'media' ? 'all' : 'media'
+                  ),
+              },
+              {
+                id: 'vaulted',
+                label: 'Vaulted',
+                active: quickStatusFilter === 'vaulted',
+                onClick: () =>
+                  setQuickStatusFilter((cur) =>
+                    cur === 'vaulted' ? 'all' : 'vaulted'
+                  ),
+              },
+            ] as const
+          ).map((chip) => (
+            <button
+              key={chip.id}
+              type="button"
+              aria-pressed={chip.active}
+              onClick={chip.onClick}
+              className={`h-7 px-2.5 rounded-full text-[11px] font-bold whitespace-nowrap shrink-0 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--jl-primary)] ${
+                chip.active
+                  ? 'jl-primary-btn shadow-2xs'
+                  : 'bg-[var(--jl-surface-card)] border border-[var(--jl-outline-variant)] text-[var(--jl-on-surface)] hover:bg-[var(--jl-surface-container)]'
+              }`}
+            >
+              {chip.label}
+            </button>
+          ))}
+        </div>
+      )}
 
       {dockPage ? (
         /* Full-Height Material 3 Expressive In-Panel Pages (replaces floating pop cards) */
@@ -2238,9 +2189,12 @@ export const NoteList = React.memo(function NoteList({
           {dockPage === 'notebooks' &&
             (() => {
               const q = dockFilterQuery.trim().toLowerCase();
+              const activeNotebooks = notebooks.filter((nb) => !nb.deletedAt);
               const filteredNotebooks = q
-                ? notebooks.filter((nb) => nb.name.toLowerCase().includes(q))
-                : notebooks;
+                ? activeNotebooks.filter((nb) =>
+                    nb.name.toLowerCase().includes(q)
+                  )
+                : activeNotebooks;
 
               return (
                 <>
@@ -2407,7 +2361,8 @@ export const NoteList = React.memo(function NoteList({
           {dockPage === 'tags' &&
             (() => {
               const q = dockFilterQuery.trim().toLowerCase();
-              const sortedTags = [...tags]
+              const activeTags = tags.filter((t) => !t.deletedAt);
+              const sortedTags = [...activeTags]
                 .sort(
                   (a, b) =>
                     Number(Boolean(b.pinned)) - Number(Boolean(a.pinned))
@@ -2555,9 +2510,13 @@ export const NoteList = React.memo(function NoteList({
                         {sortedTags.map((tag) => {
                           const selected =
                             contextKind === 'tag' &&
-                            contextTag?.name === tag.name;
+                            normalizeTagKey(contextTag?.name ?? '') ===
+                              normalizeTagKey(tag.name);
                           const tagColor = resolveTagColorPreset(tag);
-                          const count = tagCounts[tag.name] ?? 0;
+                          const count = getTagCountCaseInsensitive(
+                            tagCounts,
+                            tag.name
+                          );
                           return (
                             <button
                               key={tag.id}
@@ -2678,10 +2637,14 @@ export const NoteList = React.memo(function NoteList({
                 )}-${String(d).padStart(2, '0')}`;
                 cells.push({ day: d, iso });
               }
+              const calendarSourceNotes = calendarNotes ?? notes;
               const notesByDate = new Map<string, NoteItem[]>();
-              for (const n of notes) {
+              for (const n of calendarSourceNotes) {
                 if (n.deletedAt) continue;
-                const isoKey = n.dayDate || n.updatedAt.slice(0, 10);
+                const isoKey =
+                  toLocalIsoDateKey(n.dayDate) ||
+                  toLocalIsoDateKey(n.updatedAt);
+                if (!isoKey) continue;
                 const arr = notesByDate.get(isoKey) ?? [];
                 arr.push(n);
                 notesByDate.set(isoKey, arr);
@@ -2764,13 +2727,13 @@ export const NoteList = React.memo(function NoteList({
                               } else {
                                 const base = new Date(`${selectedCalIso}T12:00:00`);
                                 base.setDate(base.getDate() - 7);
-                                const nextIso = `${base.getFullYear()}-${String(base.getMonth() + 1).padStart(2, '0')}-${String(base.getDate()).padStart(2, '0')}`;
+                                const nextIso = formatLocalIsoDate(base);
                                 setSelectedCalIso(nextIso);
                                 setCalCursor(base);
                               }
                             }}
                             aria-label={calendarExpanded ? 'Previous month' : 'Previous week'}
-                            className="w-7 h-6.5 rounded-l-full rounded-r-[6px] bg-slate-100 dark:bg-zinc-800 hover:bg-emerald-100/80 dark:hover:bg-emerald-950/60 text-slate-700 dark:text-zinc-200 flex items-center justify-center m3-spring active:scale-90"
+                            className="w-7 h-6.5 rounded-l-full rounded-r-[6px] bg-slate-100 dark:bg-zinc-800 hover:bg-emerald-100/80 dark:hover:bg-emerald-950/60 text-slate-700 dark:text-zinc-200 flex items-center justify-center m3-spring active:scale-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--jl-primary)]"
                           >
                             <ChevronLeft className="w-3.5 h-3.5" />
                           </button>
@@ -2780,7 +2743,7 @@ export const NoteList = React.memo(function NoteList({
                               setCalCursor(new Date());
                               setSelectedCalIso(todayIso);
                             }}
-                            className="h-6.5 px-2.5 rounded-[6px] bg-emerald-50 dark:bg-emerald-950/60 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 text-[11px] font-bold text-emerald-700 dark:text-emerald-300 m3-spring active:scale-95"
+                            className="h-6.5 px-2.5 rounded-[6px] bg-emerald-50 dark:bg-emerald-950/60 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 text-[11px] font-bold text-emerald-700 dark:text-emerald-300 m3-spring active:scale-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--jl-primary)]"
                           >
                             Today
                           </button>
@@ -2792,13 +2755,13 @@ export const NoteList = React.memo(function NoteList({
                               } else {
                                 const base = new Date(`${selectedCalIso}T12:00:00`);
                                 base.setDate(base.getDate() + 7);
-                                const nextIso = `${base.getFullYear()}-${String(base.getMonth() + 1).padStart(2, '0')}-${String(base.getDate()).padStart(2, '0')}`;
+                                const nextIso = formatLocalIsoDate(base);
                                 setSelectedCalIso(nextIso);
                                 setCalCursor(base);
                               }
                             }}
                             aria-label={calendarExpanded ? 'Next month' : 'Next week'}
-                            className="w-7 h-6.5 rounded-r-full rounded-l-[6px] bg-slate-100 dark:bg-zinc-800 hover:bg-emerald-100/80 dark:hover:bg-emerald-950/60 text-slate-700 dark:text-zinc-200 flex items-center justify-center m3-spring active:scale-90"
+                            className="w-7 h-6.5 rounded-r-full rounded-l-[6px] bg-slate-100 dark:bg-zinc-800 hover:bg-emerald-100/80 dark:hover:bg-emerald-950/60 text-slate-700 dark:text-zinc-200 flex items-center justify-center m3-spring active:scale-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--jl-primary)]"
                           >
                             <ChevronRight className="w-3.5 h-3.5" />
                           </button>
@@ -2823,7 +2786,7 @@ export const NoteList = React.memo(function NoteList({
                               return Array.from({ length: 7 }, (_, i) => {
                                 const d = new Date(sunday);
                                 d.setDate(sunday.getDate() + i);
-                                const iso = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+                                const iso = formatLocalIsoDate(d);
                                 return { day: d.getDate(), iso };
                               });
                             })()
@@ -3090,7 +3053,7 @@ export const NoteList = React.memo(function NoteList({
             </button>
           </div>
         )}
-        {displayedNotes.length === 0 ? (
+        {orderedNotes.length === 0 ? (
           <>
             <div className="px-1.5 pt-1.5 pb-1">
               <div
@@ -3168,7 +3131,7 @@ export const NoteList = React.memo(function NoteList({
             </div>
           </>
         ) : (
-          displayedNotes.map((note, idx) => {
+          orderedNotes.map((note, idx) => {
             const noteNotebook = note.notebookId
               ? (notebookMap.get(note.notebookId) ?? null)
               : null;
@@ -3266,6 +3229,162 @@ export const NoteList = React.memo(function NoteList({
           })
         )}
       </div>
+      )}
+
+      {/* Sticky Bottom Selection Action Bar */}
+      {(!dockPage || dockPage === 'pinned') && selectMode && selectedIds.length > 0 && (
+        <div
+          data-testid="note-selection-bar"
+          className="sticky bottom-0 z-30 mx-2 mt-1 mb-1 px-2.5 py-2 rounded-2xl border border-[var(--jl-outline)] jl-panel-card flex flex-wrap items-center justify-between gap-1.5 shrink-0 shadow-md m3-page-enter"
+        >
+          <span className="text-[11px] font-extrabold text-[var(--jl-heading)] tabular-nums shrink-0">
+            {selectedIds.length} selected
+          </span>
+          <div className="flex flex-wrap items-center gap-1">
+            {onBatchUpdateNotes && (
+              <>
+                <TooltipHint
+                  label="Pin / Unpin Selected"
+                  description="Toggle pinned status for selected notes"
+                >
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const allPinned = activeSelectableNotes
+                        .filter((n) => selectedIds.includes(n.id))
+                        .every((n) => n.pinned);
+                      onBatchUpdateNotes(selectedIds, { pinned: !allPinned });
+                    }}
+                    className="h-7 px-2 rounded-lg bg-[var(--jl-surface-container)] border border-[var(--jl-outline-variant)] text-[10.5px] font-semibold text-[var(--jl-on-surface)] hover:bg-[var(--jl-surface-container-high)] inline-flex items-center gap-1 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--jl-primary)]"
+                  >
+                    <Pin className="w-3 h-3 text-[var(--jl-primary)]" />
+                    <span>Pin</span>
+                  </button>
+                </TooltipHint>
+
+                <TooltipHint
+                  label="Favorite Selected"
+                  description="Toggle favorite star for selected notes"
+                >
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const allFav = activeSelectableNotes
+                        .filter((n) => selectedIds.includes(n.id))
+                        .every((n) => n.favorite);
+                      onBatchUpdateNotes(selectedIds, { favorite: !allFav });
+                    }}
+                    className="h-7 px-2 rounded-lg bg-[var(--jl-surface-container)] border border-[var(--jl-outline-variant)] text-[10.5px] font-semibold text-[var(--jl-on-surface)] hover:bg-[var(--jl-surface-container-high)] inline-flex items-center gap-1 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--jl-primary)]"
+                  >
+                    <Star className="w-3 h-3 text-amber-500" />
+                    <span>Star</span>
+                  </button>
+                </TooltipHint>
+
+                <div ref={moveMenuRef} className="relative">
+                  <TooltipHint
+                    label="Move to Notebook"
+                    description="Assign selected notes to a notebook"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => setMoveMenuOpen((v) => !v)}
+                      className="h-7 px-2 rounded-lg bg-[var(--jl-surface-container)] border border-[var(--jl-outline-variant)] text-[10.5px] font-semibold text-[var(--jl-on-surface)] hover:bg-[var(--jl-surface-container-high)] inline-flex items-center gap-1 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--jl-primary)]"
+                    >
+                      <FolderInput className="w-3 h-3 text-indigo-500" />
+                      <span>Move</span>
+                    </button>
+                  </TooltipHint>
+                  {moveMenuOpen && (
+                    <div className="absolute left-0 bottom-full mb-1 w-44 rounded-xl border border-[var(--jl-outline)] jl-panel-card shadow-xl py-1 z-50 max-h-52 overflow-y-auto">
+                      <div className="px-2.5 py-1 text-[9.5px] font-bold uppercase tracking-wider text-[var(--jl-muted)]">
+                        Move {selectedIds.length} to Notebook
+                      </div>
+                      {notebooks
+                        .filter((nb) => !nb.deletedAt)
+                        .map((nb) => (
+                          <button
+                            key={nb.id}
+                            type="button"
+                            onClick={() => {
+                              onBatchUpdateNotes(selectedIds, {
+                                notebookId: nb.id,
+                              });
+                              setMoveMenuOpen(false);
+                            }}
+                            className="w-full px-2.5 py-1.5 text-left text-xs text-[var(--jl-on-surface)] hover:bg-[var(--jl-surface-container)] truncate"
+                          >
+                            {nb.name}
+                          </button>
+                        ))}
+                    </div>
+                  )}
+                </div>
+              </>
+            )}
+
+            {onBatchDuplicateNotes && (
+              <TooltipHint
+                label="Duplicate Selected"
+                description="Create copies of selected notes"
+              >
+                <button
+                  type="button"
+                  onClick={() => {
+                    onBatchDuplicateNotes(selectedIds);
+                    exitSelectMode();
+                  }}
+                  className="h-7 px-2 rounded-lg bg-[var(--jl-surface-container)] border border-[var(--jl-outline-variant)] text-[10.5px] font-semibold text-[var(--jl-on-surface)] hover:bg-[var(--jl-surface-container-high)] inline-flex items-center gap-1 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--jl-primary)]"
+                >
+                  <Copy className="w-3 h-3 text-[var(--jl-primary)]" />
+                  <span>Duplicate</span>
+                </button>
+              </TooltipHint>
+            )}
+
+            {onBatchMergeNotes && (
+              <TooltipHint
+                label="Merge Notes"
+                description="Combine selected notes into a single note"
+              >
+                <button
+                  type="button"
+                  disabled={selectedIds.length < 2}
+                  onClick={() => {
+                    if (selectedIds.length < 2) return;
+                    onBatchMergeNotes(selectedIds);
+                    exitSelectMode();
+                  }}
+                  className="h-7 px-2 rounded-lg bg-[var(--jl-surface-container)] border border-[var(--jl-outline-variant)] text-[10.5px] font-semibold text-[var(--jl-on-surface)] hover:bg-[var(--jl-surface-container-high)] disabled:opacity-40 disabled:pointer-events-none inline-flex items-center gap-1 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--jl-primary)]"
+                >
+                  <Combine className="w-3 h-3 text-sky-600" />
+                  <span>Merge</span>
+                </button>
+              </TooltipHint>
+            )}
+
+            <TooltipHint
+              label="Move Selected to Bin"
+              description="Soft-delete selected notes to Bin"
+            >
+              <button
+                type="button"
+                onClick={() => {
+                  if (onBatchSoftDeleteNotes) {
+                    onBatchSoftDeleteNotes(selectedIds);
+                  } else {
+                    selectedIds.forEach((id) => onSoftDeleteNote(id));
+                  }
+                  exitSelectMode();
+                }}
+                className="h-7 px-2 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-[10.5px] font-semibold inline-flex items-center gap-1 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--jl-primary)]"
+              >
+                <Trash2 className="w-3 h-3" />
+                <span>Bin</span>
+              </button>
+            </TooltipHint>
+          </div>
+        </div>
       )}
 
       {/* Material 3 Expressive Floating Pill Bottom Dock (6 Icons Preserved + Spring-Gliding Active Capsule) */}
@@ -3446,7 +3565,7 @@ export const NoteList = React.memo(function NoteList({
       {filterSheetOpen &&
         typeof document !== 'undefined' &&
         createPortal(
-          <div className="fixed inset-0 z-[120] flex items-end sm:items-center justify-center bg-black/40 backdrop-blur-[2px] p-0 sm:p-4">
+          <div className="fixed inset-0 z-[120] flex items-end sm:items-center justify-center bg-black/50 p-0 sm:p-4">
             <div
               className="absolute inset-0"
               onClick={() => setFilterSheetOpen(false)}
