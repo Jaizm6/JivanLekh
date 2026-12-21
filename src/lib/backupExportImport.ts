@@ -524,7 +524,7 @@ export async function buildNoteMdzArchive(
   manifest: MdzManifest;
 }> {
   if (note.locked || note.unreadable) {
-    throw new Error('Locked or unreadable notes cannot be exported to an unencrypted .mdz archive.');
+    throw new Error('Vaulted or unreadable notes cannot be exported to an unencrypted .mdz archive.');
   }
   const cleanNote = note.encryptedPayload ? unsealNoteFromStorage(note) : note;
   const noteTitle = cleanNote.title?.trim() || 'Untitled Note';

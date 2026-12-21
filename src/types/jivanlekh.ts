@@ -190,6 +190,8 @@ export interface WorkspaceSettings {
   activeWorkspaceId?: string;
   compactNoteList?: boolean;
   indicatorStyle?: NoteIndicatorStyleId;
+  noteSortBy?: 'updated' | 'created' | 'title';
+  noteSortDirection?: 'asc' | 'desc';
   notebookViewMode?: 'covers' | 'icons';
   readOnlyByDefault?: boolean;
   autoRelockSeconds?: number;

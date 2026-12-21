@@ -389,6 +389,7 @@ export function NotebooksTagsManagerView({
 }: Props) {
   const [query, setQuery] = useState('');
   const [sortBy, setSortBy] = useState<SortMode>('count');
+  const [sortDirection, setSortDirection] = useState<'asc' | 'desc'>('desc');
   const [notebookLayout, setNotebookLayout] = useState<'grid' | 'list'>(
     initialNotebookLayout
   );
@@ -540,8 +541,12 @@ export function NotebooksTagsManagerView({
         nb.name.toLowerCase().includes(q) ||
         (nb.description || '').toLowerCase().includes(q)
     );
+    const dir = sortDirection === 'asc' ? 1 : -1;
     return [...list].sort((a, b) => {
-      if (sortBy === 'name') return a.name.localeCompare(b.name);
+      if (sortBy === 'name') {
+        const cmp = a.name.localeCompare(b.name);
+        return dir === 1 ? cmp : -cmp;
+      }
       if (sortBy === 'recent') {
         const statsA = notebookStats.get(a.id);
         const statsB = notebookStats.get(b.id);
@@ -553,15 +558,15 @@ export function NotebooksTagsManagerView({
           Date.parse(statsB?.lastUpdatedAt || '') || 0,
           Date.parse(b.updatedAt) || 0
         );
-        if (tsB !== tsA) return tsB - tsA;
+        if (tsB !== tsA) return dir === 1 ? tsA - tsB : tsB - tsA;
         return a.name.localeCompare(b.name);
       }
       const ca = notebookStats.get(a.id)?.total ?? 0;
       const cb = notebookStats.get(b.id)?.total ?? 0;
-      if (cb !== ca) return cb - ca;
+      if (cb !== ca) return dir === 1 ? ca - cb : cb - ca;
       return a.name.localeCompare(b.name);
     });
-  }, [activeNotebooks, query, sortBy, notebookStats]);
+  }, [activeNotebooks, query, sortBy, sortDirection, notebookStats]);
 
   const filteredTags = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -572,24 +577,28 @@ export function NotebooksTagsManagerView({
       }
       return true;
     });
+    const dir = sortDirection === 'asc' ? 1 : -1;
     return [...list].sort((a, b) => {
       if (Boolean(a.pinned) !== Boolean(b.pinned)) return a.pinned ? -1 : 1;
-      if (sortBy === 'name') return a.name.localeCompare(b.name);
+      if (sortBy === 'name') {
+        const cmp = a.name.localeCompare(b.name);
+        return dir === 1 ? cmp : -cmp;
+      }
       if (sortBy === 'recent') {
         const useA = recentUseMap[normalizeTagKey(a.name)] ?? 0;
         const useB = recentUseMap[normalizeTagKey(b.name)] ?? 0;
-        if (useB !== useA) return useB - useA;
+        if (useB !== useA) return dir === 1 ? useA - useB : useB - useA;
         const metaA = Date.parse(a.updatedAt || a.createdAt) || 0;
         const metaB = Date.parse(b.updatedAt || b.createdAt) || 0;
-        if (metaB !== metaA) return metaB - metaA;
+        if (metaB !== metaA) return dir === 1 ? metaA - metaB : metaB - metaA;
         return a.name.localeCompare(b.name);
       }
       const ca = getTagCountCaseInsensitive(tagCounts, a.name);
       const cb = getTagCountCaseInsensitive(tagCounts, b.name);
-      if (cb !== ca) return cb - ca;
+      if (cb !== ca) return dir === 1 ? ca - cb : cb - ca;
       return a.name.localeCompare(b.name);
     });
-  }, [activeTags, query, sortBy, tagCounts, recentUseMap, showUnusedOnly]);
+  }, [activeTags, query, sortBy, sortDirection, tagCounts, recentUseMap, showUnusedOnly]);
 
   const handleSubmitNewNotebook = (e: React.FormEvent) => {
     e.preventDefault();
@@ -647,23 +656,6 @@ export function NotebooksTagsManagerView({
               },
             ],
           },
-          {
-            id: 'sort',
-            label: 'Sort',
-            items: (
-              [
-                { id: 'count', label: 'Most notes' },
-                { id: 'name', label: 'A–Z' },
-                { id: 'recent', label: 'Recent use' },
-              ] as const
-            ).map((opt) => ({
-              id: `sort_${opt.id}`,
-              label: opt.label,
-              role: 'menuitemradio' as const,
-              checked: sortBy === opt.id,
-              onSelect: () => setSortBy(opt.id),
-            })),
-          },
         ]
       : [
           {
@@ -687,23 +679,6 @@ export function NotebooksTagsManagerView({
                 onSelect: () => setShowUnusedOnly(true),
               },
             ],
-          },
-          {
-            id: 'sort',
-            label: 'Sort',
-            items: (
-              [
-                { id: 'count', label: 'Most notes' },
-                { id: 'name', label: 'A–Z' },
-                { id: 'recent', label: 'Recent use' },
-              ] as const
-            ).map((opt) => ({
-              id: `sort_${opt.id}`,
-              label: opt.label,
-              role: 'menuitemradio' as const,
-              checked: sortBy === opt.id,
-              onSelect: () => setSortBy(opt.id),
-            })),
           },
           ...(unusedTags.length > 0 || duplicateTagGroups.length > 0
             ? [
@@ -772,6 +747,23 @@ export function NotebooksTagsManagerView({
                 setCreatingTag((v) => !v);
               }
             },
+          }}
+          sortControl={{
+            ariaLabel:
+              initialTab === 'notebooks' ? 'Sort notebooks' : 'Sort tags',
+            value: sortBy,
+            direction: sortDirection,
+            onChange: (next) => {
+              const mode = next as SortMode;
+              setSortBy(mode);
+              setSortDirection(mode === 'name' ? 'asc' : 'desc');
+            },
+            onDirectionChange: setSortDirection,
+            options: [
+              { id: 'count', label: 'Most notes' },
+              { id: 'name', label: 'A–Z' },
+              { id: 'recent', label: 'Recent use' },
+            ],
           }}
           menuSections={managerMenuSections}
           menuAriaLabel={

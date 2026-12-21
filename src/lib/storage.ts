@@ -536,6 +536,21 @@ export const WORKSPACE_MIGRATIONS: WorkspaceMigration[] = [
       mergedSettings.indicatorStyle = normalizeIndicatorStyle(
         mergedSettings.indicatorStyle
       );
+      if (
+        mergedSettings.noteSortBy !== undefined &&
+        mergedSettings.noteSortBy !== 'updated' &&
+        mergedSettings.noteSortBy !== 'created' &&
+        mergedSettings.noteSortBy !== 'title'
+      ) {
+        mergedSettings.noteSortBy = 'updated';
+      }
+      if (
+        mergedSettings.noteSortDirection !== undefined &&
+        mergedSettings.noteSortDirection !== 'asc' &&
+        mergedSettings.noteSortDirection !== 'desc'
+      ) {
+        mergedSettings.noteSortDirection = 'desc';
+      }
 
       if (
         !mergedSettings.activeWorkspaceId ||

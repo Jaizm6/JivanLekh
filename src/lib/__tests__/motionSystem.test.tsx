@@ -496,7 +496,7 @@ describe('Shared Motion & 1:1 Gesture System', () => {
         })
       );
 
-      let dockPage: 'notebooks' | 'tags' | 'calendar' | null = null;
+      let dockPage: 'notebooks' | 'tags' | 'calendar' | 'pinned' | 'starred' | null = null;
       const renderList = (dp: typeof dockPage) => {
         act(() => {
           root.render(

@@ -479,8 +479,8 @@ describe('Part 7 — Notebooks, tags, note list & calendar fixes', () => {
         )
       );
 
-      // Sort by Recent use via ⋮ menu -> Work (Dec 15) appears before OlderUsed (Dec 5)
-      clickEl(container.querySelector('button[aria-label="Tags options"]'));
+      // Sort by Recent use via dedicated Sort button -> Work (Dec 15) appears before OlderUsed (Dec 5)
+      clickEl(container.querySelector('button[aria-label="Sort tags"]'));
       const recentSortBtn = Array.from(
         container.querySelectorAll('[role="menuitemradio"]')
       ).find((el) => el.textContent?.includes('Recent use'));
@@ -603,7 +603,7 @@ describe('Part 7 — Notebooks, tags, note list & calendar fixes', () => {
       expect(container.querySelectorAll('h3').length).toBe(4);
 
       openNotesMenu();
-      pickMenuItem('Locked');
+      pickMenuItem('Vaulted');
       expect(Array.from(container.querySelectorAll('h3')).map((h) => h.textContent)).toEqual([
         'Vaulted Note',
       ]);

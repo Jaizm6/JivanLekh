@@ -614,8 +614,15 @@ function AppWorkspace({
   const [newlyCreatedNoteId, setNewlyCreatedNoteId] = useState<string | null>(
     null
   );
-  const [sortBy, setSortBy] = useState<NoteSortOrder>('updated');
-  const [sortDirection, setSortDirection] = useState<'asc' | 'desc'>('desc');
+  const [sortBy, setSortBy] = useState<NoteSortOrder>(() => {
+    const saved = initialWorkspace.settings?.noteSortBy;
+    return saved === 'created' || saved === 'title' || saved === 'updated'
+      ? saved
+      : 'updated';
+  });
+  const [sortDirection, setSortDirection] = useState<'asc' | 'desc'>(() =>
+    initialWorkspace.settings?.noteSortDirection === 'asc' ? 'asc' : 'desc'
+  );
   const [focusMode, setFocusMode] = useState(false);
   const [mobileShowEditor, setMobileShowEditor] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -851,7 +858,7 @@ function AppWorkspace({
     useState<HTMLDivElement | null>(null);
   const [noteListSelectActive, setNoteListSelectActive] = useState(false);
   const [noteListDockPage, setNoteListDockPage] = useState<
-    'calendar' | 'tags' | 'notebooks' | null
+    'calendar' | 'tags' | 'notebooks' | 'pinned' | 'starred' | null
   >(null);
 
   const anyModalOpen = Boolean(
@@ -5029,11 +5036,20 @@ function AppWorkspace({
                   onToggleCompact={handleToggleCompactNoteList}
                   onIndicatorStyleChange={handleChangeIndicatorStyle}
                   onSortChange={(nextSort) => {
+                    const nextDir: 'asc' | 'desc' =
+                      nextSort === 'title' ? 'asc' : 'desc';
+                    const nowIso = new Date().toISOString();
                     setSortBy(nextSort);
-                    setSortDirection(nextSort === 'title' ? 'asc' : 'desc');
-                    // Clear manual sortIndex overrides when user explicitly picks a sort order
+                    setSortDirection(nextDir);
+                    // Persist sort choice and clear manual sortIndex overrides when user explicitly picks a sort order
                     setWorkspace((prev) => ({
                       ...prev,
+                      settings: {
+                        ...prev.settings,
+                        noteSortBy: nextSort,
+                        noteSortDirection: nextDir,
+                        updatedAt: nowIso,
+                      },
                       notes: prev.notes.map((n) =>
                         typeof n.sortIndex === 'number'
                           ? { ...n, sortIndex: undefined }
@@ -5042,9 +5058,15 @@ function AppWorkspace({
                     }));
                   }}
                   onSortDirectionChange={(nextDir) => {
+                    const nowIso = new Date().toISOString();
                     setSortDirection(nextDir);
                     setWorkspace((prev) => ({
                       ...prev,
+                      settings: {
+                        ...prev.settings,
+                        noteSortDirection: nextDir,
+                        updatedAt: nowIso,
+                      },
                       notes: prev.notes.map((n) =>
                         typeof n.sortIndex === 'number'
                           ? { ...n, sortIndex: undefined }

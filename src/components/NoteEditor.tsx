@@ -3046,7 +3046,7 @@ export const NoteEditor = React.memo(function NoteEditor({
                         <Unlock className="w-3.5 h-3.5 shrink-0" />
                       )}
                       <span className="truncate font-medium">
-                        {note.locked ? 'Vault Locked' : 'Vault Lock'}
+                        {note.locked ? 'Vaulted' : 'Vault Lock'}
                       </span>
                     </span>
                     {note.locked && <Check className="w-3 h-3 shrink-0" />}
@@ -5830,7 +5830,7 @@ export const NoteEditor = React.memo(function NoteEditor({
               {note.title || 'Encrypted Vault Note'}
             </h3>
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              This note is locked with XChaCha20-Poly1305 encryption (legacy AES-256-GCM locks are also supported). Enter your Vault passphrase to view or edit it.
+              This note is vaulted with XChaCha20-Poly1305 encryption (legacy AES-256-GCM vaults are also supported). Enter your Vault passphrase to view or edit it.
             </p>
           </div>
           <button

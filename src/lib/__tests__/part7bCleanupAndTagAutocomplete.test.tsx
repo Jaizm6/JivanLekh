@@ -125,7 +125,7 @@ describe('PART 7B — Note list cleanup, consistent headers, tag autocomplete', 
     ]);
   });
 
-  it('renders exactly 4 bottom tabs with 48px touch targets and visible labels (no Pinned/Favorites tabs)', () => {
+  it('renders 6 bottom tabs in exact order with 48px touch targets and visible labels', () => {
     act(() => {
       root.render(
         <NoteList
@@ -153,13 +153,12 @@ describe('PART 7B — Note list cleanup, consistent headers, tag autocomplete', 
       'Notebooks',
       'Tags',
       'Calendar',
+      'Pinned',
+      'Starred',
     ]);
     for (const tab of tabs) {
       expect(tab.className).toContain('min-h-[48px]');
     }
-    expect(nav!.textContent).not.toContain('Pinned');
-    expect(nav!.textContent).not.toContain('Starred');
-    expect(nav!.textContent).not.toContain('Favorites');
   });
 
   it('separates Notebook chip and plain #tag text on NoteCard and in search suggestions', () => {

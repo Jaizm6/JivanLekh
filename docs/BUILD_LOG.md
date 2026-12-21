@@ -364,3 +364,39 @@
   - `src/lib/__tests__/indicatorStylePart9.test.tsx`
   - `src/lib/__tests__/part7bCleanupAndTagAutocomplete.test.tsx`
   - `docs/BUILD_LOG.md`
+
+## 2026-12-21 — PART 7C — Restore bottom tabs, clean ⋮ menu, separate Sort, compact filter chips, Locked → Vaulted
+
+- **What changed**:
+  - **6-Tab Bottom Navigation Restored**: Restored exact order **Notes**, **Notebooks**, **Tags**, **Calendar**, **Pinned**, **Starred** (`min-h-[48px]`, visible labels, `grid-cols-6`, `aria-current="page"`) in `src/components/NoteList.tsx` and widened `noteListDockPage` in `src/App.tsx`. **Pinned** and **Starred** tabs reuse the virtualized list + flat `PageHeader` filtered to pinned/starred notes with no `"Pinned"`/`"All"` section headers; pinned notes still sort first on **Notes**.
+  - **⋮ Menu Cleaned & Compact Show Chips**: Removed `Pinned`, `Starred`, and `Sort` from the Notes `⋮` menu (`src/components/NoteList.tsx`). Added `layout: 'chips'` to `PageHeaderMenuSection` (`src/components/ui/PageHeader.tsx`) and rendered **Show** as a horizontal wrapping single-select chip row (**All**, **Checklists**, **Media**, **Vaulted**). Suppressed the dismissible active-filter chip on **Pinned** and **Starred** tabs.
+  - **Dedicated Sort Popover Button**: Added `sortControl` to `src/components/ui/PageHeader.tsx` rendering a compact icon button with a tiny direction arrow (`[data-testid="sort-direction-arrow"]`) right next to `⋮`, opening a popover with sort options and `Asc`/`Desc` toggles. Wired into `NoteList.tsx` (persisted via optional `noteSortBy` / `noteSortDirection` on `WorkspaceSettings` in `src/types/jivanlekh.ts`, `src/lib/storage.ts`, and `src/App.tsx`) and `NotebooksTagsManagerView.tsx` (added `sortDirection` state, removed Sort from `⋮` menu).
+  - **Renamed `Locked` → `Vaulted` in 10 user-visible note-vault UI strings** (no storage keys, field names, or saved data renamed):
+    - `src/components/NoteList.tsx` (2: `SHOW_FILTER_LABELS.locked`, Show chip label) + added `role="img" aria-label="Vaulted note"` on the card lock badge
+    - `src/components/NoteEditor.tsx` (2: `'Vault Locked'` → `'Vaulted'`, encryption prompt copy)
+    - `src/components/Sidebar.tsx` (2: pinned & favorite vault snippets)
+    - `src/components/SettingsView.tsx` (3: vault row description, `{lockedNotesCount} vaulted` badge, encryption limitations note)
+    - `src/lib/backupExportImport.ts` (1: `.mdz` export error message)
+    - Unrelated locks (diagram/chart/canvas edit-lock, sync passphrase lock, read-only edit lock, app PIN lock) left unchanged.
+  - **Tests**: Updated `taxonomyAndMdzPart7.test.tsx`, `part7bCleanupAndTagAutocomplete.test.tsx`, and `motionSystem.test.tsx`; added `src/lib/__tests__/part7cTabsSortAndVaulted.test.tsx` (5 tests).
+- **Verification**:
+  - `npm test`: 151/151 passed (22 test files)
+  - `npx tsc --noEmit`: ok
+  - `npm run build`: ok
+- **NOT DONE**: None.
+- **Files touched**:
+  - `src/types/jivanlekh.ts`
+  - `src/lib/storage.ts`
+  - `src/components/ui/PageHeader.tsx`
+  - `src/components/NoteList.tsx`
+  - `src/components/NotebooksTagsManagerView.tsx`
+  - `src/components/NoteEditor.tsx`
+  - `src/components/Sidebar.tsx`
+  - `src/components/SettingsView.tsx`
+  - `src/lib/backupExportImport.ts`
+  - `src/App.tsx`
+  - `src/lib/__tests__/motionSystem.test.tsx`
+  - `src/lib/__tests__/taxonomyAndMdzPart7.test.tsx`
+  - `src/lib/__tests__/part7bCleanupAndTagAutocomplete.test.tsx`
+  - `src/lib/__tests__/part7cTabsSortAndVaulted.test.tsx`
+  - `docs/BUILD_LOG.md`

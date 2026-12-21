@@ -199,9 +199,9 @@ interface Props {
   onBack?: () => void;
   headerSlotEl?: HTMLDivElement | null;
   onSelectModeChange?: (active: boolean) => void;
-  dockPage?: 'calendar' | 'tags' | 'notebooks' | null;
+  dockPage?: 'calendar' | 'tags' | 'notebooks' | 'pinned' | 'starred' | null;
   onDockPageChange?: (
-    page: 'calendar' | 'tags' | 'notebooks' | null
+    page: 'calendar' | 'tags' | 'notebooks' | 'pinned' | 'starred' | null
   ) => void;
   // Static bottom dock bar props (Notes panel only)
   tags?: TagItem[];
@@ -1195,15 +1195,27 @@ const NoteCard = React.memo(function NoteCard({
               />
             )}
             {(note.locked || note.unreadable) && (
-              <Lock
-                className={`w-3 h-3 shrink-0 ${
+              <span
+                role="img"
+                aria-label={
+                  note.unreadable ? 'Unreadable encrypted note' : 'Vaulted note'
+                }
+                title={
+                  note.unreadable ? 'Unreadable encrypted note' : 'Vaulted note'
+                }
+                className={`inline-flex shrink-0 ${
                   !isTinyIndicator && hasIndicators ? 'mt-[3px]' : ''
-                } ${
-                  note.unreadable
-                    ? 'text-amber-500'
-                    : 'text-slate-500 dark:text-zinc-400'
                 }`}
-              />
+              >
+                <Lock
+                  aria-hidden="true"
+                  className={`w-3 h-3 shrink-0 ${
+                    note.unreadable
+                      ? 'text-amber-500'
+                      : 'text-slate-500 dark:text-zinc-400'
+                  }`}
+                />
+              </span>
             )}
           </div>
 
@@ -1593,20 +1605,12 @@ const NoteCard = React.memo(function NoteCard({
   );
 });
 
-type ShowFilterId =
-  | 'all'
-  | 'pinned'
-  | 'starred'
-  | 'checklists'
-  | 'media'
-  | 'locked';
+type ShowFilterId = 'all' | 'checklists' | 'media' | 'locked';
 
 const SHOW_FILTER_LABELS: Record<Exclude<ShowFilterId, 'all'>, string> = {
-  pinned: 'Pinned',
-  starred: 'Starred',
   checklists: 'Checklists',
   media: 'Media',
-  locked: 'Locked',
+  locked: 'Vaulted',
 };
 
 export const NoteList = React.memo(function NoteList({
@@ -1677,13 +1681,15 @@ export const NoteList = React.memo(function NoteList({
   const [showFilter, setShowFilter] = useState<ShowFilterId>('all');
   const [internalSortDirection, setInternalSortDirection] = useState<'asc' | 'desc'>('desc');
   const sortDirection = controlledSortDirection ?? internalSortDirection;
-  const handleToggleSortDirection = useCallback(() => {
-    const next: 'asc' | 'desc' = sortDirection === 'asc' ? 'desc' : 'asc';
-    if (controlledSortDirection === undefined) {
-      setInternalSortDirection(next);
-    }
-    onSortDirectionChange?.(next);
-  }, [controlledSortDirection, onSortDirectionChange, sortDirection]);
+  const handleSortDirectionChange = useCallback(
+    (next: 'asc' | 'desc') => {
+      if (controlledSortDirection === undefined) {
+        setInternalSortDirection(next);
+      }
+      onSortDirectionChange?.(next);
+    },
+    [controlledSortDirection, onSortDirectionChange]
+  );
 
   const [internalSearchQuery, setInternalSearchQuery] = useState('');
   const searchQuery = controlledSearchQuery ?? internalSearchQuery;
@@ -1706,16 +1712,20 @@ export const NoteList = React.memo(function NoteList({
   const [tagPopoverOpen, setTagPopoverOpen] = useState(false);
   const [swipedNoteId, setSwipedNoteId] = useState<string | null>(null);
   const [uncontrolledDockPage, setUncontrolledDockPage] = useState<
-    'calendar' | 'tags' | 'notebooks' | null
+    'calendar' | 'tags' | 'notebooks' | 'pinned' | 'starred' | null
   >(null);
   const dockPage =
     controlledDockPage !== undefined ? controlledDockPage : uncontrolledDockPage;
+  const isOverlayDockPage =
+    dockPage === 'notebooks' ||
+    dockPage === 'tags' ||
+    dockPage === 'calendar';
   const setDockPage = (
     next:
-      | ('calendar' | 'tags' | 'notebooks' | null)
+      | ('calendar' | 'tags' | 'notebooks' | 'pinned' | 'starred' | null)
       | ((
-          prev: 'calendar' | 'tags' | 'notebooks' | null
-        ) => 'calendar' | 'tags' | 'notebooks' | null)
+          prev: 'calendar' | 'tags' | 'notebooks' | 'pinned' | 'starred' | null
+        ) => 'calendar' | 'tags' | 'notebooks' | 'pinned' | 'starred' | null)
   ) => {
     const resolved = typeof next === 'function' ? next(dockPage) : next;
     if (resolved === dockPage) return;
@@ -1731,12 +1741,12 @@ export const NoteList = React.memo(function NoteList({
   const lastSelectModeActiveRef = useRef<boolean | null>(null);
 
   useEffect(() => {
-    const active = Boolean(!dockPage && selectMode);
+    const active = Boolean(!isOverlayDockPage && selectMode);
     if (lastSelectModeActiveRef.current !== active) {
       lastSelectModeActiveRef.current = active;
       onSelectModeChangeRef.current?.(active);
     }
-  }, [dockPage, selectMode]);
+  }, [isOverlayDockPage, selectMode]);
 
   useEffect(() => {
     return () => {
@@ -1782,13 +1792,16 @@ export const NoteList = React.memo(function NoteList({
 
   useEffect(() => {
     setDockFilterQuery((prev) => (prev === '' ? prev : ''));
-    if (dockPage) {
+    if (dockPage === 'pinned' || dockPage === 'starred') {
+      setShowFilter((prev) => (prev === 'all' ? prev : 'all'));
+    }
+    if (isOverlayDockPage) {
       setSelectMode((prev) => (prev ? false : prev));
       setSelectedIds((prev) => (prev.length === 0 ? prev : []));
       setMoveMenuOpen((prev) => (prev ? false : prev));
       setTagPopoverOpen((prev) => (prev ? false : prev));
     }
-  }, [dockPage]);
+  }, [dockPage, isOverlayDockPage]);
 
   useEffect(() => {
     setDockPage(null);
@@ -1842,7 +1855,7 @@ export const NoteList = React.memo(function NoteList({
   const visitedDockTabsRef = useRef<Set<'notebooks' | 'tags' | 'calendar'>>(
     new Set()
   );
-  if (dockPage) {
+  if (dockPage === 'notebooks' || dockPage === 'tags' || dockPage === 'calendar') {
     visitedDockTabsRef.current.add(dockPage);
   }
   const tabScrollContainerRefs = useRef<Record<string, HTMLDivElement | null>>({});
@@ -1900,8 +1913,8 @@ export const NoteList = React.memo(function NoteList({
   } = useMemo(() => {
     const q = !onSearchChange ? searchQuery.trim().toLowerCase() : '';
     const filtered = notes.filter((n) => {
-      if (showFilter === 'pinned' && !n.pinned) return false;
-      if (showFilter === 'starred' && !n.favorite) return false;
+      if (dockPage === 'pinned' && !n.pinned) return false;
+      if (dockPage === 'starred' && !n.favorite) return false;
       if (showFilter === 'locked' && !n.locked) return false;
       if (showFilter === 'checklists' && !matchesQuickBlock(n, 'tasks')) return false;
       if (showFilter === 'media' && !matchesQuickBlock(n, 'media')) return false;
@@ -1941,7 +1954,7 @@ export const NoteList = React.memo(function NoteList({
       displayedNotes: sorted,
       ...partitionPinnedAndRegularNotes(sorted),
     };
-  }, [notes, showFilter, searchQuery, onSearchChange, sortBy, sortDirection]);
+  }, [notes, dockPage, showFilter, searchQuery, onSearchChange, sortBy, sortDirection]);
 
   useEffect(() => {
     if (!hasAnimatedInitialListRef.current && orderedNotes.length > 0) {
@@ -2104,7 +2117,7 @@ export const NoteList = React.memo(function NoteList({
   // Separated Search Suggestions: Notebooks group vs Tags group
   const searchSuggestions = useMemo(() => {
     const rawQ = searchQuery.trim().replace(/^#+/, '').toLowerCase();
-    if (!rawQ || !searchFocused || suggestionsDismissed || Boolean(dockPage)) {
+    if (!rawQ || !searchFocused || suggestionsDismissed || isOverlayDockPage) {
       return null;
     }
     const matchedNotebooks = notebooks
@@ -2117,7 +2130,7 @@ export const NoteList = React.memo(function NoteList({
       return null;
     }
     return { matchedNotebooks, matchedTags };
-  }, [searchQuery, searchFocused, suggestionsDismissed, dockPage, notebooks, tags]);
+  }, [searchQuery, searchFocused, suggestionsDismissed, isOverlayDockPage, notebooks, tags]);
 
   const notesSuggestionsSlot = searchSuggestions ? (
     <div
@@ -2209,8 +2222,14 @@ export const NoteList = React.memo(function NoteList({
     </div>
   ) : null;
 
-  const activeFilterBadge =
-    showFilter !== 'all'
+  const isDedicatedListTab =
+    dockPage === 'pinned' ||
+    dockPage === 'starred' ||
+    contextKind === 'favorites';
+
+  const activeFilterBadge = isDedicatedListTab
+    ? null
+    : showFilter !== 'all'
       ? {
           label: SHOW_FILTER_LABELS[showFilter],
           onClear: () => setShowFilter('all'),
@@ -2229,14 +2248,13 @@ export const NoteList = React.memo(function NoteList({
     {
       id: 'show',
       label: 'Show',
+      layout: 'chips',
       items: (
         [
           { id: 'all', label: 'All' },
-          { id: 'pinned', label: 'Pinned' },
-          { id: 'starred', label: 'Starred' },
           { id: 'checklists', label: 'Checklists' },
           { id: 'media', label: 'Media' },
-          { id: 'locked', label: 'Locked' },
+          { id: 'locked', label: 'Vaulted' },
         ] as Array<{ id: ShowFilterId; label: string }>
       ).map((item) => ({
         id: `show_${item.id}`,
@@ -2249,43 +2267,6 @@ export const NoteList = React.memo(function NoteList({
             onSelectAllNotes?.();
           }
         },
-      })),
-    },
-    {
-      id: 'sort',
-      label: 'Sort',
-      headerAccessory: (
-        <button
-          type="button"
-          onClick={handleToggleSortDirection}
-          aria-label={`Sort ${sortDirection === 'asc' ? 'descending' : 'ascending'}`}
-          className="px-2 py-0.5 rounded-md border border-[var(--jl-outline-variant)] text-[10px] font-semibold text-[var(--jl-on-surface)] hover:bg-[var(--jl-surface-container)] inline-flex items-center gap-1"
-        >
-          {sortDirection === 'asc' ? (
-            <>
-              <ArrowUp className="w-3 h-3" />
-              <span>Asc</span>
-            </>
-          ) : (
-            <>
-              <ArrowDown className="w-3 h-3" />
-              <span>Desc</span>
-            </>
-          )}
-        </button>
-      ),
-      items: (
-        [
-          { id: 'updated', label: 'Last Edited' },
-          { id: 'created', label: 'Date Created' },
-          { id: 'title', label: 'Title' },
-        ] as const
-      ).map((opt) => ({
-        id: `sort_${opt.id}`,
-        label: opt.label,
-        role: 'menuitemradio' as const,
-        checked: sortBy === opt.id,
-        onSelect: () => onSortChange(opt.id),
       })),
     },
     {
@@ -2344,8 +2325,8 @@ export const NoteList = React.memo(function NoteList({
 
   return (
     <div className="w-full md:w-76 lg:w-80 border-r border-[var(--jl-outline-variant)] jl-panel-bg flex flex-col h-full shrink-0">
-      {/* Shared Flat PageHeader for Notes */}
-      {!dockPage && (
+      {/* Shared Flat PageHeader for Notes, Pinned, and Starred */}
+      {!isOverlayDockPage && (
         <div
           onFocus={() => setSearchFocused(true)}
           onBlur={(e) => {
@@ -2361,13 +2342,33 @@ export const NoteList = React.memo(function NoteList({
           className="px-3 pt-2.5 pb-1.5 shrink-0"
         >
           <PageHeader
-            title={contextKind === 'all_notes' ? 'Notes' : heading}
+            title={
+              dockPage === 'pinned'
+                ? 'Pinned'
+                : dockPage === 'starred'
+                  ? 'Starred'
+                  : contextKind === 'all_notes'
+                    ? 'Notes'
+                    : heading
+            }
             count={orderedNotes.length}
             primaryAction={{
               label: 'New',
               icon: <Plus className="w-3.5 h-3.5 stroke-[2.4]" />,
               onClick: onCreateNote,
               ariaLabel: 'New note',
+            }}
+            sortControl={{
+              ariaLabel: 'Sort notes',
+              value: sortBy,
+              direction: sortDirection,
+              onChange: (next) => onSortChange(next as NoteSortOrder),
+              onDirectionChange: handleSortDirectionChange,
+              options: [
+                { id: 'updated', label: 'Last Edited' },
+                { id: 'created', label: 'Date Created' },
+                { id: 'title', label: 'Title' },
+              ],
             }}
             menuSections={notesMenuSections}
             menuAriaLabel="Notes options"
@@ -2384,7 +2385,7 @@ export const NoteList = React.memo(function NoteList({
       )}
 
       {/* Contextual Multi-Select Header: Portaled into Top Navbar slot when available */}
-      {!dockPage && selectMode && (() => {
+      {!isOverlayDockPage && selectMode && (() => {
         const selectionHeaderBar = (
           <div className="w-full h-9 px-2.5 rounded-full bg-emerald-100/90 dark:bg-emerald-950/85 border border-emerald-300/80 dark:border-emerald-800/80 flex items-center justify-between gap-1.5 min-w-0 shadow-xs m3-page-enter">
             <span className="text-[11.5px] font-extrabold text-emerald-900 dark:text-emerald-200 tabular-nums truncate pl-0.5">
@@ -2436,18 +2437,16 @@ export const NoteList = React.memo(function NoteList({
         );
       })()}
 
-      {(dockPage || visitedDockTabsRef.current.size > 0) && (
+      {(isOverlayDockPage || visitedDockTabsRef.current.size > 0) && (
         /* Full-Height Material 3 Expressive In-Panel Pages — kept mounted once visited with per-tab scroll preservation */
         <div
           data-stitch-zone={
-            dockPage === 'notebooks' ||
-            dockPage === 'tags' ||
-            dockPage === 'calendar'
-              ? 'craft'
-              : undefined
+            isOverlayDockPage ? 'craft' : undefined
           }
           className={`${
-            dockPage ? 'flex flex-1 min-h-0 flex-col overflow-hidden jl-panel-bg' : 'hidden'
+            isOverlayDockPage
+              ? 'flex flex-1 min-h-0 flex-col overflow-hidden jl-panel-bg'
+              : 'hidden'
           }`}
         >
           {/* 1. NOTEBOOKS FULL PAGE */}
@@ -3112,7 +3111,7 @@ export const NoteList = React.memo(function NoteList({
               );
             })()}
 
-          {/* Note: Pinned dock page removed; Pinned notes sort first and can be filtered from ⋮ */}
+          {/* Main Notes / Pinned / Starred list shares the virtualized container below */}
         </div>
       )}
 
@@ -3122,9 +3121,9 @@ export const NoteList = React.memo(function NoteList({
           tabScrollContainerRefs.current.notes = el;
         }}
         onScroll={(e) => handleTabScroll('notes', e)}
-        aria-hidden={Boolean(dockPage)}
+        aria-hidden={isOverlayDockPage}
         className={
-          dockPage
+          isOverlayDockPage
             ? 'hidden'
             : 'jl-tab-panel flex-1 overflow-y-auto overflow-x-hidden pb-2'
         }
@@ -3151,7 +3150,23 @@ export const NoteList = React.memo(function NoteList({
                   Clear Filter
                 </button>
               </>
-            ) : contextKind === 'favorites' ? (
+            ) : dockPage === 'pinned' ? (
+              <>
+                <M3Shape
+                  shape="clover"
+                  className="w-14 h-14 jl-float-gentle"
+                  fillClassName="text-emerald-100/90 dark:text-emerald-950/70"
+                >
+                  <Pin className="w-5 h-5 text-emerald-600 dark:text-emerald-400" />
+                </M3Shape>
+                <p className="text-xs font-semibold text-slate-700 dark:text-slate-200">
+                  No pinned notes yet
+                </p>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Pin any note to keep it quick to reach here.
+                </p>
+              </>
+            ) : dockPage === 'starred' || contextKind === 'favorites' ? (
               <>
                 <M3Shape
                   shape="clover"
@@ -3161,7 +3176,7 @@ export const NoteList = React.memo(function NoteList({
                   <Star className="w-5 h-5 text-amber-500 dark:text-amber-400" />
                 </M3Shape>
                 <p className="text-xs font-semibold text-slate-700 dark:text-slate-200">
-                  No favorite notes yet
+                  No starred notes yet
                 </p>
                 <p className="text-[11px] text-slate-500 dark:text-slate-400">
                   Star any note to keep it quick to reach here.
@@ -3254,7 +3269,7 @@ export const NoteList = React.memo(function NoteList({
       </div>
 
       {/* Sticky Bottom Selection Action Bar */}
-      {!dockPage && selectMode && selectedIds.length > 0 && (
+      {!isOverlayDockPage && selectMode && selectedIds.length > 0 && (
         <div
           data-testid="note-selection-bar"
           className="sticky bottom-0 z-30 mx-2 mt-1 mb-1 px-2.5 py-2 rounded-2xl border border-[var(--jl-outline)] jl-panel-card flex flex-wrap items-center justify-between gap-1.5 shrink-0 shadow-md m3-page-enter"
@@ -3450,7 +3465,7 @@ export const NoteList = React.memo(function NoteList({
         </div>
       )}
 
-      {/* Clean 4-Tab Bottom Navigation: Notes | Notebooks | Tags | Calendar (48 dp targets, visible labels) */}
+      {/* Restored 6-Tab Bottom Navigation: Notes | Notebooks | Tags | Calendar | Pinned | Starred */}
       {(() => {
         const activeDockIndex =
           dockPage === 'notebooks' || (contextKind === 'notebook' && !dockPage)
@@ -3460,7 +3475,12 @@ export const NoteList = React.memo(function NoteList({
               ? 2
               : dockPage === 'calendar'
                 ? 3
-                : 0;
+                : dockPage === 'pinned'
+                  ? 4
+                  : dockPage === 'starred' ||
+                      (contextKind === 'favorites' && !dockPage)
+                    ? 5
+                    : 0;
 
         const tabs = [
           {
@@ -3497,15 +3517,36 @@ export const NoteList = React.memo(function NoteList({
             onClick: () =>
               setDockPage((cur) => (cur === 'calendar' ? null : 'calendar')),
           },
+          {
+            id: 'pinned' as const,
+            label: 'Pinned',
+            icon: Pin,
+            active: activeDockIndex === 4,
+            onClick: () =>
+              setDockPage((cur) => (cur === 'pinned' ? null : 'pinned')),
+          },
+          {
+            id: 'starred' as const,
+            label: 'Starred',
+            icon: Star,
+            active: activeDockIndex === 5,
+            onClick: () => {
+              if (contextKind === 'favorites' && !dockPage) {
+                onSelectAllNotes?.();
+              } else {
+                setDockPage((cur) => (cur === 'starred' ? null : 'starred'));
+              }
+            },
+          },
         ];
 
         return (
           <nav
             ref={dockRef}
             aria-label="Bottom navigation"
-            className="shrink-0 border-t border-[var(--jl-outline-variant)] bg-[var(--jl-surface-card)] px-2 pt-1 pb-[max(0.4rem,env(safe-area-inset-bottom))] select-none z-30"
+            className="shrink-0 border-t border-[var(--jl-outline-variant)] bg-[var(--jl-surface-card)] px-1 pt-1 pb-[max(0.4rem,env(safe-area-inset-bottom))] select-none z-30"
           >
-            <div className="relative grid grid-cols-4 items-center gap-1">
+            <div className="relative grid grid-cols-6 items-center gap-0.5">
               {tabs.map((tab) => {
                 const Icon = tab.icon;
                 return (
@@ -3515,13 +3556,13 @@ export const NoteList = React.memo(function NoteList({
                     aria-label={tab.label}
                     aria-current={tab.active ? 'page' : undefined}
                     onClick={tab.onClick}
-                    className={`min-h-[48px] px-1.5 py-1 rounded-xl flex flex-col items-center justify-center gap-0.5 text-[10.5px] font-semibold transition-colors m3-spring active:scale-95 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--jl-primary)] ${
+                    className={`min-h-[48px] px-0.5 py-1 rounded-xl flex flex-col items-center justify-center gap-0.5 text-[9.5px] sm:text-[10px] font-semibold transition-colors m3-spring active:scale-95 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--jl-primary)] ${
                       tab.active
                         ? 'bg-[var(--jl-primary-container)] text-[var(--jl-on-primary-container)] font-bold'
                         : 'text-[var(--jl-muted)] hover:text-[var(--jl-heading)] hover:bg-[var(--jl-surface-container)]'
                     }`}
                   >
-                    <Icon className="w-[18px] h-[18px] stroke-[1.9] shrink-0" />
+                    <Icon className="w-[17px] h-[17px] stroke-[1.9] shrink-0" />
                     <span className="leading-none truncate max-w-full">
                       {tab.label}
                     </span>

@@ -303,7 +303,7 @@ export function Sidebar({
 
   const pinnedSnippet = currentPinnedNote
     ? currentPinnedNote.locked
-      ? 'Locked in Vault · Tap to unlock'
+      ? 'Vaulted · Tap to unlock'
       : stripInlineFormatting(currentPinnedNote.content)
           .replace(/^#+\s*/gm, '')
           .replace(/\s+/g, ' ')
@@ -316,7 +316,7 @@ export function Sidebar({
 
   const favoriteSnippet = currentFavoriteNote
     ? currentFavoriteNote.locked
-      ? 'Locked in Vault · Tap to unlock'
+      ? 'Vaulted · Tap to unlock'
       : stripInlineFormatting(currentFavoriteNote.content)
           .replace(/^#+\s*/gm, '')
           .replace(/\s+/g, ' ')

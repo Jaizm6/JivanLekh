@@ -2714,10 +2714,10 @@ export function SettingsView({
                 <SettingsCard caption="Encrypted Vault & Privacy">
                   <CardRow
                     title="Encrypted Vault Notes"
-                    description={`${lockedNotesCount} note(s) locked with XChaCha20-Poly1305 + PBKDF2-SHA256 (legacy AES-256-GCM locks are also supported).`}
+                    description={`${lockedNotesCount} note(s) vaulted with XChaCha20-Poly1305 + PBKDF2-SHA256 (legacy AES-256-GCM vaults are also supported).`}
                     control={
                       <span className="text-xs font-semibold text-emerald-600 dark:text-emerald-400 tabular-nums">
-                        {lockedNotesCount} locked
+                        {lockedNotesCount} vaulted
                       </span>
                     }
                   />
@@ -3026,7 +3026,7 @@ export function SettingsView({
                         Note vault locks &amp; encrypted backups
                       </p>
                       <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
-                        Note vault locks and encrypted backups use XChaCha20-Poly1305 with PBKDF2-SHA256 (600,000 iterations) derived from your passphrase. Legacy AES-256-GCM locked notes and backups remain readable.
+                        Note vault locks and encrypted backups use XChaCha20-Poly1305 with PBKDF2-SHA256 (600,000 iterations) derived from your passphrase. Legacy AES-256-GCM vaulted notes and backups remain readable.
                       </p>
                     </div>
                     <div>
