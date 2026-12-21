@@ -473,5 +473,38 @@
   - `src/lib/__tests__/part7fMultiSelectBadge.test.tsx`
   - `docs/BUILD_LOG.md`
 
+## 2026-12-21 — PART 7D2 — Read-time safety net for chip style setting
+
+- **What changed**: Hardened `normalizeIndicatorStyle` (`src/lib/storage.ts`) to accept only finite numbers or non-empty numeric strings, strictly check `Number.isInteger(n) && n >= 1 && n <= 6`, and return default `2` without throwing, rewriting, or re-migrating saved data. Added explicit test coverage in `src/lib/__tests__/indicatorStylePart9.test.tsx` for `undefined`, `0`, `7`, `10`, `"abc"`, `3.5` (all `→ 2`) and valid `1..6` (unchanged).
+- **Files touched**: `src/lib/storage.ts`, `src/lib/__tests__/indicatorStylePart9.test.tsx`, `docs/BUILD_LOG.md`
+
+## 2026-12-21 — PART 7G — Note list surface tone and header title fit
+
+- **What changed**:
+  - **Dedicated `--jl-list-surface` Token (5 skins × 3 modes)**: Added balanced, theme-faithful values in `src/index.css` (plus `:root` fallback `#FBF9EE`) and switched `notes-list-container`, default flat rows (`src/components/NoteList.tsx`), and `.jl-note-row-active` / `.jl-note-row-checked` (`src/index.css`) to mix against `--jl-list-surface`. No light skin is `#FFFFFF`; no dark/AMOLED skin is `#000000` or equal to the page background.
+    - `warm-cream`: light `#FBF9EE` (page `#F6F4E5`), dark `#261F1A` (`#171310`), amoled `#14100C` (`#000000`)
+    - `emerald-classic`: light `#F8FAFC` (`#F1F5F9`), dark `#1B273D` (`#0F172A`), amoled `#121A1D` (`#000000`)
+    - `monochrome-red`: light `#F9F9FA` (`#F4F4F5`), dark `#1E1E24` (`#111113`), amoled `#151518` (`#000000`)
+    - `minimal`: light `#FCFCFC` (`#FAFAFA`), dark `#202026` (`#141416`), amoled `#151519` (`#000000`)
+    - `funky-stitch`: light `#FDF8F1` (`#FBF3E8`), dark `#241A33` (`#16101F`), amoled `#171021` (`#000000`)
+  - **WCAG Contrast Verified (all 15 combos)**: Heading `14.29:1–18.93:1`, muted preview/date `6.75:1–9.76:1`, muted on active green tint `5.21:1–7.82:1`, muted on selected blue tint `5.70:1–8.34:1`, `2px` divider (`--jl-outline`) `3.97:1–5.00:1` (all pass ≥ `4.5:1` text / ≥ `3:1` divider).
+  - **PageHeader Title Fit**: Updated `src/components/ui/PageHeader.tsx` Row 1 to prioritize the full title (`shrink-0`, `text-[18px] min-[360px]:text-[20px] sm:text-[22px]` — max `2px` shrink on narrow phones), hide the item count below `360px` (`hidden min-[360px]:inline`), shrink Sort and `⋮` to `36px × 36px` visual buttons with `44px` hit areas (`before:-inset-1`), and make New compact (`h-9`, `+` icon-only below `360px`, `44px` hit area).
+  - **Tests**: Updated `src/lib/__tests__/part7eNotesListRedesign.test.tsx`; added `src/lib/__tests__/part7gListSurfaceAndHeaderFit.test.tsx` (3 tests covering all 15 skin × mode contrast checks, list container token binding, and all 10 page titles across `PageHeader`).
+- **Verification**:
+  - `npm test`: 165/165 passed (25 test files)
+  - `npx tsc --noEmit`: ok
+  - `compile_applet` + `lint_applet`: ok
+  - Hygiene grep (`console.log`, `TODO`, `backdrop-blur-`, `transition-all`): 0 matches in `src/`
+- **NOT DONE**: Real-device browser screenshots at `320/360/412px` and font scale `1.3` (not available in headless container; CSS breakpoints, font bounds, and WCAG contrast math verified by unit tests).
+- **Files touched**:
+  - `src/index.css`
+  - `src/components/NoteList.tsx`
+  - `src/components/ui/PageHeader.tsx`
+  - `src/lib/__tests__/part7eNotesListRedesign.test.tsx`
+  - `src/lib/__tests__/part7gListSurfaceAndHeaderFit.test.tsx`
+  - `docs/BUILD_LOG.md`
+
+
+
 
 

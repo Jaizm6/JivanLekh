@@ -84,9 +84,18 @@ export const NOTE_INDICATOR_STYLES: readonly {
 ];
 
 export function normalizeIndicatorStyle(value: unknown): NoteIndicatorStyleId {
-  const n = typeof value === 'string' ? Number(value.trim()) : value;
-  if (n === 1 || n === 2 || n === 3 || n === 4 || n === 5 || n === 6) {
-    return n;
+  let n: number;
+  if (typeof value === 'number') {
+    n = value;
+  } else if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (!trimmed) return DEFAULT_INDICATOR_STYLE;
+    n = Number(trimmed);
+  } else {
+    return DEFAULT_INDICATOR_STYLE;
+  }
+  if (Number.isInteger(n) && n >= 1 && n <= 6) {
+    return n as NoteIndicatorStyleId;
   }
   return DEFAULT_INDICATOR_STYLE;
 }

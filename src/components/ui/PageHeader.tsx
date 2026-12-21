@@ -156,16 +156,17 @@ export function PageHeader({
   return (
     <header
       data-testid="page-header"
-      className={`shrink-0 px-3.5 sm:px-5 pt-2.5 pb-2 border-b border-[var(--jl-outline-variant)] jl-stitch-divider space-y-2 min-w-0 ${className}`}
+      className={`shrink-0 px-3 sm:px-5 pt-2.5 pb-2 border-b border-[var(--jl-outline-variant)] jl-stitch-divider space-y-2 min-w-0 ${className}`}
     >
-      {/* Row 1: Page Title + Count (Left) | Primary Action + Sort + ⋮ Menu (Right) */}
-      <div className="min-h-[44px] flex items-center justify-between gap-2 min-w-0">
-        <div className="flex items-center gap-2 min-w-0 flex-1">
+      {/* Row 1: Page Title + Count (Left) | Compact New + 36px Sort & ⋮ Menu w/ 44px hit areas (Right) */}
+      <div className="min-h-[44px] flex items-center justify-between gap-1.5 min-w-0">
+        <div className="flex items-center gap-1.5 min-w-0 flex-1 overflow-hidden">
           {prefix}
-          <div className="min-w-0 flex-1">
-            <div className="flex items-baseline gap-2 min-w-0">
+          <div className="min-w-0 flex-1 overflow-hidden">
+            <div className="flex items-baseline gap-1.5 min-w-0 overflow-hidden">
               <h1
-                className="font-display text-[20px] sm:text-[22px] tracking-tight leading-tight truncate"
+                data-testid="page-header-title"
+                className="font-display text-[18px] min-[360px]:text-[20px] sm:text-[22px] tracking-tight leading-tight whitespace-nowrap shrink-0 max-w-full truncate"
                 style={{
                   fontWeight: 'var(--jl-title-weight, 800)',
                   color: 'var(--jl-heading)',
@@ -175,8 +176,9 @@ export function PageHeader({
               </h1>
               {count !== undefined && (
                 <span
+                  data-testid="page-header-count"
                   aria-label={`${count} items`}
-                  className="text-[14px] font-bold tabular-nums shrink-0"
+                  className="hidden min-[360px]:inline text-[13px] sm:text-[14px] font-bold tabular-nums shrink-0"
                   style={{ color: 'var(--jl-muted)' }}
                 >
                   · {count}
@@ -194,32 +196,38 @@ export function PageHeader({
           </div>
         </div>
 
-        <div className="flex items-center gap-1.5 shrink-0">
+        <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
           {actions}
           {primaryAction && (
             <button
               type="button"
+              data-testid="header-new-btn"
               disabled={primaryAction.disabled}
               onClick={primaryAction.onClick}
               aria-label={primaryAction.ariaLabel ?? primaryAction.label}
-              className="min-h-[44px] px-3.5 rounded-xl jl-primary-btn text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 disabled:opacity-45 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--jl-primary)]"
+              className="relative min-h-[36px] h-9 px-2.5 min-[360px]:px-2.5 sm:px-3.5 rounded-xl jl-primary-btn text-xs font-bold inline-flex items-center justify-center gap-1 whitespace-nowrap shrink-0 disabled:opacity-45 before:content-[''] before:absolute before:-inset-1 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--jl-primary)]"
             >
               {primaryAction.icon ?? <Plus className="w-4 h-4 shrink-0" />}
               {primaryAction.shortLabel ? (
                 <>
-                  <span className="sm:hidden">{primaryAction.shortLabel}</span>
+                  <span className="hidden min-[360px]:inline sm:hidden">
+                    {primaryAction.shortLabel}
+                  </span>
                   <span className="hidden sm:inline">{primaryAction.label}</span>
                 </>
               ) : (
-                <span>{primaryAction.label}</span>
+                <span className="hidden min-[360px]:inline">
+                  {primaryAction.label}
+                </span>
               )}
             </button>
           )}
 
           {hasSort && sortControl && (
-            <div ref={sortContainerRef} className="relative">
+            <div ref={sortContainerRef} className="relative shrink-0">
               <button
                 type="button"
+                data-testid="header-sort-btn"
                 aria-label={
                   sortControl.ariaLabel ??
                   (sortControl.direction
@@ -233,7 +241,7 @@ export function PageHeader({
                   setMenuOpen(false);
                   setSortOpen((v) => !v);
                 }}
-                className={`relative min-w-[44px] min-h-[44px] w-11 h-11 rounded-xl border border-[var(--jl-outline-variant)] inline-flex items-center justify-center transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--jl-primary)] ${
+                className={`relative w-9 h-9 rounded-xl border border-[var(--jl-outline-variant)] inline-flex items-center justify-center transition-colors before:content-[''] before:absolute before:-inset-1 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--jl-primary)] ${
                   sortOpen
                     ? 'bg-[var(--jl-primary-container)] text-[var(--jl-on-primary-container)]'
                     : 'bg-transparent text-[var(--jl-on-surface)] hover:bg-[var(--jl-surface-container)]'
@@ -245,7 +253,7 @@ export function PageHeader({
                     aria-hidden="true"
                     data-testid="sort-direction-arrow"
                     data-direction={sortControl.direction}
-                    className="absolute right-1 bottom-1 inline-flex items-center justify-center"
+                    className="absolute right-0.5 bottom-0.5 inline-flex items-center justify-center"
                   >
                     {sortControl.direction === 'asc' ? (
                       <ArrowUp className="w-2.5 h-2.5 stroke-[2.6]" />
@@ -349,9 +357,10 @@ export function PageHeader({
           )}
 
           {hasMenu && (
-            <div ref={menuContainerRef} className="relative">
+            <div ref={menuContainerRef} className="relative shrink-0">
               <button
                 type="button"
+                data-testid="header-menu-btn"
                 aria-label={menuAriaLabel}
                 aria-haspopup="menu"
                 aria-expanded={menuOpen}
@@ -360,7 +369,7 @@ export function PageHeader({
                   setSortOpen(false);
                   setMenuOpen((v) => !v);
                 }}
-                className={`min-w-[44px] min-h-[44px] w-11 h-11 rounded-xl border border-[var(--jl-outline-variant)] inline-flex items-center justify-center transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--jl-primary)] ${
+                className={`relative w-9 h-9 rounded-xl border border-[var(--jl-outline-variant)] inline-flex items-center justify-center transition-colors before:content-[''] before:absolute before:-inset-1 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--jl-primary)] ${
                   menuOpen
                     ? 'bg-[var(--jl-primary-container)] text-[var(--jl-on-primary-container)]'
                     : 'bg-transparent text-[var(--jl-on-surface)] hover:bg-[var(--jl-surface-container)]'

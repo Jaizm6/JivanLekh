@@ -140,12 +140,24 @@ describe('PART 7D — Chip style (options 1–6, default 2, Tiny top bar)', () =
     expect(Number.isNaN(computeIndicatorPercent(0, 0))).toBe(false);
   });
 
+  it('falls back safely to default 2 for invalid/missing values and keeps valid 1..6 unchanged without mutating saved data', () => {
+    expect(DEFAULT_INDICATOR_STYLE).toBe(2);
+    // Invalid / missing / non-integer / out-of-range values fall back to 2
+    expect(normalizeIndicatorStyle(undefined)).toBe(2);
+    expect(normalizeIndicatorStyle(0)).toBe(2);
+    expect(normalizeIndicatorStyle(7)).toBe(2);
+    expect(normalizeIndicatorStyle(10)).toBe(2);
+    expect(normalizeIndicatorStyle('abc')).toBe(2);
+    expect(normalizeIndicatorStyle(3.5)).toBe(2);
+    // Valid values 1..6 stay unchanged
+    for (const valid of [1, 2, 3, 4, 5, 6] as NoteIndicatorStyleId[]) {
+      expect(normalizeIndicatorStyle(valid)).toBe(valid);
+    }
+    expect(normalizeIndicatorStyle('5')).toBe(5);
+  });
+
   it('defaults chip style to 2 (Fill →), persists it, and includes it in backup manifest', () => {
     expect(DEFAULT_INDICATOR_STYLE).toBe(2);
-    expect(normalizeIndicatorStyle(undefined)).toBe(2);
-    expect(normalizeIndicatorStyle('5')).toBe(5);
-    expect(normalizeIndicatorStyle(99)).toBe(2);
-    expect(normalizeIndicatorStyle(8)).toBe(2);
 
     const initial = createInitialWorkspaceData();
     expect(initial.settings.indicatorStyle).toBe(2);

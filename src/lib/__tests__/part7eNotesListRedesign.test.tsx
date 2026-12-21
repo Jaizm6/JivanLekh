@@ -117,7 +117,7 @@ describe('PART 7E — Notes list redesign (one container, flat rows, compact chi
     expect(listBox.className).toContain('rounded-[16px]');
     expect(listBox.className).toContain('border-[0.5px]');
     expect(listBox.className).toContain('border-[var(--jl-outline-variant)]');
-    expect(listBox.className).toContain('bg-[var(--jl-surface-card)]');
+    expect(listBox.className).toContain('bg-[var(--jl-list-surface)]');
     expect(listBox.className).toContain('overflow-hidden');
     expect(listBox.getAttribute('data-stitch-zone')).toBe('craft');
 

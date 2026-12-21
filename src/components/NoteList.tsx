@@ -1405,7 +1405,7 @@ const NoteCard = React.memo(function NoteCard({
             ? 'jl-note-row-checked'
             : selected
               ? 'jl-note-row-active'
-              : 'bg-[var(--jl-surface-card)] hover:bg-[var(--jl-surface-container)]'
+              : 'bg-[var(--jl-list-surface)] hover:bg-[var(--jl-surface-container)]'
         }`}
       >
         {cardInner}
@@ -3216,7 +3216,7 @@ export const NoteList = React.memo(function NoteList({
           <div
             data-testid="notes-list-container"
             data-stitch-zone="craft"
-            className="mx-2 my-1.5 rounded-[16px] border-[0.5px] border-[var(--jl-outline-variant)] bg-[var(--jl-surface-card)] overflow-hidden jl-stitch-box"
+            className="mx-2 my-1.5 rounded-[16px] border-[0.5px] border-[var(--jl-outline-variant)] bg-[var(--jl-list-surface)] overflow-hidden jl-stitch-box"
           >
             {orderedNotes.map((note, idx) => {
               const noteNotebook = note.notebookId
