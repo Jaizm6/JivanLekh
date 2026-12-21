@@ -113,7 +113,7 @@ const SAMPLE_TAGS: TagItem[] = [
   makeTag({ id: 't7', name: 'budget' }),
 ];
 
-describe('PART 7D — Chip style (options 1–6, default 2, Tiny top bar)', () => {
+describe('PART 7D — Chip style (v3 order 1–6, default 5 Fill →, Top/Bottom/Right/Left bars)', () => {
   let container: HTMLDivElement;
   let root: Root;
 
@@ -140,15 +140,15 @@ describe('PART 7D — Chip style (options 1–6, default 2, Tiny top bar)', () =
     expect(Number.isNaN(computeIndicatorPercent(0, 0))).toBe(false);
   });
 
-  it('falls back safely to default 2 for invalid/missing values and keeps valid 1..6 unchanged without mutating saved data', () => {
-    expect(DEFAULT_INDICATOR_STYLE).toBe(2);
-    // Invalid / missing / non-integer / out-of-range values fall back to 2
-    expect(normalizeIndicatorStyle(undefined)).toBe(2);
-    expect(normalizeIndicatorStyle(0)).toBe(2);
-    expect(normalizeIndicatorStyle(7)).toBe(2);
-    expect(normalizeIndicatorStyle(10)).toBe(2);
-    expect(normalizeIndicatorStyle('abc')).toBe(2);
-    expect(normalizeIndicatorStyle(3.5)).toBe(2);
+  it('falls back safely to default 5 for invalid/missing values and keeps valid 1..6 unchanged without mutating saved data', () => {
+    expect(DEFAULT_INDICATOR_STYLE).toBe(5);
+    // Invalid / missing / non-integer / out-of-range values fall back to 5
+    expect(normalizeIndicatorStyle(undefined)).toBe(5);
+    expect(normalizeIndicatorStyle(0)).toBe(5);
+    expect(normalizeIndicatorStyle(7)).toBe(5);
+    expect(normalizeIndicatorStyle(10)).toBe(5);
+    expect(normalizeIndicatorStyle('abc')).toBe(5);
+    expect(normalizeIndicatorStyle(3.5)).toBe(5);
     // Valid values 1..6 stay unchanged
     for (const valid of [1, 2, 3, 4, 5, 6] as NoteIndicatorStyleId[]) {
       expect(normalizeIndicatorStyle(valid)).toBe(valid);
@@ -156,18 +156,18 @@ describe('PART 7D — Chip style (options 1–6, default 2, Tiny top bar)', () =
     expect(normalizeIndicatorStyle('5')).toBe(5);
   });
 
-  it('defaults chip style to 2 (Fill →), persists it, and includes it in backup manifest', () => {
-    expect(DEFAULT_INDICATOR_STYLE).toBe(2);
+  it('defaults chip style to 5 (Fill →), persists it, and includes it in backup manifest', () => {
+    expect(DEFAULT_INDICATOR_STYLE).toBe(5);
 
     const initial = createInitialWorkspaceData();
-    expect(initial.settings.indicatorStyle).toBe(2);
-    expect(initial.settings.chipStyleMigratedV2).toBe(true);
+    expect(initial.settings.indicatorStyle).toBe(5);
+    expect(initial.settings.chipStyleMigratedV3).toBe(true);
 
     const updated = {
       ...initial,
       settings: {
         ...initial.settings,
-        indicatorStyle: 4 as NoteIndicatorStyleId,
+        indicatorStyle: 3 as NoteIndicatorStyleId,
       },
     };
     const saveRes = saveWorkspaceData(updated);
@@ -176,45 +176,43 @@ describe('PART 7D — Chip style (options 1–6, default 2, Tiny top bar)', () =
     const loaded = loadWorkspaceData();
     expect(loaded.ok).toBe(true);
     if (loaded.ok) {
-      expect(loaded.data.settings.indicatorStyle).toBe(4);
+      expect(loaded.data.settings.indicatorStyle).toBe(3);
     }
 
     const { manifest } = serializeWorkspaceBackupManifest(updated, 'manual_export');
-    expect(manifest.workspace.settings.indicatorStyle).toBe(4);
+    expect(manifest.workspace.settings.indicatorStyle).toBe(3);
   });
 
-  it('migrates legacy saved styles 5..10 to 1..6 once and stays idempotent', () => {
-    const legacyPairs: Array<[number, NoteIndicatorStyleId]> = [
+  it('migrates legacy saved styles (v1 5..10 and v2 1..6) to v3 1..6 by name once and stays idempotent', () => {
+    // v1 (IDs 5..10): 5 Left bar->1, 6 Fill →->5, 7 Fill ↑->6, 8 old tiny fill->5, 9 old tiny top bar->3, 10 old tiny bottom bar->4
+    const v1Pairs: Array<[number, NoteIndicatorStyleId]> = [
       [5, 1],
-      [6, 2],
-      [7, 3],
-      [8, 4],
-      [9, 5],
-      [10, 6],
+      [6, 5],
+      [7, 6],
+      [8, 5],
+      [9, 3],
+      [10, 4],
     ];
+    for (const [oldId, expectedNewId] of v1Pairs) {
+      expect(migrateIndicatorStyleValue(oldId, 'v1')).toBe(expectedNewId);
 
-    for (const [oldId, expectedNewId] of legacyPairs) {
-      expect(migrateIndicatorStyleValue(oldId, false)).toBe(expectedNewId);
-
-      // Simulate legacy stored workspace without chipStyleMigratedV2 flag
       const ws = createInitialWorkspaceData();
       const legacyPayload = {
         ...ws,
         settings: {
           ...ws.settings,
           indicatorStyle: oldId,
-          chipStyleMigratedV2: undefined,
         },
       };
       delete (legacyPayload.settings as Record<string, unknown>).chipStyleMigratedV2;
+      delete (legacyPayload.settings as Record<string, unknown>).chipStyleMigratedV3;
       localStorage.setItem(WORKSPACE_STORAGE_KEY, JSON.stringify(legacyPayload));
 
       const firstLoad = loadWorkspaceData();
       expect(firstLoad.ok).toBe(true);
       if (firstLoad.ok) {
         expect(firstLoad.data.settings.indicatorStyle).toBe(expectedNewId);
-        expect(firstLoad.data.settings.chipStyleMigratedV2).toBe(true);
-        // Save and reload again: must remain identical (especially new 5 and 6!)
+        expect(firstLoad.data.settings.chipStyleMigratedV3).toBe(true);
         saveWorkspaceData(firstLoad.data);
       }
 
@@ -222,16 +220,49 @@ describe('PART 7D — Chip style (options 1–6, default 2, Tiny top bar)', () =
       expect(secondLoad.ok).toBe(true);
       if (secondLoad.ok) {
         expect(secondLoad.data.settings.indicatorStyle).toBe(expectedNewId);
-        expect(secondLoad.data.settings.chipStyleMigratedV2).toBe(true);
+        expect(secondLoad.data.settings.chipStyleMigratedV3).toBe(true);
       }
     }
 
-    // Once migrated, selecting new 5 (Tiny top bar) or 6 (Tiny bottom bar) never re-maps
-    expect(migrateIndicatorStyleValue(5, true)).toBe(5);
-    expect(migrateIndicatorStyleValue(6, true)).toBe(6);
+    // v2 (IDs 1..6): 1 Left bar->1, 2 Fill →->5, 3 Fill ↑->6, 4 old tiny fill->5, 5 old tiny top bar->3, 6 old tiny bottom bar->4
+    const v2Pairs: Array<[number, NoteIndicatorStyleId]> = [
+      [1, 1],
+      [2, 5],
+      [3, 6],
+      [4, 5],
+      [5, 3],
+      [6, 4],
+    ];
+    for (const [oldId, expectedNewId] of v2Pairs) {
+      expect(migrateIndicatorStyleValue(oldId, 'v2')).toBe(expectedNewId);
+
+      const ws = createInitialWorkspaceData();
+      const v2Payload = {
+        ...ws,
+        settings: {
+          ...ws.settings,
+          indicatorStyle: oldId,
+          chipStyleMigratedV2: true,
+        },
+      };
+      delete (v2Payload.settings as Record<string, unknown>).chipStyleMigratedV3;
+      localStorage.setItem(WORKSPACE_STORAGE_KEY, JSON.stringify(v2Payload));
+
+      const loaded = loadWorkspaceData();
+      expect(loaded.ok).toBe(true);
+      if (loaded.ok) {
+        expect(loaded.data.settings.indicatorStyle).toBe(expectedNewId);
+        expect(loaded.data.settings.chipStyleMigratedV3).toBe(true);
+      }
+    }
+
+    // Once migrated to v3, every valid id 1..6 stays unchanged
+    for (const id of [1, 2, 3, 4, 5, 6] as NoteIndicatorStyleId[]) {
+      expect(migrateIndicatorStyleValue(id, 'v3')).toBe(id);
+    }
   });
 
-  it('renders all 6 chip styles (1..6, with 5 = Tiny top bar flush top) in Brief and Compact modes', () => {
+  it('renders all 6 chip styles (1 Left, 2 Right, 3 Top 3px+gap, 4 Bottom 3px, 5 Fill →, 6 Fill ↑) in Brief and Compact modes', () => {
     const styleIds: NoteIndicatorStyleId[] = [1, 2, 3, 4, 5, 6];
 
     for (const compact of [false, true]) {
@@ -269,7 +300,6 @@ describe('PART 7D — Chip style (options 1–6, default 2, Tiny top bar)', () =
         const checklistChips = container.querySelectorAll(
           '[data-progress-pill="checklist"]'
         );
-        // Daily Log has 1 expense chip; Welcome, FortiGate, and Daily Log each have 1 checklist chip
         expect(expenseChips.length).toBe(1);
         expect(checklistChips.length).toBe(3);
 
@@ -279,7 +309,6 @@ describe('PART 7D — Chip style (options 1–6, default 2, Tiny top bar)', () =
         expect(rupeeChip.getAttribute('data-indicator-style')).toBe(String(styleId));
         expect(rupeeChip.getAttribute('data-progress-percent')).toBe('50');
 
-        // Daily Log checklist is 0/4 -> 0%
         const dailyChecklistChip = Array.from(checklistChips).find(
           (el) => el.textContent === '✓ 0/4'
         ) as HTMLElement;
@@ -289,33 +318,12 @@ describe('PART 7D — Chip style (options 1–6, default 2, Tiny top bar)', () =
         );
         expect(dailyChecklistChip.getAttribute('data-progress-percent')).toBe('0');
 
-        const isTiny = styleId === 4 || styleId === 5 || styleId === 6;
-        if (isTiny) {
-          expect(
-            container.querySelectorAll('[data-indicator-group="tiny"]').length
-          ).toBe(3);
-          expect(
-            container.querySelectorAll('[data-indicator-group="normal"]').length
-          ).toBe(0);
-        } else {
-          expect(
-            container.querySelectorAll('[data-indicator-group="normal"]').length
-          ).toBe(3);
-          expect(
-            container.querySelectorAll('[data-indicator-group="tiny"]').length
-          ).toBe(0);
-        }
-
-        // Part 7E unified compact sizing across all 6 chip styles + padding-box clip for zero seam at 100/110/125% zoom
-        expect(rupeeChip.className).toContain('h-[17px]');
+        // Unified compact sizing + padding-box clip for zero seam at 100/110/125% zoom
         expect(rupeeChip.className).toContain('rounded-[5px]');
         expect(rupeeChip.className).toContain('text-[10.5px]');
         expect(rupeeChip.className).toContain('border-[0.5px]');
         expect(rupeeChip.className).not.toContain('min-w-[62px]');
-        expect(rupeeChip.className).toContain(styleId === 1 ? 'pl-[9px]' : 'px-[6px]');
         expect(rupeeChip.style.backgroundClip).toBe('padding-box');
-
-        // Verify semantic light/dark chip token classes
         expect(rupeeChip.className).toContain('jl-chip-expense');
         expect(dailyChecklistChip.className).toContain('jl-chip-checklist');
 
@@ -325,32 +333,52 @@ describe('PART 7D — Chip style (options 1–6, default 2, Tiny top bar)', () =
         expect(dailyChecklistChip.children.length).toBe(0);
 
         if (styleId === 1) {
+          expect(rupeeChip.className).toContain('h-[17px]');
+          expect(rupeeChip.className).toContain('pl-[9px]');
           expect(rupeeChip.style.backgroundImage).toContain(
             'linear-gradient(to top, var(--jl-chip-fill) 50%, var(--jl-chip-track) 50%)'
           );
           expect(rupeeChip.style.backgroundSize).toBe('4px 100%');
+          expect(rupeeChip.style.backgroundPosition).toBe('left center');
+        } else if (styleId === 2) {
+          expect(rupeeChip.className).toContain('h-[17px]');
+          expect(rupeeChip.className).toContain('pr-[9px]');
+          expect(rupeeChip.style.backgroundImage).toContain(
+            'linear-gradient(to top, var(--jl-chip-fill) 50%, var(--jl-chip-track) 50%)'
+          );
+          expect(rupeeChip.style.backgroundSize).toBe('4px 100%');
+          expect(rupeeChip.style.backgroundPosition).toBe('right center');
         } else if (styleId === 3) {
+          // 3: Top bar (3px bar + 1.5px gap)
+          expect(rupeeChip.className).toContain('h-[21.5px]');
+          expect(rupeeChip.className).toContain('pt-[4.5px]');
+          expect(rupeeChip.style.backgroundImage).toContain(
+            'linear-gradient(to right, var(--jl-chip-fill) 50%, var(--jl-chip-track) 50%)'
+          );
+          expect(rupeeChip.style.backgroundSize).toBe('100% 3px');
+          expect(rupeeChip.style.backgroundPosition).toBe('left top');
+        } else if (styleId === 4) {
+          // 4: Bottom bar (3px bar)
+          expect(rupeeChip.className).toContain('h-[20px]');
+          expect(rupeeChip.className).toContain('pb-[3px]');
+          expect(rupeeChip.style.backgroundImage).toContain(
+            'linear-gradient(to right, var(--jl-chip-fill) 50%, var(--jl-chip-track) 50%)'
+          );
+          expect(rupeeChip.style.backgroundSize).toBe('100% 3px');
+          expect(rupeeChip.style.backgroundPosition).toBe('left bottom');
+        } else if (styleId === 6) {
+          // 6: Fill ↑
+          expect(rupeeChip.className).toContain('h-[17px]');
+          expect(rupeeChip.className).toContain('px-[6px]');
           expect(rupeeChip.style.backgroundImage).toContain(
             'linear-gradient(to top, var(--jl-chip-fill) 50%, var(--jl-chip-bg) 50%)'
           );
           expect(dailyChecklistChip.style.backgroundImage).toBe('none');
           expect(dailyChecklistChip.style.backgroundColor).toBe('var(--jl-chip-bg)');
-        } else if (styleId === 5) {
-          // 5: Tiny top bar (reverse of Tiny bottom bar)
-          expect(rupeeChip.style.backgroundImage).toContain(
-            'linear-gradient(to right, var(--jl-chip-fill) 50%, var(--jl-chip-track) 50%)'
-          );
-          expect(rupeeChip.style.backgroundSize).toBe('100% 2.5px');
-          expect(rupeeChip.style.backgroundPosition).toBe('left top');
-        } else if (styleId === 6) {
-          // 6: Tiny bottom bar
-          expect(rupeeChip.style.backgroundImage).toContain(
-            'linear-gradient(to right, var(--jl-chip-fill) 50%, var(--jl-chip-track) 50%)'
-          );
-          expect(rupeeChip.style.backgroundSize).toBe('100% 2.5px');
-          expect(rupeeChip.style.backgroundPosition).toBe('left bottom');
         } else {
-          // 2 (default Fill →) and 4 (Tiny fill): horizontal hard-stop fill
+          // 5 (default Fill →): horizontal hard-stop fill
+          expect(rupeeChip.className).toContain('h-[17px]');
+          expect(rupeeChip.className).toContain('px-[6px]');
           expect(rupeeChip.style.backgroundImage).toContain(
             'linear-gradient(to right, var(--jl-chip-fill) 50%, var(--jl-chip-bg) 50%)'
           );
@@ -385,7 +413,7 @@ describe('PART 7D — Chip style (options 1–6, default 2, Tiny top bar)', () =
       container
         .querySelector('[data-progress-pill="expense"]')
         ?.getAttribute('data-chip-style')
-    ).toBe('2');
+    ).toBe('5');
 
     const triggerBtn = container.querySelector(
       'button[aria-label="Notes options"]'
@@ -393,22 +421,21 @@ describe('PART 7D — Chip style (options 1–6, default 2, Tiny top bar)', () =
     act(() => {
       triggerBtn.click();
     });
-    const tile4 = container.querySelector(
-      '[data-testid="chip-style-tile-4"]'
+    const tile3 = container.querySelector(
+      '[data-testid="chip-style-tile-3"]'
     ) as HTMLButtonElement;
     act(() => {
-      tile4.click(); // 4 Tiny fill
+      tile3.click(); // 3 Top bar
     });
 
     expect(
       container
         .querySelector('[data-progress-pill="expense"]')
         ?.getAttribute('data-chip-style')
-    ).toBe('4');
-    expect(container.querySelectorAll('[data-indicator-group="tiny"]').length).toBe(3);
+    ).toBe('3');
   });
 
-  it('renders a compact 3x2 Chip style grid with live ₹ 1/2 previews, one active tile, and zero "Indicator" text in NoteList menu and SettingsView', () => {
+  it('renders a compact 3x2 Chip style grid with live ₹ 1/2 previews, one active border-2 tile, and zero "Indicator" or "Tiny" text in NoteList menu and SettingsView', () => {
     const onIndicatorStyleChange = vi.fn();
 
     act(() => {
@@ -421,7 +448,7 @@ describe('PART 7D — Chip style (options 1–6, default 2, Tiny top bar)', () =
           selectedNoteId={null}
           sortBy="updated"
           compact={false}
-          indicatorStyle={2}
+          indicatorStyle={5}
           onToggleCompact={vi.fn()}
           onIndicatorStyleChange={onIndicatorStyleChange}
           onSortChange={vi.fn()}
@@ -444,6 +471,7 @@ describe('PART 7D — Chip style (options 1–6, default 2, Tiny top bar)', () =
       '[role="menu"][aria-label="Notes options"]'
     ) as HTMLElement;
     expect(menuEl.textContent).not.toMatch(/indicator/i);
+    expect(menuEl.textContent).not.toMatch(/tiny/i);
     expect(menuEl.textContent).toContain('Compact rows');
     expect(menuEl.textContent).toContain('Chip style');
 
@@ -458,15 +486,24 @@ describe('PART 7D — Chip style (options 1–6, default 2, Tiny top bar)', () =
     ) as HTMLButtonElement[];
     expect(tiles.length).toBe(6);
     expect(tiles.filter((t) => t.getAttribute('aria-checked') === 'true').length).toBe(1);
-    expect(tiles[1].getAttribute('aria-checked')).toBe('true'); // 2 Fill →
+    expect(tiles[4].getAttribute('aria-checked')).toBe('true'); // 5 Fill → (default)
+    expect(tiles[4].className).toContain('border-2');
     expect(tiles.map((t) => t.textContent)).toEqual(
       NOTE_INDICATOR_STYLES.map((s) => `₹ 1/2${s.shortLabel}`)
     );
+    expect(NOTE_INDICATOR_STYLES.map((s) => s.shortLabel)).toEqual([
+      'Left bar',
+      'Right bar',
+      'Top bar',
+      'Bottom bar',
+      'Fill →',
+      'Fill ↑',
+    ]);
 
     act(() => {
-      tiles[4].click(); // 5 Tiny top bar
+      tiles[2].click(); // 3 Top bar
     });
-    expect(onIndicatorStyleChange).toHaveBeenCalledWith(5);
+    expect(onIndicatorStyleChange).toHaveBeenCalledWith(3);
 
     act(() => {
       triggerBtn.click();
@@ -476,9 +513,9 @@ describe('PART 7D — Chip style (options 1–6, default 2, Tiny top bar)', () =
     ) as HTMLButtonElement[];
     expect(reopenedTiles.length).toBe(6);
     act(() => {
-      reopenedTiles[5].click(); // 6 Tiny bottom bar
+      reopenedTiles[3].click(); // 4 Bottom bar
     });
-    expect(onIndicatorStyleChange).toHaveBeenCalledWith(6);
+    expect(onIndicatorStyleChange).toHaveBeenCalledWith(4);
 
     // SettingsView Chip style 3x2 grid (no "Indicator" copy)
     const ws = createInitialWorkspaceData();

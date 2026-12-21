@@ -67,20 +67,19 @@ export const STORAGE_WARNING_THRESHOLD_PERCENT = 70;
 
 export const DEFAULT_WORKSPACE_ID = 'ws_personal';
 export const DEFAULT_GENERAL_NOTEBOOK_ID = 'nb_general';
-export const DEFAULT_INDICATOR_STYLE: NoteIndicatorStyleId = 2;
+export const DEFAULT_INDICATOR_STYLE: NoteIndicatorStyleId = 5;
 
 export const NOTE_INDICATOR_STYLES: readonly {
   id: NoteIndicatorStyleId;
   shortLabel: string;
   label: string;
-  size: 'normal' | 'tiny';
 }[] = [
-  { id: 1, shortLabel: 'Left bar', label: '1 Left bar', size: 'normal' },
-  { id: 2, shortLabel: 'Fill →', label: '2 Fill →', size: 'normal' },
-  { id: 3, shortLabel: 'Fill ↑', label: '3 Fill ↑', size: 'normal' },
-  { id: 4, shortLabel: 'Tiny fill', label: '4 Tiny fill', size: 'tiny' },
-  { id: 5, shortLabel: 'Tiny top bar', label: '5 Tiny top bar', size: 'tiny' },
-  { id: 6, shortLabel: 'Tiny bottom bar', label: '6 Tiny bottom bar', size: 'tiny' },
+  { id: 1, shortLabel: 'Left bar', label: 'Left bar' },
+  { id: 2, shortLabel: 'Right bar', label: 'Right bar' },
+  { id: 3, shortLabel: 'Top bar', label: 'Top bar' },
+  { id: 4, shortLabel: 'Bottom bar', label: 'Bottom bar' },
+  { id: 5, shortLabel: 'Fill →', label: 'Fill →' },
+  { id: 6, shortLabel: 'Fill ↑', label: 'Fill ↑' },
 ];
 
 export function normalizeIndicatorStyle(value: unknown): NoteIndicatorStyleId {
@@ -101,26 +100,47 @@ export function normalizeIndicatorStyle(value: unknown): NoteIndicatorStyleId {
 }
 
 /**
- * One-time idempotent migration from legacy chip style IDs (5..10) to (1..6).
- * Uses `alreadyMigrated` (settings.chipStyleMigratedV2) so newly saved 5/6 are never re-mapped.
+ * One-time idempotent name-based migration into the v3 chip style order:
+ *   1 Left bar, 2 Right bar, 3 Top bar, 4 Bottom bar, 5 Fill → (default), 6 Fill ↑.
+ *
+ * - v1 (Part 9, IDs 5..10): 5→1, 6→5, 7→6, 8(tiny fill)→5, 9(tiny top/inset)→3, 10(tiny bottom)→4
+ * - v2 (Part 7D, IDs 1..6): 1→1, 2→5, 3→6, 4(tiny fill)→5, 5(tiny top)→3, 6(tiny bottom)→4
+ * - v3 (migratedV3=true): valid 1..6 unchanged, anything else falls back to default 5.
  */
 export function migrateIndicatorStyleValue(
   value: unknown,
-  alreadyMigrated = false
+  state: boolean | 'v1' | 'v2' | 'v3' = 'v1'
 ): NoteIndicatorStyleId {
+  const mode =
+    state === true ? 'v3' : state === false ? 'v1' : state;
+  if (mode === 'v3') {
+    return normalizeIndicatorStyle(value);
+  }
   const n = typeof value === 'string' ? Number(value.trim()) : value;
-  if (alreadyMigrated) {
-    return normalizeIndicatorStyle(n);
+  if (typeof n !== 'number' || !Number.isInteger(n)) {
+    return DEFAULT_INDICATOR_STYLE;
   }
-  if (typeof n === 'number' && Number.isInteger(n)) {
-    if (n >= 5 && n <= 10) {
-      return (n - 4) as NoteIndicatorStyleId;
-    }
-    if (n >= 1 && n <= 4) {
-      return n as NoteIndicatorStyleId;
+  if (mode === 'v2') {
+    switch (n) {
+      case 1: return 1; // Left bar -> Left bar
+      case 2: return 5; // Fill → -> Fill →
+      case 3: return 6; // Fill ↑ -> Fill ↑
+      case 4: return 5; // old tiny fill -> Fill →
+      case 5: return 3; // old tiny top bar -> Top bar
+      case 6: return 4; // old tiny bottom bar -> Bottom bar
+      default: return DEFAULT_INDICATOR_STYLE;
     }
   }
-  return DEFAULT_INDICATOR_STYLE;
+  // v1 (legacy 5..10)
+  switch (n) {
+    case 5: return 1; // Left bar -> Left bar
+    case 6: return 5; // Fill → -> Fill →
+    case 7: return 6; // Fill ↑ -> Fill ↑
+    case 8: return 5; // old tiny fill -> Fill →
+    case 9: return 3; // old tiny inset/top bar -> Top bar
+    case 10: return 4; // old tiny bottom bar -> Bottom bar
+    default: return DEFAULT_INDICATOR_STYLE;
+  }
 }
 
 export type WorkspaceLoadResult =
@@ -436,6 +456,7 @@ export function createInitialWorkspaceData(): JivanlekhWorkspaceData {
       compactNoteList: false,
       indicatorStyle: DEFAULT_INDICATOR_STYLE,
       chipStyleMigratedV2: true,
+      chipStyleMigratedV3: true,
       notebookViewMode: 'covers',
       readOnlyByDefault: true,
       autoRelockSeconds: 5,
@@ -566,12 +587,18 @@ export const WORKSPACE_MIGRATIONS: WorkspaceMigration[] = [
         ...rawSettings,
       };
 
-      const alreadyMigratedChipStyle = rawSettings.chipStyleMigratedV2 === true;
+      const chipMigrationState: 'v1' | 'v2' | 'v3' =
+        rawSettings.chipStyleMigratedV3 === true
+          ? 'v3'
+          : rawSettings.chipStyleMigratedV2 === true
+            ? 'v2'
+            : 'v1';
       mergedSettings.indicatorStyle = migrateIndicatorStyleValue(
         rawSettings.indicatorStyle,
-        alreadyMigratedChipStyle
+        chipMigrationState
       );
       mergedSettings.chipStyleMigratedV2 = true;
+      mergedSettings.chipStyleMigratedV3 = true;
       if (
         mergedSettings.noteSortBy !== undefined &&
         mergedSettings.noteSortBy !== 'updated' &&

@@ -144,7 +144,7 @@ describe('PART 7C — Restore bottom tabs, clean ⋮ menu, separate Sort, compac
     const nav = container.querySelector('nav[aria-label="Bottom navigation"]');
     expect(nav).toBeTruthy();
     const tabs = Array.from(nav!.querySelectorAll('button'));
-    expect(tabs.map((b) => b.textContent?.trim())).toEqual([
+    expect(tabs.map((b) => b.getAttribute('aria-label'))).toEqual([
       'Notes',
       'Notebooks',
       'Tags',
@@ -153,8 +153,9 @@ describe('PART 7C — Restore bottom tabs, clean ⋮ menu, separate Sort, compac
       'Starred',
     ]);
     for (const tab of tabs) {
-      expect(tab.className).toContain('min-h-[48px]');
-      expect(tab.getAttribute('aria-label')).toBe(tab.textContent?.trim());
+      expect(tab.className).toContain('h-[36px]');
+      expect(tab.textContent?.trim()).toBe('');
+      expect(tab.getAttribute('title')).toBe(tab.getAttribute('aria-label'));
     }
 
     // All Notes: pinned sorts first, NO PINNED/ALL section headers

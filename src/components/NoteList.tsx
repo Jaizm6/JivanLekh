@@ -373,12 +373,13 @@ export const ProgressPill = React.memo(function ProgressPill({
 
   const chipTokenClass = isExpense ? 'jl-chip-expense' : 'jl-chip-checklist';
 
-  // Single hard-stop gradient directly on the chip element (no child fill element, zero white seam at 100/110/125% zoom)
+  // Single hard-stop gradient directly on the chip element (zero child elements, zero white seam at any % or zoom)
   let chipStyle: React.CSSProperties;
   let extraClass = '';
+  let heightClass = 'h-[17px]';
 
   if (styleId === 1) {
-    // 1: Left bar (formerly 5)
+    // 1: Left bar (4px inside left edge, fills bottom -> top)
     extraClass = 'pl-[9px] pr-[6px]';
     chipStyle = {
       backgroundColor: 'var(--jl-chip-bg)',
@@ -390,8 +391,49 @@ export const ProgressPill = React.memo(function ProgressPill({
       borderColor: 'var(--jl-chip-border)',
       color: 'var(--jl-chip-fg)',
     };
+  } else if (styleId === 2) {
+    // 2: Right bar (4px inside right edge, fills bottom -> top)
+    extraClass = 'pl-[6px] pr-[9px]';
+    chipStyle = {
+      backgroundColor: 'var(--jl-chip-bg)',
+      backgroundImage: `linear-gradient(to top, var(--jl-chip-fill) ${clampedPct}%, var(--jl-chip-track) ${clampedPct}%)`,
+      backgroundSize: '4px 100%',
+      backgroundPosition: 'right center',
+      backgroundRepeat: 'no-repeat',
+      backgroundClip: 'padding-box',
+      borderColor: 'var(--jl-chip-border)',
+      color: 'var(--jl-chip-fg)',
+    };
   } else if (styleId === 3) {
-    // 3: Fill ↑ (formerly 7)
+    // 3: Top bar (3px horizontal bar flush to top edge + 1.5px gap above text, fills left -> right)
+    heightClass = 'h-[21.5px]';
+    extraClass = 'px-[6px] pt-[4.5px] pb-0';
+    chipStyle = {
+      backgroundColor: 'var(--jl-chip-bg)',
+      backgroundImage: `linear-gradient(to right, var(--jl-chip-fill) ${clampedPct}%, var(--jl-chip-track) ${clampedPct}%)`,
+      backgroundSize: '100% 3px',
+      backgroundPosition: 'left top',
+      backgroundRepeat: 'no-repeat',
+      backgroundClip: 'padding-box',
+      borderColor: 'var(--jl-chip-border)',
+      color: 'var(--jl-chip-fg)',
+    };
+  } else if (styleId === 4) {
+    // 4: Bottom bar (3px horizontal bar flush to bottom edge, fills left -> right)
+    heightClass = 'h-[20px]';
+    extraClass = 'px-[6px] pt-0 pb-[3px]';
+    chipStyle = {
+      backgroundColor: 'var(--jl-chip-bg)',
+      backgroundImage: `linear-gradient(to right, var(--jl-chip-fill) ${clampedPct}%, var(--jl-chip-track) ${clampedPct}%)`,
+      backgroundSize: '100% 3px',
+      backgroundPosition: 'left bottom',
+      backgroundRepeat: 'no-repeat',
+      backgroundClip: 'padding-box',
+      borderColor: 'var(--jl-chip-border)',
+      color: 'var(--jl-chip-fg)',
+    };
+  } else if (styleId === 6) {
+    // 6: Fill ↑ (fills bottom -> top)
     extraClass = 'px-[6px]';
     chipStyle = {
       backgroundColor: clampedPct >= 100 ? 'var(--jl-chip-fill)' : 'var(--jl-chip-bg)',
@@ -403,34 +445,8 @@ export const ProgressPill = React.memo(function ProgressPill({
       borderColor: 'var(--jl-chip-border)',
       color: 'var(--jl-chip-fg)',
     };
-  } else if (styleId === 5) {
-    // 5: Tiny top bar (reverse of Tiny bottom bar)
-    extraClass = 'px-[6px] pt-[2px] pb-0';
-    chipStyle = {
-      backgroundColor: 'var(--jl-chip-bg)',
-      backgroundImage: `linear-gradient(to right, var(--jl-chip-fill) ${clampedPct}%, var(--jl-chip-track) ${clampedPct}%)`,
-      backgroundSize: '100% 2.5px',
-      backgroundPosition: 'left top',
-      backgroundRepeat: 'no-repeat',
-      backgroundClip: 'padding-box',
-      borderColor: 'var(--jl-chip-border)',
-      color: 'var(--jl-chip-fg)',
-    };
-  } else if (styleId === 6) {
-    // 6: Tiny bottom bar (formerly 10)
-    extraClass = 'px-[6px] pt-0 pb-[2px]';
-    chipStyle = {
-      backgroundColor: 'var(--jl-chip-bg)',
-      backgroundImage: `linear-gradient(to right, var(--jl-chip-fill) ${clampedPct}%, var(--jl-chip-track) ${clampedPct}%)`,
-      backgroundSize: '100% 2.5px',
-      backgroundPosition: 'left bottom',
-      backgroundRepeat: 'no-repeat',
-      backgroundClip: 'padding-box',
-      borderColor: 'var(--jl-chip-border)',
-      color: 'var(--jl-chip-fg)',
-    };
   } else {
-    // 2 (default Fill →, formerly 6) and 4 (Tiny fill, formerly 8)
+    // 5 (default): Fill → (fills left -> right)
     extraClass = 'px-[6px]';
     chipStyle = {
       backgroundColor: clampedPct >= 100 ? 'var(--jl-chip-fill)' : 'var(--jl-chip-bg)',
@@ -453,7 +469,7 @@ export const ProgressPill = React.memo(function ProgressPill({
       data-indicator-style={String(styleId)}
       data-progress-percent={String(clampedPct)}
       style={chipStyle}
-      className={`overflow-hidden select-none shrink-0 rounded-[5px] border-[0.5px] h-[17px] text-[10.5px] font-medium leading-none inline-flex items-center justify-center whitespace-nowrap tabular-nums ${extraClass} ${chipTokenClass}`}
+      className={`overflow-hidden select-none shrink-0 rounded-[5px] border-[0.5px] ${heightClass} text-[10.5px] font-medium leading-none inline-flex items-center justify-center whitespace-nowrap tabular-nums ${extraClass} ${chipTokenClass}`}
     >
       {displayText}
     </span>
@@ -1047,8 +1063,6 @@ const NoteCard = React.memo(function NoteCard({
     : showPreview
       ? 'min-h-[74px]'
       : 'min-h-[56px]';
-  const isTinyIndicator =
-    indicatorStyle === 4 || indicatorStyle === 5 || indicatorStyle === 6;
   const hasIndicators = Boolean(progress.expense || progress.checklist);
 
   const expensePill = progress.expense ? (
@@ -1100,7 +1114,7 @@ const NoteCard = React.memo(function NoteCard({
           className={`pointer-events-none absolute left-[6px] top-[8px] z-10 w-[24px] h-[24px] rounded-full border-[1.5px] inline-flex items-center justify-center text-[12px] font-medium leading-none tabular-nums ${
             isChecked
               ? 'bg-[#2563EB] border-[#2563EB] text-white'
-              : 'bg-[var(--jl-surface-card)] border-[var(--jl-outline)]'
+              : 'bg-white dark:bg-[var(--jl-surface-card)] border-[var(--jl-outline)]'
           }`}
         >
           {isChecked ? selectionOrder : null}
@@ -1108,8 +1122,8 @@ const NoteCard = React.memo(function NoteCard({
       )}
       <div
         data-testid="note-row-inner"
-        className={`${minRowHeightClass} py-[9px] pr-[12px] ${
-          selectMode ? 'pl-[38px]' : 'pl-[17px]'
+        className={`${minRowHeightClass} py-[9px] pr-[16px] ${
+          selectMode ? 'pl-[38px]' : 'pl-[15px]'
         } flex flex-col justify-center min-w-0 w-full`}
       >
         {/* Line 1: single-line 14/18px title + star/vault badge + solid green #3B6D11 pin at far right */}
@@ -1184,19 +1198,19 @@ const NoteCard = React.memo(function NoteCard({
           </div>
         )}
 
-        {/* Meta row (both modes): left group wraps (date, folder pill, tags +N); right group never wraps (₹, ✓ chips) */}
+        {/* Meta row (both modes): Group 1 = date + folder pill; Group 2 (meta-tail) = tags left + chips right-aligned. If both don't fit on 1 line, Group 2 wraps together onto line 2 so chips sit right-aligned beside the wrapped tags. */}
         <div
           data-testid="note-row-meta"
-          className="mt-[3px] flex items-center justify-between gap-2 min-w-0"
+          className="mt-[3px] flex flex-wrap items-center gap-x-[6px] gap-y-[3px] min-w-0"
         >
-          <div className="flex flex-wrap items-center gap-x-[6px] gap-y-[2px] min-w-0 flex-1">
+          <div className="inline-flex items-center gap-[6px] shrink-0 max-w-full min-w-0">
             <span className="text-[11px] font-normal leading-[15px] text-[var(--jl-muted)] shrink-0 tabular-nums">
               {formatDateCompact(note.updatedAt)}
             </span>
             {notebook && noteNbColor && showNotebookChip && (
               <span
                 data-testid="note-card-notebook"
-                className="h-[16px] px-[5px] rounded-[5px] text-[10px] font-semibold leading-none inline-flex items-center gap-1 shrink-0"
+                className="h-[16px] px-[5px] rounded-[5px] text-[10px] font-semibold leading-none inline-flex items-center gap-1 shrink-0 min-w-0 max-w-full"
                 style={{
                   backgroundColor: `${noteNbColor.hex}18`,
                   color: noteNbColor.hex,
@@ -1207,44 +1221,54 @@ const NoteCard = React.memo(function NoteCard({
                 <span className="truncate max-w-[110px]">{notebook.name}</span>
               </span>
             )}
-            {visibleTags.length > 0 && (
-              <span
-                data-testid="note-card-tags"
-                className="inline-flex flex-wrap items-center gap-x-1.5 gap-y-0.5 min-w-0"
-              >
-                {visibleTags.map((tag) => {
-                  const tagItem = tagMap.get(tag.toLowerCase());
-                  const tColor = resolveTagColorPreset(tagItem, tag);
-                  return (
-                    <span
-                      key={tag}
-                      data-testid="note-card-tag"
-                      className="text-[11px] font-medium leading-[15px] truncate max-w-[110px]"
-                      style={{ color: tColor.hex }}
-                    >
-                      #{tag}
-                    </span>
-                  );
-                })}
-                {extraTagCount > 0 && (
-                  <span
-                    data-testid="note-card-tags-more"
-                    className="text-[11px] font-medium leading-[15px] text-[var(--jl-muted)] shrink-0 tabular-nums"
-                  >
-                    +{extraTagCount}
-                  </span>
-                )}
-              </span>
-            )}
           </div>
 
-          {hasIndicators && (
+          {(visibleTags.length > 0 || hasIndicators) && (
             <div
-              data-indicator-group={isTinyIndicator ? 'tiny' : 'normal'}
-              className="flex items-center justify-end gap-[4px] shrink-0 whitespace-nowrap"
+              data-testid="note-row-meta-tail"
+              className="basis-auto grow shrink-0 max-w-full flex items-center justify-between gap-[6px] min-w-0"
             >
-              {expensePill}
-              {checklistPill}
+              {visibleTags.length > 0 ? (
+                <span
+                  data-testid="note-card-tags"
+                  className="inline-flex items-center gap-x-[6px] min-w-0 overflow-hidden"
+                >
+                  {visibleTags.map((tag) => {
+                    const tagItem = tagMap.get(tag.toLowerCase());
+                    const tColor = resolveTagColorPreset(tagItem, tag);
+                    return (
+                      <span
+                        key={tag}
+                        data-testid="note-card-tag"
+                        className="text-[11px] font-medium leading-[15px] truncate max-w-[78px]"
+                        style={{ color: tColor.hex }}
+                      >
+                        #{tag}
+                      </span>
+                    );
+                  })}
+                  {extraTagCount > 0 && (
+                    <span
+                      data-testid="note-card-tags-more"
+                      className="text-[11px] font-medium leading-[15px] text-[var(--jl-muted)] shrink-0 tabular-nums"
+                    >
+                      +{extraTagCount}
+                    </span>
+                  )}
+                </span>
+              ) : (
+                <span />
+              )}
+
+              {hasIndicators && (
+                <div
+                  data-indicator-group="normal"
+                  className="flex items-center justify-end gap-[4px] shrink-0 whitespace-nowrap ml-auto"
+                >
+                  {expensePill}
+                  {checklistPill}
+                </div>
+              )}
             </div>
           )}
         </div>
@@ -2270,10 +2294,10 @@ export const NoteList = React.memo(function NoteList({
                     handleSelectIndicatorStyle(opt.id);
                     closeMenu();
                   }}
-                  className={`min-h-[50px] px-1 py-1.5 rounded-xl border flex flex-col items-center justify-center gap-1 transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--jl-primary)] ${
+                  className={`min-h-[54px] px-1 py-1.5 rounded-xl flex flex-col items-center justify-center gap-1 transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--jl-primary)] ${
                     active
-                      ? 'bg-[var(--jl-primary-container)] text-[var(--jl-on-primary-container)] border-[var(--jl-primary)] font-semibold'
-                      : 'bg-transparent border-[var(--jl-outline-variant)] text-[var(--jl-on-surface)] hover:bg-[var(--jl-surface-container)]'
+                      ? 'border-2 bg-[var(--jl-primary-container)] text-[var(--jl-on-primary-container)] border-[var(--jl-primary)] font-semibold'
+                      : 'border bg-transparent border-[var(--jl-outline-variant)] text-[var(--jl-on-surface)] hover:bg-[var(--jl-surface-container)]'
                   }`}
                 >
                   <span className="pointer-events-none inline-flex">
@@ -2333,64 +2357,92 @@ export const NoteList = React.memo(function NoteList({
 
   return (
     <div className="w-full md:w-76 lg:w-80 border-r border-[var(--jl-outline-variant)] jl-panel-bg flex flex-col h-full shrink-0">
-      {/* Shared Flat PageHeader for Notes, Pinned, and Starred */}
-      {!isOverlayDockPage && (
-        <div
-          onFocus={() => setSearchFocused(true)}
-          onBlur={(e) => {
-            if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
-              setSearchFocused(false);
-            }
-          }}
-          onKeyDown={(e) => {
-            if (e.key === 'Escape') {
-              setSuggestionsDismissed(true);
-            }
-          }}
-          className="px-3 pt-2.5 pb-1.5 shrink-0"
-        >
-          <PageHeader
-            title={
-              dockPage === 'pinned'
-                ? 'Pinned'
-                : dockPage === 'starred'
-                  ? 'Starred'
-                  : contextKind === 'all_notes'
-                    ? 'Notes'
-                    : heading
-            }
-            count={orderedNotes.length}
-            primaryAction={{
-              label: 'New',
-              icon: <Plus className="w-3.5 h-3.5 stroke-[2.4]" />,
-              onClick: onCreateNote,
-              ariaLabel: 'New note',
+      {/* Single-row PageHeader for Notes, Pinned, and Starred (portaled into App top bar when available) */}
+      {!isOverlayDockPage && !selectMode && (() => {
+        const notesHeaderBar = (
+          <div
+            onFocus={() => setSearchFocused(true)}
+            onBlur={(e) => {
+              if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                setSearchFocused(false);
+              }
             }}
-            sortControl={{
-              ariaLabel: 'Sort notes',
-              value: sortBy,
-              direction: sortDirection,
-              onChange: (next) => onSortChange(next as NoteSortOrder),
-              onDirectionChange: handleSortDirectionChange,
-              options: [
-                { id: 'updated', label: 'Last Edited' },
-                { id: 'created', label: 'Date Created' },
-                { id: 'title', label: 'Title' },
-              ],
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') {
+                setSuggestionsDismissed(true);
+              }
             }}
-            menuSections={notesMenuSections}
-            menuAriaLabel="Notes options"
-            search={{
-              value: searchQuery,
-              onChange: handleSearchQueryChange,
-              placeholder: 'Search in notes',
-              ariaLabel: 'Search in notes',
-              suggestionsSlot: notesSuggestionsSlot,
-            }}
-            activeFilter={activeFilterBadge}
-          />
-        </div>
-      )}
+            className="flex-1 min-w-0 w-full"
+          >
+            <PageHeader
+              compactSingleRow
+              title={
+                dockPage === 'pinned'
+                  ? 'Pinned'
+                  : dockPage === 'starred'
+                    ? 'Starred'
+                    : contextKind === 'all_notes'
+                      ? 'Notes'
+                      : heading
+              }
+              count={orderedNotes.length}
+              primaryAction={{
+                label: 'New',
+                icon: <Plus className="w-4 h-4 stroke-[2.4]" />,
+                onClick: onCreateNote,
+                ariaLabel: 'New note',
+              }}
+              sortControl={{
+                ariaLabel: 'Sort notes',
+                value: sortBy,
+                direction: sortDirection,
+                onChange: (next) => onSortChange(next as NoteSortOrder),
+                onDirectionChange: handleSortDirectionChange,
+                options: [
+                  { id: 'updated', label: 'Last Edited' },
+                  { id: 'created', label: 'Date Created' },
+                  { id: 'title', label: 'Title' },
+                ],
+              }}
+              menuSections={notesMenuSections}
+              menuAriaLabel="Notes options"
+              search={{
+                value: searchQuery,
+                onChange: handleSearchQueryChange,
+                placeholder: 'Search in notes',
+                ariaLabel: 'Search in notes',
+                suggestionsSlot: notesSuggestionsSlot,
+              }}
+              activeFilter={activeFilterBadge}
+            />
+          </div>
+        );
+
+        return (
+          <>
+            {headerSlotEl
+              ? createPortal(notesHeaderBar, headerSlotEl)
+              : (
+                  <div className="px-2.5 pt-2 pb-1 shrink-0">
+                    {notesHeaderBar}
+                  </div>
+                )}
+            {activeFilterBadge && (
+              <div className="px-2.5 pt-1.5 pb-0.5 flex items-center shrink-0">
+                <button
+                  type="button"
+                  onClick={activeFilterBadge.onClear}
+                  aria-label={`Clear ${activeFilterBadge.label} filter`}
+                  className="h-7 px-2.5 rounded-full jl-tonal-chip jl-stitch-chip border text-xs font-semibold inline-flex items-center gap-1.5 m3-spring active:scale-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--jl-primary)]"
+                >
+                  <span>{activeFilterBadge.label}</span>
+                  <X className="w-3 h-3 shrink-0" aria-hidden="true" />
+                </button>
+              </div>
+            )}
+          </>
+        );
+      })()}
 
       {/* Contextual Multi-Select Header: Portaled into Top Navbar slot when available */}
       {!isOverlayDockPage && selectMode && (() => {
@@ -3212,77 +3264,137 @@ export const NoteList = React.memo(function NoteList({
               </>
             )}
           </div>
-        ) : (
-          <div
-            data-testid="notes-list-container"
-            data-stitch-zone="craft"
-            className="mx-2 my-1.5 rounded-[16px] border-[0.5px] border-[var(--jl-outline-variant)] bg-[var(--jl-list-surface)] overflow-hidden jl-stitch-box"
-          >
-            {orderedNotes.map((note, idx) => {
-              const noteNotebook = note.notebookId
-                ? (notebookMap.get(note.notebookId) ?? null)
+        ) : (() => {
+          const renderNoteRow = (
+            note: (typeof orderedNotes)[number],
+            idx: number,
+            isFirstInContainer: boolean
+          ) => {
+            const noteNotebook = note.notebookId
+              ? (notebookMap.get(note.notebookId) ?? null)
+              : null;
+
+            const groupList = note.pinned ? pinnedNotes : regularNotes;
+            const groupIdx = groupIndexMap.get(note.id) ?? -1;
+            const isFirstInGroup = groupIdx <= 0;
+            const isLastInGroup =
+              groupIdx === -1 || groupIdx >= groupList.length - 1;
+            const rowMenuPos =
+              openRowMenu && openRowMenu.noteId === note.id
+                ? {
+                    left: openRowMenu.left,
+                    top: openRowMenu.top,
+                    bottom: openRowMenu.bottom,
+                  }
                 : null;
 
-              const groupList = note.pinned ? pinnedNotes : regularNotes;
-              const groupIdx = groupIndexMap.get(note.id) ?? -1;
-              const isFirstInGroup = groupIdx <= 0;
-              const isLastInGroup =
-                groupIdx === -1 || groupIdx >= groupList.length - 1;
-              const rowMenuPos =
-                openRowMenu && openRowMenu.noteId === note.id
-                  ? {
-                      left: openRowMenu.left,
-                      top: openRowMenu.top,
-                      bottom: openRowMenu.bottom,
-                    }
-                  : null;
+            return (
+              <React.Fragment key={note.id}>
+                <NoteCard
+                  variant="list"
+                  note={note}
+                  selected={selectedNoteId === note.id}
+                  compact={compact}
+                  indicatorStyle={indicatorStyle}
+                  swipedOpen={swipedNoteId === note.id}
+                  selectMode={selectMode}
+                  isChecked={selectionOrderMap.has(note.id)}
+                  selectionOrder={selectionOrderMap.get(note.id) ?? 0}
+                  hideNoteTitle={hideNoteTitle}
+                  privacyMode={privacyMode}
+                  showNotebookChip={contextKind !== 'notebook'}
+                  notebook={noteNotebook}
+                  tagMap={tagMap}
+                  isFirstInList={isFirstInContainer}
+                  isFirstInGroup={isFirstInGroup}
+                  isLastInGroup={isLastInGroup}
+                  groupLength={groupList.length}
+                  openRowMenu={rowMenuPos}
+                  lazyProgressTick={lazyProgressTicks[note.id] ?? 0}
+                  initialStaggerDelayMs={getFirstRenderStaggerDelayMs(
+                    idx,
+                    hasAnimatedInitialListRef.current
+                  )}
+                  rowMenuRef={rowMenuRef}
+                  onCardClick={handleCardClick}
+                  onLongPressSelect={handleCardLongPressSelect}
+                  onTogglePinNote={onTogglePinNote ? handleCardTogglePin : undefined}
+                  onOpenActionsMenu={handleCardOpenActionsMenu}
+                  onSwipeOpenChange={handleCardSwipeOpenChange}
+                  onMoveNotePosition={
+                    onMoveNotePosition ? handleCardMovePosition : undefined
+                  }
+                  onDuplicateNote={onDuplicateNote ? handleCardDuplicate : undefined}
+                  onSoftDeleteNote={handleCardSoftDelete}
+                  onCloseRowMenu={handleCloseRowMenu}
+                  onNotifyLazyProgressReady={handleNotifyLazyProgressReady}
+                />
+              </React.Fragment>
+            );
+          };
 
-              return (
-                <React.Fragment key={note.id}>
-                  <NoteCard
-                    variant="list"
-                    note={note}
-                    selected={selectedNoteId === note.id}
-                    compact={compact}
-                    indicatorStyle={indicatorStyle}
-                    swipedOpen={swipedNoteId === note.id}
-                    selectMode={selectMode}
-                    isChecked={selectionOrderMap.has(note.id)}
-                    selectionOrder={selectionOrderMap.get(note.id) ?? 0}
-                    hideNoteTitle={hideNoteTitle}
-                    privacyMode={privacyMode}
-                    showNotebookChip={contextKind !== 'notebook'}
-                    notebook={noteNotebook}
-                    tagMap={tagMap}
-                    isFirstInList={idx === 0}
-                    isFirstInGroup={isFirstInGroup}
-                    isLastInGroup={isLastInGroup}
-                    groupLength={groupList.length}
-                    openRowMenu={rowMenuPos}
-                    lazyProgressTick={lazyProgressTicks[note.id] ?? 0}
-                    initialStaggerDelayMs={getFirstRenderStaggerDelayMs(
-                      idx,
-                      hasAnimatedInitialListRef.current
-                    )}
-                    rowMenuRef={rowMenuRef}
-                    onCardClick={handleCardClick}
-                    onLongPressSelect={handleCardLongPressSelect}
-                    onTogglePinNote={onTogglePinNote ? handleCardTogglePin : undefined}
-                    onOpenActionsMenu={handleCardOpenActionsMenu}
-                    onSwipeOpenChange={handleCardSwipeOpenChange}
-                    onMoveNotePosition={
-                      onMoveNotePosition ? handleCardMovePosition : undefined
-                    }
-                    onDuplicateNote={onDuplicateNote ? handleCardDuplicate : undefined}
-                    onSoftDeleteNote={handleCardSoftDelete}
-                    onCloseRowMenu={handleCloseRowMenu}
-                    onNotifyLazyProgressReady={handleNotifyLazyProgressReady}
+          const showSplitPinnedAndAll =
+            contextKind === 'all_notes' &&
+            dockPage === null &&
+            pinnedNotes.length > 0 &&
+            regularNotes.length > 0;
+
+          if (showSplitPinnedAndAll) {
+            return (
+              <>
+                <div
+                  data-testid="notes-list-container"
+                  data-stitch-zone="craft"
+                  className="mx-2.5 my-1.5 rounded-[16px] border-[0.5px] border-[var(--jl-outline-variant)] bg-[var(--jl-list-surface)] overflow-hidden jl-stitch-box"
+                >
+                  {pinnedNotes.map((note, idx) => renderNoteRow(note, idx, idx === 0))}
+                </div>
+
+                <div
+                  data-testid="all-notes-section-label"
+                  className="mx-3 my-2 flex items-center gap-2.5 select-none"
+                >
+                  <span
+                    className="flex-1 h-[1px] bg-[var(--jl-outline-variant)]"
+                    aria-hidden="true"
                   />
-                </React.Fragment>
-              );
-            })}
-          </div>
-        )}
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className="text-[10.5px] font-semibold uppercase tracking-[0.06em] text-[var(--jl-muted)]">
+                      ALL
+                    </span>
+                    <span className="h-[18px] min-w-[20px] px-1.5 rounded-full bg-[var(--jl-surface-container-high)] text-[10.5px] font-semibold text-[var(--jl-heading)] inline-flex items-center justify-center tabular-nums">
+                      {regularNotes.length}
+                    </span>
+                  </span>
+                  <span
+                    className="flex-1 h-[1px] bg-[var(--jl-outline-variant)]"
+                    aria-hidden="true"
+                  />
+                </div>
+
+                <div
+                  data-testid="notes-list-container"
+                  data-stitch-zone="craft"
+                  className="mx-2.5 my-1.5 rounded-[16px] border-[0.5px] border-[var(--jl-outline-variant)] bg-[var(--jl-list-surface)] overflow-hidden jl-stitch-box"
+                >
+                  {regularNotes.map((note, idx) =>
+                    renderNoteRow(note, pinnedNotes.length + idx, idx === 0)
+                  )}
+                </div>
+              </>
+            );
+          }
+
+          return (
+            <div
+              data-testid="notes-list-container"
+              data-stitch-zone="craft"
+              className="mx-2.5 my-1.5 rounded-[16px] border-[0.5px] border-[var(--jl-outline-variant)] bg-[var(--jl-list-surface)] overflow-hidden jl-stitch-box"
+            >
+              {orderedNotes.map((note, idx) => renderNoteRow(note, idx, idx === 0))}
+            </div>
+          );
+        })()}
       </div>
 
       {/* Sticky Bottom Selection Action Bar */}
@@ -3561,9 +3673,9 @@ export const NoteList = React.memo(function NoteList({
           <nav
             ref={dockRef}
             aria-label="Bottom navigation"
-            className="shrink-0 border-t border-[var(--jl-outline-variant)] bg-[var(--jl-surface-card)] px-1 pt-1 pb-[max(0.4rem,env(safe-area-inset-bottom))] select-none z-30"
+            className="shrink-0 border-t border-[var(--jl-outline-variant)] bg-[var(--jl-surface-card)] px-1.5 py-1 pb-[max(0.25rem,env(safe-area-inset-bottom))] select-none z-30"
           >
-            <div className="relative grid grid-cols-6 items-center gap-0.5">
+            <div className="relative grid grid-cols-6 items-center gap-1">
               {tabs.map((tab) => {
                 const Icon = tab.icon;
                 return (
@@ -3571,18 +3683,16 @@ export const NoteList = React.memo(function NoteList({
                     key={tab.id}
                     type="button"
                     aria-label={tab.label}
+                    title={tab.label}
                     aria-current={tab.active ? 'page' : undefined}
                     onClick={tab.onClick}
-                    className={`min-h-[48px] px-0.5 py-1 rounded-xl flex flex-col items-center justify-center gap-0.5 text-[9.5px] sm:text-[10px] font-semibold transition-colors m3-spring active:scale-95 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--jl-primary)] ${
+                    className={`relative h-[36px] rounded-xl flex items-center justify-center transition-colors m3-spring active:scale-95 before:content-[''] before:absolute before:-inset-y-1 before:inset-x-0 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--jl-primary)] ${
                       tab.active
-                        ? 'bg-[var(--jl-primary-container)] text-[var(--jl-on-primary-container)] font-bold'
+                        ? 'bg-[var(--jl-primary-container)] text-[var(--jl-on-primary-container)]'
                         : 'text-[var(--jl-muted)] hover:text-[var(--jl-heading)] hover:bg-[var(--jl-surface-container)]'
                     }`}
                   >
-                    <Icon className="w-[17px] h-[17px] stroke-[1.9] shrink-0" />
-                    <span className="leading-none truncate max-w-full">
-                      {tab.label}
-                    </span>
+                    <Icon className="w-[18px] h-[18px] stroke-[2] shrink-0" />
                   </button>
                 );
               })}

@@ -1768,10 +1768,10 @@ export function SettingsView({
                             onClick={() =>
                               onUpdateSettings({ indicatorStyle: opt.id })
                             }
-                            className={`min-h-[56px] px-1.5 py-2 rounded-xl border text-[11px] font-semibold flex flex-col items-center justify-center gap-1.5 m3-spring ${
+                            className={`min-h-[56px] px-1.5 py-2 rounded-xl text-[11px] font-semibold flex flex-col items-center justify-center gap-1.5 m3-spring ${
                               active
-                                ? 'bg-[var(--jl-primary-container)] text-[var(--jl-on-primary-container)] border-[var(--jl-primary)]'
-                                : 'jl-panel-bg border-[var(--jl-outline-variant)] text-[var(--jl-on-surface)]'
+                                ? 'border-2 bg-[var(--jl-primary-container)] text-[var(--jl-on-primary-container)] border-[var(--jl-primary)]'
+                                : 'border jl-panel-bg border-[var(--jl-outline-variant)] text-[var(--jl-on-surface)]'
                             }`}
                           >
                             <span className="pointer-events-none inline-flex">

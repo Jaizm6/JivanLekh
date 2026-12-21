@@ -110,50 +110,63 @@ describe('PART 7E — Notes list redesign (one container, flat rows, compact chi
       );
     });
 
-    const listBox = container.querySelector(
-      '[data-testid="notes-list-container"]'
-    ) as HTMLElement;
-    expect(listBox).toBeTruthy();
-    expect(listBox.className).toContain('rounded-[16px]');
-    expect(listBox.className).toContain('border-[0.5px]');
-    expect(listBox.className).toContain('border-[var(--jl-outline-variant)]');
-    expect(listBox.className).toContain('bg-[var(--jl-list-surface)]');
-    expect(listBox.className).toContain('overflow-hidden');
-    expect(listBox.getAttribute('data-stitch-zone')).toBe('craft');
-
-    const wrappers = Array.from(
-      listBox.querySelectorAll('[data-testid="note-row-wrapper"]')
+    const listBoxes = Array.from(
+      container.querySelectorAll('[data-testid="notes-list-container"]')
     ) as HTMLElement[];
-    expect(wrappers.length).toBe(3);
+    expect(listBoxes.length).toBe(2);
+    for (const box of listBoxes) {
+      expect(box.className).toContain('rounded-[16px]');
+      expect(box.className).toContain('border-[0.5px]');
+      expect(box.className).toContain('border-[var(--jl-outline-variant)]');
+      expect(box.className).toContain('bg-[var(--jl-list-surface)]');
+      expect(box.className).toContain('overflow-hidden');
+      expect(box.getAttribute('data-stitch-zone')).toBe('craft');
+    }
 
-    // No divider above first row; 2px solid neutral divider on rows 1..N-1; no bottom divider on last row
-    expect(wrappers[0].getAttribute('data-has-top-divider')).toBe('false');
-    expect(wrappers[0].className).not.toContain('border-t-[2px]');
-    expect(wrappers[0].className).not.toContain('border-b');
-    expect(wrappers[1].getAttribute('data-has-top-divider')).toBe('true');
-    expect(wrappers[1].className).toContain('border-t-[2px]');
-    expect(wrappers[1].className).toContain('border-[var(--jl-outline)]');
-    expect(wrappers[2].getAttribute('data-has-top-divider')).toBe('true');
-    expect(wrappers[2].className).toContain('border-t-[2px]');
-    expect(wrappers[2].className).not.toContain('border-b');
+    const allLabel = container.querySelector(
+      '[data-testid="all-notes-section-label"]'
+    ) as HTMLElement;
+    expect(allLabel).toBeTruthy();
+    expect(allLabel.textContent).toContain('ALL');
+    expect(allLabel.textContent).toContain('1');
+    expect(container.textContent).not.toContain('PINNED ·');
+
+    const pinnedWrappers = Array.from(
+      listBoxes[0].querySelectorAll('[data-testid="note-row-wrapper"]')
+    ) as HTMLElement[];
+    expect(pinnedWrappers.length).toBe(2);
+    // No divider above first row; 2px solid neutral divider between rows; no bottom divider on last row
+    expect(pinnedWrappers[0].getAttribute('data-has-top-divider')).toBe('false');
+    expect(pinnedWrappers[0].className).not.toContain('border-t-[2px]');
+    expect(pinnedWrappers[0].className).not.toContain('border-b');
+    expect(pinnedWrappers[1].getAttribute('data-has-top-divider')).toBe('true');
+    expect(pinnedWrappers[1].className).toContain('border-t-[2px]');
+    expect(pinnedWrappers[1].className).toContain('border-[var(--jl-outline)]');
+    expect(pinnedWrappers[1].className).not.toContain('border-b');
+
+    const regularWrappers = Array.from(
+      listBoxes[1].querySelectorAll('[data-testid="note-row-wrapper"]')
+    ) as HTMLElement[];
+    expect(regularWrappers.length).toBe(1);
+    expect(regularWrappers[0].getAttribute('data-has-top-divider')).toBe('false');
 
     // Every row has its own 4px colour bar inside the row below the wrapper's border-t divider
     // so neighbouring same-colour rows (n1 & n2) never merge into one continuous bar.
     const bars = Array.from(
-      listBox.querySelectorAll('[data-testid="note-row-color-bar"]')
+      listBoxes[0].querySelectorAll('[data-testid="note-row-color-bar"]')
     ) as HTMLElement[];
-    expect(bars.length).toBe(3);
+    expect(bars.length).toBe(2);
     expect(bars[0].className).toContain('w-[4px]');
     expect(bars[0].className).toContain('left-0');
     expect(bars[0].className).toContain('top-0');
     expect(bars[0].className).toContain('bottom-0');
     expect(bars[0].className).toBe(bars[1].className);
-    expect(wrappers[1].contains(bars[1])).toBe(true);
+    expect(pinnedWrappers[1].contains(bars[1])).toBe(true);
     expect(bars[1]).not.toBe(bars[0]);
 
     // Active/selected row (n2) uses light green tint class
-    expect(wrappers[1].innerHTML).toContain('jl-note-row-active');
-    expect(wrappers[0].innerHTML).not.toContain('jl-note-row-active');
+    expect(pinnedWrappers[1].innerHTML).toContain('jl-note-row-active');
+    expect(pinnedWrappers[0].innerHTML).not.toContain('jl-note-row-active');
   });
 
   it('matches Compact (~56px) and Brief (~74px) row anatomy, solid green #3B6D11 pin, plain date, and +N tag cap', () => {
@@ -197,8 +210,8 @@ describe('PART 7E — Notes list redesign (one container, flat rows, compact chi
     ) as HTMLElement;
     expect(compactInner.className).toContain('min-h-[56px]');
     expect(compactInner.className).toContain('py-[9px]');
-    expect(compactInner.className).toContain('pr-[12px]');
-    expect(compactInner.className).toContain('pl-[17px]');
+    expect(compactInner.className).toContain('pr-[16px]');
+    expect(compactInner.className).toContain('pl-[15px]');
     expect(compactWrapper.style.containIntrinsicSize).toBe('auto 56px');
     expect(compactInner.querySelector('p')).toBeNull();
 
@@ -297,16 +310,20 @@ describe('PART 7E — Notes list redesign (one container, flat rows, compact chi
     const metaRow = inner.querySelector(
       '[data-testid="note-row-meta"]'
     ) as HTMLElement;
-    const leftGroup = metaRow.children[0] as HTMLElement;
-    const rightGroup = metaRow.children[1] as HTMLElement;
-    expect(leftGroup.className).toContain('flex-wrap');
-    expect(leftGroup.className).toContain('min-w-0');
-    expect(rightGroup.className).toContain('shrink-0');
-    expect(rightGroup.className).toContain('whitespace-nowrap');
-    expect(rightGroup.querySelectorAll('[data-progress-pill]').length).toBe(2);
+    expect(metaRow.className).toContain('flex-wrap');
+    const tailGroup = metaRow.querySelector(
+      '[data-testid="note-row-meta-tail"]'
+    ) as HTMLElement;
+    expect(tailGroup).toBeTruthy();
+    expect(tailGroup.className).toContain('justify-between');
+    expect(tailGroup.className).toContain('shrink-0');
+    expect(tailGroup.querySelectorAll('[data-progress-pill]').length).toBe(2);
     expect(
-      metaRow.querySelector('[data-testid="note-card-tags-more"]')?.textContent
+      tailGroup.querySelector('[data-testid="note-card-tags-more"]')?.textContent
     ).toBe('+3');
+    expect(
+      metaRow.querySelector('[data-testid="note-card-tags"]')?.className
+    ).toContain('min-w-0');
   });
 
   it('renders indicator chips empty at 0/8, fully filled at 1/1, and safe at 0/0 across fill styles', () => {
@@ -327,7 +344,7 @@ describe('PART 7E — Notes list redesign (one container, flat rows, compact chi
       }),
     ];
 
-    for (const styleId of [2, 3, 4] as NoteIndicatorStyleId[]) {
+    for (const styleId of [5, 6] as NoteIndicatorStyleId[]) {
       act(() => {
         root.render(
           <NoteList

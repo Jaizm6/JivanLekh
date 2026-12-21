@@ -125,7 +125,7 @@ describe('PART 7B — Note list cleanup, consistent headers, tag autocomplete', 
     ]);
   });
 
-  it('renders 6 bottom tabs in exact order with 48px touch targets and visible labels', () => {
+  it('renders 6 compact icon-only bottom tabs in exact order with accessible labels and 44px hit areas', () => {
     act(() => {
       root.render(
         <NoteList
@@ -148,7 +148,7 @@ describe('PART 7B — Note list cleanup, consistent headers, tag autocomplete', 
     const nav = container.querySelector('nav[aria-label="Bottom navigation"]');
     expect(nav).toBeTruthy();
     const tabs = Array.from(nav!.querySelectorAll('button'));
-    expect(tabs.map((b) => b.textContent?.trim())).toEqual([
+    expect(tabs.map((b) => b.getAttribute('aria-label'))).toEqual([
       'Notes',
       'Notebooks',
       'Tags',
@@ -157,7 +157,10 @@ describe('PART 7B — Note list cleanup, consistent headers, tag autocomplete', 
       'Starred',
     ]);
     for (const tab of tabs) {
-      expect(tab.className).toContain('min-h-[48px]');
+      expect(tab.textContent?.trim()).toBe('');
+      expect(tab.getAttribute('title')).toBe(tab.getAttribute('aria-label'));
+      expect(tab.className).toContain('h-[36px]');
+      expect(tab.className).toContain('before:-inset-y-1');
     }
   });
 
@@ -203,7 +206,14 @@ describe('PART 7B — Note list cleanup, consistent headers, tag autocomplete', 
     const tagEls = Array.from(tagsGroup!.querySelectorAll('[data-testid="note-card-tag"]'));
     expect(tagEls.map((el) => el.textContent)).toEqual(['#project', '#Q4']);
 
-    // Search suggestions separation
+    // Search suggestions separation (expand compact single-row search first)
+    const searchToggleBtn = container.querySelector(
+      '[data-testid="header-search-btn"]'
+    ) as HTMLButtonElement;
+    expect(searchToggleBtn).toBeTruthy();
+    act(() => {
+      searchToggleBtn.click();
+    });
     const searchInput = container.querySelector('input[data-page-header-search]') as HTMLInputElement;
     act(() => {
       searchInput.focus();

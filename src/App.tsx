@@ -4610,7 +4610,10 @@ function AppWorkspace({
                   <div
                     ref={setNoteListHeaderSlotEl}
                     className={
-                      noteListSelectActive
+                      noteListSelectActive ||
+                      noteListDockPage === null ||
+                      noteListDockPage === 'pinned' ||
+                      noteListDockPage === 'starred'
                         ? 'flex flex-1 items-center min-w-0'
                         : 'hidden'
                     }

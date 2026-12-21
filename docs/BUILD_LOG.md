@@ -504,7 +504,29 @@
   - `src/lib/__tests__/part7gListSurfaceAndHeaderFit.test.tsx`
   - `docs/BUILD_LOG.md`
 
+## 2026-12-21 — Notes screen polish (single-row header, split pinned/ALL containers, meta-tail wrap, v3 chips 1–6)
 
-
-
-
+- **What changed**:
+  - **Single-row Header (`PageHeader.tsx`, `App.tsx`, `NoteList.tsx`)**: Added `compactSingleRow` mode portaled into `App.tsx`'s top bar (`noteListHeaderSlotEl`) next to the `☰` button: title (`Notes` never cut off) + small muted `· N` count, spacer, round search icon button (expands full-row auto-focused search overlay; `×`/Esc restores the row), round brown icon-only `+` New button, round Sort button, and round `⋮` button (`before:-inset-1` preserves `44px` hit areas). Active filter chip renders below the single row when filtered.
+  - **Notes List Rows & Containers (`NoteList.tsx`)**: Updated row padding to `py-[9px] pr-[16px] pl-[15px]` (`pl-[38px]` in multi-select mode), unselected badge fill to `bg-white dark:bg-[var(--jl-surface-card)]`, and split `all_notes` view (when both pinned and regular notes exist) into pinned rounded container (no `PINNED ·` header) → centered `———— ALL [N] ————` divider → regular rounded container, both with `rounded-[16px] border-[0.5px] bg-[var(--jl-list-surface)] mx-2.5`. Edge-to-edge `border-t-[2px] border-[var(--jl-outline)]` on each row wrapper stops the `4px` full-height left colour bar cleanly between neighbouring notes of the same colour.
+  - **Meta-row Tag/Chip Wrapping (`NoteList.tsx`)**: Split `note-row-meta` into Group 1 (`date + folder pill`) and Group 2 (`note-row-meta-tail`: `basis-auto grow shrink-0 max-w-full flex items-center justify-between gap-[6px]`). Tags (`max-w-[78px] truncate` + `+N`) and chips (`shrink-0 ml-auto`) stay on line 1 when space permits, or wrap together onto line 2 with chips right-aligned beside the wrapped tags.
+  - **v3 Indicator Chips & 3×2 Menu (`storage.ts`, `types/jivanlekh.ts`, `NoteList.tsx`, `SettingsView.tsx`)**: Reordered to `1 Left bar`, `2 Right bar`, `3 Top bar` (`3px` bar + `1.5px` gap, `h-[21.5px]`), `4 Bottom bar` (`3px` bar, `h-[20px]`), `5 Fill →` (new default, `h-[17px]`), `6 Fill ↑` (`h-[17px]`); removed all `"Tiny"` copy; added `border-2 border-[var(--jl-primary)]` active tile ring; added one-time idempotent name-based migration from v1 (`5..10`) and v2 (`1..6`) via `chipStyleMigratedV3`; preserved single-element hard-stop gradient + `padding-box` clip (zero white seam, solid 0%/100%).
+- **Row heights (Compact / Brief)**:
+  - Before (Part 7E–7G): Compact `56px` (`58px` pitch w/ `2px` divider), Brief `74px` (`76px` pitch).
+  - After: Compact `56px` (`58px` pitch) for styles 1/2/5/6, `~59px` Bottom bar, `~60.5px` Top bar; Brief `74px` (`76px` pitch) for styles 1/2/5/6, `~77px` Bottom bar, `~78.5px` Top bar. Single-row header saves ~`108px` of vertical height above the list.
+- **Verification**:
+  - `npm test`: 165/165 passed (25 test files)
+  - `npx tsc --noEmit`: ok
+  - `compile_applet` + `lint_applet`: ok
+  - Hygiene grep (`console.log`, `TODO`, `backdrop-blur-`, `transition-all`, `Tiny `): 0 matches in `src/`
+- **Files touched**:
+  - `src/types/jivanlekh.ts`
+  - `src/lib/storage.ts`
+  - `src/App.tsx`
+  - `src/components/ui/PageHeader.tsx`
+  - `src/components/NoteList.tsx`
+  - `src/components/SettingsView.tsx`
+  - `src/lib/__tests__/indicatorStylePart9.test.tsx`
+  - `src/lib/__tests__/part7eNotesListRedesign.test.tsx`
+  - `src/lib/__tests__/part7bCleanupAndTagAutocomplete.test.tsx`
+  - `docs/BUILD_LOG.md`

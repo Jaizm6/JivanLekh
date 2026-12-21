@@ -191,6 +191,7 @@ export interface WorkspaceSettings {
   compactNoteList?: boolean;
   indicatorStyle?: NoteIndicatorStyleId;
   chipStyleMigratedV2?: boolean;
+  chipStyleMigratedV3?: boolean;
   noteSortBy?: 'updated' | 'created' | 'title';
   noteSortDirection?: 'asc' | 'desc';
   notebookViewMode?: 'covers' | 'icons';
