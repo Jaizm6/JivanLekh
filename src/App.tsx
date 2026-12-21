@@ -615,6 +615,7 @@ function AppWorkspace({
     null
   );
   const [sortBy, setSortBy] = useState<NoteSortOrder>('updated');
+  const [sortDirection, setSortDirection] = useState<'asc' | 'desc'>('desc');
   const [focusMode, setFocusMode] = useState(false);
   const [mobileShowEditor, setMobileShowEditor] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -850,7 +851,7 @@ function AppWorkspace({
     useState<HTMLDivElement | null>(null);
   const [noteListSelectActive, setNoteListSelectActive] = useState(false);
   const [noteListDockPage, setNoteListDockPage] = useState<
-    'calendar' | 'tags' | 'notebooks' | 'pinned' | null
+    'calendar' | 'tags' | 'notebooks' | null
   >(null);
 
   const anyModalOpen = Boolean(
@@ -2635,13 +2636,17 @@ function AppWorkspace({
       ) {
         return a.sortIndex - b.sortIndex;
       }
+      const dir = sortDirection === 'asc' ? 1 : -1;
       if (sortBy === 'title') {
-        return (a.title || 'Untitled').localeCompare(b.title || 'Untitled');
+        const cmp = (a.title || 'Untitled').localeCompare(b.title || 'Untitled');
+        return dir === 1 ? cmp : -cmp;
       }
       if (sortBy === 'created') {
-        return Date.parse(b.createdAt) - Date.parse(a.createdAt);
+        const cmp = Date.parse(a.createdAt) - Date.parse(b.createdAt);
+        return dir === 1 ? cmp : -cmp;
       }
-      return Date.parse(b.updatedAt) - Date.parse(a.updatedAt);
+      const cmp = Date.parse(a.updatedAt) - Date.parse(b.updatedAt);
+      return dir === 1 ? cmp : -cmp;
     });
   }, [
     activeNotes,
@@ -2651,6 +2656,7 @@ function AppWorkspace({
     selectedColor,
     deferredSearchQuery,
     sortBy,
+    sortDirection,
   ]);
 
   const currentNote = useMemo(() => {
@@ -3064,6 +3070,42 @@ function AppWorkspace({
           : n
       ),
     }));
+  };
+
+  const handleBatchAddTag = (ids: string[], rawTag: string) => {
+    if (ids.length === 0) return;
+    const cleaned = rawTag.trim().replace(/^#+/, '');
+    if (!cleaned) return;
+    const targetKey = normalizeTagKey(cleaned);
+    const idSet = new Set(ids);
+    const nowIso = new Date().toISOString();
+    setWorkspace((prev) => {
+      const existingTag = prev.tags.find(
+        (t) => !t.deletedAt && normalizeTagKey(t.name) === targetKey
+      );
+      const canonicalName = existingTag ? existingTag.name : cleaned;
+      const nextTags = existingTag
+        ? prev.tags
+        : [
+            ...prev.tags,
+            {
+              id: `tag_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+              name: canonicalName,
+              createdAt: nowIso,
+              updatedAt: nowIso,
+              deletedAt: null,
+            },
+          ];
+      return {
+        ...prev,
+        tags: nextTags,
+        notes: prev.notes.map((n) => {
+          if (!idSet.has(n.id) || n.unreadable) return n;
+          if (n.tags.some((t) => normalizeTagKey(t) === targetKey)) return n;
+          return { ...n, tags: [...n.tags, canonicalName], updatedAt: nowIso };
+        }),
+      };
+    });
   };
 
   const handleBatchSoftDeleteNotes = (ids: string[]) => {
@@ -3946,9 +3988,20 @@ function AppWorkspace({
             resolvedNotebookId = findOrCreateNotebook(item.notebookName);
           }
 
-          const noteTags = options.preserveTags
-            ? Array.from(new Set(item.tags))
-            : [];
+          const baseTags = options.preserveTags ? item.tags : [];
+          const extra = options.extraTags ?? [];
+          const noteTagKeys = new Set<string>();
+          const noteTags: string[] = [];
+          for (const raw of [...baseTags, ...extra]) {
+            const clean = raw.trim().replace(/^#+/, '');
+            const k = normalizeTagKey(clean);
+            if (!clean || !k || noteTagKeys.has(k)) continue;
+            noteTagKeys.add(k);
+            const canonical = nextTags.find(
+              (t) => !t.deletedAt && normalizeTagKey(t.name) === k
+            )?.name;
+            noteTags.push(canonical ?? clean);
+          }
           noteTags.forEach(ensureTag);
 
           const id = `note_imp_${Date.now()}_${idx}_${Math.random().toString(36).slice(2, 6)}`;
@@ -4555,39 +4608,6 @@ function AppWorkspace({
                         : 'hidden'
                     }
                   />
-                  {!noteListSelectActive && (
-                    <>
-                      <div className="relative flex-1 min-w-0">
-                        <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                        <input
-                          ref={searchInputRef}
-                          type="text"
-                          value={searchQuery}
-                          onChange={(e) => setSearchQuery(e.target.value)}
-                          placeholder="Search in Notes"
-                          className="w-full h-9 pl-8.5 pr-7 rounded-full border border-slate-200/85 dark:border-zinc-800 bg-white/95 dark:bg-zinc-900/95 jl-surface text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500/80 transition shadow-xs"
-                        />
-                        {searchQuery && (
-                          <button
-                            type="button"
-                            onClick={() => setSearchQuery('')}
-                            aria-label="Clear search"
-                            className="w-5 h-5 rounded-full hover:bg-slate-200 dark:hover:bg-zinc-700 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 flex items-center justify-center absolute right-1.5 top-1/2 -translate-y-1/2"
-                          >
-                            <X className="w-3 h-3" />
-                          </button>
-                        )}
-                      </div>
-                      <button
-                        type="button"
-                        onClick={handleCreateNote}
-                        className="h-9 px-3.5 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1 whitespace-nowrap shrink-0 shadow-sm m3-spring active:scale-92"
-                      >
-                        <Plus className="w-3.5 h-3.5 stroke-[2.5]" />
-                        New
-                      </button>
-                    </>
-                  )}
                 </>
               ) : (
                 <div className="flex items-center gap-2 min-w-0">
@@ -4600,97 +4620,6 @@ function AppWorkspace({
                   >
                     <ArrowLeft className="w-4 h-4 stroke-[2.2]" />
                   </button>
-                  <div className="flex items-center gap-2 min-w-0">
-                    {activeSection === 'sync_backup' && (
-                      <M3Shape
-                        shape="cookie"
-                        className="w-7.5 h-7.5 shrink-0"
-                        fillClassName="text-sky-100 dark:text-sky-950/90"
-                      >
-                        <RefreshCw className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400" />
-                      </M3Shape>
-                    )}
-                    {activeSection === 'settings' && (
-                      <M3Shape
-                        shape="flower"
-                        className="w-7.5 h-7.5 shrink-0"
-                        fillClassName="text-emerald-100 dark:text-emerald-950/90"
-                      >
-                        <Settings className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
-                      </M3Shape>
-                    )}
-                    {activeSection === 'bin' && (
-                      <M3Shape
-                        shape="gem"
-                        className="w-7.5 h-7.5 shrink-0"
-                        fillClassName="text-rose-100 dark:text-rose-950/90"
-                      >
-                        <Trash2 className="w-3.5 h-3.5 text-rose-500" />
-                      </M3Shape>
-                    )}
-                    {activeSection === 'reminders' && (
-                      <M3Shape
-                        shape="flower"
-                        className="w-7.5 h-7.5 shrink-0"
-                        fillClassName="text-amber-100 dark:text-amber-950/90"
-                      >
-                        <Bell className="w-3.5 h-3.5 text-amber-500" />
-                      </M3Shape>
-                    )}
-                    {activeSection === 'notebooks_manager' && (
-                      <M3Shape
-                        shape="clover"
-                        className="w-7.5 h-7.5 shrink-0"
-                        fillClassName="text-indigo-100 dark:text-indigo-950/90"
-                      >
-                        <BookOpen className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
-                      </M3Shape>
-                    )}
-                    {activeSection === 'tags_manager' && (
-                      <M3Shape
-                        shape="soft-burst"
-                        className="w-7.5 h-7.5 shrink-0"
-                        fillClassName="text-teal-100 dark:text-teal-950/90"
-                      >
-                        <Tag className="w-3.5 h-3.5 text-teal-600 dark:text-teal-400" />
-                      </M3Shape>
-                    )}
-                    {activeSection === 'day_notes' && (
-                      <M3Shape
-                        shape="arch"
-                        className="w-7.5 h-7.5 shrink-0"
-                        fillClassName="text-emerald-100 dark:text-emerald-950/90"
-                      >
-                        <Calendar className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
-                      </M3Shape>
-                    )}
-                    {activeSection === 'knowledge_graph' && (
-                      <M3Shape
-                        shape="pentagon"
-                        className="w-7.5 h-7.5 shrink-0"
-                        fillClassName="text-indigo-100 dark:text-indigo-950/90"
-                      >
-                        <Network className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
-                      </M3Shape>
-                    )}
-                    <span className="font-display text-sm sm:text-[15px] font-extrabold tracking-tight text-slate-800 dark:text-zinc-100 truncate select-none">
-                      {activeSection === 'sync_backup'
-                        ? 'Sync & Backup'
-                        : activeSection === 'settings'
-                          ? 'Settings'
-                          : activeSection === 'bin'
-                            ? 'Bin (30 days)'
-                            : activeSection === 'notebooks_manager'
-                              ? 'Notebooks Manager'
-                              : activeSection === 'tags_manager'
-                                ? 'Tags Manager'
-                                : activeSection === 'day_notes'
-                                  ? 'Day Notes (Daily Journal)'
-                                  : activeSection === 'knowledge_graph'
-                                    ? 'Knowledge Graph & Relation Map'
-                                    : 'Reminders'}
-                    </span>
-                  </div>
                 </div>
               )}
             </div>
@@ -5090,15 +5019,30 @@ function AppWorkspace({
                   }
                   selectedNoteId={currentNote?.id ?? null}
                   sortBy={sortBy}
+                  sortDirection={sortDirection}
                   compact={compactNoteList}
                   indicatorStyle={indicatorStyle}
                   hideNoteTitle={Boolean(workspace.settings?.hideNoteTitle)}
                   privacyMode={Boolean(workspace.settings?.privacyMode)}
+                  searchQuery={searchQuery}
+                  onSearchChange={setSearchQuery}
                   onToggleCompact={handleToggleCompactNoteList}
                   onIndicatorStyleChange={handleChangeIndicatorStyle}
                   onSortChange={(nextSort) => {
                     setSortBy(nextSort);
+                    setSortDirection(nextSort === 'title' ? 'asc' : 'desc');
                     // Clear manual sortIndex overrides when user explicitly picks a sort order
+                    setWorkspace((prev) => ({
+                      ...prev,
+                      notes: prev.notes.map((n) =>
+                        typeof n.sortIndex === 'number'
+                          ? { ...n, sortIndex: undefined }
+                          : n
+                      ),
+                    }));
+                  }}
+                  onSortDirectionChange={(nextDir) => {
+                    setSortDirection(nextDir);
                     setWorkspace((prev) => ({
                       ...prev,
                       notes: prev.notes.map((n) =>
@@ -5123,6 +5067,7 @@ function AppWorkspace({
                   }}
                   onSoftDeleteNote={handleSoftDeleteNote}
                   onBatchUpdateNotes={handleBatchUpdateNotes}
+                  onBatchAddTag={handleBatchAddTag}
                   onBatchDuplicateNotes={handleBatchDuplicateNotes}
                   onBatchMergeNotes={handleBatchMergeNotes}
                   onBatchSoftDeleteNotes={handleBatchSoftDeleteNotes}

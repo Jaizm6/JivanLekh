@@ -2864,6 +2864,7 @@ export interface ParsedNotesImportOptions {
   targetNotebookId: string | null;
   autoCreateNotebooks: boolean;
   preserveTags: boolean;
+  extraTags?: string[];
   onProgress?: (processed: number, total: number) => void;
   isCancelled?: () => boolean;
 }

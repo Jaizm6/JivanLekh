@@ -122,24 +122,40 @@ export function DayNotesCalendarView({
       data-stitch-zone="craft"
       className="flex-1 flex flex-col min-w-0 h-full jl-panel-bg overflow-y-auto"
     >
-      {/* Eyebrow + Large Title Journal Header */}
-      <div className="px-4 sm:px-5 pt-4 pb-3 border-b jl-panel-card jl-stitch-divider">
-        <PageHeader
-          eyebrow="Journal"
-          title="Day Notes"
-          subtitle="Select any date on the calendar to view or write that day's journal entry."
-          actions={
-            <button
-              type="button"
-              onClick={() => onOpenOrCreateDayNote(todayIso)}
-              className="min-h-[44px] px-4 rounded-xl jl-primary-btn text-xs font-semibold inline-flex items-center gap-1.5 shadow-2xs"
-            >
-              <Sparkles className="w-3.5 h-3.5" />
-              <span>Today ({todayIso})</span>
-            </button>
-          }
-        />
-      </div>
+      <PageHeader
+        title="Day Notes"
+        count={notes.filter((n) => !n.deletedAt).length}
+        subtitle="Select any date to view or write that day's journal entry."
+        primaryAction={{
+          label: 'Today',
+          icon: <Sparkles className="w-3.5 h-3.5" />,
+          onClick: () => onOpenOrCreateDayNote(todayIso),
+          ariaLabel: `Open today (${todayIso})`,
+        }}
+        menuSections={[
+          {
+            id: 'view',
+            label: 'View',
+            items: [
+              {
+                id: 'view_week',
+                label: 'Week strip',
+                role: 'menuitemradio',
+                checked: !showFullMonth,
+                onSelect: () => setShowFullMonth(false),
+              },
+              {
+                id: 'view_month',
+                label: 'Full month',
+                role: 'menuitemradio',
+                checked: showFullMonth,
+                onSelect: () => setShowFullMonth(true),
+              },
+            ],
+          },
+        ]}
+        menuAriaLabel="Calendar options"
+      />
 
       {/* Main Content Grid */}
       <div className="p-3 sm:p-5 max-w-5xl w-full mx-auto grid grid-cols-1 lg:grid-cols-12 gap-4">

@@ -194,10 +194,9 @@ function SettingsSubpageHeader({
 }) {
   return (
     <PageHeader
-      eyebrow="Settings"
       title={title}
       actions={actions}
-      className="pb-1"
+      className="px-0 sm:px-0 pt-0 pb-2"
     />
   );
 }
@@ -1139,29 +1138,16 @@ export function SettingsView({
         {activeSection === null ? (
           /* ===================== JIVANOS SETTINGS HUB ===================== */
           <div className="space-y-3.5 w-full min-w-0 m3-page-enter">
-            <PageHeader eyebrow="Preferences" title="Settings" />
-            {/* Pill Search Bar */}
-            <div className="h-11 px-3.5 rounded-full jl-panel-card jl-stitch-ui border flex items-center gap-2.5 shadow-2xs focus-within:ring-2 focus-within:ring-[var(--jl-primary)]/25 focus-within:border-[var(--jl-primary)] transition">
-              <Search className="w-4 h-4 text-slate-400 shrink-0 pointer-events-none" />
-              <input
-                type="text"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search settings"
-                aria-label="Search settings"
-                className="w-full h-full bg-transparent border-0 text-[14px] text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 outline-none"
-              />
-              {searchQuery && (
-                <button
-                  type="button"
-                  onClick={() => setSearchQuery('')}
-                  aria-label="Clear search"
-                  className="w-6 h-6 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700 flex items-center justify-center shrink-0"
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
-              )}
-            </div>
+            <PageHeader
+              title="Settings"
+              search={{
+                value: searchQuery,
+                onChange: setSearchQuery,
+                placeholder: 'Search settings',
+                ariaLabel: 'Search settings',
+              }}
+              className="px-0 sm:px-0 pt-0 pb-2"
+            />
 
             {searchQuery.trim() ? (
               filteredRows.length === 0 ? (
@@ -2654,6 +2640,7 @@ export function SettingsView({
               <NotesImporterPanel
                 notes={workspace.notes}
                 notebooks={workspace.notebooks}
+                tags={workspace.tags}
                 onImportWorkspace={onImportWorkspace}
                 onImportParsedNotes={onImportParsedNotes}
                 onUndoImportBatch={onUndoImportBatch}

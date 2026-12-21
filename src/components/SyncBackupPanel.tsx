@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { KeyRound, Loader2 } from 'lucide-react';
+import { KeyRound, Loader2, RefreshCw } from 'lucide-react';
+import { PageHeader } from './ui/PageHeader';
 import type {
   BackupDestinationId,
   BackupFeedbackState,
@@ -418,9 +419,54 @@ export function SyncBackupPanel({
   return (
     <div
       data-stitch-override="off"
-      className="flex-1 overflow-y-auto jl-panel-bg p-3.5 sm:p-6"
+      className="flex-1 overflow-y-auto jl-panel-bg"
     >
-      <div className="max-w-3xl mx-auto space-y-5">
+      <div className="max-w-3xl mx-auto">
+        <PageHeader
+          title="Sync & Backup"
+          subtitle={activeName}
+          primaryAction={
+            isAutoSyncActive
+              ? {
+                  label: runtimeStatus === 'syncing' ? 'Syncing…' : 'Sync Now',
+                  icon: (
+                    <RefreshCw
+                      className={`w-3.5 h-3.5 ${
+                        runtimeStatus === 'syncing' ? 'animate-spin motion-reduce:animate-none' : ''
+                      }`}
+                    />
+                  ),
+                  disabled: runtimeStatus === 'syncing',
+                  onClick: onSyncNow,
+                }
+              : undefined
+          }
+          menuAriaLabel="Sync and backup options"
+          menuSections={[
+            {
+              id: 'sync_backup_actions',
+              label: 'Actions',
+              items: [
+                {
+                  id: 'sync_rules',
+                  label: 'Sync Rules',
+                  onSelect: onOpenSyncRules,
+                },
+                {
+                  id: 'backup_rules',
+                  label: 'Backup Rules',
+                  onSelect: onOpenBackupRules,
+                },
+                {
+                  id: 'backup_local',
+                  label: 'Back up to Device',
+                  onSelect: () => onBackupDestination('local_device'),
+                },
+              ],
+            },
+          ]}
+        />
+        <div className="p-3.5 sm:p-6 space-y-5">
         {/* (1) Status card */}
         <SyncBackupStatusCard
           syncProviderName={activeName}
@@ -496,6 +542,7 @@ export function SyncBackupPanel({
           onOpenBackupRules={onOpenBackupRules}
           onOpenDiagnostics={onOpenDiagnostics}
         />
+        </div>
       </div>
     </div>
   );

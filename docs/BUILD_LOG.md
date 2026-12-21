@@ -327,3 +327,40 @@
   - `package-lock.json`
   - `docs/BUILD_LOG.md`
 
+## 2026-12-21 — PART 7B — Note list cleanup, consistent headers, tag autocomplete
+
+- **What changed**:
+  - **Pinned = Sort, Not Section**: Pinned notes now always sort first across every sort order (`updated`, `created`, `title`, ascending/descending) while keeping user `sortIndex` order (`src/App.tsx`, `src/components/NoteList.tsx`). Removed `"PINNED · n"` and `"ALL"` section header cards; the pin icon on the card is the sole marker.
+  - **Bottom Navigation**: Simplified to 4 tabs (**Notes**, **Notebooks**, **Tags**, **Calendar**) with visible labels and `48px` touch targets; removed Pinned and Starred tabs while preserving those data fields as filters.
+  - **Single `⋮` Filter/Sort/View Menu**: Consolidated Show (`All`, `Pinned`, `Starred`, `Checklists`, `Media`, `Locked`), Sort (with asc/desc), View (`Compact rows`, `Indicator: Style 5..10`), and Actions (`Select notes`) into `PageHeader`'s `⋮` menu, replacing the chip row and toolbar icon bar. Shows a single dismissible active-filter chip under search when filtered.
+  - **Shared Flat `PageHeader`**: Rebuilt `src/components/ui/PageHeader.tsx` (flat, token-based, no blur, CSS-only motion) and applied it consistently across Notes, Notebooks, Tags, Day Notes Calendar, Knowledge Graph, Reminders, Settings (hub + subpages), Trash Bin, and Sync & Backup; removed duplicate search/`+ New`/slab title controls from the top bar in `src/App.tsx`.
+  - **Notebooks & Tags Kept Separate**: Rendered the notebook as a colored chip with `<Folder>` icon and tags as separate plain `#text` on `NoteCard`, separated `Notebooks` and `Tags` groups in search suggestions/filters, and renamed `"Color Labels"` to `"Note Colors"`.
+  - **Tag Input Autocomplete**: Added metadata-only WeakMap-cached tag index (`src/lib/tagIndex.ts`, `< 30 ms` for 5,000 notes) and compact dropdown (`src/components/ui/TagAutocompleteInput.tsx` with prefix-first / contains-second matching, case-insensitive `#`-stripped search, exclusion of existing tags, max 6 rows, recent 6 on empty focus, `Create` row, keyboard navigation, and `visualViewport` auto-flip). Wired into `NoteEditor`, `NoteList` batch Tag, `NotesImporterPanel` (`extraTags` wired in `notesImporter.ts` and `App.tsx`), and `NotebooksTagsManagerView`.
+  - **`+attr` Relocation**: Renamed to **Custom fields & links**, removed the inline `+ attr` trigger button from `NoteEditor`, and placed the trigger inside `More` and `Note Properties` without deleting any attribute data or editing features.
+  - **Tests**: Updated `motionSystem.test.tsx`, `taxonomyAndMdzPart7.test.tsx`, and `indicatorStylePart9.test.tsx`; added `src/lib/__tests__/part7bCleanupAndTagAutocomplete.test.tsx` (6 tests).
+- **Verification**:
+  - `npm test`: 146/146 passed (21 test files)
+  - `npx tsc --noEmit`: ok
+  - `npm run build`: ok
+- **NOT DONE**: None.
+- **Files touched**:
+  - `src/lib/tagIndex.ts`
+  - `src/components/ui/PageHeader.tsx`
+  - `src/components/ui/TagAutocompleteInput.tsx`
+  - `src/components/NoteList.tsx`
+  - `src/components/NoteEditor.tsx`
+  - `src/lib/notesImporter.ts`
+  - `src/App.tsx`
+  - `src/components/DayNotesCalendarView.tsx`
+  - `src/components/KnowledgeGraphView.tsx`
+  - `src/components/RemindersView.tsx`
+  - `src/components/TrashBinView.tsx`
+  - `src/components/SyncBackupPanel.tsx`
+  - `src/components/SettingsView.tsx`
+  - `src/components/NotebooksTagsManagerView.tsx`
+  - `src/components/NotesImporterPanel.tsx`
+  - `src/lib/__tests__/motionSystem.test.tsx`
+  - `src/lib/__tests__/taxonomyAndMdzPart7.test.tsx`
+  - `src/lib/__tests__/indicatorStylePart9.test.tsx`
+  - `src/lib/__tests__/part7bCleanupAndTagAutocomplete.test.tsx`
+  - `docs/BUILD_LOG.md`

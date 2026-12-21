@@ -385,13 +385,18 @@ describe('Part 7 — Notebooks, tags, note list & calendar fixes', () => {
         />
       );
 
-      // Eyebrow + large title PageHeader
-      expect(container.textContent).toContain('Library');
+      // Flat shared PageHeader (no eyebrow slab)
+      expect(container.querySelector('[data-testid="page-header"]')).toBeTruthy();
       expect(container.textContent).toContain('Notebooks');
 
-      // Switch to List layout
-      const listToggle = container.querySelector('button[aria-label="List view"]');
-      expect(listToggle?.className).toContain('min-h-[44px]');
+      // Switch to List layout via ⋮ overflow menu
+      const nbMenuBtn = container.querySelector('button[aria-label="Notebooks options"]');
+      expect(nbMenuBtn).toBeTruthy();
+      clickEl(nbMenuBtn);
+      const listToggle = Array.from(
+        container.querySelectorAll('[role="menuitemradio"]')
+      ).find((el) => el.textContent?.includes('List view'));
+      expect(listToggle).toBeTruthy();
       clickEl(listToggle);
 
       // Row shows stitched row details: non-trashed count + Updated date + pinned count
@@ -474,14 +479,20 @@ describe('Part 7 — Notebooks, tags, note list & calendar fixes', () => {
         )
       );
 
-      // Sort by Recent use -> Work (Dec 15) appears before OlderUsed (Dec 5)
-      const recentSortBtn = findButtonByText('Recent use');
+      // Sort by Recent use via ⋮ menu -> Work (Dec 15) appears before OlderUsed (Dec 5)
+      clickEl(container.querySelector('button[aria-label="Tags options"]'));
+      const recentSortBtn = Array.from(
+        container.querySelectorAll('[role="menuitemradio"]')
+      ).find((el) => el.textContent?.includes('Recent use'));
       clickEl(recentSortBtn);
       const recentMap = computeTagRecentUseMap(notes);
       expect(recentMap['work']).toBeGreaterThan(recentMap['olderused']);
 
-      // Merge duplicates confirmation
-      const mergeDupBtn = findButtonByText('Merge duplicates');
+      // Merge duplicates confirmation via ⋮ menu
+      clickEl(container.querySelector('button[aria-label="Tags options"]'));
+      const mergeDupBtn = Array.from(
+        container.querySelectorAll('[role="menuitem"]')
+      ).find((el) => el.textContent?.includes('Merge duplicates'));
       expect(mergeDupBtn).toBeTruthy();
       clickEl(mergeDupBtn);
       expect(document.body.textContent).toContain('Merge case-duplicate tags?');
@@ -491,11 +502,19 @@ describe('Part 7 — Notebooks, tags, note list & calendar fixes', () => {
       clickEl(confirmMergeBtn);
       expect(onMergeDuplicateTags).toHaveBeenCalledTimes(1);
 
-      // Filter Unused tags and bulk delete with confirm
-      const unusedBtn = findButtonByText('Unused tags');
+      // Filter Unused tags and bulk delete with confirm via ⋮ menu
+      clickEl(container.querySelector('button[aria-label="Tags options"]'));
+      const unusedBtn = Array.from(
+        container.querySelectorAll('[role="menuitemradio"]')
+      ).find((el) => el.textContent?.includes('Unused tags'));
       clickEl(unusedBtn);
       expect(container.textContent).toContain('OrphanTag');
-      const deleteUnusedBtn = findButtonByText('Delete unused');
+      // Dismissible active-filter chip appears under search
+      expect(container.querySelector('button[aria-label="Clear Unused tags filter"]')).toBeTruthy();
+      clickEl(container.querySelector('button[aria-label="Tags options"]'));
+      const deleteUnusedBtn = Array.from(
+        container.querySelectorAll('[role="menuitem"]')
+      ).find((el) => el.textContent?.includes('Delete unused'));
       clickEl(deleteUnusedBtn);
       expect(document.body.textContent).toContain('Delete 1 unused tag?');
       const confirmDeleteBtn = Array.from(document.body.querySelectorAll('button')).find(
@@ -556,35 +575,46 @@ describe('Part 7 — Notebooks, tags, note list & calendar fixes', () => {
       });
       expect(onSelectNote).toHaveBeenCalledWith('n_pin_1');
 
-      // Quick filter chips: Checklists, Media, Vaulted, All
-      clickEl(findButtonByText('Checklists'));
+      // Filters via single ⋮ menu: Checklists, Media, Locked + single dismissible chip
+      const openNotesMenu = () =>
+        clickEl(container.querySelector('button[aria-label="Notes options"]'));
+      const pickMenuItem = (label: string) => {
+        const el = Array.from(
+          container.querySelectorAll('[role="menuitemradio"], [role="menuitemcheckbox"]')
+        ).find((item) => item.textContent?.trim() === label);
+        clickEl(el);
+      };
+
+      openNotesMenu();
+      pickMenuItem('Checklists');
       expect(Array.from(container.querySelectorAll('h3')).map((h) => h.textContent)).toEqual([
         'Pinned Note',
       ]);
+      expect(container.querySelector('button[aria-label="Clear Checklists filter"]')).toBeTruthy();
 
-      clickEl(findButtonByText('Media'));
+      openNotesMenu();
+      pickMenuItem('Media');
       expect(Array.from(container.querySelectorAll('h3')).map((h) => h.textContent)).toEqual([
         'Sketch Note',
       ]);
 
-      // Reset filters via All chip, then test Vaulted chip
-      const filterChipsGroup = container.querySelector('[aria-label="Quick note filters"]');
-      const allChip = Array.from(filterChipsGroup!.querySelectorAll('button')).find(
-        (b) => b.textContent === 'All'
-      );
-      clickEl(allChip);
+      // Clear via dismissible chip returns to All
+      clickEl(container.querySelector('button[aria-label="Clear Media filter"]'));
       expect(container.querySelectorAll('h3').length).toBe(4);
 
-      clickEl(findButtonByText('Vaulted'));
+      openNotesMenu();
+      pickMenuItem('Locked');
       expect(Array.from(container.querySelectorAll('h3')).map((h) => h.textContent)).toEqual([
         'Vaulted Note',
       ]);
 
-      clickEl(allChip);
+      openNotesMenu();
+      pickMenuItem('All');
       expect(container.querySelectorAll('h3').length).toBe(4);
 
-      // Multi-select + sticky bottom selection bar ("3 selected" + actions)
-      clickEl(container.querySelector('button[aria-label="Toggle multi-select mode"]'));
+      // Multi-select via ⋮ menu -> Select notes + sticky bottom selection bar
+      openNotesMenu();
+      pickMenuItem('Select notes');
       const noteRows = Array.from(container.querySelectorAll('.jl-note-row[role="button"]'));
       clickEl(noteRows[0]);
       clickEl(noteRows[1]);
@@ -615,7 +645,8 @@ describe('Part 7 — Notebooks, tags, note list & calendar fixes', () => {
       expect(onBatchMergeNotes).toHaveBeenCalledWith(['n_pin_1', 'n_reg_1', 'n_media']);
 
       // Re-enter select mode and test Duplicate + Bin
-      clickEl(container.querySelector('button[aria-label="Toggle multi-select mode"]'));
+      openNotesMenu();
+      pickMenuItem('Select notes');
       clickEl(container.querySelectorAll('.jl-note-row[role="button"]')[0]);
       clickEl(
         Array.from(
@@ -624,7 +655,8 @@ describe('Part 7 — Notebooks, tags, note list & calendar fixes', () => {
       );
       expect(onBatchDuplicateNotes).toHaveBeenCalledWith(['n_pin_1']);
 
-      clickEl(container.querySelector('button[aria-label="Toggle multi-select mode"]'));
+      openNotesMenu();
+      pickMenuItem('Select notes');
       clickEl(container.querySelectorAll('.jl-note-row[role="button"]')[0]);
       clickEl(
         Array.from(

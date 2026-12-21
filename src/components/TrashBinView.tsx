@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
-import { ArrowLeft, Bell, BookOpen, FileText, RotateCcw, Trash2 } from 'lucide-react';
+import { Bell, BookOpen, FileText, RotateCcw, Trash2 } from 'lucide-react';
 import type { NotebookItem, NoteItem, ReminderItem } from '../types/jivanlekh';
 import { getRemainingTrashDays } from '../lib/syncMerge';
+import { PageHeader } from './ui/PageHeader';
 
 interface Props {
   deletedNotes: NoteItem[];
@@ -40,48 +41,61 @@ export function TrashBinView({
     deletedNotes.length + deletedNotebooks.length + deletedReminders.length;
 
   return (
-    <div className="flex-1 overflow-y-auto bg-slate-50 dark:bg-slate-950 p-4 sm:p-6">
-      <div className="max-w-3xl mx-auto space-y-5">
-        <div className="flex items-center justify-between gap-3 flex-wrap">
-          <p className="text-xs text-slate-500 dark:text-slate-400">
-            Deleted notes and notebooks remain recoverable for 30 days across synced devices before auto-purging.
-          </p>
+    <div className="flex-1 overflow-y-auto jl-panel-bg">
+      <div className="max-w-3xl mx-auto flex flex-col">
+        <PageHeader
+          title="Bin"
+          count={totalCount}
+          subtitle="Recoverable for 30 days before auto-purging."
+          menuAriaLabel="Bin options"
+          menuSections={
+            totalCount > 0
+              ? [
+                  {
+                    id: 'bin_actions',
+                    label: 'Actions',
+                    items: [
+                      {
+                        id: 'empty_bin',
+                        label: 'Empty Bin',
+                        icon: <Trash2 className="w-3.5 h-3.5" />,
+                        destructive: true,
+                        onSelect: () => setConfirmEmpty(true),
+                      },
+                    ],
+                  },
+                ]
+              : undefined
+          }
+        />
 
-          {totalCount > 0 && (
+        <div className="px-3.5 sm:px-5 py-4 space-y-4">
+        {totalCount > 0 && confirmEmpty && (
+          <div className="p-3 rounded-xl border border-[var(--jl-danger)]/40 bg-[var(--jl-surface-card)] flex items-center justify-between gap-2 flex-wrap">
+            <span className="text-xs font-semibold text-[var(--jl-heading)]">
+              Permanently delete {totalCount} item{totalCount === 1 ? '' : 's'}?
+            </span>
             <div className="flex items-center gap-2 shrink-0">
-              {confirmEmpty ? (
-                <>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onEmptyBin();
-                      setConfirmEmpty(false);
-                    }}
-                    className="h-8 px-3 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold whitespace-nowrap"
-                  >
-                    Confirm Empty ({totalCount})
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setConfirmEmpty(false)}
-                    className="h-8 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200"
-                  >
-                    Cancel
-                  </button>
-                </>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => setConfirmEmpty(true)}
-                  className="h-8 px-3 rounded-lg border border-rose-200 dark:border-rose-900 bg-rose-50/70 dark:bg-rose-950/30 hover:bg-rose-100 dark:hover:bg-rose-900/40 text-rose-700 dark:text-rose-300 text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                  Empty Bin
-                </button>
-              )}
+              <button
+                type="button"
+                onClick={() => {
+                  onEmptyBin();
+                  setConfirmEmpty(false);
+                }}
+                className="min-h-[36px] px-3 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold whitespace-nowrap"
+              >
+                Confirm Empty ({totalCount})
+              </button>
+              <button
+                type="button"
+                onClick={() => setConfirmEmpty(false)}
+                className="min-h-[36px] px-3 rounded-lg border border-[var(--jl-outline-variant)] bg-[var(--jl-surface-container)] text-xs font-semibold text-[var(--jl-on-surface)]"
+              >
+                Cancel
+              </button>
             </div>
-          )}
-        </div>
+          </div>
+        )}
 
         {totalCount === 0 ? (
           <div className="p-10 rounded-xl border border-dashed border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-center space-y-1.5">
@@ -253,6 +267,7 @@ export function TrashBinView({
             })}
           </div>
         )}
+        </div>
       </div>
 
       {/* Permanent Delete Confirmation Modal */}

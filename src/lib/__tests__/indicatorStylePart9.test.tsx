@@ -323,16 +323,16 @@ describe('Indicator style (options 5–10, default 6)', () => {
     ).toBe('6');
 
     const triggerBtn = container.querySelector(
-      'button[aria-label="Indicator style"]'
+      'button[aria-label="Notes options"]'
     ) as HTMLButtonElement;
     act(() => {
       triggerBtn.click();
     });
     const menuItems = Array.from(
       container.querySelectorAll(
-        '[role="menu"][aria-label="Indicator style"] [role="menuitemradio"]'
+        '[role="menu"][aria-label="Notes options"] [role="menuitemradio"]'
       )
-    );
+    ).filter((el) => el.textContent?.startsWith('Indicator: '));
     act(() => {
       (menuItems[3] as HTMLButtonElement).click(); // 8 Tiny fill
     });
@@ -369,20 +369,23 @@ describe('Indicator style (options 5–10, default 6)', () => {
       );
     });
 
-    // 1. Open Indicator style popover next to Filter / Compact
+    // 1. Open unified Notes ⋮ menu and inspect Indicator style options
     const triggerBtn = container.querySelector(
-      'button[aria-label="Indicator style"]'
+      'button[aria-label="Notes options"]'
     ) as HTMLButtonElement;
     expect(triggerBtn).toBeTruthy();
     act(() => {
       triggerBtn.click();
     });
 
-    const menuItems = Array.from(
-      container.querySelectorAll('[role="menu"][aria-label="Indicator style"] [role="menuitemradio"]')
-    );
+    const getIndicatorItems = () =>
+      Array.from(
+        container.querySelectorAll('[role="menu"][aria-label="Notes options"] [role="menuitemradio"]')
+      ).filter((el) => el.textContent?.startsWith('Indicator: '));
+
+    const menuItems = getIndicatorItems();
     expect(menuItems.map((el) => el.textContent)).toEqual(
-      NOTE_INDICATOR_STYLES.map((s) => s.label)
+      NOTE_INDICATOR_STYLES.map((s) => `Indicator: ${s.label}`)
     );
     expect(menuItems[1].getAttribute('aria-checked')).toBe('true'); // 6 Fill ->
 
@@ -391,21 +394,14 @@ describe('Indicator style (options 5–10, default 6)', () => {
     });
     expect(onIndicatorStyleChange).toHaveBeenCalledWith(9);
 
-    // 2. Open Filter & Sort SwipeableSheet and select 10 Tiny bottom bar
-    const filterBtn = container.querySelector(
-      'button[aria-label="Open filter and sort sheet"]'
-    ) as HTMLButtonElement;
+    // 2. Re-open Notes ⋮ menu and select 10 Tiny bottom bar
     act(() => {
-      filterBtn.click();
+      triggerBtn.click();
     });
-    const sheetRadios = Array.from(
-      document.body.querySelectorAll(
-        '[role="dialog"][aria-label="Filter and Sort Notes"] [role="radiogroup"][aria-label="Indicator style"] [role="radio"]'
-      )
-    );
-    expect(sheetRadios.length).toBe(6);
+    const reopenedItems = getIndicatorItems();
+    expect(reopenedItems.length).toBe(6);
     act(() => {
-      (sheetRadios[5] as HTMLButtonElement).click(); // 10 Tiny bottom bar
+      (reopenedItems[5] as HTMLButtonElement).click(); // 10 Tiny bottom bar
     });
     expect(onIndicatorStyleChange).toHaveBeenCalledWith(10);
 

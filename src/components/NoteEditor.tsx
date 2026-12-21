@@ -162,6 +162,8 @@ import {
 } from '../lib/nativeBridge';
 import { JivanlekhLogo } from './JivanlekhLogo';
 import { TooltipHint } from './TooltipHint';
+import { TagAutocompleteInput } from './ui/TagAutocompleteInput';
+import { resolveCanonicalTagToAdd } from '../lib/tagIndex';
 
 const NOTE_PAPER_STYLE_OPTIONS: Array<{
   id: NotePaperStyle;
@@ -2206,24 +2208,24 @@ export const NoteEditor = React.memo(function NoteEditor({
     }
   };
 
+  const addTagDirect = (rawInput: string) => {
+    const resolved = resolveCanonicalTagToAdd(
+      rawInput,
+      tags,
+      allNotes,
+      note.tags
+    );
+    if (!resolved) {
+      setTagDraft('');
+      return;
+    }
+    onUpdateNote(note.id, { tags: [...note.tags, resolved.name] });
+    setTagDraft('');
+  };
+
   const handleAddTag = (e: React.FormEvent) => {
     e.preventDefault();
-    const rawCleaned = tagDraft.trim().replace(/^#+/, '');
-    if (!rawCleaned) {
-      setTagDraft('');
-      return;
-    }
-    const cleanedLower = rawCleaned.toLowerCase();
-    if (note.tags.some((t) => t.toLowerCase() === cleanedLower)) {
-      setTagDraft('');
-      return;
-    }
-    const existingTag = tags.find(
-      (t) => !t.deletedAt && t.name.toLowerCase() === cleanedLower
-    );
-    const canonicalName = existingTag ? existingTag.name : rawCleaned;
-    onUpdateNote(note.id, { tags: [...note.tags, canonicalName] });
-    setTagDraft('');
+    addTagDirect(tagDraft);
   };
 
   const handleRemoveTag = (tag: string) => {
@@ -3201,6 +3203,34 @@ export const NoteEditor = React.memo(function NoteEditor({
                     </span>
                     {showProperties && <Check className="w-3 h-3 shrink-0" />}
                   </button>
+
+                  {!isReadOnly && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowAttrForm(true);
+                        setShowProperties(true);
+                        setShowMoreMenu(false);
+                      }}
+                      className={`px-2.5 py-1.5 rounded-lg text-left flex items-center justify-between gap-1 transition-colors ${
+                        showAttrForm
+                          ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300'
+                          : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100/80 dark:hover:bg-slate-800'
+                      }`}
+                    >
+                      <span className="inline-flex items-center gap-2 min-w-0">
+                        <Tag className="w-3.5 h-3.5 shrink-0" />
+                        <span className="truncate font-medium">
+                          Custom fields &amp; links
+                        </span>
+                      </span>
+                      {(note.attributes ?? []).length > 0 && (
+                        <span className="text-[10px] font-mono text-slate-400 shrink-0">
+                          {(note.attributes ?? []).length}
+                        </span>
+                      )}
+                    </button>
+                  )}
 
                   <button
                     type="button"
@@ -5342,14 +5372,26 @@ export const NoteEditor = React.memo(function NoteEditor({
               <Info className="w-3.5 h-3.5 text-emerald-600" />
               Note Properties
             </span>
-            <button
-              type="button"
-              onClick={() => setShowProperties(false)}
-              aria-label="Close Properties"
-              className="text-slate-400 hover:text-slate-600"
-            >
-              <X className="w-3.5 h-3.5" />
-            </button>
+            <div className="flex items-center gap-2">
+              {!isReadOnly && (
+                <button
+                  type="button"
+                  onClick={() => setShowAttrForm((v) => !v)}
+                  className="min-h-[28px] px-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-[11px] font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center gap-1"
+                >
+                  <Tag className="w-3 h-3" />
+                  <span>Custom fields &amp; links</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setShowProperties(false)}
+                aria-label="Close Properties"
+                className="text-slate-400 hover:text-slate-600"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
           </div>
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-2 text-xs">
             <div className="min-w-0 overflow-hidden p-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
@@ -6045,27 +6087,29 @@ export const NoteEditor = React.memo(function NoteEditor({
               );
             })}
 
-            <form
-              onSubmit={handleAddTag}
-              className="inline-flex items-center gap-1"
-            >
-              <input
-                type="text"
+            <div className="inline-flex items-center gap-1">
+              <TagAutocompleteInput
                 value={tagDraft}
-                onChange={(e) => setTagDraft(e.target.value)}
+                onValueChange={setTagDraft}
+                existingTags={tags}
+                notes={allNotes}
+                excludeTags={note.tags}
                 placeholder="+ tag"
-                className="w-20 h-6 px-1.5 rounded bg-slate-100 dark:bg-slate-800 text-xs text-slate-800 dark:text-slate-200 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-1 focus:ring-emerald-500"
+                ariaLabel="Add tag"
+                inputClassName="w-24 h-6 px-1.5 text-xs"
+                onSelectTag={(selectedName) => addTagDirect(selectedName)}
               />
               {tagDraft.trim() && (
                 <button
-                  type="submit"
+                  type="button"
+                  onClick={() => addTagDirect(tagDraft)}
                   aria-label="Add tag"
                   className="w-5 h-5 rounded bg-emerald-600 text-white flex items-center justify-center"
                 >
                   <Plus className="w-3 h-3" />
                 </button>
               )}
-            </form>
+            </div>
 
             {/* Typed Attributes (#key=value Labels & ~relation=TargetNote Relations) */}
             {(note.attributes || []).map((attr) => {
@@ -6136,21 +6180,11 @@ export const NoteEditor = React.memo(function NoteEditor({
               );
             })}
 
-            {!isReadOnly && (
+            {!isReadOnly && showAttrForm && (
               <div className="inline-flex items-center gap-1">
-                {!showAttrForm ? (
-                  <button
-                    type="button"
-                    onClick={() => setShowAttrForm(true)}
-                    title="Add structured attribute (#key=value label or ~relation=Note)"
-                    className="h-6 px-1.5 rounded bg-slate-100 dark:bg-slate-800 hover:bg-indigo-50 dark:hover:bg-indigo-950/50 text-[11px] font-medium text-slate-500 dark:text-slate-400 hover:text-indigo-600 dark:hover:text-indigo-300 inline-flex items-center gap-1 transition-colors"
-                  >
-                    <Tag className="w-2.5 h-2.5" />
-                    <span>+ attr</span>
-                  </button>
-                ) : (
-                  <form
+                <form
                     onSubmit={handleAddAttribute}
+                    aria-label="Custom fields and links"
                     className="inline-flex items-center flex-wrap gap-1 p-1 rounded-lg bg-slate-100/90 dark:bg-slate-800/90 border border-slate-200 dark:border-slate-700"
                   >
                     <select
@@ -6230,7 +6264,6 @@ export const NoteEditor = React.memo(function NoteEditor({
                       <X className="w-3 h-3" />
                     </button>
                   </form>
-                )}
               </div>
             )}
           </div>

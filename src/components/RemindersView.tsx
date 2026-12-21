@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
-import { ArrowLeft, Bell, CheckCircle2, Circle, Plus, Repeat, Trash2 } from 'lucide-react';
+import { Bell, CheckCircle2, Circle, Plus, Repeat, Trash2 } from 'lucide-react';
 import type { NoteItem, ReminderItem } from '../types/jivanlekh';
+import { PageHeader } from './ui/PageHeader';
 
 interface Props {
   reminders: ReminderItem[];
@@ -24,7 +25,6 @@ export function RemindersView({
   onToggleReminder,
   onSoftDeleteReminder,
   onOpenLinkedNote,
-  onBack,
 }: Props) {
   const [title, setTitle] = useState('');
   const [dueAt, setDueAt] = useState(() => {
@@ -36,6 +36,8 @@ export function RemindersView({
   });
   const [repeat, setRepeat] = useState<ReminderItem['repeat']>('none');
   const [noteId, setNoteId] = useState<string>('');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [statusFilter, setStatusFilter] = useState<'all' | 'pending' | 'completed'>('all');
 
   const noteTitleMap = new Map(notes.map((n) => [n.id, n.title || 'Untitled Note']));
 
@@ -52,18 +54,63 @@ export function RemindersView({
     setTitle('');
   };
 
-  const sorted = [...reminders].sort((a, b) => {
-    if (a.completed !== b.completed) return a.completed ? 1 : -1;
-    return Date.parse(a.dueAt) - Date.parse(b.dueAt);
-  });
+  const q = searchQuery.trim().toLowerCase();
+  const sorted = [...reminders]
+    .filter((rem) => {
+      if (statusFilter === 'pending' && rem.completed) return false;
+      if (statusFilter === 'completed' && !rem.completed) return false;
+      if (q && !rem.title.toLowerCase().includes(q)) return false;
+      return true;
+    })
+    .sort((a, b) => {
+      if (a.completed !== b.completed) return a.completed ? 1 : -1;
+      return Date.parse(a.dueAt) - Date.parse(b.dueAt);
+    });
 
   return (
-    <div className="flex-1 overflow-y-auto bg-slate-50 dark:bg-slate-950 p-4 sm:p-6">
-      <div className="max-w-3xl mx-auto space-y-5">
-        <p className="text-xs text-slate-500 dark:text-slate-400">
-          Schedule time-based reminders linked to notes. Synced silently across your devices.
-        </p>
+    <div className="flex-1 flex flex-col min-w-0 h-full overflow-y-auto jl-panel-bg">
+      <div className="max-w-3xl w-full mx-auto flex flex-col">
+        <PageHeader
+          title="Reminders"
+          count={sorted.length}
+          subtitle="Time-based reminders linked to notes."
+          search={{
+            value: searchQuery,
+            onChange: setSearchQuery,
+            placeholder: 'Search reminders',
+            ariaLabel: 'Search reminders',
+          }}
+          activeFilter={
+            statusFilter !== 'all'
+              ? {
+                  label: statusFilter === 'pending' ? 'Pending' : 'Completed',
+                  onClear: () => setStatusFilter('all'),
+                }
+              : null
+          }
+          menuAriaLabel="Reminders options"
+          menuSections={[
+            {
+              id: 'show',
+              label: 'Show',
+              items: (
+                [
+                  { id: 'all', label: 'All' },
+                  { id: 'pending', label: 'Pending' },
+                  { id: 'completed', label: 'Completed' },
+                ] as const
+              ).map((opt) => ({
+                id: `show_${opt.id}`,
+                label: opt.label,
+                role: 'menuitemradio' as const,
+                checked: statusFilter === opt.id,
+                onSelect: () => setStatusFilter(opt.id),
+              })),
+            },
+          ]}
+        />
 
+        <div className="px-3.5 sm:px-5 py-4 space-y-5">
         {/* Add Reminder Form */}
         <form
           onSubmit={handleSubmit}
@@ -206,6 +253,7 @@ export function RemindersView({
             })}
           </div>
         )}
+        </div>
       </div>
     </div>
   );

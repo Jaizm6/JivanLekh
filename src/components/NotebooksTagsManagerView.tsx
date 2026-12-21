@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { PageHeader } from './ui/PageHeader';
+import { PageHeader, type PageHeaderMenuSection } from './ui/PageHeader';
+import { TagAutocompleteInput } from './ui/TagAutocompleteInput';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -621,210 +622,232 @@ export function NotebooksTagsManagerView({
     setCreatingTag(false);
   };
 
+  const managerMenuSections: PageHeaderMenuSection[] =
+    initialTab === 'notebooks'
+      ? [
+          {
+            id: 'view',
+            label: 'View',
+            items: [
+              {
+                id: 'view_grid',
+                label: 'Grid view',
+                icon: <LayoutGrid className="w-3.5 h-3.5" />,
+                role: 'menuitemradio',
+                checked: notebookLayout === 'grid',
+                onSelect: () => setNotebookLayout('grid'),
+              },
+              {
+                id: 'view_list',
+                label: 'List view',
+                icon: <ListIcon className="w-3.5 h-3.5" />,
+                role: 'menuitemradio',
+                checked: notebookLayout === 'list',
+                onSelect: () => setNotebookLayout('list'),
+              },
+            ],
+          },
+          {
+            id: 'sort',
+            label: 'Sort',
+            items: (
+              [
+                { id: 'count', label: 'Most notes' },
+                { id: 'name', label: 'A–Z' },
+                { id: 'recent', label: 'Recent use' },
+              ] as const
+            ).map((opt) => ({
+              id: `sort_${opt.id}`,
+              label: opt.label,
+              role: 'menuitemradio' as const,
+              checked: sortBy === opt.id,
+              onSelect: () => setSortBy(opt.id),
+            })),
+          },
+        ]
+      : [
+          {
+            id: 'show',
+            label: 'Show',
+            items: [
+              {
+                id: 'show_all',
+                label: 'All tags',
+                badge: activeTags.length,
+                role: 'menuitemradio',
+                checked: !showUnusedOnly,
+                onSelect: () => setShowUnusedOnly(false),
+              },
+              {
+                id: 'show_unused',
+                label: 'Unused tags',
+                badge: unusedTags.length,
+                role: 'menuitemradio',
+                checked: showUnusedOnly,
+                onSelect: () => setShowUnusedOnly(true),
+              },
+            ],
+          },
+          {
+            id: 'sort',
+            label: 'Sort',
+            items: (
+              [
+                { id: 'count', label: 'Most notes' },
+                { id: 'name', label: 'A–Z' },
+                { id: 'recent', label: 'Recent use' },
+              ] as const
+            ).map((opt) => ({
+              id: `sort_${opt.id}`,
+              label: opt.label,
+              role: 'menuitemradio' as const,
+              checked: sortBy === opt.id,
+              onSelect: () => setSortBy(opt.id),
+            })),
+          },
+          ...(unusedTags.length > 0 || duplicateTagGroups.length > 0
+            ? [
+                {
+                  id: 'cleanup',
+                  label: 'Cleanup',
+                  items: [
+                    ...(duplicateTagGroups.length > 0
+                      ? [
+                          {
+                            id: 'merge_dupes',
+                            label: 'Merge duplicates',
+                            icon: <GitMerge className="w-3.5 h-3.5" />,
+                            badge: duplicateTagGroups.length,
+                            onSelect: () =>
+                              setPendingConfirm({
+                                kind: 'merge-duplicate-tags',
+                                groups: duplicateTagGroups,
+                              }),
+                          },
+                        ]
+                      : []),
+                    ...(unusedTags.length > 0
+                      ? [
+                          {
+                            id: 'delete_unused',
+                            label: 'Delete unused',
+                            icon: <Trash2 className="w-3.5 h-3.5" />,
+                            badge: unusedTags.length,
+                            destructive: true,
+                            onSelect: () =>
+                              setPendingConfirm({
+                                kind: 'delete-unused-tags',
+                                tagsToDelete: unusedTags,
+                              }),
+                          },
+                        ]
+                      : []),
+                  ],
+                },
+              ]
+            : []),
+        ];
+
   return (
     <div
       data-stitch-zone="craft"
       className="flex-1 h-full overflow-y-auto jl-panel-bg"
     >
-      <div className="max-w-6xl mx-auto px-3 sm:px-5 py-3 sm:py-4 space-y-3">
-        {/* Eyebrow + Large Title Page Header */}
+      <div className="max-w-6xl mx-auto flex flex-col">
         <PageHeader
-          eyebrow={initialTab === 'notebooks' ? 'Library' : 'Taxonomy'}
           title={initialTab === 'notebooks' ? 'Notebooks' : 'Tags'}
-          subtitle={
+          count={
             initialTab === 'notebooks'
-              ? `${activeNotebooks.length} ${activeNotebooks.length === 1 ? 'notebook' : 'notebooks'} organized locally.`
-              : `${activeTags.length} ${activeTags.length === 1 ? 'tag' : 'tags'} across your notes.`
+              ? activeNotebooks.length
+              : activeTags.length
           }
-          actions={
-            <button
-              type="button"
-              onClick={() => {
-                if (initialTab === 'notebooks') {
-                  setCreatingNotebook((v) => !v);
-                } else {
-                  setTagCreateError(null);
-                  setCreatingTag((v) => !v);
+          primaryAction={{
+            label: initialTab === 'notebooks' ? 'New Notebook' : 'New Tag',
+            shortLabel: 'New',
+            onClick: () => {
+              if (initialTab === 'notebooks') {
+                setCreatingNotebook((v) => !v);
+              } else {
+                setTagCreateError(null);
+                setCreatingTag((v) => !v);
+              }
+            },
+          }}
+          menuSections={managerMenuSections}
+          menuAriaLabel={
+            initialTab === 'notebooks' ? 'Notebooks options' : 'Tags options'
+          }
+          search={{
+            value: query,
+            onChange: setQuery,
+            placeholder:
+              initialTab === 'notebooks'
+                ? 'Search notebooks…'
+                : 'Search tags…',
+            ariaLabel:
+              initialTab === 'notebooks'
+                ? 'Search notebooks'
+                : 'Search tags',
+          }}
+          activeFilter={
+            initialTab === 'tags' && showUnusedOnly
+              ? {
+                  label: 'Unused tags',
+                  onClear: () => setShowUnusedOnly(false),
                 }
-              }}
-              className="min-h-[44px] px-4 rounded-xl jl-primary-btn text-xs font-bold inline-flex items-center gap-1.5 shadow-2xs whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--jl-primary)]"
-            >
-              <Plus className="w-4 h-4 shrink-0" />
-              <span>{initialTab === 'notebooks' ? 'New Notebook' : 'New Tag'}</span>
-            </button>
+              : null
           }
-        />
-
-        {/* Compact 2-Row Manager Controls (Notebooks & Tags) */}
-        <div className="rounded-2xl border jl-panel-card jl-stitch-box p-2 sm:p-2.5 shadow-2xs space-y-2">
-          {/* Row 1: Mode Switcher + Layout Toggle / Primary Add Action */}
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-1.5 min-w-0">
-              <div className="inline-flex p-0.5 rounded-xl bg-[var(--jl-surface-container)] border border-[var(--jl-outline-variant)]">
-                <button
-                  type="button"
-                  onClick={() => {
-                    onSwitchTab('notebooks');
-                    setQuery('');
-                  }}
-                  className={`min-h-[44px] px-3 rounded-lg text-[12px] font-bold inline-flex items-center gap-1.5 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--jl-primary)] ${
-                    initialTab === 'notebooks'
-                      ? 'bg-[var(--jl-surface-card)] text-[var(--jl-primary)] shadow-2xs'
-                      : 'text-[var(--jl-muted)] hover:text-[var(--jl-on-surface)]'
-                  }`}
-                >
-                  <BookOpen className="w-3.5 h-3.5 shrink-0" />
-                  <span>Notebooks</span>
-                  <span className="px-1.5 py-0.5 rounded bg-[var(--jl-surface-container-high)] text-[10px] tabular-nums">
-                    {activeNotebooks.length}
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    onSwitchTab('tags');
-                    setQuery('');
-                  }}
-                  className={`min-h-[44px] px-3 rounded-lg text-[12px] font-bold inline-flex items-center gap-1.5 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--jl-primary)] ${
-                    initialTab === 'tags'
-                      ? 'bg-[var(--jl-surface-card)] text-[var(--jl-primary)] shadow-2xs'
-                      : 'text-[var(--jl-muted)] hover:text-[var(--jl-on-surface)]'
-                  }`}
-                >
-                  <Tag className="w-3.5 h-3.5 shrink-0" />
-                  <span>Tags</span>
-                  <span className="px-1.5 py-0.5 rounded bg-[var(--jl-surface-container-high)] text-[10px] tabular-nums">
-                    {activeTags.length}
-                  </span>
-                </button>
-              </div>
-            </div>
-
-            <div className="flex items-center gap-1.5 shrink-0">
-              {initialTab === 'notebooks' && (
-                <div
-                  role="group"
-                  aria-label="Notebook view layout"
-                  className="inline-flex p-0.5 rounded-xl bg-[var(--jl-surface-container)] border border-[var(--jl-outline-variant)]"
-                >
-                  <button
-                    type="button"
-                    aria-label="Grid view"
-                    aria-pressed={notebookLayout === 'grid'}
-                    onClick={() => setNotebookLayout('grid')}
-                    className={`min-h-[44px] min-w-[44px] px-2.5 rounded-lg inline-flex items-center justify-center gap-1 text-xs font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--jl-primary)] ${
-                      notebookLayout === 'grid'
-                        ? 'bg-[var(--jl-surface-card)] text-[var(--jl-primary)] shadow-2xs'
-                        : 'text-[var(--jl-muted)] hover:text-[var(--jl-on-surface)]'
-                    }`}
-                  >
-                    <LayoutGrid className="w-4 h-4 shrink-0" />
-                    <span className="hidden sm:inline">Grid</span>
-                  </button>
-                  <button
-                    type="button"
-                    aria-label="List view"
-                    aria-pressed={notebookLayout === 'list'}
-                    onClick={() => setNotebookLayout('list')}
-                    className={`min-h-[44px] min-w-[44px] px-2.5 rounded-lg inline-flex items-center justify-center gap-1 text-xs font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--jl-primary)] ${
-                      notebookLayout === 'list'
-                        ? 'bg-[var(--jl-surface-card)] text-[var(--jl-primary)] shadow-2xs'
-                        : 'text-[var(--jl-muted)] hover:text-[var(--jl-on-surface)]'
-                    }`}
-                  >
-                    <ListIcon className="w-4 h-4 shrink-0" />
-                    <span className="hidden sm:inline">List</span>
-                  </button>
-                </div>
-              )}
-
+          belowSlot={
+            <div
+              role="tablist"
+              aria-label="Organize section"
+              className="flex items-center gap-1 pt-0.5"
+            >
               <button
                 type="button"
+                role="tab"
+                aria-selected={initialTab === 'notebooks'}
                 onClick={() => {
-                  if (initialTab === 'notebooks') {
-                    setCreatingNotebook((v) => !v);
-                  } else {
-                    setTagCreateError(null);
-                    setCreatingTag((v) => !v);
-                  }
+                  onSwitchTab('notebooks');
+                  setQuery('');
                 }}
-                className="min-h-[44px] px-3 rounded-xl jl-primary-btn text-xs font-bold inline-flex items-center gap-1.5 shadow-2xs active:scale-95 transition shrink-0 whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--jl-primary)]"
+                className={`min-h-[40px] px-3 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--jl-primary)] ${
+                  initialTab === 'notebooks'
+                    ? 'bg-[var(--jl-primary-container)] text-[var(--jl-on-primary-container)]'
+                    : 'text-[var(--jl-muted)] hover:bg-[var(--jl-surface-container)] hover:text-[var(--jl-heading)]'
+                }`}
               >
-                <Plus className="w-4 h-4 shrink-0" />
-                <span className="sm:hidden">New</span>
-                <span className="hidden sm:inline">
-                  {initialTab === 'notebooks' ? 'New Notebook' : 'New Tag'}
+                <BookOpen className="w-3.5 h-3.5 shrink-0" />
+                <span>Notebooks</span>
+                <span className="text-[11px] tabular-nums opacity-80">
+                  {activeNotebooks.length}
+                </span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={initialTab === 'tags'}
+                onClick={() => {
+                  onSwitchTab('tags');
+                  setQuery('');
+                }}
+                className={`min-h-[40px] px-3 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--jl-primary)] ${
+                  initialTab === 'tags'
+                    ? 'bg-[var(--jl-primary-container)] text-[var(--jl-on-primary-container)]'
+                    : 'text-[var(--jl-muted)] hover:bg-[var(--jl-surface-container)] hover:text-[var(--jl-heading)]'
+                }`}
+              >
+                <Tag className="w-3.5 h-3.5 shrink-0" />
+                <span>Tags</span>
+                <span className="text-[11px] tabular-nums opacity-80">
+                  {activeTags.length}
                 </span>
               </button>
             </div>
-          </div>
+          }
+        />
 
-          {/* Row 2: Search + Sort */}
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="relative flex-1 min-w-[160px]">
-              <Search className="w-3.5 h-3.5 text-[var(--jl-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-              <input
-                type="text"
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                aria-label={
-                  initialTab === 'notebooks'
-                    ? 'Search notebooks'
-                    : 'Search tags'
-                }
-                placeholder={
-                  initialTab === 'notebooks'
-                    ? 'Search notebooks…'
-                    : 'Search tags…'
-                }
-                className="w-full min-h-[44px] pl-9 pr-11 rounded-xl border border-[var(--jl-outline-variant)] bg-[var(--jl-surface-container)] text-xs text-[var(--jl-on-surface)] placeholder:text-[var(--jl-muted)] focus:outline-none focus:ring-2 focus:ring-[var(--jl-primary)]"
-              />
-              {query && (
-                <button
-                  type="button"
-                  onClick={() => setQuery('')}
-                  aria-label="Clear filter"
-                  className="min-w-[44px] min-h-[44px] rounded-full hover:bg-[var(--jl-surface-container-high)] text-[var(--jl-muted)] flex items-center justify-center absolute right-0 top-1/2 -translate-y-1/2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--jl-primary)]"
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
-              )}
-            </div>
-
-            <div
-              role="group"
-              aria-label="Sort items"
-              className="inline-flex items-center p-0.5 rounded-xl bg-[var(--jl-surface-container)] border border-[var(--jl-outline-variant)] shrink-0"
-            >
-              {(
-                [
-                  { id: 'count', shortLabel: 'Most', fullLabel: 'Most notes' },
-                  { id: 'name', shortLabel: 'A–Z', fullLabel: 'A–Z' },
-                  {
-                    id: 'recent',
-                    shortLabel: 'Recent use',
-                    fullLabel: 'Recent use',
-                  },
-                ] as const
-              ).map((opt) => (
-                <button
-                  key={opt.id}
-                  type="button"
-                  aria-pressed={sortBy === opt.id}
-                  onClick={() => setSortBy(opt.id)}
-                  className={`min-h-[44px] px-2.5 sm:px-3 rounded-lg text-[11.5px] font-semibold transition whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--jl-primary)] ${
-                    sortBy === opt.id
-                      ? 'bg-[var(--jl-surface-card)] text-[var(--jl-primary)] shadow-2xs'
-                      : 'text-[var(--jl-muted)] hover:text-[var(--jl-on-surface)]'
-                  }`}
-                >
-                  <span className="sm:hidden">{opt.shortLabel}</span>
-                  <span className="hidden sm:inline">{opt.fullLabel}</span>
-                </button>
-              ))}
-            </div>
-          </div>
-        </div>
+        <div className="px-3 sm:px-5 py-3 sm:py-4 space-y-3">
 
         {/* NOTEBOOKS MANAGER TAB */}
         {initialTab === 'notebooks' && (
@@ -1346,60 +1369,6 @@ export function NotebooksTagsManagerView({
         {/* TAGS MANAGER TAB */}
         {initialTab === 'tags' && (
           <div className="space-y-3">
-            {/* Tag Filter & Maintenance Toolbar: Unused tags filter, Bulk Delete Unused, Merge Case Duplicates */}
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  aria-pressed={showUnusedOnly}
-                  onClick={() => setShowUnusedOnly((v) => !v)}
-                  className={`min-h-[44px] px-3.5 rounded-full border text-xs font-semibold inline-flex items-center gap-1.5 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--jl-primary)] ${
-                    showUnusedOnly
-                      ? 'jl-primary-btn border-transparent'
-                      : 'border-[var(--jl-outline-variant)] bg-[var(--jl-surface-card)] text-[var(--jl-on-surface)] hover:bg-[var(--jl-surface-container)]'
-                  }`}
-                >
-                  <span>Unused tags</span>
-                  <span className="px-1.5 py-0.5 rounded-full bg-[var(--jl-surface-container)] text-[var(--jl-on-surface)] text-[10.5px] font-bold tabular-nums">
-                    {unusedTags.length}
-                  </span>
-                </button>
-
-                {unusedTags.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setPendingConfirm({
-                        kind: 'delete-unused-tags',
-                        tagsToDelete: unusedTags,
-                      })
-                    }
-                    className="min-h-[44px] px-3.5 rounded-full border border-[var(--jl-danger)]/40 bg-[var(--jl-surface-card)] text-[var(--jl-danger)] hover:bg-[var(--jl-surface-container)] text-xs font-semibold inline-flex items-center gap-1.5 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--jl-danger)]"
-                  >
-                    <Trash2 className="w-3.5 h-3.5 shrink-0" />
-                    <span>Delete unused ({unusedTags.length})</span>
-                  </button>
-                )}
-              </div>
-
-              {duplicateTagGroups.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() =>
-                    setPendingConfirm({
-                      kind: 'merge-duplicate-tags',
-                      groups: duplicateTagGroups,
-                    })
-                  }
-                  className="min-h-[44px] px-3.5 rounded-full border border-[var(--jl-warning)]/50 bg-[var(--jl-surface-card)] text-[var(--jl-heading)] hover:bg-[var(--jl-surface-container)] text-xs font-bold inline-flex items-center gap-1.5 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--jl-primary)]"
-                >
-                  <GitMerge className="w-3.5 h-3.5 shrink-0 text-[var(--jl-warning)]" />
-                  <span>
-                    Merge duplicates ({duplicateTagGroups.length})
-                  </span>
-                </button>
-              )}
-            </div>
 
             {creatingTag && (
               <form
@@ -1431,16 +1400,37 @@ export function NotebooksTagsManagerView({
                 </div>
 
                 <div className="space-y-1.5">
-                  <input
-                    type="text"
-                    autoFocus
+                  <TagAutocompleteInput
                     value={newTagName}
-                    onChange={(e) => {
-                      setNewTagName(e.target.value);
+                    onValueChange={(val) => {
+                      setNewTagName(val);
                       if (tagCreateError) setTagCreateError(null);
                     }}
+                    existingTags={activeTags}
+                    notes={notes}
+                    size="md"
+                    autoFocus
+                    clearOnSelect={false}
+                    className="w-full"
+                    inputClassName="w-full font-medium"
                     placeholder="Tag name (e.g. finance, travel, priority)"
-                    className="w-full min-h-[44px] px-3 rounded-xl border border-[var(--jl-outline-variant)] bg-[var(--jl-surface-container)] text-xs font-medium text-[var(--jl-on-surface)] focus:outline-none focus:ring-2 focus:ring-[var(--jl-primary)]"
+                    ariaLabel="New tag name"
+                    onSelectTag={(selectedName, info) => {
+                      const cleaned = normalizeTagName(selectedName);
+                      if (!cleaned) return;
+                      if (!info.created) {
+                        const clash = findDuplicateTagByCase(activeTags, cleaned);
+                        setNewTagName(cleaned);
+                        if (clash) {
+                          setTagCreateError(
+                            `Tag "${clash.name}" already exists (tags are case-insensitive).`
+                          );
+                        }
+                        return;
+                      }
+                      setNewTagName(cleaned);
+                      setTagCreateError(null);
+                    }}
                   />
                   {tagCreateError && (
                     <p
@@ -2154,6 +2144,7 @@ export function NotebooksTagsManagerView({
           </div>
         </div>
       )}
+      </div>
     </div>
   );
 }

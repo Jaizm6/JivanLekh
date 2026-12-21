@@ -3,39 +3,26 @@ import { createPortal } from 'react-dom';
 import {
   ArrowDown,
   ArrowUp,
-  ArrowUpDown,
-  Bell,
   BookOpen,
   Calendar,
   Check,
   CheckSquare,
-  ChevronDown,
   ChevronLeft,
   ChevronRight,
-  ChevronUp,
   ChevronsDown,
   ChevronsUp,
   Combine,
   Copy,
+  Folder,
   FolderInput,
-  Gauge,
-  Home,
-  LayoutList,
+  Hash,
+  ListFilter,
   Lock,
-  Moon,
-  MoreHorizontal,
-  Pencil,
   Pin,
   Plus,
-  RefreshCw,
-  RotateCcw,
-  Rows3,
   Search,
-  Settings,
-  SlidersHorizontal,
   Square,
   Star,
-  Sun,
   Tag,
   Trash2,
   X,
@@ -75,7 +62,8 @@ import {
 } from '../lib/taxonomyUtils';
 import { M3Shape } from './M3Shape';
 import { NOTE_COLORS } from './Sidebar';
-import { SwipeableSheet } from './ui/SwipeableSheet';
+import { PageHeader, type PageHeaderMenuSection } from './ui/PageHeader';
+import { TagAutocompleteInput } from './ui/TagAutocompleteInput';
 import { getFirstRenderStaggerDelayMs } from '../utils/motion';
 
 let NOTE_PREVIEW_CACHE = new WeakMap<NoteItem, string>();
@@ -183,13 +171,17 @@ interface Props {
   notebookViewMode?: 'covers' | 'icons';
   selectedNoteId: string | null;
   sortBy: NoteSortOrder;
+  sortDirection?: 'asc' | 'desc';
   compact: boolean;
   indicatorStyle?: NoteIndicatorStyleId;
   hideNoteTitle?: boolean;
   privacyMode?: boolean;
+  searchQuery?: string;
+  onSearchChange?: (query: string) => void;
   onToggleCompact: () => void;
   onIndicatorStyleChange?: (style: NoteIndicatorStyleId) => void;
   onSortChange: (sort: NoteSortOrder) => void;
+  onSortDirectionChange?: (direction: 'asc' | 'desc') => void;
   onSelectNote: (id: string) => void;
   onCreateNote: () => void;
   onDuplicateNote?: (id: string) => void;
@@ -200,15 +192,16 @@ interface Props {
   onTogglePinNote?: (id: string) => void;
   onSoftDeleteNote: (id: string) => void;
   onBatchUpdateNotes?: (ids: string[], patch: Partial<NoteItem>) => void;
+  onBatchAddTag?: (ids: string[], tagName: string) => void;
   onBatchDuplicateNotes?: (ids: string[]) => void;
   onBatchMergeNotes?: (ids: string[]) => void;
   onBatchSoftDeleteNotes?: (ids: string[]) => void;
   onBack?: () => void;
   headerSlotEl?: HTMLDivElement | null;
   onSelectModeChange?: (active: boolean) => void;
-  dockPage?: 'calendar' | 'tags' | 'notebooks' | 'pinned' | null;
+  dockPage?: 'calendar' | 'tags' | 'notebooks' | null;
   onDockPageChange?: (
-    page: 'calendar' | 'tags' | 'notebooks' | 'pinned' | null
+    page: 'calendar' | 'tags' | 'notebooks' | null
   ) => void;
   // Static bottom dock bar props (Notes panel only)
   tags?: TagItem[];
@@ -1104,7 +1097,9 @@ const NoteCard = React.memo(function NoteCard({
 
   const isDock = variant === 'dock';
   const showPreview = !compact && Boolean(preview);
-  const rowHeightPx = compact ? 46 : showPreview ? 66 : 50;
+  const hasTagRow = note.tags.length > 0;
+  const rowHeightPx =
+    (compact ? 46 : showPreview ? 66 : 50) + (hasTagRow ? 14 : 0);
   const minRowHeightClass = compact
     ? 'min-h-[46px]'
     : showPreview
@@ -1228,7 +1223,7 @@ const NoteCard = React.memo(function NoteCard({
             </div>
           )}
 
-          {/* Line 3: pin + date pill + notebook chip + borderless colored tags (+ tiny indicators for 8/9/10) */}
+          {/* Line 3: pin + date pill + notebook chip (folder + color) (+ tiny indicators for 8/9/10) */}
           <div
             className={
               isTinyIndicator
@@ -1265,36 +1260,18 @@ const NoteCard = React.memo(function NoteCard({
             </span>
             {notebook && noteNbColor && showNotebookChip && (
               <span
-                className="h-[16px] px-[5px] rounded-[5px] text-[10px] font-semibold leading-none inline-flex items-center shrink-0"
+                data-testid="note-card-notebook"
+                className="h-[16px] px-[5px] rounded-[5px] text-[10px] font-semibold leading-none inline-flex items-center gap-1 shrink-0"
                 style={{
                   backgroundColor: `${noteNbColor.hex}18`,
                   color: noteNbColor.hex,
                   boxShadow: `inset 0 0 0 1px ${noteNbColor.hex}35`,
                 }}
               >
-                {notebook.name}
+                <Folder className="w-2.5 h-2.5 shrink-0" />
+                <span className="truncate max-w-[110px]">{notebook.name}</span>
               </span>
             )}
-            {note.tags.map((tag) => {
-              const tagItem = tagMap.get(tag.toLowerCase());
-              const tColor = resolveTagColorPreset(tagItem, tag);
-              return (
-                <span
-                  key={tag}
-                  className="h-[16px] text-[10px] font-semibold leading-none inline-flex items-center gap-0.5 shrink-0"
-                  style={{ color: tColor.hex }}
-                >
-                  <TagIconBadge
-                    iconId={tagItem?.iconId}
-                    colorId={tagItem?.color}
-                    name={tag}
-                    size="xs"
-                    className="[&_svg]:w-2.5 [&_svg]:h-2.5"
-                  />
-                  <span>{tag}</span>
-                </span>
-              );
-            })}
             {isTinyIndicator && hasIndicators && (
               <span
                 data-indicator-group="tiny"
@@ -1305,6 +1282,29 @@ const NoteCard = React.memo(function NoteCard({
               </span>
             )}
           </div>
+
+          {/* Separate Tags Line: plain #text only, never styled like a notebook chip */}
+          {note.tags.length > 0 && (
+            <div
+              data-testid="note-card-tags"
+              className="flex flex-wrap items-center gap-x-2 gap-y-0.5 min-w-0"
+            >
+              {note.tags.map((tag) => {
+                const tagItem = tagMap.get(tag.toLowerCase());
+                const tColor = resolveTagColorPreset(tagItem, tag);
+                return (
+                  <span
+                    key={tag}
+                    data-testid="note-card-tag"
+                    className="text-[10px] font-medium leading-tight truncate max-w-[130px]"
+                    style={{ color: tColor.hex }}
+                  >
+                    #{tag}
+                  </span>
+                );
+              })}
+            </div>
+          )}
         </div>
 
         {/* Right side: vertically stacked progress badges flush right (styles 5, 6, 7) */}
@@ -1593,25 +1593,43 @@ const NoteCard = React.memo(function NoteCard({
   );
 });
 
+type ShowFilterId =
+  | 'all'
+  | 'pinned'
+  | 'starred'
+  | 'checklists'
+  | 'media'
+  | 'locked';
+
+const SHOW_FILTER_LABELS: Record<Exclude<ShowFilterId, 'all'>, string> = {
+  pinned: 'Pinned',
+  starred: 'Starred',
+  checklists: 'Checklists',
+  media: 'Media',
+  locked: 'Locked',
+};
+
 export const NoteList = React.memo(function NoteList({
   heading,
   contextKind = 'all_notes',
   contextColor = null,
   contextNotebook = null,
   contextTag = null,
-  backTooltip = 'Go back',
   notes,
   notebooks,
-  notebookViewMode = 'covers',
   selectedNoteId,
   sortBy,
+  sortDirection: controlledSortDirection,
   compact,
   indicatorStyle: controlledIndicatorStyle,
   hideNoteTitle = false,
   privacyMode = false,
+  searchQuery: controlledSearchQuery,
+  onSearchChange,
   onToggleCompact,
   onIndicatorStyleChange,
   onSortChange,
+  onSortDirectionChange,
   onSelectNote,
   onCreateNote,
   onDuplicateNote,
@@ -1619,10 +1637,10 @@ export const NoteList = React.memo(function NoteList({
   onTogglePinNote,
   onSoftDeleteNote,
   onBatchUpdateNotes,
+  onBatchAddTag,
   onBatchDuplicateNotes,
   onBatchMergeNotes,
   onBatchSoftDeleteNotes,
-  onBack,
   headerSlotEl = null,
   onSelectModeChange,
   dockPage: controlledDockPage,
@@ -1631,21 +1649,8 @@ export const NoteList = React.memo(function NoteList({
   notebookCounts = {},
   tagCounts = {},
   colorCounts = {},
-  workspaces = [],
-  activeWorkspaceId,
-  workspaceNoteCounts = {},
-  pinnedNotes: allWorkspacePinnedNotes,
   calendarNotes,
-  remindersCount = 0,
-  deletedCount = 0,
-  theme = 'light',
-  onToggleTheme,
-  onSelectWorkspace,
-  onCreateWorkspace,
-  onRenameWorkspace,
-  onRequestDeleteWorkspace,
   onSelectAllNotes,
-  onSelectFavorites,
   onSelectNotebook,
   onSelectTag,
   onSelectColor,
@@ -1653,13 +1658,7 @@ export const NoteList = React.memo(function NoteList({
   onOpenTagsManager,
   onSelectDayNotes,
   onOpenOrCreateDayNote,
-  onSelectReminders,
-  onSelectSyncBackup,
-  onSelectBin,
-  onSelectSettings,
 }: Props) {
-  const [sortMenuOpen, setSortMenuOpen] = useState(false);
-  const [indicatorMenuOpen, setIndicatorMenuOpen] = useState(false);
   const [internalIndicatorStyle, setInternalIndicatorStyle] =
     useState<NoteIndicatorStyleId>(DEFAULT_INDICATOR_STYLE);
   const indicatorStyle = normalizeIndicatorStyle(
@@ -1674,28 +1673,49 @@ export const NoteList = React.memo(function NoteList({
     },
     [controlledIndicatorStyle, onIndicatorStyleChange]
   );
-  const [filterSheetOpen, setFilterSheetOpen] = useState(false);
-  const [quickStatusFilter, setQuickStatusFilter] = useState<
-    'all' | 'vaulted' | 'pinned' | 'favorites'
-  >('all');
-  const [quickBlockFilter, setQuickBlockFilter] = useState<
-    'all' | 'tasks' | 'media'
-  >('all');
+
+  const [showFilter, setShowFilter] = useState<ShowFilterId>('all');
+  const [internalSortDirection, setInternalSortDirection] = useState<'asc' | 'desc'>('desc');
+  const sortDirection = controlledSortDirection ?? internalSortDirection;
+  const handleToggleSortDirection = useCallback(() => {
+    const next: 'asc' | 'desc' = sortDirection === 'asc' ? 'desc' : 'asc';
+    if (controlledSortDirection === undefined) {
+      setInternalSortDirection(next);
+    }
+    onSortDirectionChange?.(next);
+  }, [controlledSortDirection, onSortDirectionChange, sortDirection]);
+
+  const [internalSearchQuery, setInternalSearchQuery] = useState('');
+  const searchQuery = controlledSearchQuery ?? internalSearchQuery;
+  const [searchFocused, setSearchFocused] = useState(false);
+  const [suggestionsDismissed, setSuggestionsDismissed] = useState(false);
+  const handleSearchQueryChange = useCallback(
+    (next: string) => {
+      setSuggestionsDismissed(false);
+      if (controlledSearchQuery === undefined) {
+        setInternalSearchQuery(next);
+      }
+      onSearchChange?.(next);
+    },
+    [controlledSearchQuery, onSearchChange]
+  );
+
   const [selectMode, setSelectMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [moveMenuOpen, setMoveMenuOpen] = useState(false);
+  const [tagPopoverOpen, setTagPopoverOpen] = useState(false);
   const [swipedNoteId, setSwipedNoteId] = useState<string | null>(null);
   const [uncontrolledDockPage, setUncontrolledDockPage] = useState<
-    'calendar' | 'tags' | 'notebooks' | 'pinned' | null
+    'calendar' | 'tags' | 'notebooks' | null
   >(null);
   const dockPage =
     controlledDockPage !== undefined ? controlledDockPage : uncontrolledDockPage;
   const setDockPage = (
     next:
-      | ('calendar' | 'tags' | 'notebooks' | 'pinned' | null)
+      | ('calendar' | 'tags' | 'notebooks' | null)
       | ((
-          prev: 'calendar' | 'tags' | 'notebooks' | 'pinned' | null
-        ) => 'calendar' | 'tags' | 'notebooks' | 'pinned' | null)
+          prev: 'calendar' | 'tags' | 'notebooks' | null
+        ) => 'calendar' | 'tags' | 'notebooks' | null)
   ) => {
     const resolved = typeof next === 'function' ? next(dockPage) : next;
     if (resolved === dockPage) return;
@@ -1711,7 +1731,7 @@ export const NoteList = React.memo(function NoteList({
   const lastSelectModeActiveRef = useRef<boolean | null>(null);
 
   useEffect(() => {
-    const active = Boolean((!dockPage || dockPage === 'pinned') && selectMode);
+    const active = Boolean(!dockPage && selectMode);
     if (lastSelectModeActiveRef.current !== active) {
       lastSelectModeActiveRef.current = active;
       onSelectModeChangeRef.current?.(active);
@@ -1726,6 +1746,7 @@ export const NoteList = React.memo(function NoteList({
       }
     };
   }, []);
+
   const [dockFilterQuery, setDockFilterQuery] = useState('');
   const [calendarExpanded, setCalendarExpanded] = useState(false);
   const todayIso = useMemo(() => formatLocalIsoDate(new Date()), []);
@@ -1737,9 +1758,8 @@ export const NoteList = React.memo(function NoteList({
     bottom?: number;
     left: number;
   } | null>(null);
-  const sortMenuRef = useRef<HTMLDivElement | null>(null);
-  const indicatorMenuRef = useRef<HTMLDivElement | null>(null);
   const moveMenuRef = useRef<HTMLDivElement | null>(null);
+  const tagPopoverRef = useRef<HTMLDivElement | null>(null);
   const rowMenuRef = useRef<HTMLDivElement | null>(null);
   const dockRef = useRef<HTMLDivElement | null>(null);
   const notebookMap = useMemo(
@@ -1752,28 +1772,24 @@ export const NoteList = React.memo(function NoteList({
   );
 
   useEffect(() => {
-    const validSet = new Set([
-      ...notes.map((n) => n.id),
-      ...(allWorkspacePinnedNotes ?? []).map((n) => n.id),
-    ]);
+    const validSet = new Set(notes.map((n) => n.id));
     setSelectedIds((prev) => {
       if (prev.length === 0) return prev;
       const next = prev.filter((id) => validSet.has(id));
       return next.length === prev.length ? prev : next;
     });
-  }, [notes, allWorkspacePinnedNotes]);
+  }, [notes]);
 
-  // Reset search filter & exit selection when switching to non-selectable dock pages
   useEffect(() => {
     setDockFilterQuery((prev) => (prev === '' ? prev : ''));
-    if (dockPage && dockPage !== 'pinned') {
+    if (dockPage) {
       setSelectMode((prev) => (prev ? false : prev));
       setSelectedIds((prev) => (prev.length === 0 ? prev : []));
       setMoveMenuOpen((prev) => (prev ? false : prev));
+      setTagPopoverOpen((prev) => (prev ? false : prev));
     }
   }, [dockPage]);
 
-  // Close in-panel page whenever the user navigates to a new filter context externally (e.g. Sidebar)
   useEffect(() => {
     setDockPage(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1801,31 +1817,6 @@ export const NoteList = React.memo(function NoteList({
   }, [openRowMenu]);
 
   useEffect(() => {
-    if (!sortMenuOpen) return;
-    const onPointerDown = (e: PointerEvent) => {
-      if (sortMenuRef.current && !sortMenuRef.current.contains(e.target as Node)) {
-        setSortMenuOpen(false);
-      }
-    };
-    window.addEventListener('pointerdown', onPointerDown);
-    return () => window.removeEventListener('pointerdown', onPointerDown);
-  }, [sortMenuOpen]);
-
-  useEffect(() => {
-    if (!indicatorMenuOpen) return;
-    const onPointerDown = (e: PointerEvent) => {
-      if (
-        indicatorMenuRef.current &&
-        !indicatorMenuRef.current.contains(e.target as Node)
-      ) {
-        setIndicatorMenuOpen(false);
-      }
-    };
-    window.addEventListener('pointerdown', onPointerDown);
-    return () => window.removeEventListener('pointerdown', onPointerDown);
-  }, [indicatorMenuOpen]);
-
-  useEffect(() => {
     if (!moveMenuOpen) return;
     const onPointerDown = (e: PointerEvent) => {
       if (moveMenuRef.current && !moveMenuRef.current.contains(e.target as Node)) {
@@ -1836,14 +1827,19 @@ export const NoteList = React.memo(function NoteList({
     return () => window.removeEventListener('pointerdown', onPointerDown);
   }, [moveMenuOpen]);
 
-  const toggleSelectNoteId = (id: string) => {
-    setSelectedIds((prev) =>
-      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
-    );
-  };
+  useEffect(() => {
+    if (!tagPopoverOpen) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (tagPopoverRef.current && !tagPopoverRef.current.contains(e.target as Node)) {
+        setTagPopoverOpen(false);
+      }
+    };
+    window.addEventListener('pointerdown', onPointerDown);
+    return () => window.removeEventListener('pointerdown', onPointerDown);
+  }, [tagPopoverOpen]);
 
   const hasAnimatedInitialListRef = useRef(false);
-  const visitedDockTabsRef = useRef<Set<'notebooks' | 'tags' | 'calendar' | 'pinned'>>(
+  const visitedDockTabsRef = useRef<Set<'notebooks' | 'tags' | 'calendar'>>(
     new Set()
   );
   if (dockPage) {
@@ -1895,54 +1891,6 @@ export const NoteList = React.memo(function NoteList({
     );
   };
 
-  // Pre-bucket & pre-partition sorted arrays so switching single filter tabs/chips is O(1).
-  const preBucketedNotes = useMemo(() => {
-    const all: NoteItem[] = [];
-    const pinned: NoteItem[] = [];
-    const favorites: NoteItem[] = [];
-    const vaulted: NoteItem[] = [];
-    const tasks: NoteItem[] = [];
-    const media: NoteItem[] = [];
-
-    for (const n of notes) {
-      all.push(n);
-      if (n.pinned) pinned.push(n);
-      if (n.favorite) favorites.push(n);
-      if (n.locked) vaulted.push(n);
-      if (matchesQuickBlock(n, 'tasks')) tasks.push(n);
-      if (matchesQuickBlock(n, 'media')) media.push(n);
-    }
-
-    return {
-      buckets: {
-        all,
-        pinned,
-        favorites,
-        vaulted,
-        tasks,
-        media,
-      },
-      partitions: {
-        all: partitionPinnedAndRegularNotes(all),
-        pinned: partitionPinnedAndRegularNotes(pinned),
-        favorites: partitionPinnedAndRegularNotes(favorites),
-        vaulted: partitionPinnedAndRegularNotes(vaulted),
-        tasks: partitionPinnedAndRegularNotes(tasks),
-        media: partitionPinnedAndRegularNotes(media),
-      },
-    };
-  }, [notes]);
-
-  const matchesQuickFilters = (n: NoteItem) => {
-    if (quickStatusFilter === 'vaulted' && !n.locked) return false;
-    if (quickStatusFilter === 'pinned' && !n.pinned) return false;
-    if (quickStatusFilter === 'favorites' && !n.favorite) return false;
-    if (quickBlockFilter !== 'all' && !matchesQuickBlock(n, quickBlockFilter)) {
-      return false;
-    }
-    return true;
-  };
-
   const {
     displayedNotes,
     pinnedNotes,
@@ -1950,27 +1898,50 @@ export const NoteList = React.memo(function NoteList({
     orderedNotes,
     groupIndexMap,
   } = useMemo(() => {
-    if (quickBlockFilter === 'all') {
-      return {
-        displayedNotes: preBucketedNotes.buckets[quickStatusFilter],
-        ...preBucketedNotes.partitions[quickStatusFilter],
-      };
-    }
-    if (quickStatusFilter === 'all') {
-      return {
-        displayedNotes: preBucketedNotes.buckets[quickBlockFilter],
-        ...preBucketedNotes.partitions[quickBlockFilter],
-      };
-    }
-    const baseBucket = preBucketedNotes.buckets[quickStatusFilter];
-    const intersected = baseBucket.filter((n) =>
-      matchesQuickBlock(n, quickBlockFilter)
-    );
+    const q = !onSearchChange ? searchQuery.trim().toLowerCase() : '';
+    const filtered = notes.filter((n) => {
+      if (showFilter === 'pinned' && !n.pinned) return false;
+      if (showFilter === 'starred' && !n.favorite) return false;
+      if (showFilter === 'locked' && !n.locked) return false;
+      if (showFilter === 'checklists' && !matchesQuickBlock(n, 'tasks')) return false;
+      if (showFilter === 'media' && !matchesQuickBlock(n, 'media')) return false;
+      if (q) {
+        const hitTitle = (n.title || '').toLowerCase().includes(q);
+        const hitBody =
+          !n.locked && !n.unreadable && (n.content || '').toLowerCase().includes(q);
+        const hitTag = n.tags.some((t) => t.toLowerCase().includes(q));
+        if (!hitTitle && !hitBody && !hitTag) return false;
+      }
+      return true;
+    });
+
+    const sorted = [...filtered].sort((a, b) => {
+      if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
+      if (
+        typeof a.sortIndex === 'number' &&
+        typeof b.sortIndex === 'number' &&
+        a.sortIndex !== b.sortIndex
+      ) {
+        return a.sortIndex - b.sortIndex;
+      }
+      const dir = sortDirection === 'asc' ? 1 : -1;
+      if (sortBy === 'title') {
+        const cmp = (a.title || 'Untitled').localeCompare(b.title || 'Untitled');
+        return dir === 1 ? cmp : -cmp;
+      }
+      if (sortBy === 'created') {
+        const cmp = Date.parse(a.createdAt) - Date.parse(b.createdAt);
+        return dir === 1 ? cmp : -cmp;
+      }
+      const cmp = Date.parse(a.updatedAt) - Date.parse(b.updatedAt);
+      return dir === 1 ? cmp : -cmp;
+    });
+
     return {
-      displayedNotes: intersected,
-      ...partitionPinnedAndRegularNotes(intersected),
+      displayedNotes: sorted,
+      ...partitionPinnedAndRegularNotes(sorted),
     };
-  }, [preBucketedNotes, quickStatusFilter, quickBlockFilter]);
+  }, [notes, showFilter, searchQuery, onSearchChange, sortBy, sortDirection]);
 
   useEffect(() => {
     if (!hasAnimatedInitialListRef.current && orderedNotes.length > 0) {
@@ -1978,33 +1949,7 @@ export const NoteList = React.memo(function NoteList({
     }
   }, [orderedNotes.length]);
 
-  const activeQuickFilterCount =
-    (quickStatusFilter !== 'all' ? 1 : 0) + (quickBlockFilter !== 'all' ? 1 : 0);
-
-  const rawDockPinnedList =
-    allWorkspacePinnedNotes && allWorkspacePinnedNotes.length > 0
-      ? allWorkspacePinnedNotes
-      : pinnedNotes;
-
-  const dockPinnedList = useMemo(() => {
-    const filtered =
-      quickStatusFilter === 'all' && quickBlockFilter === 'all'
-        ? [...rawDockPinnedList]
-        : rawDockPinnedList.filter(matchesQuickFilters);
-    filtered.sort((a, b) => {
-      if (sortBy === 'title') {
-        return (a.title || '').localeCompare(b.title || '');
-      }
-      if (sortBy === 'created') {
-        return Date.parse(b.createdAt) - Date.parse(a.createdAt);
-      }
-      return Date.parse(b.updatedAt) - Date.parse(a.updatedAt);
-    });
-    return filtered;
-  }, [rawDockPinnedList, quickStatusFilter, quickBlockFilter, sortBy]);
-
-  const activeSelectableNotes =
-    dockPage === 'pinned' ? dockPinnedList : displayedNotes;
+  const activeSelectableNotes = displayedNotes;
 
   const handleSelectAll = () => {
     setSelectedIds(activeSelectableNotes.map((n) => n.id));
@@ -2018,6 +1963,7 @@ export const NoteList = React.memo(function NoteList({
     setSelectMode(false);
     setSelectedIds([]);
     setMoveMenuOpen(false);
+    setTagPopoverOpen(false);
   };
 
   const selectedIdSet = useMemo(() => new Set(selectedIds), [selectedIds]);
@@ -2118,11 +2064,6 @@ export const NoteList = React.memo(function NoteList({
     setOpenRowMenu(null);
   }, []);
 
-  const activeSelectedNote =
-    notes.find((n) => n.id === selectedNoteId) ??
-    dockPinnedList.find((n) => n.id === selectedNoteId) ??
-    null;
-
   const renderStandardDockNoteCard = (
     item: NoteItem,
     options?: { showUnpinButton?: boolean; allowSelect?: boolean }
@@ -2160,285 +2101,290 @@ export const NoteList = React.memo(function NoteList({
     );
   };
 
-  const renderSectionControls = () => (
-    <div className="flex items-center gap-1 shrink-0">
-      <TooltipHint
-        label={
-          activeQuickFilterCount > 0
-            ? `Filters (${activeQuickFilterCount} active)`
-            : 'Filter & Sort Sheet'
-        }
-        description="Filter notes by vaulted, pinned, favorites, checklists, or sketches"
-      >
-        <button
-          type="button"
-          onClick={() => setFilterSheetOpen(true)}
-          aria-label="Open filter and sort sheet"
-          className={`relative h-[22px] px-2 rounded-full inline-flex items-center gap-1 text-[10.5px] font-bold m3-spring active:scale-90 ${
-            activeQuickFilterCount > 0
-              ? 'jl-primary-btn shadow-2xs'
-              : 'bg-[var(--jl-surface-container)] hover:bg-[var(--jl-surface-container-high)] text-[var(--jl-on-surface)] border border-[var(--jl-outline-variant)]'
-          }`}
-        >
-          <SlidersHorizontal className="w-3 h-3 shrink-0" />
-          <span>Filter</span>
-          {activeQuickFilterCount > 0 && (
-            <span className="min-w-[14px] h-[14px] px-1 rounded-full bg-[var(--jl-accent)] text-[var(--jl-on-accent)] text-[9px] font-black inline-flex items-center justify-center leading-none tabular-nums">
-              {activeQuickFilterCount}
-            </span>
-          )}
-        </button>
-      </TooltipHint>
+  // Separated Search Suggestions: Notebooks group vs Tags group
+  const searchSuggestions = useMemo(() => {
+    const rawQ = searchQuery.trim().replace(/^#+/, '').toLowerCase();
+    if (!rawQ || !searchFocused || suggestionsDismissed || Boolean(dockPage)) {
+      return null;
+    }
+    const matchedNotebooks = notebooks
+      .filter((nb) => !nb.deletedAt && nb.name.toLowerCase().includes(rawQ))
+      .slice(0, 5);
+    const matchedTags = tags
+      .filter((t) => !t.deletedAt && t.name.toLowerCase().includes(rawQ))
+      .slice(0, 5);
+    if (matchedNotebooks.length === 0 && matchedTags.length === 0) {
+      return null;
+    }
+    return { matchedNotebooks, matchedTags };
+  }, [searchQuery, searchFocused, suggestionsDismissed, dockPage, notebooks, tags]);
 
-      <TooltipHint
-        label={selectMode ? 'Exit Multi-Select' : 'Multi-Select Notes'}
-        description="Select All, Deselect All, batch move, pin, merge, or delete notes"
-      >
-        <button
-          type="button"
-          onClick={() => {
-            if (selectMode) {
-              exitSelectMode();
-            } else {
-              setSelectMode(true);
-            }
-          }}
-          aria-label="Toggle multi-select mode"
-          className={`w-6 h-6 rounded-full flex items-center justify-center transition-colors ${
-            selectMode
-              ? 'jl-primary-btn'
-              : 'text-[var(--jl-on-surface)] hover:bg-[var(--jl-surface-container-high)]'
-          }`}
-        >
-          <CheckSquare className="w-3.5 h-3.5" />
-        </button>
-      </TooltipHint>
-
-      <div ref={sortMenuRef} className="relative">
-        <TooltipHint
-          label="Sort Notes"
-          description={`Currently sorted by ${sortBy}`}
-        >
-          <button
-            type="button"
-            onClick={() => setSortMenuOpen((v) => !v)}
-            aria-label="Sort notes"
-            className={`w-6 h-6 rounded-full flex items-center justify-center transition-colors ${
-              sortMenuOpen
-                ? 'bg-[var(--jl-surface-container-high)] text-[var(--jl-heading)]'
-                : 'text-[var(--jl-on-surface)] hover:bg-[var(--jl-surface-container-high)]'
-            }`}
-          >
-            <ArrowUpDown className="w-3.5 h-3.5" />
-          </button>
-        </TooltipHint>
-
-        {sortMenuOpen && (
-          <div className="absolute right-0 top-full mt-1.5 w-40 rounded-xl border jl-panel-card shadow-xl py-1 z-50">
-            <div className="px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-[var(--jl-muted)]">
-              Sort By
-            </div>
-            {(
-              [
-                { id: 'updated', label: 'Last Edited' },
-                { id: 'created', label: 'Date Created' },
-                { id: 'title', label: 'Title (A–Z)' },
-              ] as const
-            ).map((opt) => (
-              <button
-                key={opt.id}
-                type="button"
-                onClick={() => {
-                  onSortChange(opt.id);
-                  setSortMenuOpen(false);
-                }}
-                className={`w-full px-2.5 py-1.5 text-left text-xs flex items-center justify-between transition-colors ${
-                  sortBy === opt.id
-                    ? 'jl-tonal-chip font-semibold'
-                    : 'text-[var(--jl-on-surface)] hover:bg-[var(--jl-surface-container)]'
-                }`}
-              >
-                <span>{opt.label}</span>
-                {sortBy === opt.id && <Check className="w-3.5 h-3.5" />}
-              </button>
-            ))}
+  const notesSuggestionsSlot = searchSuggestions ? (
+    <div
+      data-testid="search-taxonomy-suggestions"
+      className="py-1 text-xs divide-y divide-[var(--jl-outline-variant)]"
+    >
+      {searchSuggestions.matchedNotebooks.length > 0 && (
+        <div data-testid="search-suggestions-notebooks" className="py-1">
+          <div className="px-3 py-1 text-[10px] font-bold uppercase tracking-wider text-[var(--jl-muted)]">
+            Notebooks
           </div>
-        )}
-      </div>
-
-      <div ref={indicatorMenuRef} className="relative">
-        <TooltipHint
-          label="Indicator style"
-          description="Choose how ₹ and ✓ progress chips look on note cards"
-        >
-          <button
-            type="button"
-            onClick={() => {
-              setSortMenuOpen(false);
-              setIndicatorMenuOpen((v) => !v);
-            }}
-            aria-label="Indicator style"
-            aria-haspopup="menu"
-            aria-expanded={indicatorMenuOpen}
-            className={`w-6 h-6 rounded-full flex items-center justify-center transition-colors ${
-              indicatorMenuOpen
-                ? 'bg-[var(--jl-surface-container-high)] text-[var(--jl-heading)]'
-                : 'text-[var(--jl-on-surface)] hover:bg-[var(--jl-surface-container-high)]'
-            }`}
-          >
-            <Gauge className="w-3.5 h-3.5" />
-          </button>
-        </TooltipHint>
-
-        {indicatorMenuOpen && (
-          <div
-            role="menu"
-            aria-label="Indicator style"
-            className="absolute right-0 top-full mt-1.5 w-48 rounded-xl border jl-panel-card shadow-xl py-1 z-50"
-          >
-            <div className="px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-[var(--jl-muted)]">
-              Indicator style
-            </div>
-            {NOTE_INDICATOR_STYLES.map((opt) => (
+          {searchSuggestions.matchedNotebooks.map((nb) => {
+            const nbColor = resolveNotebookColorPreset(nb);
+            const count = notebookCounts[nb.id] ?? 0;
+            return (
               <button
-                key={opt.id}
+                key={nb.id}
                 type="button"
-                role="menuitemradio"
-                aria-checked={indicatorStyle === opt.id}
-                onClick={() => {
-                  handleSelectIndicatorStyle(opt.id);
-                  setIndicatorMenuOpen(false);
+                onPointerDown={(e) => {
+                  e.preventDefault();
+                  onSelectNotebook?.(nb.id);
+                  handleSearchQueryChange('');
+                  setSuggestionsDismissed(true);
                 }}
-                className={`w-full px-2.5 py-1.5 text-left text-xs flex items-center justify-between transition-colors ${
-                  indicatorStyle === opt.id
-                    ? 'jl-tonal-chip font-semibold'
-                    : 'text-[var(--jl-on-surface)] hover:bg-[var(--jl-surface-container)]'
-                }`}
+                onClick={() => {
+                  onSelectNotebook?.(nb.id);
+                  handleSearchQueryChange('');
+                  setSuggestionsDismissed(true);
+                }}
+                className="w-full min-h-[36px] px-3 py-1.5 text-left flex items-center justify-between gap-2 text-[var(--jl-on-surface)] hover:bg-[var(--jl-surface-container)]"
               >
-                <span>{opt.label}</span>
-                {indicatorStyle === opt.id && <Check className="w-3.5 h-3.5" />}
-              </button>
-            ))}
-          </div>
-        )}
-      </div>
-
-      <TooltipHint
-        label={compact ? 'Detailed Cards' : 'Compact Rows'}
-        description={
-          compact
-            ? 'Switch to 2-line preview cards'
-            : 'Switch to ultra-compact single-line rows'
-        }
-      >
-        <button
-          type="button"
-          onClick={onToggleCompact}
-          aria-label="Toggle compact note list"
-          className={`w-6 h-6 rounded-full flex items-center justify-center transition-colors ${
-            compact
-              ? 'bg-[var(--jl-surface-container-high)] text-[var(--jl-heading)]'
-              : 'text-[var(--jl-on-surface)] hover:bg-[var(--jl-surface-container-high)]'
-          }`}
-        >
-          {compact ? (
-            <LayoutList className="w-3.5 h-3.5" />
-          ) : (
-            <Rows3 className="w-3.5 h-3.5" />
-          )}
-        </button>
-      </TooltipHint>
-    </div>
-  );
-
-  const contextColorDot = getColorDot(contextColor);
-
-  return (
-    <div className="w-full md:w-76 lg:w-80 border-r border-[var(--jl-outline-variant)] jl-panel-bg flex flex-col h-full shrink-0">
-      {!dockPage && onBack && (
-        <div
-          data-stitch-zone={
-            contextKind === 'notebook' || contextKind === 'tag'
-              ? 'craft'
-              : undefined
-          }
-          className="px-1.5 pt-1.5 pb-0.5 shrink-0"
-        >
-          <div
-            className={`px-2.5 py-2 rounded-[18px] border flex items-center justify-between gap-2 jl-stitch-box ${
-              contextKind === 'favorites' || contextKind === 'notebook'
-                ? 'jl-header-slab-accent'
-                : 'jl-header-slab'
-            }`}
-          >
-            <div className="flex items-center gap-2 min-w-0">
-              <div className="flex items-center gap-2 min-w-0">
-                {contextKind === 'notebook' &&
-                  (contextNotebook ? (
-                    <NotebookCoverArt
-                      notebook={contextNotebook}
-                      size="xs"
-                      className="shadow-2xs ring-1 ring-[var(--jl-outline-variant)] jl-stitch-thumb"
-                    />
-                  ) : (
-                    <M3Shape
-                      shape="clover"
-                      className="w-6.5 h-6.5 shrink-0"
-                      fillClassName="text-[var(--jl-primary)]/15"
-                    >
-                      <BookOpen className="w-3.5 h-3.5 text-[var(--jl-on-primary-container)]" />
-                    </M3Shape>
-                  ))}
-                {contextKind === 'favorites' && (
-                  <M3Shape
-                    shape="flower"
-                    className="w-6.5 h-6.5 shrink-0"
-                    fillClassName="text-[var(--jl-accent)]/20"
-                  >
-                    <Star className="w-3.5 h-3.5 text-[var(--jl-on-primary-container)] fill-current" />
-                  </M3Shape>
-                )}
-                {contextKind === 'tag' &&
-                  (contextTag ? (
-                    <TagIconBadge
-                      iconId={contextTag.iconId}
-                      colorId={contextTag.color}
-                      name={contextTag.name}
-                      size="xs"
-                    />
-                  ) : (
-                    <M3Shape
-                      shape="soft-burst"
-                      className="w-6.5 h-6.5 shrink-0"
-                      fillClassName="text-[var(--jl-primary)]/15"
-                    >
-                      <Tag className="w-3.5 h-3.5 text-[var(--jl-primary)]" />
-                    </M3Shape>
-                  ))}
-                {contextKind === 'color' && contextColorDot && (
-                  <M3Shape
-                    shape="flower"
-                    className="w-6 h-6 shrink-0"
-                    fillClassName={
-                      NOTE_COLORS.find((c) => c.id === contextColor)?.fillClass ??
-                      'text-emerald-400'
-                    }
+                <span className="inline-flex items-center gap-2 min-w-0">
+                  <Folder
+                    className="w-3.5 h-3.5 shrink-0"
+                    style={{ color: nbColor.hex }}
                   />
-                )}
-                <h2 className="font-display text-[13.5px] font-extrabold tracking-tight truncate">
-                  {heading}
-                </h2>
-              </div>
-            </div>
-            <span className="min-w-[24px] h-6 px-2 rounded-full bg-[var(--jl-surface-card)] border border-[var(--jl-outline-variant)] text-[11px] font-bold text-[var(--jl-heading)] tabular-nums inline-flex items-center justify-center shrink-0">
-              {notes.length}
-            </span>
-          </div>
+                  <span className="font-medium truncate">{nb.name}</span>
+                </span>
+                <span className="text-[11px] font-semibold text-[var(--jl-muted)] tabular-nums shrink-0">
+                  {count}
+                </span>
+              </button>
+            );
+          })}
         </div>
       )}
 
-      {/* Contextual Multi-Select Header: Portaled into Top Navbar slot replacing Search + New */}
-      {(!dockPage || dockPage === 'pinned') && selectMode && (() => {
+      {searchSuggestions.matchedTags.length > 0 && (
+        <div data-testid="search-suggestions-tags" className="py-1">
+          <div className="px-3 py-1 text-[10px] font-bold uppercase tracking-wider text-[var(--jl-muted)]">
+            Tags
+          </div>
+          {searchSuggestions.matchedTags.map((tag) => {
+            const tColor = resolveTagColorPreset(tag);
+            const count = getTagCountCaseInsensitive(tagCounts, tag.name);
+            return (
+              <button
+                key={tag.id}
+                type="button"
+                onPointerDown={(e) => {
+                  e.preventDefault();
+                  onSelectTag?.(tag.name);
+                  handleSearchQueryChange('');
+                  setSuggestionsDismissed(true);
+                }}
+                onClick={() => {
+                  onSelectTag?.(tag.name);
+                  handleSearchQueryChange('');
+                  setSuggestionsDismissed(true);
+                }}
+                className="w-full min-h-[36px] px-3 py-1.5 text-left flex items-center justify-between gap-2 text-[var(--jl-on-surface)] hover:bg-[var(--jl-surface-container)]"
+              >
+                <span className="inline-flex items-center gap-1.5 min-w-0">
+                  <span
+                    className="font-medium truncate"
+                    style={{ color: tColor.hex }}
+                  >
+                    #{tag.name}
+                  </span>
+                </span>
+                <span className="text-[11px] font-semibold text-[var(--jl-muted)] tabular-nums shrink-0">
+                  {count}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  ) : null;
+
+  const activeFilterBadge =
+    showFilter !== 'all'
+      ? {
+          label: SHOW_FILTER_LABELS[showFilter],
+          onClear: () => setShowFilter('all'),
+        }
+      : contextKind !== 'all_notes' && onSelectAllNotes
+        ? {
+            label:
+              contextKind === 'tag' && contextTag
+                ? `#${contextTag.name}`
+                : heading,
+            onClear: () => onSelectAllNotes(),
+          }
+        : null;
+
+  const notesMenuSections: PageHeaderMenuSection[] = [
+    {
+      id: 'show',
+      label: 'Show',
+      items: (
+        [
+          { id: 'all', label: 'All' },
+          { id: 'pinned', label: 'Pinned' },
+          { id: 'starred', label: 'Starred' },
+          { id: 'checklists', label: 'Checklists' },
+          { id: 'media', label: 'Media' },
+          { id: 'locked', label: 'Locked' },
+        ] as Array<{ id: ShowFilterId; label: string }>
+      ).map((item) => ({
+        id: `show_${item.id}`,
+        label: item.label,
+        role: 'menuitemradio' as const,
+        checked: showFilter === item.id,
+        onSelect: () => {
+          setShowFilter(item.id);
+          if (item.id === 'all' && contextKind !== 'all_notes') {
+            onSelectAllNotes?.();
+          }
+        },
+      })),
+    },
+    {
+      id: 'sort',
+      label: 'Sort',
+      headerAccessory: (
+        <button
+          type="button"
+          onClick={handleToggleSortDirection}
+          aria-label={`Sort ${sortDirection === 'asc' ? 'descending' : 'ascending'}`}
+          className="px-2 py-0.5 rounded-md border border-[var(--jl-outline-variant)] text-[10px] font-semibold text-[var(--jl-on-surface)] hover:bg-[var(--jl-surface-container)] inline-flex items-center gap-1"
+        >
+          {sortDirection === 'asc' ? (
+            <>
+              <ArrowUp className="w-3 h-3" />
+              <span>Asc</span>
+            </>
+          ) : (
+            <>
+              <ArrowDown className="w-3 h-3" />
+              <span>Desc</span>
+            </>
+          )}
+        </button>
+      ),
+      items: (
+        [
+          { id: 'updated', label: 'Last Edited' },
+          { id: 'created', label: 'Date Created' },
+          { id: 'title', label: 'Title' },
+        ] as const
+      ).map((opt) => ({
+        id: `sort_${opt.id}`,
+        label: opt.label,
+        role: 'menuitemradio' as const,
+        checked: sortBy === opt.id,
+        onSelect: () => onSortChange(opt.id),
+      })),
+    },
+    {
+      id: 'view',
+      label: 'View',
+      items: [
+        {
+          id: 'view_compact',
+          label: 'Compact rows',
+          role: 'menuitemcheckbox',
+          checked: compact,
+          onSelect: onToggleCompact,
+        },
+        ...NOTE_INDICATOR_STYLES.map((opt) => ({
+          id: `indicator_${opt.id}`,
+          label: `Indicator: ${opt.label}`,
+          role: 'menuitemradio' as const,
+          checked: indicatorStyle === opt.id,
+          onSelect: () => handleSelectIndicatorStyle(opt.id),
+        })),
+      ],
+    },
+    {
+      id: 'actions',
+      label: 'Actions',
+      items: [
+        {
+          id: 'select_notes',
+          label: selectMode ? 'Done selecting' : 'Select notes',
+          role: 'menuitemcheckbox',
+          checked: selectMode,
+          onSelect: () => {
+            if (selectMode) exitSelectMode();
+            else setSelectMode(true);
+          },
+        },
+      ],
+    },
+  ];
+
+  const handleBatchTagSelection = (rawTag: string) => {
+    const cleaned = rawTag.trim().replace(/^#+/, '');
+    if (!cleaned || selectedIds.length === 0) return;
+    if (onBatchAddTag) {
+      onBatchAddTag(selectedIds, cleaned);
+    } else if (onBatchUpdateNotes) {
+      const targetKey = normalizeTagKey(cleaned);
+      const selectedNote = notes.find((n) => selectedIds.includes(n.id));
+      const existing = selectedNote?.tags ?? [];
+      if (!existing.some((t) => normalizeTagKey(t) === targetKey)) {
+        onBatchUpdateNotes(selectedIds, { tags: [...existing, cleaned] });
+      }
+    }
+    setTagPopoverOpen(false);
+  };
+
+  return (
+    <div className="w-full md:w-76 lg:w-80 border-r border-[var(--jl-outline-variant)] jl-panel-bg flex flex-col h-full shrink-0">
+      {/* Shared Flat PageHeader for Notes */}
+      {!dockPage && (
+        <div
+          onFocus={() => setSearchFocused(true)}
+          onBlur={(e) => {
+            if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+              setSearchFocused(false);
+            }
+          }}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') {
+              setSuggestionsDismissed(true);
+            }
+          }}
+          className="px-3 pt-2.5 pb-1.5 shrink-0"
+        >
+          <PageHeader
+            title={contextKind === 'all_notes' ? 'Notes' : heading}
+            count={orderedNotes.length}
+            primaryAction={{
+              label: 'New',
+              icon: <Plus className="w-3.5 h-3.5 stroke-[2.4]" />,
+              onClick: onCreateNote,
+              ariaLabel: 'New note',
+            }}
+            menuSections={notesMenuSections}
+            menuAriaLabel="Notes options"
+            search={{
+              value: searchQuery,
+              onChange: handleSearchQueryChange,
+              placeholder: 'Search in notes',
+              ariaLabel: 'Search in notes',
+              suggestionsSlot: notesSuggestionsSlot,
+            }}
+            activeFilter={activeFilterBadge}
+          />
+        </div>
+      )}
+
+      {/* Contextual Multi-Select Header: Portaled into Top Navbar slot when available */}
+      {!dockPage && selectMode && (() => {
         const selectionHeaderBar = (
           <div className="w-full h-9 px-2.5 rounded-full bg-emerald-100/90 dark:bg-emerald-950/85 border border-emerald-300/80 dark:border-emerald-800/80 flex items-center justify-between gap-1.5 min-w-0 shadow-xs m3-page-enter">
             <span className="text-[11.5px] font-extrabold text-emerald-900 dark:text-emerald-200 tabular-nums truncate pl-0.5">
@@ -2482,87 +2428,13 @@ export const NoteList = React.memo(function NoteList({
             {headerSlotEl
               ? createPortal(selectionHeaderBar, headerSlotEl)
               : (
-                  <div className="px-2 pt-1.5 pb-1 shrink-0">
+                  <div className="px-2 pb-1 shrink-0">
                     {selectionHeaderBar}
                   </div>
                 )}
           </>
         );
       })()}
-
-      {/* Top Filter Chips Row (All, Pinned, Checklists, Media, Vaulted) */}
-      {!dockPage && (
-        <div
-          role="group"
-          aria-label="Quick note filters"
-          className="px-2 pt-1.5 pb-1 flex items-center gap-1.5 overflow-x-auto no-scrollbar shrink-0"
-        >
-          {(
-            [
-              {
-                id: 'all',
-                label: 'All',
-                active:
-                  quickStatusFilter === 'all' && quickBlockFilter === 'all',
-                onClick: () => {
-                  setQuickStatusFilter('all');
-                  setQuickBlockFilter('all');
-                },
-              },
-              {
-                id: 'pinned',
-                label: 'Pinned',
-                active: quickStatusFilter === 'pinned',
-                onClick: () =>
-                  setQuickStatusFilter((cur) =>
-                    cur === 'pinned' ? 'all' : 'pinned'
-                  ),
-              },
-              {
-                id: 'tasks',
-                label: 'Checklists',
-                active: quickBlockFilter === 'tasks',
-                onClick: () =>
-                  setQuickBlockFilter((cur) =>
-                    cur === 'tasks' ? 'all' : 'tasks'
-                  ),
-              },
-              {
-                id: 'media',
-                label: 'Media',
-                active: quickBlockFilter === 'media',
-                onClick: () =>
-                  setQuickBlockFilter((cur) =>
-                    cur === 'media' ? 'all' : 'media'
-                  ),
-              },
-              {
-                id: 'vaulted',
-                label: 'Vaulted',
-                active: quickStatusFilter === 'vaulted',
-                onClick: () =>
-                  setQuickStatusFilter((cur) =>
-                    cur === 'vaulted' ? 'all' : 'vaulted'
-                  ),
-              },
-            ] as const
-          ).map((chip) => (
-            <button
-              key={chip.id}
-              type="button"
-              aria-pressed={chip.active}
-              onClick={chip.onClick}
-              className={`h-7 px-2.5 rounded-full text-[11px] font-bold whitespace-nowrap shrink-0 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--jl-primary)] ${
-                chip.active
-                  ? 'jl-primary-btn shadow-2xs'
-                  : 'bg-[var(--jl-surface-card)] border border-[var(--jl-outline-variant)] text-[var(--jl-on-surface)] hover:bg-[var(--jl-surface-container)]'
-              }`}
-            >
-              {chip.label}
-            </button>
-          ))}
-        </div>
-      )}
 
       {(dockPage || visitedDockTabsRef.current.size > 0) && (
         /* Full-Height Material 3 Expressive In-Panel Pages — kept mounted once visited with per-tab scroll preservation */
@@ -2600,68 +2472,34 @@ export const NoteList = React.memo(function NoteList({
                       : 'hidden'
                   }
                 >
-                  {/* Token-driven Page Header Card */}
-                  <div className="px-2 pt-2 pb-2 shrink-0">
-                    <div className="px-2.5 py-2 rounded-[20px] border jl-header-slab-accent jl-stitch-box flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-2 min-w-0">
-                        <M3Shape
-                          shape="clover"
-                          className="w-9 h-9 shrink-0 m3-shape-interactive"
-                          fillClassName="text-[var(--jl-primary)]/15"
-                        >
-                          <BookOpen className="w-4 h-4 text-[var(--jl-on-primary-container)]" />
-                        </M3Shape>
-                        <div className="min-w-0">
-                          <h2 className="font-display text-[15px] font-extrabold tracking-tight text-[var(--jl-on-primary-container)] leading-tight truncate">
-                            Notebooks
-                          </h2>
-                          <p className="text-[11px] font-medium text-[var(--jl-on-primary-container)] opacity-80 tabular-nums">
-                            {notebooks.length}{' '}
-                            {notebooks.length === 1 ? 'notebook' : 'notebooks'}
-                          </p>
-                        </div>
-                      </div>
-
-                      {onOpenNotebooksManager && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setDockPage(null);
-                            onOpenNotebooksManager();
-                          }}
-                          className="h-8 px-3 rounded-full jl-primary-btn text-[11.5px] font-bold inline-flex items-center gap-1 shadow-xs shrink-0"
-                        >
-                          <span>Manage</span>
-                          <ChevronRight className="w-3.5 h-3.5" />
-                        </button>
-                      )}
-                    </div>
+                  {/* Flat Shared PageHeader for Notebooks Dock */}
+                  <div className="px-3 pt-2.5 pb-1.5 shrink-0">
+                    <PageHeader
+                      title="Notebooks"
+                      count={activeNotebooks.length}
+                      primaryAction={
+                        onOpenNotebooksManager
+                          ? {
+                              label: 'Manage',
+                              onClick: () => {
+                                setDockPage(null);
+                                onOpenNotebooksManager();
+                              },
+                            }
+                          : undefined
+                      }
+                      search={
+                        activeNotebooks.length > 5
+                          ? {
+                              value: dockFilterQuery,
+                              onChange: setDockFilterQuery,
+                              placeholder: 'Search notebooks…',
+                              ariaLabel: 'Search notebooks',
+                            }
+                          : undefined
+                      }
+                    />
                   </div>
-
-                  {notebooks.length > 5 && (
-                    <div className="px-3 pb-2 shrink-0">
-                      <div className="relative">
-                        <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                        <input
-                          type="text"
-                          value={dockFilterQuery}
-                          onChange={(e) => setDockFilterQuery(e.target.value)}
-                          placeholder="Filter notebooks…"
-                          className="w-full h-9 pl-8.5 pr-8 rounded-full bg-white dark:bg-zinc-900 jl-surface border border-slate-200/85 dark:border-zinc-800 jl-border text-xs text-slate-900 dark:text-zinc-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/60"
-                        />
-                        {dockFilterQuery && (
-                          <button
-                            type="button"
-                            onClick={() => setDockFilterQuery('')}
-                            aria-label="Clear filter"
-                            className="w-5 h-5 rounded-full hover:bg-slate-200/80 dark:hover:bg-zinc-800 text-slate-400 flex items-center justify-center absolute right-2 top-1/2 -translate-y-1/2"
-                          >
-                            <X className="w-3 h-3" />
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  )}
 
                   <div
                     ref={(el) => {
@@ -2788,41 +2626,33 @@ export const NoteList = React.memo(function NoteList({
                       : 'hidden'
                   }
                 >
-                  {/* Token-driven Page Header Card */}
-                  <div className="px-2 pt-2 pb-2 shrink-0">
-                    <div className="px-2.5 py-2 rounded-[20px] border jl-header-slab-accent jl-stitch-box flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-2 min-w-0">
-                        <M3Shape
-                          shape="soft-burst"
-                          className="w-9 h-9 shrink-0 m3-shape-interactive"
-                          fillClassName="text-[var(--jl-primary)]/15"
-                        >
-                          <Tag className="w-4 h-4 text-[var(--jl-on-primary-container)]" />
-                        </M3Shape>
-                        <div className="min-w-0">
-                          <h2 className="font-display text-[15px] font-extrabold tracking-tight text-[var(--jl-on-primary-container)] leading-tight truncate">
-                            Tags
-                          </h2>
-                          <p className="text-[11px] font-medium text-[var(--jl-on-primary-container)] opacity-80 tabular-nums">
-                            {tags.length} {tags.length === 1 ? 'tag' : 'tags'}
-                          </p>
-                        </div>
-                      </div>
-
-                      {onOpenTagsManager && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setDockPage(null);
-                            onOpenTagsManager();
-                          }}
-                          className="h-8 px-3 rounded-full jl-primary-btn text-[11.5px] font-bold inline-flex items-center gap-1 shadow-xs shrink-0"
-                        >
-                          <span>Manage</span>
-                          <ChevronRight className="w-3.5 h-3.5" />
-                        </button>
-                      )}
-                    </div>
+                  {/* Flat Shared PageHeader for Tags Dock */}
+                  <div className="px-3 pt-2.5 pb-1.5 shrink-0">
+                    <PageHeader
+                      title="Tags"
+                      count={activeTags.length}
+                      primaryAction={
+                        onOpenTagsManager
+                          ? {
+                              label: 'Manage',
+                              onClick: () => {
+                                setDockPage(null);
+                                onOpenTagsManager();
+                              },
+                            }
+                          : undefined
+                      }
+                      search={
+                        activeTags.length > 5
+                          ? {
+                              value: dockFilterQuery,
+                              onChange: setDockFilterQuery,
+                              placeholder: 'Search tags…',
+                              ariaLabel: 'Search tags',
+                            }
+                          : undefined
+                      }
+                    />
                   </div>
 
                   <div
@@ -2832,12 +2662,12 @@ export const NoteList = React.memo(function NoteList({
                     onScroll={(e) => handleTabScroll('tags', e)}
                     className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-3 pb-4 space-y-3"
                   >
-                    {/* M3 Expressive Color Filter Card */}
+                    {/* Note Colors (kept strictly separate from #Tags) */}
                     {onSelectColor && (
                       <div className="p-3 rounded-[24px] bg-white dark:bg-zinc-900/95 jl-surface border border-slate-200/75 dark:border-zinc-800/80 jl-border space-y-2">
                         <div className="px-0.5 flex items-center justify-between">
                           <span className="text-[11px] font-bold text-slate-500 dark:text-zinc-400">
-                            Color Labels
+                            Note Colors
                           </span>
                           {contextKind === 'color' && (
                             <button
@@ -2904,28 +2734,7 @@ export const NoteList = React.memo(function NoteList({
                       </div>
                     )}
 
-                    {tags.length > 5 && (
-                      <div className="relative">
-                        <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                        <input
-                          type="text"
-                          value={dockFilterQuery}
-                          onChange={(e) => setDockFilterQuery(e.target.value)}
-                          placeholder="Filter tags…"
-                          className="w-full h-9 pl-8.5 pr-8 rounded-full bg-white dark:bg-zinc-900 jl-surface border border-slate-200/85 dark:border-zinc-800 jl-border text-xs text-slate-900 dark:text-zinc-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-teal-500/60"
-                        />
-                        {dockFilterQuery && (
-                          <button
-                            type="button"
-                            onClick={() => setDockFilterQuery('')}
-                            aria-label="Clear filter"
-                            className="w-5 h-5 rounded-full hover:bg-slate-200/80 dark:hover:bg-zinc-800 text-slate-400 flex items-center justify-center absolute right-2 top-1/2 -translate-y-1/2"
-                          >
-                            <X className="w-3 h-3" />
-                          </button>
-                        )}
-                      </div>
-                    )}
+                    {/* Note: Tag search lives in PageHeader above */}
 
                     {/* Compact 2-Per-Row Borderless Tag Grid */}
                     {sortedTags.length > 0 ? (
@@ -3095,41 +2904,24 @@ export const NoteList = React.memo(function NoteList({
                       : 'hidden'
                   }
                 >
-                  {/* Token-driven Page Header Card */}
-                  <div className="px-2 pt-2 pb-2 shrink-0">
-                    <div className="px-2.5 py-2 rounded-[20px] border jl-header-slab-accent jl-stitch-box flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-2 min-w-0">
-                        <M3Shape
-                          shape="arch"
-                          className="w-9 h-9 shrink-0 m3-shape-interactive"
-                          fillClassName="text-[var(--jl-primary)]/15"
-                        >
-                          <Calendar className="w-4 h-4 text-[var(--jl-on-primary-container)]" />
-                        </M3Shape>
-                        <div className="min-w-0">
-                          <h2 className="font-display text-[15px] font-extrabold tracking-tight text-[var(--jl-on-primary-container)] leading-tight truncate">
-                            Day Notes
-                          </h2>
-                          <p className="text-[11px] font-medium text-[var(--jl-on-primary-container)] opacity-80 truncate">
-                            {monthName}
-                          </p>
-                        </div>
-                      </div>
-
-                      {onSelectDayNotes && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setDockPage(null);
-                            onSelectDayNotes();
-                          }}
-                          className="h-8 px-3 rounded-full jl-primary-btn text-[11.5px] font-bold inline-flex items-center gap-1 shadow-xs shrink-0"
-                        >
-                          <span>Journal</span>
-                          <ChevronRight className="w-3.5 h-3.5" />
-                        </button>
-                      )}
-                    </div>
+                  {/* Flat Shared PageHeader for Calendar Dock */}
+                  <div className="px-3 pt-2.5 pb-1.5 shrink-0">
+                    <PageHeader
+                      title="Day Notes"
+                      count={selectedDayNotes.length}
+                      subtitle={monthName}
+                      primaryAction={
+                        onSelectDayNotes
+                          ? {
+                              label: 'Journal',
+                              onClick: () => {
+                                setDockPage(null);
+                                onSelectDayNotes();
+                              },
+                            }
+                          : undefined
+                      }
+                    />
                   </div>
 
                   <div
@@ -3320,148 +3112,7 @@ export const NoteList = React.memo(function NoteList({
               );
             })()}
 
-          {/* 4. PINNED NOTES FULL PAGE */}
-          {(dockPage === 'pinned' || visitedDockTabsRef.current.has('pinned')) && (
-            <div
-              key="dock-tab-pinned"
-              aria-hidden={dockPage !== 'pinned'}
-              className={
-                dockPage === 'pinned'
-                  ? 'jl-tab-panel flex-1 min-h-0 flex flex-col overflow-hidden'
-                  : 'hidden'
-              }
-            >
-              {/* M3 Expressive Dark Page Header Card with Filter, Multi-Select, Sort & Compact */}
-              <div
-                className={`relative px-1.5 pt-1.5 pb-1.5 shrink-0 ${
-                  sortMenuOpen || indicatorMenuOpen ? 'z-30' : 'z-20'
-                }`}
-              >
-                <div className="px-2.5 py-2 rounded-[20px] border jl-header-slab flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 min-w-0">
-                    <M3Shape
-                      shape="cookie"
-                      className="w-8.5 h-8.5 shrink-0 m3-shape-interactive"
-                      fillClassName="text-[var(--jl-primary)]/15"
-                    >
-                      <Pin className="w-3.5 h-3.5 text-[var(--jl-primary)] fill-current" />
-                    </M3Shape>
-                    <div className="min-w-0">
-                      <h2 className="font-display text-[14px] font-extrabold tracking-tight text-[var(--jl-heading)] leading-tight truncate">
-                        Pinned Notes
-                      </h2>
-                      <p className="text-[10.5px] font-medium jl-header-slab-muted tabular-nums">
-                        {dockPinnedList.length}{' '}
-                        {dockPinnedList.length === 1 ? 'note' : 'notes'} pinned
-                      </p>
-                    </div>
-                  </div>
-                  {renderSectionControls()}
-                </div>
-              </div>
-
-              {activeQuickFilterCount > 0 && (
-                <div className="px-2 py-1.5 mb-1 border-b border-slate-200/75 dark:border-zinc-800/80 jl-border bg-white/85 dark:bg-zinc-900/85 jl-surface flex items-center justify-between gap-1.5 text-[10.5px] shrink-0">
-                  <div className="flex flex-wrap items-center gap-1 min-w-0">
-                    {quickStatusFilter !== 'all' && (
-                      <button
-                        type="button"
-                        onClick={() => setQuickStatusFilter('all')}
-                        className="px-2 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-950/80 text-emerald-800 dark:text-emerald-200 font-bold inline-flex items-center gap-1 m3-spring active:scale-95"
-                      >
-                        <span className="capitalize">{quickStatusFilter}</span>
-                        <X className="w-2.5 h-2.5" />
-                      </button>
-                    )}
-                    {quickBlockFilter !== 'all' && (
-                      <button
-                        type="button"
-                        onClick={() => setQuickBlockFilter('all')}
-                        className="px-2 py-0.5 rounded-full bg-indigo-100 dark:bg-indigo-950/80 text-indigo-800 dark:text-indigo-200 font-bold inline-flex items-center gap-1 m3-spring active:scale-95"
-                      >
-                        <span>
-                          {quickBlockFilter === 'tasks'
-                            ? 'Checklists & Expenses'
-                            : 'Sketches & Media'}
-                        </span>
-                        <X className="w-2.5 h-2.5" />
-                      </button>
-                    )}
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setQuickStatusFilter('all');
-                      setQuickBlockFilter('all');
-                    }}
-                    className="text-[10.5px] font-bold text-emerald-700 dark:text-emerald-400 hover:underline shrink-0"
-                  >
-                    Reset
-                  </button>
-                </div>
-              )}
-
-              <div
-                ref={(el) => {
-                  tabScrollContainerRefs.current.pinned = el;
-                }}
-                onScroll={(e) => handleTabScroll('pinned', e)}
-                className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain pb-4"
-              >
-                {dockPinnedList.length > 0 ? (
-                  <div className="pt-0.5">
-                    {dockPinnedList.map((pn) =>
-                      renderStandardDockNoteCard(pn, {
-                        showUnpinButton: true,
-                        allowSelect: true,
-                      })
-                    )}
-                  </div>
-                ) : activeQuickFilterCount > 0 ? (
-                  <div className="h-full min-h-[240px] flex flex-col items-center justify-center text-center px-4 gap-2.5">
-                    <M3Shape
-                      shape="clover"
-                      className="w-14 h-14 jl-float-gentle"
-                      fillClassName="text-emerald-100/90 dark:text-emerald-950/70"
-                    >
-                      <SlidersHorizontal className="w-5 h-5 text-emerald-600 dark:text-emerald-400" />
-                    </M3Shape>
-                    <p className="text-xs font-semibold text-slate-700 dark:text-slate-200">
-                      No pinned notes match the active filters.
-                    </p>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setQuickStatusFilter('all');
-                        setQuickBlockFilter('all');
-                      }}
-                      className="px-3.5 py-1.5 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold m3-spring active:scale-95"
-                    >
-                      Clear Filters
-                    </button>
-                  </div>
-                ) : (
-                  <div className="h-full min-h-[240px] flex flex-col items-center justify-center text-center px-4 gap-3">
-                    <M3Shape
-                      shape="cookie"
-                      className="w-16 h-16"
-                      fillClassName="text-emerald-100 dark:text-emerald-950/80"
-                    >
-                      <Pin className="w-6 h-6 text-emerald-600 dark:text-emerald-400 fill-current" />
-                    </M3Shape>
-                    <div className="space-y-1">
-                      <p className="font-display text-sm font-bold text-slate-800 dark:text-zinc-200">
-                        No pinned notes yet
-                      </p>
-                      <p className="text-xs text-slate-500 dark:text-zinc-400">
-                        Pin important notes so they stay right at your fingertips.
-                      </p>
-                    </div>
-                  </div>
-                )}
-              </div>
-            </div>
-          )}
+          {/* Note: Pinned dock page removed; Pinned notes sort first and can be filtered from ⋮ */}
         </div>
       )}
 
@@ -3478,170 +3129,71 @@ export const NoteList = React.memo(function NoteList({
             : 'jl-tab-panel flex-1 overflow-y-auto overflow-x-hidden pb-2'
         }
       >
-        {activeQuickFilterCount > 0 && (
-          <div className="px-2 py-1.5 border-b border-slate-200/75 dark:border-zinc-800/80 jl-border bg-white/85 dark:bg-zinc-900/85 jl-surface flex items-center justify-between gap-1.5 text-[10.5px]">
-            <div className="flex flex-wrap items-center gap-1 min-w-0">
-              {quickStatusFilter !== 'all' && (
-                <button
-                  type="button"
-                  onClick={() => setQuickStatusFilter('all')}
-                  className="px-2 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-950/80 text-emerald-800 dark:text-emerald-200 font-bold inline-flex items-center gap-1 m3-spring active:scale-95"
-                >
-                  <span className="capitalize">{quickStatusFilter}</span>
-                  <X className="w-2.5 h-2.5" />
-                </button>
-              )}
-              {quickBlockFilter !== 'all' && (
-                <button
-                  type="button"
-                  onClick={() => setQuickBlockFilter('all')}
-                  className="px-2 py-0.5 rounded-full bg-indigo-100 dark:bg-indigo-950/80 text-indigo-800 dark:text-indigo-200 font-bold inline-flex items-center gap-1 m3-spring active:scale-95"
-                >
-                  <span>
-                    {quickBlockFilter === 'tasks'
-                      ? 'Checklists & Expenses'
-                      : 'Sketches & Media'}
-                  </span>
-                  <X className="w-2.5 h-2.5" />
-                </button>
-              )}
-            </div>
-            <button
-              type="button"
-              onClick={() => {
-                setQuickStatusFilter('all');
-                setQuickBlockFilter('all');
-              }}
-              className="text-[10.5px] font-bold text-emerald-700 dark:text-emerald-400 hover:underline shrink-0"
-            >
-              Reset
-            </button>
-          </div>
-        )}
         {orderedNotes.length === 0 ? (
-          <>
-            <div className="px-1.5 pt-1.5 pb-1">
-              <div
-                className={`relative h-[30px] pl-3 pr-1.5 rounded-full border jl-header-slab flex items-center justify-between ${
-                  sortMenuOpen || indicatorMenuOpen ? 'z-30' : 'z-20'
-                }`}
-              >
-                <span className="text-[10.5px] leading-none font-extrabold uppercase tracking-wider text-[var(--jl-heading)]">
-                  {contextKind === 'favorites' ? 'FAVORITES' : 'ALL'}
-                </span>
-                {renderSectionControls()}
-              </div>
-            </div>
-            <div data-stitch-zone="craft" className="p-7 text-center flex flex-col items-center gap-2.5 mx-2 mt-2 rounded-2xl border jl-panel-card jl-stitch-box">
-              {activeQuickFilterCount > 0 ? (
-                <>
-                  <M3Shape
-                    shape="clover"
-                    className="w-14 h-14 jl-float-gentle"
-                    fillClassName="text-emerald-100/90 dark:text-emerald-950/70"
-                  >
-                    <SlidersHorizontal className="w-5 h-5 text-emerald-600 dark:text-emerald-400" />
-                  </M3Shape>
-                  <p className="text-xs font-semibold text-slate-700 dark:text-slate-200">
-                    No notes match the active filters.
-                  </p>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setQuickStatusFilter('all');
-                      setQuickBlockFilter('all');
-                    }}
-                    className="px-3.5 py-1.5 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold m3-spring active:scale-95"
-                  >
-                    Reset Filters
-                  </button>
-                </>
-              ) : contextKind === 'favorites' ? (
-                <>
-                  <M3Shape
-                    shape="clover"
-                    className="w-14 h-14 jl-float-gentle"
-                    fillClassName="text-amber-100/90 dark:text-amber-950/60"
-                  >
-                    <Star className="w-5 h-5 text-amber-500 dark:text-amber-400" />
-                  </M3Shape>
-                  <p className="text-xs font-semibold text-slate-700 dark:text-slate-200">
-                    No favorite notes yet
-                  </p>
-                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                    Star any note to keep it quick to reach here.
-                  </p>
-                </>
-              ) : (
-                <>
-                  <M3Shape
-                    shape="clover"
-                    className="w-14 h-14 jl-float-gentle"
-                    fillClassName="text-emerald-100/90 dark:text-emerald-950/70"
-                  >
-                    <BookOpen className="w-5 h-5 text-emerald-600 dark:text-emerald-400" />
-                  </M3Shape>
-                  <p className="text-xs text-slate-500 dark:text-slate-400">
-                    No notes match this view.
-                  </p>
-                  <button
-                    type="button"
-                    onClick={onCreateNote}
-                    className="text-xs font-semibold text-emerald-600 dark:text-emerald-400 hover:underline"
-                  >
-                    Create your first note
-                  </button>
-                </>
-              )}
-            </div>
-          </>
+          <div data-stitch-zone="craft" className="p-7 text-center flex flex-col items-center gap-2.5 mx-2 mt-2 rounded-2xl border jl-panel-card jl-stitch-box">
+            {showFilter !== 'all' ? (
+              <>
+                <M3Shape
+                  shape="clover"
+                  className="w-14 h-14 jl-float-gentle"
+                  fillClassName="text-emerald-100/90 dark:text-emerald-950/70"
+                >
+                  <ListFilter className="w-5 h-5 text-emerald-600 dark:text-emerald-400" />
+                </M3Shape>
+                <p className="text-xs font-semibold text-slate-700 dark:text-slate-200">
+                  No notes match &ldquo;{SHOW_FILTER_LABELS[showFilter]}&rdquo;.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setShowFilter('all')}
+                  className="px-3.5 py-1.5 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold m3-spring active:scale-95"
+                >
+                  Clear Filter
+                </button>
+              </>
+            ) : contextKind === 'favorites' ? (
+              <>
+                <M3Shape
+                  shape="clover"
+                  className="w-14 h-14 jl-float-gentle"
+                  fillClassName="text-amber-100/90 dark:text-amber-950/60"
+                >
+                  <Star className="w-5 h-5 text-amber-500 dark:text-amber-400" />
+                </M3Shape>
+                <p className="text-xs font-semibold text-slate-700 dark:text-slate-200">
+                  No favorite notes yet
+                </p>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Star any note to keep it quick to reach here.
+                </p>
+              </>
+            ) : (
+              <>
+                <M3Shape
+                  shape="clover"
+                  className="w-14 h-14 jl-float-gentle"
+                  fillClassName="text-emerald-100/90 dark:text-emerald-950/70"
+                >
+                  <BookOpen className="w-5 h-5 text-emerald-600 dark:text-emerald-400" />
+                </M3Shape>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  No notes match this view.
+                </p>
+                <button
+                  type="button"
+                  onClick={onCreateNote}
+                  className="text-xs font-semibold text-emerald-600 dark:text-emerald-400 hover:underline"
+                >
+                  Create your first note
+                </button>
+              </>
+            )}
+          </div>
         ) : (
           orderedNotes.map((note, idx) => {
             const noteNotebook = note.notebookId
               ? (notebookMap.get(note.notebookId) ?? null)
               : null;
-
-            const isFirstPinned = pinnedNotes.length > 0 && idx === 0;
-            const isFirstAll =
-              (pinnedNotes.length === 0 && idx === 0) ||
-              (pinnedNotes.length > 0 && idx === pinnedNotes.length);
-
-            const sectionHeader = isFirstPinned ? (
-              <div
-                className={`sticky top-0 px-1.5 pt-1.5 pb-1 jl-panel-bg ${
-                  sortMenuOpen || indicatorMenuOpen ? 'z-30' : 'z-20'
-                }`}
-              >
-                <div className="h-[30px] pl-3 pr-1.5 rounded-full border jl-header-slab-accent flex items-center justify-between">
-                  <span className="inline-flex items-center gap-1.5 text-[10.5px] leading-none font-extrabold uppercase tracking-wider text-[var(--jl-on-primary-container)]">
-                    <Pin className="w-3 h-3 text-[var(--jl-on-primary-container)] fill-current shrink-0" />
-                    <span>PINNED · {pinnedNotes.length}</span>
-                  </span>
-                  {renderSectionControls()}
-                </div>
-              </div>
-            ) : isFirstAll ? (
-              <div
-                className={`sticky top-0 px-1.5 pt-1.5 pb-1 jl-panel-bg ${
-                  pinnedNotes.length === 0 && (sortMenuOpen || indicatorMenuOpen)
-                    ? 'z-30'
-                    : 'z-10'
-                }`}
-              >
-                <div className="h-[30px] pl-3 pr-1.5 rounded-full border jl-header-slab flex items-center justify-between">
-                  <span className="text-[10.5px] leading-none font-extrabold uppercase tracking-wider text-[var(--jl-heading)]">
-                    ALL
-                  </span>
-                  {pinnedNotes.length === 0 ? (
-                    renderSectionControls()
-                  ) : (
-                    <span className="px-2 py-0.5 rounded-full bg-[var(--jl-surface-container)] border border-[var(--jl-outline-variant)] text-[10px] leading-none font-bold text-[var(--jl-heading)] tabular-nums">
-                      {regularNotes.length}
-                    </span>
-                  )}
-                </div>
-              </div>
-            ) : null;
 
             const groupList = note.pinned ? pinnedNotes : regularNotes;
             const groupIdx = groupIndexMap.get(note.id) ?? -1;
@@ -3659,7 +3211,6 @@ export const NoteList = React.memo(function NoteList({
 
             return (
               <React.Fragment key={note.id}>
-                {sectionHeader}
                 <NoteCard
                   variant="list"
                   note={note}
@@ -3703,7 +3254,7 @@ export const NoteList = React.memo(function NoteList({
       </div>
 
       {/* Sticky Bottom Selection Action Bar */}
-      {(!dockPage || dockPage === 'pinned') && selectMode && selectedIds.length > 0 && (
+      {!dockPage && selectMode && selectedIds.length > 0 && (
         <div
           data-testid="note-selection-bar"
           className="sticky bottom-0 z-30 mx-2 mt-1 mb-1 px-2.5 py-2 rounded-2xl border border-[var(--jl-outline)] jl-panel-card flex flex-wrap items-center justify-between gap-1.5 shrink-0 shadow-md m3-page-enter"
@@ -3759,7 +3310,10 @@ export const NoteList = React.memo(function NoteList({
                   >
                     <button
                       type="button"
-                      onClick={() => setMoveMenuOpen((v) => !v)}
+                      onClick={() => {
+                        setTagPopoverOpen(false);
+                        setMoveMenuOpen((v) => !v);
+                      }}
                       className="h-7 px-2 rounded-lg bg-[var(--jl-surface-container)] border border-[var(--jl-outline-variant)] text-[10.5px] font-semibold text-[var(--jl-on-surface)] hover:bg-[var(--jl-surface-container-high)] inline-flex items-center gap-1 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--jl-primary)]"
                     >
                       <FolderInput className="w-3 h-3 text-indigo-500" />
@@ -3792,6 +3346,44 @@ export const NoteList = React.memo(function NoteList({
                   )}
                 </div>
               </>
+            )}
+
+            {(onBatchAddTag || onBatchUpdateNotes) && (
+              <div ref={tagPopoverRef} className="relative">
+                <TooltipHint
+                  label="Tag Selected"
+                  description="Add a tag to all selected notes"
+                >
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMoveMenuOpen(false);
+                      setTagPopoverOpen((v) => !v);
+                    }}
+                    className="h-7 px-2 rounded-lg bg-[var(--jl-surface-container)] border border-[var(--jl-outline-variant)] text-[10.5px] font-semibold text-[var(--jl-on-surface)] hover:bg-[var(--jl-surface-container-high)] inline-flex items-center gap-1 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--jl-primary)]"
+                  >
+                    <Hash className="w-3 h-3 text-[var(--jl-primary)]" />
+                    <span>Tag</span>
+                  </button>
+                </TooltipHint>
+                {tagPopoverOpen && (
+                  <div className="absolute right-0 bottom-full mb-1.5 w-60 rounded-xl border border-[var(--jl-outline)] jl-panel-card shadow-xl p-2 z-50 space-y-1.5">
+                    <div className="text-[10px] font-bold uppercase tracking-wider text-[var(--jl-muted)]">
+                      Add tag to {selectedIds.length} note
+                      {selectedIds.length === 1 ? '' : 's'}
+                    </div>
+                    <TagAutocompleteInput
+                      existingTags={tags}
+                      notes={notes}
+                      placeholder="Type #tag…"
+                      ariaLabel="Batch add tag"
+                      dropdownDirection="up"
+                      autoFocus
+                      onSelectTag={handleBatchTagSelection}
+                    />
+                  </div>
+                )}
+              </div>
             )}
 
             {onBatchDuplicateNotes && (
@@ -3858,7 +3450,7 @@ export const NoteList = React.memo(function NoteList({
         </div>
       )}
 
-      {/* Material 3 Expressive Floating Pill Bottom Dock (6 Icons Preserved + Spring-Gliding Active Capsule) */}
+      {/* Clean 4-Tab Bottom Navigation: Notes | Notebooks | Tags | Calendar (48 dp targets, visible labels) */}
       {(() => {
         const activeDockIndex =
           dockPage === 'notebooks' || (contextKind === 'notebook' && !dockPage)
@@ -3868,346 +3460,78 @@ export const NoteList = React.memo(function NoteList({
               ? 2
               : dockPage === 'calendar'
                 ? 3
-                : dockPage === 'pinned'
-                  ? 4
-                  : contextKind === 'favorites' && !dockPage
-                    ? 5
-                    : contextKind === 'all_notes' && !dockPage
-                      ? 0
-                      : -1;
+                : 0;
 
-        const activePillColor =
-          activeDockIndex === 1
-            ? 'bg-indigo-600'
-            : activeDockIndex === 2
-              ? 'bg-teal-600'
-              : activeDockIndex === 5
-                ? 'bg-amber-500'
-                : 'bg-emerald-600';
+        const tabs = [
+          {
+            id: 'notes' as const,
+            label: 'Notes',
+            icon: DockNotesStackIcon,
+            active: activeDockIndex === 0,
+            onClick: () => {
+              setDockPage(null);
+              onSelectAllNotes?.();
+            },
+          },
+          {
+            id: 'notebooks' as const,
+            label: 'Notebooks',
+            icon: BookOpen,
+            active: activeDockIndex === 1,
+            onClick: () =>
+              setDockPage((cur) => (cur === 'notebooks' ? null : 'notebooks')),
+          },
+          {
+            id: 'tags' as const,
+            label: 'Tags',
+            icon: Tag,
+            active: activeDockIndex === 2,
+            onClick: () =>
+              setDockPage((cur) => (cur === 'tags' ? null : 'tags')),
+          },
+          {
+            id: 'calendar' as const,
+            label: 'Calendar',
+            icon: Calendar,
+            active: activeDockIndex === 3,
+            onClick: () =>
+              setDockPage((cur) => (cur === 'calendar' ? null : 'calendar')),
+          },
+        ];
 
         return (
-          <div
+          <nav
             ref={dockRef}
-            style={{ background: 'linear-gradient(to top, var(--jl-surface), transparent)' }}
-            className="relative shrink-0 px-2.5 pt-1.5 pb-[max(0.55rem,env(safe-area-inset-bottom))] select-none z-30"
+            aria-label="Bottom navigation"
+            className="shrink-0 border-t border-[var(--jl-outline-variant)] bg-[var(--jl-surface-card)] px-2 pt-1 pb-[max(0.4rem,env(safe-area-inset-bottom))] select-none z-30"
           >
-            {/* M3 Expressive Floating Stadium 6-Icon Dock: All Notes | Notebooks | Tags | Calendar | Pinned | Favorites */}
-            <div className="relative h-[52px] rounded-full bg-white dark:bg-zinc-900 jl-surface border border-slate-200/90 dark:border-zinc-700/85 jl-border shadow-[0_8px_22px_-6px_rgba(15,23,42,0.16)] grid grid-cols-6 items-center px-1.5 overflow-hidden">
-              {activeDockIndex >= 0 && (
-                <div
-                  aria-hidden="true"
-                  className={`absolute top-1.5 bottom-1.5 left-1.5 rounded-full shadow-xs pointer-events-none jl-dock-pill-glide ${activePillColor}`}
-                  style={{
-                    width: 'calc((100% - 12px) / 6)',
-                    transform: `translate3d(${activeDockIndex * 100}%, 0, 0)`,
-                  }}
-                />
-              )}
-
-              {/* 1. All Notes */}
-              <TooltipHint label="All Notes" side="top">
-                <button
-                  type="button"
-                  aria-label="All Notes"
-                  onClick={() => {
-                    setDockPage(null);
-                    onSelectAllNotes?.();
-                  }}
-                  className={`relative z-10 w-full h-9 rounded-full flex items-center justify-center m3-spring active:scale-90 ${
-                    activeDockIndex === 0
-                      ? 'text-white scale-105'
-                      : 'text-slate-600 dark:text-zinc-300 hover:text-emerald-600 dark:hover:text-emerald-400'
-                  }`}
-                >
-                  <DockNotesStackIcon className="w-[18px] h-[18px] shrink-0" />
-                </button>
-              </TooltipHint>
-
-              {/* 2. Notebooks Page */}
-              <TooltipHint label="Notebooks" side="top">
-                <button
-                  type="button"
-                  aria-label="Notebooks"
-                  onClick={() =>
-                    setDockPage((cur) => (cur === 'notebooks' ? null : 'notebooks'))
-                  }
-                  className={`relative z-10 w-full h-9 rounded-full flex items-center justify-center m3-spring active:scale-90 ${
-                    activeDockIndex === 1
-                      ? 'text-white scale-105'
-                      : 'text-slate-600 dark:text-zinc-300 hover:text-indigo-600 dark:hover:text-indigo-400'
-                  }`}
-                >
-                  <BookOpen className="w-[18px] h-[18px] stroke-[1.9] shrink-0" />
-                </button>
-              </TooltipHint>
-
-              {/* 3. Tags Page */}
-              <TooltipHint label="Tags" side="top">
-                <button
-                  type="button"
-                  aria-label="Tags"
-                  onClick={() =>
-                    setDockPage((cur) => (cur === 'tags' ? null : 'tags'))
-                  }
-                  className={`relative z-10 w-full h-9 rounded-full flex items-center justify-center m3-spring active:scale-90 ${
-                    activeDockIndex === 2
-                      ? 'text-white scale-105'
-                      : 'text-slate-600 dark:text-zinc-300 hover:text-teal-600 dark:hover:text-teal-400'
-                  }`}
-                >
-                  <Tag className="w-[18px] h-[18px] stroke-[1.9] shrink-0" />
-                </button>
-              </TooltipHint>
-
-              {/* 4. Calendar & Day Notes Page */}
-              <TooltipHint label="Calendar & Day Notes" side="top">
-                <button
-                  type="button"
-                  aria-label="Calendar & Day Notes"
-                  onClick={() =>
-                    setDockPage((cur) => (cur === 'calendar' ? null : 'calendar'))
-                  }
-                  className={`relative z-10 w-full h-9 rounded-full flex items-center justify-center m3-spring active:scale-90 ${
-                    activeDockIndex === 3
-                      ? 'text-white scale-105'
-                      : 'text-slate-600 dark:text-zinc-300 hover:text-emerald-600 dark:hover:text-emerald-400'
-                  }`}
-                >
-                  <Calendar className="w-[18px] h-[18px] stroke-[1.9] shrink-0" />
-                </button>
-              </TooltipHint>
-
-              {/* 5. Pinned Notes Page */}
-              <TooltipHint label="Pinned Notes" side="top">
-                <button
-                  type="button"
-                  aria-label="Pinned Notes"
-                  onClick={() =>
-                    setDockPage((cur) => (cur === 'pinned' ? null : 'pinned'))
-                  }
-                  className={`relative z-10 w-full h-9 rounded-full flex items-center justify-center m3-spring active:scale-90 ${
-                    activeDockIndex === 4
-                      ? 'text-white scale-105'
-                      : 'text-slate-600 dark:text-zinc-300 hover:text-emerald-600 dark:hover:text-emerald-400'
-                  }`}
-                >
-                  <Pin
-                    className={`w-[18px] h-[18px] stroke-[1.9] shrink-0 ${
-                      dockPage === 'pinned' ? 'fill-white' : ''
+            <div className="relative grid grid-cols-4 items-center gap-1">
+              {tabs.map((tab) => {
+                const Icon = tab.icon;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    aria-label={tab.label}
+                    aria-current={tab.active ? 'page' : undefined}
+                    onClick={tab.onClick}
+                    className={`min-h-[48px] px-1.5 py-1 rounded-xl flex flex-col items-center justify-center gap-0.5 text-[10.5px] font-semibold transition-colors m3-spring active:scale-95 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--jl-primary)] ${
+                      tab.active
+                        ? 'bg-[var(--jl-primary-container)] text-[var(--jl-on-primary-container)] font-bold'
+                        : 'text-[var(--jl-muted)] hover:text-[var(--jl-heading)] hover:bg-[var(--jl-surface-container)]'
                     }`}
-                  />
-                </button>
-              </TooltipHint>
-
-              {/* 6. Favorites */}
-              <TooltipHint label="Favorites" side="top">
-                <button
-                  type="button"
-                  aria-label="Favorites"
-                  onClick={() => {
-                    if (dockPage) {
-                      setDockPage(null);
-                      onSelectFavorites?.();
-                    } else if (contextKind === 'favorites') {
-                      onSelectAllNotes?.();
-                    } else {
-                      onSelectFavorites?.();
-                    }
-                  }}
-                  className={`relative z-10 w-full h-9 rounded-full flex items-center justify-center m3-spring active:scale-90 ${
-                    activeDockIndex === 5
-                      ? 'text-white scale-105'
-                      : 'text-slate-600 dark:text-zinc-300 hover:text-amber-500 dark:hover:text-amber-400'
-                  }`}
-                >
-                  <Star
-                    className={`w-[18px] h-[18px] stroke-[1.9] shrink-0 ${
-                      contextKind === 'favorites' && !dockPage ? 'fill-white' : ''
-                    }`}
-                  />
-                </button>
-              </TooltipHint>
+                  >
+                    <Icon className="w-[18px] h-[18px] stroke-[1.9] shrink-0" />
+                    <span className="leading-none truncate max-w-full">
+                      {tab.label}
+                    </span>
+                  </button>
+                );
+              })}
             </div>
-          </div>
+          </nav>
         );
       })()}
-
-      {/* Unified 1:1 Pointer-Capture Swipeable Filter & Sort Bottom Sheet (Portaled to document.body) */}
-      {typeof document !== 'undefined' &&
-        createPortal(
-          <SwipeableSheet
-            open={filterSheetOpen}
-            onClose={() => setFilterSheetOpen(false)}
-            zIndexClass="z-[120]"
-            alignClass="flex items-end sm:items-center justify-center p-0 sm:p-4"
-            backdropClassName="bg-black/50"
-            sheetClassName="w-full max-w-md rounded-t-3xl sm:rounded-3xl bg-white dark:bg-zinc-900 jl-surface border border-slate-200/90 dark:border-zinc-800 jl-border p-5 pt-2 pb-6 shadow-2xl space-y-4"
-            role="dialog"
-            ariaLabel="Filter and Sort Notes"
-          >
-            <div className="flex items-center justify-between pt-2">
-              <div className="flex items-center gap-2">
-                <span className="px-2.5 py-1 rounded-full bg-emerald-100 dark:bg-emerald-950/80 text-emerald-800 dark:text-emerald-200 text-[10.5px] font-extrabold uppercase tracking-wider inline-flex items-center gap-1.5">
-                  <SlidersHorizontal className="w-3 h-3" />
-                  Filter &amp; Sort
-                </span>
-              </div>
-              <button
-                type="button"
-                onClick={() => setFilterSheetOpen(false)}
-                aria-label="Close filter sheet"
-                className="w-7 h-7 rounded-full bg-slate-100 dark:bg-zinc-800 text-slate-600 dark:text-zinc-300 flex items-center justify-center m3-spring active:scale-90"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            {/* Status Filter */}
-            <div className="space-y-2">
-              <div className="text-[10.5px] font-extrabold uppercase tracking-wider text-slate-500 dark:text-zinc-400">
-                Note Status
-              </div>
-              <div className="flex flex-wrap gap-1.5">
-                {(
-                  [
-                    { id: 'all', label: 'All in View' },
-                    { id: 'pinned', label: 'Pinned' },
-                    { id: 'favorites', label: 'Favorites' },
-                    { id: 'vaulted', label: 'Vaulted / Locked' },
-                  ] as const
-                ).map((opt) => (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    onClick={() => setQuickStatusFilter(opt.id)}
-                    className={`px-3 py-1.5 rounded-full text-xs font-semibold border m3-spring active:scale-95 ${
-                      quickStatusFilter === opt.id
-                        ? 'bg-emerald-600 text-white border-emerald-600 shadow-2xs'
-                        : 'bg-slate-50 dark:bg-zinc-800/80 jl-surface-secondary text-slate-700 dark:text-zinc-200 border-slate-200/80 dark:border-zinc-700/80 jl-border'
-                    }`}
-                  >
-                    {opt.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {/* Content / Block Filter */}
-            <div className="space-y-2">
-              <div className="text-[10.5px] font-extrabold uppercase tracking-wider text-slate-500 dark:text-zinc-400">
-                Contains Blocks
-              </div>
-              <div className="flex flex-wrap gap-1.5">
-                {(
-                  [
-                    { id: 'all', label: 'Any Content' },
-                    { id: 'tasks', label: 'Checklists & Expenses' },
-                    { id: 'media', label: 'Sketches, Voice & Diagrams' },
-                  ] as const
-                ).map((opt) => (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    onClick={() => setQuickBlockFilter(opt.id)}
-                    className={`px-3 py-1.5 rounded-full text-xs font-semibold border m3-spring active:scale-95 ${
-                      quickBlockFilter === opt.id
-                        ? 'bg-indigo-600 text-white border-indigo-600 shadow-2xs'
-                        : 'bg-slate-50 dark:bg-zinc-800/80 jl-surface-secondary text-slate-700 dark:text-zinc-200 border-slate-200/80 dark:border-zinc-700/80 jl-border'
-                    }`}
-                  >
-                    {opt.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {/* Sort Order */}
-            <div className="space-y-2">
-              <div className="text-[10.5px] font-extrabold uppercase tracking-wider text-slate-500 dark:text-zinc-400">
-                Sort By
-              </div>
-              <div className="grid grid-cols-3 gap-1.5">
-                {(
-                  [
-                    { id: 'updated', label: 'Last Edited' },
-                    { id: 'created', label: 'Created' },
-                    { id: 'title', label: 'Title (A–Z)' },
-                  ] as const
-                ).map((opt) => (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    onClick={() => onSortChange(opt.id)}
-                    className={`h-9 px-2 rounded-full text-xs font-semibold border flex items-center justify-center gap-1 m3-spring active:scale-95 ${
-                      sortBy === opt.id
-                        ? 'bg-emerald-600 text-white border-emerald-600 shadow-2xs'
-                        : 'bg-slate-50 dark:bg-zinc-800/80 jl-surface-secondary text-slate-700 dark:text-zinc-200 border-slate-200/80 dark:border-zinc-700/80 jl-border'
-                    }`}
-                  >
-                    {sortBy === opt.id && <Check className="w-3 h-3 shrink-0" />}
-                    <span className="truncate">{opt.label}</span>
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {/* Indicator Style */}
-            <div className="space-y-2">
-              <div className="text-[10.5px] font-extrabold uppercase tracking-wider text-slate-500 dark:text-zinc-400">
-                Indicator style
-              </div>
-              <div
-                role="radiogroup"
-                aria-label="Indicator style"
-                className="grid grid-cols-2 sm:grid-cols-3 gap-1.5"
-              >
-                {NOTE_INDICATOR_STYLES.map((opt) => {
-                  const active = indicatorStyle === opt.id;
-                  return (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      role="radio"
-                      aria-checked={active}
-                      onClick={() => handleSelectIndicatorStyle(opt.id)}
-                      className={`h-9 px-2.5 rounded-full text-xs font-semibold border flex items-center justify-center gap-1 m3-spring active:scale-95 ${
-                        active
-                          ? 'bg-emerald-600 text-white border-emerald-600 shadow-2xs'
-                          : 'bg-slate-50 dark:bg-zinc-800/80 jl-surface-secondary text-slate-700 dark:text-zinc-200 border-slate-200/80 dark:border-zinc-700/80 jl-border'
-                      }`}
-                    >
-                      {active && <Check className="w-3 h-3 shrink-0" />}
-                      <span className="truncate">{opt.label}</span>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            <div className="flex items-center gap-2 pt-1">
-              <button
-                type="button"
-                onClick={() => {
-                  setQuickStatusFilter('all');
-                  setQuickBlockFilter('all');
-                }}
-                className="flex-1 h-10 rounded-full border border-slate-200 dark:border-zinc-700 jl-border text-xs font-semibold text-slate-700 dark:text-zinc-200 flex items-center justify-center gap-1.5 m3-spring active:scale-95"
-              >
-                <RotateCcw className="w-3.5 h-3.5" />
-                Reset
-              </button>
-              <button
-                type="button"
-                onClick={() => setFilterSheetOpen(false)}
-                className="flex-1 h-10 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-xs m3-spring active:scale-95"
-              >
-                Show {displayedNotes.length}{' '}
-                {displayedNotes.length === 1 ? 'Note' : 'Notes'}
-              </button>
-            </div>
-          </SwipeableSheet>,
-          document.body
-        )}
     </div>
   );
 });

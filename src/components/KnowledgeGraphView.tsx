@@ -15,6 +15,7 @@ import {
   ZoomOut,
 } from 'lucide-react';
 import type { NotebookItem, NoteItem, TagItem } from '../types/jivanlekh';
+import { PageHeader } from './ui/PageHeader';
 
 interface Props {
   notes: NoteItem[];
@@ -515,146 +516,125 @@ export function KnowledgeGraphView({
     );
   }, [activeInspectNode, activeConnections, nodes]);
 
+  const activeNotebookObj =
+    notebookFilter !== 'all'
+      ? notebooks.find((nb) => nb.id === notebookFilter) ?? null
+      : null;
+
   return (
-    <div className="flex-1 flex flex-col min-w-0 h-full bg-slate-50 dark:bg-slate-950 overflow-hidden">
-      {/* Single Clean Filter & Controls Bar (No duplicate Back button or title) */}
-      <div className="px-3.5 py-2 bg-white dark:bg-slate-900 border-b border-slate-200/80 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 shrink-0">
-        {/* Left: Search & Notebook Filter */}
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="relative">
-            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Find note in map…"
-              className="h-8 w-44 sm:w-52 pl-8 pr-7 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs outline-none focus:border-emerald-500"
-            />
-            {searchQuery && (
-              <button
-                type="button"
-                onClick={() => setSearchQuery('')}
-                className="w-4 h-4 rounded-full text-slate-400 hover:text-slate-600 absolute right-2 top-1/2 -translate-y-1/2 flex items-center justify-center"
-              >
-                <X className="w-3 h-3" />
-              </button>
-            )}
-          </div>
-
-          <div className="inline-flex items-center gap-1">
-            <Filter className="w-3.5 h-3.5 text-slate-400 hidden sm:inline" />
-            <select
-              value={notebookFilter}
-              onChange={(e) => setNotebookFilter(e.target.value)}
-              className="h-8 px-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-medium text-slate-700 dark:text-slate-200"
-            >
-              <option value="all">All Notebooks ({notes.length})</option>
-              {notebooks.map((nb) => (
-                <option key={nb.id} value={nb.id}>
-                  {nb.name}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          {/* Layman-simple connection type toggles */}
-          <div className="inline-flex items-center gap-1 bg-slate-100 dark:bg-slate-800/90 p-0.5 rounded-xl border border-slate-200/70 dark:border-slate-700/70">
-            <button
-              type="button"
-              onClick={() => setShowLinkEdges((v) => !v)}
-              className={`h-7 px-2.5 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1.5 transition ${
-                showLinkEdges
-                  ? 'bg-white dark:bg-slate-900 text-emerald-700 dark:text-emerald-300 shadow-2xs'
-                  : 'text-slate-500 dark:text-slate-400'
-              }`}
-              title="Show notes linked together"
-            >
-              <span className="w-2 h-2 rounded-full bg-emerald-500" />
-              <span>Linked Notes</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setShowTagEdges((v) => !v)}
-              className={`h-7 px-2.5 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1.5 transition ${
-                showTagEdges
-                  ? 'bg-white dark:bg-slate-900 text-amber-700 dark:text-amber-300 shadow-2xs'
-                  : 'text-slate-500 dark:text-slate-400'
-              }`}
-              title="Show notes that share the same #tag"
-            >
-              <span className="w-2 h-2 rounded-full bg-amber-500" />
-              <span>Shared Tag</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setShowNotebookEdges((v) => !v)}
-              className={`h-7 px-2.5 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1.5 transition ${
-                showNotebookEdges
-                  ? 'bg-white dark:bg-slate-900 text-indigo-700 dark:text-indigo-300 shadow-2xs'
-                  : 'text-slate-500 dark:text-slate-400'
-              }`}
-              title="Group notes that belong to the same notebook"
-            >
-              <span className="w-2 h-2 rounded-full bg-indigo-500" />
-              <span>Same Notebook</span>
-            </button>
-          </div>
-        </div>
-
-        {/* Right: Stats + Zoom & Reset */}
-        <div className="flex items-center gap-2">
-          <span className="hidden xl:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-slate-100 dark:bg-slate-800 text-[11px] font-semibold text-slate-600 dark:text-slate-300 tabular-nums">
-            <span>{nodes.length} notes</span>
-            <span>·</span>
-            <span>{edges.length} connections</span>
-          </span>
-
-          <div className="inline-flex items-center rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-0.5">
-            <button
-              type="button"
-              onClick={() => setZoom((z) => Math.max(0.55, z - 0.15))}
-              title="Zoom out"
-              className="w-7 h-7 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center text-slate-600 dark:text-slate-300"
-            >
-              <ZoomOut className="w-3.5 h-3.5" />
-            </button>
-            <span className="px-1.5 text-[11px] font-mono tabular-nums text-slate-600 dark:text-slate-300">
-              {Math.round(zoom * 100)}%
-            </span>
-            <button
-              type="button"
-              onClick={() => setZoom((z) => Math.min(2.2, z + 0.15))}
-              title="Zoom in"
-              className="w-7 h-7 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center text-slate-600 dark:text-slate-300"
-            >
-              <ZoomIn className="w-3.5 h-3.5" />
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setZoom(1);
-                setPan({ x: 0, y: 0 });
-              }}
-              title="Center map"
-              className="w-7 h-7 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center text-slate-600 dark:text-slate-300"
-            >
-              <Maximize2 className="w-3.5 h-3.5" />
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setManualOffsets({});
-                setPan({ x: 0, y: 0 });
-                setLayoutSeed((s) => s + 1);
-              }}
-              title="Rearrange notes"
-              className="w-7 h-7 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center text-slate-600 dark:text-slate-300"
-            >
-              <RefreshCw className="w-3.5 h-3.5" />
-            </button>
-          </div>
-        </div>
-      </div>
+    <div className="flex-1 flex flex-col min-w-0 h-full jl-panel-bg overflow-hidden">
+      <PageHeader
+        title="Links & Graph"
+        count={nodes.length}
+        subtitle={`${edges.length} connections · ${Math.round(zoom * 100)}%`}
+        search={{
+          value: searchQuery,
+          onChange: setSearchQuery,
+          placeholder: 'Find note in map…',
+          ariaLabel: 'Find note in map',
+        }}
+        activeFilter={
+          activeNotebookObj
+            ? {
+                label: `Notebook: ${activeNotebookObj.name}`,
+                onClear: () => setNotebookFilter('all'),
+              }
+            : null
+        }
+        menuAriaLabel="Graph options"
+        menuSections={[
+          {
+            id: 'notebooks',
+            label: 'Notebooks',
+            items: [
+              {
+                id: 'nb_all',
+                label: 'All Notebooks',
+                badge: notes.length,
+                role: 'menuitemradio',
+                checked: notebookFilter === 'all',
+                onSelect: () => setNotebookFilter('all'),
+              },
+              ...notebooks.map((nb) => ({
+                id: `nb_${nb.id}`,
+                label: nb.name,
+                role: 'menuitemradio' as const,
+                checked: notebookFilter === nb.id,
+                onSelect: () => setNotebookFilter(nb.id),
+              })),
+            ],
+          },
+          {
+            id: 'connections',
+            label: 'Connections',
+            items: [
+              {
+                id: 'edge_links',
+                label: 'Linked Notes',
+                role: 'menuitemcheckbox',
+                checked: showLinkEdges,
+                keepOpen: true,
+                onSelect: () => setShowLinkEdges((v) => !v),
+              },
+              {
+                id: 'edge_tags',
+                label: 'Shared Tag',
+                role: 'menuitemcheckbox',
+                checked: showTagEdges,
+                keepOpen: true,
+                onSelect: () => setShowTagEdges((v) => !v),
+              },
+              {
+                id: 'edge_notebook',
+                label: 'Same Notebook',
+                role: 'menuitemcheckbox',
+                checked: showNotebookEdges,
+                keepOpen: true,
+                onSelect: () => setShowNotebookEdges((v) => !v),
+              },
+            ],
+          },
+          {
+            id: 'map_actions',
+            label: 'Map',
+            items: [
+              {
+                id: 'zoom_in',
+                label: 'Zoom in',
+                icon: <ZoomIn className="w-3.5 h-3.5" />,
+                keepOpen: true,
+                onSelect: () => setZoom((z) => Math.min(2.2, z + 0.15)),
+              },
+              {
+                id: 'zoom_out',
+                label: 'Zoom out',
+                icon: <ZoomOut className="w-3.5 h-3.5" />,
+                keepOpen: true,
+                onSelect: () => setZoom((z) => Math.max(0.55, z - 0.15)),
+              },
+              {
+                id: 'center',
+                label: 'Center map',
+                icon: <Maximize2 className="w-3.5 h-3.5" />,
+                onSelect: () => {
+                  setZoom(1);
+                  setPan({ x: 0, y: 0 });
+                },
+              },
+              {
+                id: 'rearrange',
+                label: 'Rearrange notes',
+                icon: <RefreshCw className="w-3.5 h-3.5" />,
+                onSelect: () => {
+                  setManualOffsets({});
+                  setPan({ x: 0, y: 0 });
+                  setLayoutSeed((s) => s + 1);
+                },
+              },
+            ],
+          },
+        ]}
+      />
 
       {/* Main Split: Interactive Map Canvas + Right Note Inspector (Side-by-side on md+) */}
       <div className="flex-1 min-h-0 flex flex-col md:flex-row overflow-hidden">

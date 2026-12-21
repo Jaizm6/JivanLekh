@@ -496,7 +496,7 @@ describe('Shared Motion & 1:1 Gesture System', () => {
         })
       );
 
-      let dockPage: 'notebooks' | 'tags' | 'calendar' | 'pinned' | null = null;
+      let dockPage: 'notebooks' | 'tags' | 'calendar' | null = null;
       const renderList = (dp: typeof dockPage) => {
         act(() => {
           root.render(
@@ -539,7 +539,7 @@ describe('Shared Motion & 1:1 Gesture System', () => {
       expect(notesScrollBox.classList.contains('hidden')).toBe(true);
 
       // Switch back to Notes -> same DOM node stays mounted & zero re-stagger classes
-      const allBtn = container.querySelector('button[aria-label="All Notes"]') as HTMLElement;
+      const allBtn = container.querySelector('button[aria-label="Notes"]') as HTMLElement;
       act(() => {
         allBtn.click();
       });

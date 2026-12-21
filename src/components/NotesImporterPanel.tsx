@@ -15,7 +15,9 @@ import type {
   JivanlekhWorkspaceData,
   NotebookItem,
   NoteItem,
+  TagItem,
 } from '../types/jivanlekh';
+import { TagAutocompleteInput } from './ui/TagAutocompleteInput';
 import {
   buildSafeFileAccept,
   estimateImportQuotaImpact,
@@ -53,6 +55,7 @@ export interface WorkspaceImportOutcome {
 interface Props {
   notes?: NoteItem[];
   notebooks: NotebookItem[];
+  tags?: TagItem[];
   onImportWorkspace: (
     data: JivanlekhWorkspaceData,
     label: string,
@@ -74,6 +77,7 @@ function formatBytesCompact(bytes: number): string {
 export function NotesImporterPanel({
   notes = [],
   notebooks,
+  tags = [],
   onImportWorkspace,
   onImportParsedNotes,
   onUndoImportBatch,
@@ -84,6 +88,7 @@ export function NotesImporterPanel({
   const [autoCreateNotebooks, setAutoCreateNotebooks] = useState(true);
   const [targetNotebookId, setTargetNotebookId] = useState<string>('');
   const [preserveTags, setPreserveTags] = useState(true);
+  const [extraTags, setExtraTags] = useState<string[]>([]);
   const [importDuplicates, setImportDuplicates] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
   const [parsing, setParsing] = useState(false);
@@ -370,6 +375,7 @@ export function NotesImporterPanel({
         targetNotebookId: autoCreateNotebooks ? null : targetNotebookId || null,
         autoCreateNotebooks,
         preserveTags,
+        extraTags: extraTags.length > 0 ? extraTags : undefined,
         onProgress: (processed, total) => {
           setImportProgress({ processed, total });
         },
@@ -411,6 +417,7 @@ export function NotesImporterPanel({
       );
       setLastImportedBatchId(result.batchId ?? null);
       setParseResult(null);
+      setExtraTags([]);
       setQuotaImpact(null);
     } catch (err) {
       setImportError(
@@ -946,6 +953,50 @@ export function NotesImporterPanel({
                   </div>
                 )}
 
+                {/* Optional extra tags applied to all imported notes */}
+                <div className="p-2.5 rounded-xl border border-[var(--jl-outline-variant)] bg-[var(--jl-surface-container)] space-y-2">
+                  <div className="text-[11px] font-semibold text-[var(--jl-on-surface)]">
+                    Add tags to imported notes (optional)
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {extraTags.map((t) => (
+                      <span
+                        key={t}
+                        className="inline-flex items-center gap-1 text-xs font-medium text-[var(--jl-primary)]"
+                      >
+                        <span>#{t}</span>
+                        <button
+                          type="button"
+                          aria-label={`Remove import tag ${t}`}
+                          onClick={() =>
+                            setExtraTags((prev) => prev.filter((x) => x !== t))
+                          }
+                          className="text-[var(--jl-muted)] hover:text-[var(--jl-danger)]"
+                        >
+                          ×
+                        </button>
+                      </span>
+                    ))}
+                    <TagAutocompleteInput
+                      existingTags={tags}
+                      notes={notes}
+                      excludeTags={extraTags}
+                      placeholder="+ tag"
+                      ariaLabel="Add extra tag to imported notes"
+                      onSelectTag={(selectedName) => {
+                        const clean = selectedName.trim().replace(/^#+/, '');
+                        if (!clean) return;
+                        const k = clean.toLowerCase();
+                        setExtraTags((prev) =>
+                          prev.some((x) => x.toLowerCase() === k)
+                            ? prev
+                            : [...prev, clean]
+                        );
+                      }}
+                    />
+                  </div>
+                </div>
+
                 <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
                   <button
                     type="button"
@@ -954,6 +1005,7 @@ export function NotesImporterPanel({
                         cancelImportRef.current = true;
                       } else {
                         setParseResult(null);
+                        setExtraTags([]);
                         setQuotaImpact(null);
                       }
                     }}
