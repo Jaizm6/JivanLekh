@@ -67,7 +67,7 @@ export const STORAGE_WARNING_THRESHOLD_PERCENT = 70;
 
 export const DEFAULT_WORKSPACE_ID = 'ws_personal';
 export const DEFAULT_GENERAL_NOTEBOOK_ID = 'nb_general';
-export const DEFAULT_INDICATOR_STYLE: NoteIndicatorStyleId = 6;
+export const DEFAULT_INDICATOR_STYLE: NoteIndicatorStyleId = 2;
 
 export const NOTE_INDICATOR_STYLES: readonly {
   id: NoteIndicatorStyleId;
@@ -75,18 +75,41 @@ export const NOTE_INDICATOR_STYLES: readonly {
   label: string;
   size: 'normal' | 'tiny';
 }[] = [
-  { id: 5, shortLabel: 'Left bar', label: '5 Left bar', size: 'normal' },
-  { id: 6, shortLabel: 'Fill →', label: '6 Fill →', size: 'normal' },
-  { id: 7, shortLabel: 'Fill ↑', label: '7 Fill ↑', size: 'normal' },
-  { id: 8, shortLabel: 'Tiny fill', label: '8 Tiny fill', size: 'tiny' },
-  { id: 9, shortLabel: 'Tiny inset bar', label: '9 Tiny inset bar', size: 'tiny' },
-  { id: 10, shortLabel: 'Tiny bottom bar', label: '10 Tiny bottom bar', size: 'tiny' },
+  { id: 1, shortLabel: 'Left bar', label: '1 Left bar', size: 'normal' },
+  { id: 2, shortLabel: 'Fill →', label: '2 Fill →', size: 'normal' },
+  { id: 3, shortLabel: 'Fill ↑', label: '3 Fill ↑', size: 'normal' },
+  { id: 4, shortLabel: 'Tiny fill', label: '4 Tiny fill', size: 'tiny' },
+  { id: 5, shortLabel: 'Tiny top bar', label: '5 Tiny top bar', size: 'tiny' },
+  { id: 6, shortLabel: 'Tiny bottom bar', label: '6 Tiny bottom bar', size: 'tiny' },
 ];
 
 export function normalizeIndicatorStyle(value: unknown): NoteIndicatorStyleId {
   const n = typeof value === 'string' ? Number(value.trim()) : value;
-  if (n === 5 || n === 6 || n === 7 || n === 8 || n === 9 || n === 10) {
+  if (n === 1 || n === 2 || n === 3 || n === 4 || n === 5 || n === 6) {
     return n;
+  }
+  return DEFAULT_INDICATOR_STYLE;
+}
+
+/**
+ * One-time idempotent migration from legacy chip style IDs (5..10) to (1..6).
+ * Uses `alreadyMigrated` (settings.chipStyleMigratedV2) so newly saved 5/6 are never re-mapped.
+ */
+export function migrateIndicatorStyleValue(
+  value: unknown,
+  alreadyMigrated = false
+): NoteIndicatorStyleId {
+  const n = typeof value === 'string' ? Number(value.trim()) : value;
+  if (alreadyMigrated) {
+    return normalizeIndicatorStyle(n);
+  }
+  if (typeof n === 'number' && Number.isInteger(n)) {
+    if (n >= 5 && n <= 10) {
+      return (n - 4) as NoteIndicatorStyleId;
+    }
+    if (n >= 1 && n <= 4) {
+      return n as NoteIndicatorStyleId;
+    }
   }
   return DEFAULT_INDICATOR_STYLE;
 }
@@ -403,6 +426,7 @@ export function createInitialWorkspaceData(): JivanlekhWorkspaceData {
       activeWorkspaceId: DEFAULT_WORKSPACE_ID,
       compactNoteList: false,
       indicatorStyle: DEFAULT_INDICATOR_STYLE,
+      chipStyleMigratedV2: true,
       notebookViewMode: 'covers',
       readOnlyByDefault: true,
       autoRelockSeconds: 5,
@@ -533,9 +557,12 @@ export const WORKSPACE_MIGRATIONS: WorkspaceMigration[] = [
         ...rawSettings,
       };
 
-      mergedSettings.indicatorStyle = normalizeIndicatorStyle(
-        mergedSettings.indicatorStyle
+      const alreadyMigratedChipStyle = rawSettings.chipStyleMigratedV2 === true;
+      mergedSettings.indicatorStyle = migrateIndicatorStyleValue(
+        rawSettings.indicatorStyle,
+        alreadyMigratedChipStyle
       );
+      mergedSettings.chipStyleMigratedV2 = true;
       if (
         mergedSettings.noteSortBy !== undefined &&
         mergedSettings.noteSortBy !== 'updated' &&

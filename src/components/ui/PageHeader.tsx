@@ -30,6 +30,7 @@ export interface PageHeaderMenuSection {
   layout?: 'list' | 'chips';
   headerAccessory?: React.ReactNode;
   items: PageHeaderMenuItem[];
+  renderCustomContent?: (closeMenu: () => void) => React.ReactNode;
 }
 
 export interface PageHeaderSortOption {
@@ -491,6 +492,7 @@ export function PageHeader({
                           );
                         })
                       )}
+                      {section.renderCustomContent?.(() => setMenuOpen(false))}
                     </div>
                   ))}
                 </div>

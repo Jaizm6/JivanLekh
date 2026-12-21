@@ -175,7 +175,7 @@ export type AppLogoId =
   | 'royal-blue'
   | 'ruby-crimson';
 
-export type NoteIndicatorStyleId = 5 | 6 | 7 | 8 | 9 | 10;
+export type NoteIndicatorStyleId = 1 | 2 | 3 | 4 | 5 | 6;
 
 export interface WorkspaceSettings {
   id: string;
@@ -190,6 +190,7 @@ export interface WorkspaceSettings {
   activeWorkspaceId?: string;
   compactNoteList?: boolean;
   indicatorStyle?: NoteIndicatorStyleId;
+  chipStyleMigratedV2?: boolean;
   noteSortBy?: 'updated' | 'created' | 'title';
   noteSortDirection?: 'asc' | 'desc';
   notebookViewMode?: 'covers' | 'icons';

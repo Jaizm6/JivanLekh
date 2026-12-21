@@ -50,6 +50,7 @@ import {
   NOTE_INDICATOR_STYLES,
   normalizeIndicatorStyle,
 } from '../lib/storage';
+import { ProgressPill } from './NoteList';
 import {
   applyPerformanceModeToDocument,
   shouldEnablePerfLite,
@@ -1741,16 +1742,17 @@ export function SettingsView({
                   <div className="p-3.5 sm:p-4 space-y-2.5">
                     <div>
                       <p className="text-[13.5px] font-semibold text-[var(--jl-heading)]">
-                        Indicator style
+                        Chip style
                       </p>
                       <p className="text-[11.5px] text-[var(--jl-muted)]">
-                        Choose how the ₹ expense and ✓ checklist progress chips render on note cards.
+                        Choose how the ₹ expense and ✓ checklist chips render on note cards.
                       </p>
                     </div>
                     <div
                       role="radiogroup"
-                      aria-label="Indicator style"
-                      className="grid grid-cols-2 sm:grid-cols-3 gap-2"
+                      aria-label="Chip style"
+                      data-testid="settings-chip-style-grid"
+                      className="grid grid-cols-3 gap-2"
                     >
                       {NOTE_INDICATOR_STYLES.map((opt) => {
                         const active =
@@ -1762,17 +1764,30 @@ export function SettingsView({
                             type="button"
                             role="radio"
                             aria-checked={active}
-                            data-testid={`settings-indicator-style-${opt.id}`}
+                            data-testid={`settings-chip-style-${opt.id}`}
                             onClick={() =>
                               onUpdateSettings({ indicatorStyle: opt.id })
                             }
-                            className={`min-h-[44px] px-3 rounded-xl border text-xs font-bold m3-spring ${
+                            className={`min-h-[56px] px-1.5 py-2 rounded-xl border text-[11px] font-semibold flex flex-col items-center justify-center gap-1.5 m3-spring ${
                               active
-                                ? 'jl-primary-btn border-transparent'
+                                ? 'bg-[var(--jl-primary-container)] text-[var(--jl-on-primary-container)] border-[var(--jl-primary)]'
                                 : 'jl-panel-bg border-[var(--jl-outline-variant)] text-[var(--jl-on-surface)]'
                             }`}
                           >
-                            {opt.label}
+                            <span className="pointer-events-none inline-flex">
+                              <ProgressPill
+                                variant="expense"
+                                styleId={opt.id}
+                                percent={50}
+                                currency="₹"
+                                checked={1}
+                                total={2}
+                                title={opt.shortLabel}
+                              />
+                            </span>
+                            <span className="text-center leading-tight">
+                              {opt.shortLabel}
+                            </span>
                           </button>
                         );
                       })}

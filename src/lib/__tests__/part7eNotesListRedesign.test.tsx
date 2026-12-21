@@ -100,7 +100,7 @@ describe('PART 7E — Notes list redesign (one container, flat rows, compact chi
           selectedNoteId="n2"
           sortBy="updated"
           compact={true}
-          indicatorStyle={6}
+          indicatorStyle={2}
           onToggleCompact={vi.fn()}
           onSortChange={vi.fn()}
           onSelectNote={vi.fn()}
@@ -176,7 +176,7 @@ describe('PART 7E — Notes list redesign (one container, flat rows, compact chi
             selectedNoteId={null}
             sortBy="updated"
             compact={compact}
-            indicatorStyle={6}
+            indicatorStyle={2}
             onToggleCompact={vi.fn()}
             onSortChange={vi.fn()}
             onSelectNote={vi.fn()}
@@ -272,7 +272,7 @@ describe('PART 7E — Notes list redesign (one container, flat rows, compact chi
           selectedNoteId={null}
           sortBy="updated"
           compact={false}
-          indicatorStyle={6}
+          indicatorStyle={2}
           onToggleCompact={vi.fn()}
           onSortChange={vi.fn()}
           onSelectNote={vi.fn()}
@@ -327,7 +327,7 @@ describe('PART 7E — Notes list redesign (one container, flat rows, compact chi
       }),
     ];
 
-    for (const styleId of [6, 7, 8] as NoteIndicatorStyleId[]) {
+    for (const styleId of [2, 3, 4] as NoteIndicatorStyleId[]) {
       act(() => {
         root.render(
           <NoteList
@@ -397,7 +397,7 @@ describe('PART 7E — Notes list redesign (one container, flat rows, compact chi
       });
     };
 
-    renderWith(false, 6);
+    renderWith(false, 2);
     const scroller = container.querySelector('.jl-tab-panel') as HTMLElement;
     expect(scroller).toBeTruthy();
 
@@ -415,11 +415,11 @@ describe('PART 7E — Notes list redesign (one container, flat rows, compact chi
 
     // Simulate browser clamping/resetting scrollTop on density change
     currentScroll = 0;
-    renderWith(true, 6);
+    renderWith(true, 2);
     expect(currentScroll).toBe(240);
 
     currentScroll = 0;
-    renderWith(true, 9);
+    renderWith(true, 5);
     expect(currentScroll).toBe(240);
   });
 });

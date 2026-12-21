@@ -352,7 +352,7 @@ interface ProgressPillProps {
   total: number;
 }
 
-const ProgressPill = React.memo(function ProgressPill({
+export const ProgressPill = React.memo(function ProgressPill({
   variant,
   percent,
   title,
@@ -373,11 +373,12 @@ const ProgressPill = React.memo(function ProgressPill({
 
   const chipTokenClass = isExpense ? 'jl-chip-expense' : 'jl-chip-checklist';
 
-  // Single hard-stop gradient directly on the chip element (no child fill element, zero white seam)
+  // Single hard-stop gradient directly on the chip element (no child fill element, zero white seam at 100/110/125% zoom)
   let chipStyle: React.CSSProperties;
   let extraClass = '';
 
-  if (styleId === 5) {
+  if (styleId === 1) {
+    // 1: Left bar (formerly 5)
     extraClass = 'pl-[9px] pr-[6px]';
     chipStyle = {
       backgroundColor: 'var(--jl-chip-bg)',
@@ -385,10 +386,12 @@ const ProgressPill = React.memo(function ProgressPill({
       backgroundSize: '4px 100%',
       backgroundPosition: 'left center',
       backgroundRepeat: 'no-repeat',
+      backgroundClip: 'padding-box',
       borderColor: 'var(--jl-chip-border)',
       color: 'var(--jl-chip-fg)',
     };
-  } else if (styleId === 7) {
+  } else if (styleId === 3) {
+    // 3: Fill ↑ (formerly 7)
     extraClass = 'px-[6px]';
     chipStyle = {
       backgroundColor: clampedPct >= 100 ? 'var(--jl-chip-fill)' : 'var(--jl-chip-bg)',
@@ -396,21 +399,25 @@ const ProgressPill = React.memo(function ProgressPill({
         clampedPct > 0 && clampedPct < 100
           ? `linear-gradient(to top, var(--jl-chip-fill) ${clampedPct}%, var(--jl-chip-bg) ${clampedPct}%)`
           : 'none',
+      backgroundClip: 'padding-box',
       borderColor: 'var(--jl-chip-border)',
       color: 'var(--jl-chip-fg)',
     };
-  } else if (styleId === 9) {
-    extraClass = 'px-[6px] pt-[3px] pb-0';
+  } else if (styleId === 5) {
+    // 5: Tiny top bar (reverse of Tiny bottom bar)
+    extraClass = 'px-[6px] pt-[2px] pb-0';
     chipStyle = {
       backgroundColor: 'var(--jl-chip-bg)',
-      backgroundImage: `linear-gradient(to right, var(--jl-chip-bar-fill) ${clampedPct}%, var(--jl-chip-track) ${clampedPct}%)`,
-      backgroundSize: 'calc(100% - 8px) 2.5px',
-      backgroundPosition: 'center 2px',
+      backgroundImage: `linear-gradient(to right, var(--jl-chip-fill) ${clampedPct}%, var(--jl-chip-track) ${clampedPct}%)`,
+      backgroundSize: '100% 2.5px',
+      backgroundPosition: 'left top',
       backgroundRepeat: 'no-repeat',
+      backgroundClip: 'padding-box',
       borderColor: 'var(--jl-chip-border)',
       color: 'var(--jl-chip-fg)',
     };
-  } else if (styleId === 10) {
+  } else if (styleId === 6) {
+    // 6: Tiny bottom bar (formerly 10)
     extraClass = 'px-[6px] pt-0 pb-[2px]';
     chipStyle = {
       backgroundColor: 'var(--jl-chip-bg)',
@@ -418,11 +425,12 @@ const ProgressPill = React.memo(function ProgressPill({
       backgroundSize: '100% 2.5px',
       backgroundPosition: 'left bottom',
       backgroundRepeat: 'no-repeat',
+      backgroundClip: 'padding-box',
       borderColor: 'var(--jl-chip-border)',
       color: 'var(--jl-chip-fg)',
     };
   } else {
-    // Styles 6 (default Fill →) and 8 (Tiny fill)
+    // 2 (default Fill →, formerly 6) and 4 (Tiny fill, formerly 8)
     extraClass = 'px-[6px]';
     chipStyle = {
       backgroundColor: clampedPct >= 100 ? 'var(--jl-chip-fill)' : 'var(--jl-chip-bg)',
@@ -430,6 +438,7 @@ const ProgressPill = React.memo(function ProgressPill({
         clampedPct > 0 && clampedPct < 100
           ? `linear-gradient(to right, var(--jl-chip-fill) ${clampedPct}%, var(--jl-chip-bg) ${clampedPct}%)`
           : 'none',
+      backgroundClip: 'padding-box',
       borderColor: 'var(--jl-chip-border)',
       color: 'var(--jl-chip-fg)',
     };
@@ -440,6 +449,7 @@ const ProgressPill = React.memo(function ProgressPill({
       title={title}
       aria-label={ariaLabel}
       data-progress-pill={variant}
+      data-chip-style={String(styleId)}
       data-indicator-style={String(styleId)}
       data-progress-percent={String(clampedPct)}
       style={chipStyle}
@@ -1038,7 +1048,7 @@ const NoteCard = React.memo(function NoteCard({
       ? 'min-h-[74px]'
       : 'min-h-[56px]';
   const isTinyIndicator =
-    indicatorStyle === 8 || indicatorStyle === 9 || indicatorStyle === 10;
+    indicatorStyle === 4 || indicatorStyle === 5 || indicatorStyle === 6;
   const hasIndicators = Boolean(progress.expense || progress.checklist);
 
   const expensePill = progress.expense ? (
@@ -2232,14 +2242,60 @@ export const NoteList = React.memo(function NoteList({
           checked: compact,
           onSelect: onToggleCompact,
         },
-        ...NOTE_INDICATOR_STYLES.map((opt) => ({
-          id: `indicator_${opt.id}`,
-          label: `Indicator: ${opt.label}`,
-          role: 'menuitemradio' as const,
-          checked: indicatorStyle === opt.id,
-          onSelect: () => handleSelectIndicatorStyle(opt.id),
-        })),
       ],
+      renderCustomContent: (closeMenu) => (
+        <div className="mt-1 pt-1.5 pb-1 px-2.5 border-t border-[var(--jl-outline-variant)]">
+          <div
+            className="px-0.5 pb-1.5 text-[10px] font-bold uppercase tracking-wider"
+            style={{ color: 'var(--jl-muted)' }}
+          >
+            Chip style
+          </div>
+          <div
+            role="radiogroup"
+            aria-label="Chip style"
+            data-testid="chip-style-grid"
+            className="grid grid-cols-3 gap-1.5"
+          >
+            {NOTE_INDICATOR_STYLES.map((opt) => {
+              const active = indicatorStyle === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  role="radio"
+                  aria-checked={active}
+                  data-testid={`chip-style-tile-${opt.id}`}
+                  onClick={() => {
+                    handleSelectIndicatorStyle(opt.id);
+                    closeMenu();
+                  }}
+                  className={`min-h-[50px] px-1 py-1.5 rounded-xl border flex flex-col items-center justify-center gap-1 transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--jl-primary)] ${
+                    active
+                      ? 'bg-[var(--jl-primary-container)] text-[var(--jl-on-primary-container)] border-[var(--jl-primary)] font-semibold'
+                      : 'bg-transparent border-[var(--jl-outline-variant)] text-[var(--jl-on-surface)] hover:bg-[var(--jl-surface-container)]'
+                  }`}
+                >
+                  <span className="pointer-events-none inline-flex">
+                    <ProgressPill
+                      variant="expense"
+                      styleId={opt.id}
+                      percent={50}
+                      currency="₹"
+                      checked={1}
+                      total={2}
+                      title={opt.shortLabel}
+                    />
+                  </span>
+                  <span className="text-[9.5px] leading-[11px] text-center">
+                    {opt.shortLabel}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      ),
     },
     {
       id: 'actions',

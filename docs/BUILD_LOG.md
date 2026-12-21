@@ -447,4 +447,31 @@
   - `src/lib/__tests__/part7fMultiSelectBadge.test.tsx`
   - `docs/BUILD_LOG.md`
 
+## 2026-12-21 — PART 7D — Chip style renumbering (1–6), Tiny top bar, idempotent migration, and 3×2 selector grid
+
+- **What changed**:
+  - **Renumbered Styles 1–6 (default 2)**: Updated `NoteIndicatorStyleId` (`src/types/jivanlekh.ts`), `DEFAULT_INDICATOR_STYLE = 2`, `NOTE_INDICATOR_STYLES`, and `normalizeIndicatorStyle` (`src/lib/storage.ts`): `1 Left bar` (old 5, keeps `pl-[9px]`), `2 Fill →` (old 6, default), `3 Fill ↑` (old 7), `4 Tiny fill` (old 8), `5 Tiny top bar` (old 9), `6 Tiny bottom bar` (old 10).
+  - **Tiny top bar (replaces Tiny inset bar)**: Style `5` now renders as the exact reverse of style `6` (`Tiny bottom bar`): full-width `2.5px` bar flush at `left top` (`backgroundSize: '100% 2.5px'`, `backgroundPosition: 'left top'`, `pt-[2px] pb-0`, `var(--jl-chip-fill)`).
+  - **Single-Seam Guard & Edge Cases**: Kept Part 7E chip sizing (`17px` tall, `6px` side padding) untouched and added `backgroundClip: 'padding-box'` on `ProgressPill` alongside solid `backgroundColor` at `0%`/`100%` to prevent white sub-pixel seams at `100%`, `110%`, and `125%` zoom. Confirmed `0/0 = 0%` and `x/x = 100%`.
+  - **One-Time Idempotent Migration (`5..10 → 1..6`)**: Added `chipStyleMigratedV2?: boolean` on `WorkspaceSettings` and `migrateIndicatorStyleValue` in `src/lib/storage.ts`, wired into `WORKSPACE_MIGRATIONS`. Legacy saved values `5..10` map via `n - 4` to `1..6` once and set `chipStyleMigratedV2: true`; subsequent loads leave new `5` and `6` untouched. Fresh workspaces start with `chipStyleMigratedV2: true` and `indicatorStyle: 2`.
+  - **Compact 3×2 "Chip style" Grid & Removed "Indicator" Copy**: Added `renderCustomContent` to `PageHeaderMenuSection` (`src/components/ui/PageHeader.tsx`). Replaced the vertical `"Indicator: ..."` list in the Notes `⋮` View section (`src/components/NoteList.tsx`) with a `"Chip style"` label and a `3 × 2` grid (`role="radiogroup"`) of tiles showing a live `"₹ 1/2"` preview chip and short label below, highlighting only the active tile while `"Compact rows"` stays above it as its own checkbox. Exported and reused `ProgressPill` in `src/components/SettingsView.tsx` to match the `3 × 2` `"Chip style"` grid and removed `"Indicator"` from all user-visible strings across views.
+  - **Tests**: Updated `src/lib/__tests__/indicatorStylePart9.test.tsx` (migration `5..10 → 1..6` + idempotency, `Tiny top bar`, `padding-box`, `0/0` and `x/x`, `3×2` grid with 6 tiles & 1 active, zero `"Indicator"` text), `src/lib/__tests__/part7eNotesListRedesign.test.tsx`, and `src/lib/__tests__/part7fMultiSelectBadge.test.tsx`.
+- **Verification**:
+  - `npm test`: 161/161 passed (24 test files)
+  - `npx tsc --noEmit`: ok
+  - `compile_applet` + `lint_applet`: ok
+  - Hygiene grep (`console.log`, `TODO`, `backdrop-blur-`, `transition-all`): 0 matches in `src/`
+- **NOT DONE**: Real-device browser zoom screenshot check at 100%/110%/125% (not available in headless container; CSS `backgroundClip: 'padding-box'` + solid full/empty fill verified in unit tests).
+- **Files touched**:
+  - `src/types/jivanlekh.ts`
+  - `src/lib/storage.ts`
+  - `src/components/ui/PageHeader.tsx`
+  - `src/components/NoteList.tsx`
+  - `src/components/SettingsView.tsx`
+  - `src/lib/__tests__/indicatorStylePart9.test.tsx`
+  - `src/lib/__tests__/part7eNotesListRedesign.test.tsx`
+  - `src/lib/__tests__/part7fMultiSelectBadge.test.tsx`
+  - `docs/BUILD_LOG.md`
+
+
 

@@ -104,7 +104,7 @@ describe('PART 7F — Multi-select numbered badge for flat note list', () => {
           selectedNoteId={null}
           sortBy="updated"
           compact={true}
-          indicatorStyle={6}
+          indicatorStyle={2}
           onToggleCompact={vi.fn()}
           onSortChange={vi.fn()}
           onSelectNote={vi.fn()}
@@ -213,7 +213,7 @@ describe('PART 7F — Multi-select numbered badge for flat note list', () => {
 
   it('keeps badge inside row, clears all row text via left padding, uses >=44px full-row hit area, and lets blue tint win over green active tint', () => {
     for (const compact of [true, false]) {
-      for (const styleId of [5, 6, 7, 8, 9, 10] as NoteIndicatorStyleId[]) {
+      for (const styleId of [1, 2, 3, 4, 5, 6] as NoteIndicatorStyleId[]) {
         renderList({ selectedNoteId: 'n_a', compact, indicatorStyle: styleId });
         if (getBadges().length === 0) {
           enterSelectModeViaMenu();
