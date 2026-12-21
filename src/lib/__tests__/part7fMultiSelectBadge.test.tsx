@@ -233,12 +233,13 @@ describe('PART 7F — Multi-select numbered badge for flat note list', () => {
         // Active note starts with green active tint before being checked
         expect(row0.className).toContain('jl-note-row-active');
 
-        // Unselected badge: 24px circle inside row at left:6px top:8px, card-surface fill, 1.5px grey ring
+        // Unselected badge: 24px circle inside row at left:6px, vertically centered, card-surface fill, 1.5px grey ring
         expect(badge0.className).toContain('w-[24px]');
         expect(badge0.className).toContain('h-[24px]');
         expect(badge0.className).toContain('rounded-full');
         expect(badge0.className).toContain('left-[6px]');
-        expect(badge0.className).toContain('top-[8px]');
+        expect(badge0.className).toContain('top-1/2');
+        expect(badge0.className).toContain('-translate-y-1/2');
         expect(badge0.className).toContain('border-[1.5px]');
         expect(badge0.className).toContain('bg-[var(--jl-surface-card)]');
         expect(badge0.className).toContain('border-[var(--jl-outline)]');

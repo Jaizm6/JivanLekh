@@ -209,7 +209,7 @@ describe('PART 7E — Notes list redesign (one container, flat rows, compact chi
       '[data-testid="note-row-inner"]'
     ) as HTMLElement;
     expect(compactInner.className).toContain('min-h-[56px]');
-    expect(compactInner.className).toContain('py-[9px]');
+    expect(compactInner.className).toContain('py-[7.5px]');
     expect(compactInner.className).toContain('pr-[16px]');
     expect(compactInner.className).toContain('pl-[13px]');
     expect(compactWrapper.style.containIntrinsicSize).toBe('auto 56px');

@@ -1111,7 +1111,7 @@ const NoteCard = React.memo(function NoteCard({
           data-testid="note-select-badge"
           data-selected={isChecked ? 'true' : 'false'}
           data-selection-order={String(selectionOrder)}
-          className={`pointer-events-none absolute left-[6px] top-[8px] z-10 w-[24px] h-[24px] rounded-full border-[1.5px] inline-flex items-center justify-center text-[12px] font-medium leading-none tabular-nums ${
+          className={`pointer-events-none absolute left-[6px] top-1/2 -translate-y-1/2 z-10 w-[24px] h-[24px] rounded-full border-[1.5px] inline-flex items-center justify-center text-[12px] font-medium leading-none tabular-nums ${
             isChecked
               ? 'bg-[#2563EB] border-[#2563EB] text-white'
               : 'bg-white dark:bg-[var(--jl-surface-card)] border-[var(--jl-outline)]'
@@ -1122,7 +1122,7 @@ const NoteCard = React.memo(function NoteCard({
       )}
       <div
         data-testid="note-row-inner"
-        className={`${minRowHeightClass} py-[9px] pr-[16px] ${
+        className={`${minRowHeightClass} py-[7.5px] pr-[16px] ${
           selectMode ? 'pl-[36px]' : 'pl-[13px]'
         } flex flex-col justify-center min-w-0 w-full`}
       >
@@ -1187,7 +1187,7 @@ const NoteCard = React.memo(function NoteCard({
 
         {/* Line 2 (Brief only): 1-line 12/16px muted preview */}
         {showPreview && (
-          <div className="mt-[2px] flex items-center gap-[5px] min-w-0">
+          <div className="mt-[5px] flex items-center gap-[5px] min-w-0">
             <p
               className={`text-[12px] text-[var(--jl-muted)] truncate leading-[16px] min-w-0 flex-1 transition-opacity ${
                 privacyMode ? 'blur-xs group-hover:blur-none select-none' : ''
@@ -1201,7 +1201,7 @@ const NoteCard = React.memo(function NoteCard({
         {/* Meta row: Left group (flex-1 min-w-0 flex-wrap) = date, folder pill, tags (no truncation/overflow-hidden, each tag wraps to line 2 starting at date's left edge); Right group (flex-none self-start) = chips centered on the 16px date/folder line, always at the 16px right edge */}
         <div
           data-testid="note-row-meta"
-          className="mt-[3px] flex items-start gap-[6px] min-w-0"
+          className={`${showPreview ? 'mt-[3px]' : 'mt-[6px]'} flex items-start gap-[6px] min-w-0`}
         >
           <div
             data-testid="note-row-meta-left"
