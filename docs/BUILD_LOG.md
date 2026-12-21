@@ -426,3 +426,25 @@
   - `src/lib/__tests__/part7eNotesListRedesign.test.tsx`
   - `docs/BUILD_LOG.md`
 
+## 2026-12-21 — PART 7F — Multi-select numbered badge for flat note list
+
+- **What changed**:
+  - **24px Numbered Circle Badge**: Replaced the inline checkbox/square icons in `src/components/NoteList.tsx` with a `24px` circle (`[data-testid="note-select-badge"]`, `rounded-full border-[1.5px]`) placed inside the row at `left-[6px] top-[8px]` (`z-10`, `pointer-events-none`) so nothing overhangs the rounded container and the `4px` left colour bar stays visible. Unselected rows show card-surface fill with a `1.5px` grey ring (`--jl-outline`); selected rows show solid accent blue (`#2563EB`) with a white `12px` medium pick-order digit (`tabular-nums`).
+  - **Left Padding Clearance**: While selection mode is on, `[data-testid="note-row-inner"]` switches from `pl-[17px]` to `pl-[38px]` (8px clearance past the badge's `30px` right edge), shifting title, preview, and meta text together with zero added row height. Removed the old inline checkbox/spacer spans on all 3 lines.
+  - **Faint Blue Row Tint Priority**: Updated `.jl-note-row-checked` (and added `.dark .jl-note-row-checked`) in `src/index.css` to a faint `#2563EB` tint (`10%` light / `18%` dark mixed over `--jl-surface-card`) that wins over `.jl-note-row-active` (green) during multi-select while keeping the `4px` left colour bar.
+  - **Pick-Order Numbering & Fast Memoization**: Replaced `selectedIdSet` with `selectionOrderMap` (`Map<id, 1..n>`) derived from the existing ordered `selectedIds` state (not persisted; resets on exit/unmount). Deselecting filters the ID out and shifts later rows down cleanly (`1..n`, zero gaps). Passing primitive `selectionOrder` keeps `React.memo(NoteCard)` skipping re-renders for unselected and unshifted rows.
+  - **Long-Press & Tap Target**: Added `onLongPress` to `NoteRippleRow` so a 380ms long-press enters selection mode and selects that row as `#1` (right-click `contextmenu` still opens row actions). Tapping anywhere on the full-row `[role="button"]` (`min-h-[56px]` Compact / `min-h-[74px]` Brief, well above `44px`) toggles selection immediately with `aria-pressed`.
+  - **Tests**: Added `src/lib/__tests__/part7fMultiSelectBadge.test.tsx` (4 tests covering pick-order numbering, gapless deselect renumbering, exit reset with zero persistence, long-press entry, badge sizing/position/padding/blue-over-green tint across Compact/Brief and all 6 indicator styles, ≥44px full-row hit area, and zero re-render of unselected rows via `getNoteProgressForList` spy).
+- **Verification**:
+  - `npm test`: 160/160 passed (24 test files)
+  - `npx tsc --noEmit`: ok
+  - `compile_applet` + `lint_applet`: ok
+  - Hygiene grep (`console.log`, `TODO`, `backdrop-blur-`, `transition-all`): 0 matches in `src/`
+- **NOT DONE**: Real-device browser screenshot verification (not available in headless container).
+- **Files touched**:
+  - `src/index.css`
+  - `src/components/NoteList.tsx`
+  - `src/lib/__tests__/part7fMultiSelectBadge.test.tsx`
+  - `docs/BUILD_LOG.md`
+
+

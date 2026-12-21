@@ -1694,5 +1694,9 @@ html[data-perf="lite"] [data-jl-completion-burst="true"] {
 }
 
 .jl-note-row-checked {
-  background-color: color-mix(in srgb, var(--jl-success) 15%, var(--jl-surface-card));
+  background-color: color-mix(in srgb, #2563EB 10%, var(--jl-surface-card));
+}
+
+.dark .jl-note-row-checked {
+  background-color: color-mix(in srgb, #2563EB 18%, var(--jl-surface-card));
 }

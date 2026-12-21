@@ -6,7 +6,6 @@ import {
   BookOpen,
   Calendar,
   Check,
-  CheckSquare,
   ChevronLeft,
   ChevronRight,
   ChevronsDown,
@@ -21,7 +20,6 @@ import {
   Pin,
   Plus,
   Search,
-  Square,
   Star,
   Tag,
   Trash2,
@@ -463,7 +461,10 @@ interface RippleInstance {
 
 interface NoteRippleRowProps {
   onClick: () => void;
+  onLongPress?: () => void;
   onOpenActionsMenu?: (clientX: number, clientY: number) => void;
+  ariaPressed?: boolean;
+  ariaLabel?: string;
   swipedOpen?: boolean;
   onSwipeOpenChange?: (open: boolean) => void;
   swipeTray?: React.ReactNode;
@@ -475,7 +476,10 @@ interface NoteRippleRowProps {
 
 function NoteRippleRow({
   onClick,
+  onLongPress,
   onOpenActionsMenu,
+  ariaPressed,
+  ariaLabel,
   swipedOpen = false,
   onSwipeOpenChange,
   swipeTray,
@@ -499,6 +503,8 @@ function NoteRippleRow({
   swipeWidthRef.current = swipeWidthPx;
   const onSwipeOpenChangeRef = useRef(onSwipeOpenChange);
   onSwipeOpenChangeRef.current = onSwipeOpenChange;
+  const onLongPressRef = useRef(onLongPress);
+  onLongPressRef.current = onLongPress;
   const onOpenActionsMenuRef = useRef(onOpenActionsMenu);
   onOpenActionsMenuRef.current = onOpenActionsMenu;
   const hasSwipeTrayRef = useRef(Boolean(swipeTray));
@@ -655,7 +661,7 @@ function NoteRippleRow({
 
     spawnRipple(clientX, clientY);
     clearHoldTimer();
-    if (onOpenActionsMenuRef.current) {
+    if (onLongPressRef.current || onOpenActionsMenuRef.current) {
       holdTimerRef.current = window.setTimeout(() => {
         const g = gestureRef.current;
         if (!g || g.axis !== 'none') return;
@@ -663,7 +669,11 @@ function NoteRippleRow({
         suppressNextClickRef.current = true;
         releaseActiveRipples();
         triggerHaptic(14);
-        onOpenActionsMenuRef.current?.(clientX, clientY);
+        if (onLongPressRef.current) {
+          onLongPressRef.current();
+        } else {
+          onOpenActionsMenuRef.current?.(clientX, clientY);
+        }
       }, 380);
     }
   };
@@ -861,6 +871,8 @@ function NoteRippleRow({
         ref={rowElRef}
         role="button"
         tabIndex={0}
+        aria-pressed={ariaPressed}
+        aria-label={ariaLabel}
         onMouseDown={handleMouseDown}
         onKeyDown={(e) => {
           if (e.key === 'Enter' || e.key === ' ') {
@@ -938,6 +950,7 @@ interface NoteCardProps {
   swipedOpen: boolean;
   selectMode: boolean;
   isChecked: boolean;
+  selectionOrder: number;
   hideNoteTitle: boolean;
   privacyMode: boolean;
   showUnpinButton?: boolean;
@@ -953,6 +966,7 @@ interface NoteCardProps {
   initialStaggerDelayMs?: number;
   rowMenuRef?: React.RefObject<HTMLDivElement | null>;
   onCardClick: (noteId: string, variant: 'list' | 'dock', allowSelect: boolean) => void;
+  onLongPressSelect?: (noteId: string) => void;
   onTogglePinNote?: (noteId: string) => void;
   onOpenActionsMenu?: (noteId: string, clientX: number, clientY: number) => void;
   onSwipeOpenChange?: (noteId: string, open: boolean) => void;
@@ -975,6 +989,7 @@ const NoteCard = React.memo(function NoteCard({
   swipedOpen,
   selectMode,
   isChecked,
+  selectionOrder,
   hideNoteTitle,
   privacyMode,
   showUnpinButton = false,
@@ -990,6 +1005,7 @@ const NoteCard = React.memo(function NoteCard({
   initialStaggerDelayMs = 0,
   rowMenuRef,
   onCardClick,
+  onLongPressSelect,
   onTogglePinNote,
   onOpenActionsMenu,
   onSwipeOpenChange,
@@ -1064,21 +1080,30 @@ const NoteCard = React.memo(function NoteCard({
           colorDot ?? 'bg-[var(--jl-outline-variant)]'
         }`}
       />
+      {/* 24px multi-select numbered badge: inside row at top-left over colour-bar area (visual only; whole row is the ≥44px tap target) */}
+      {selectMode && (
+        <span
+          aria-hidden="true"
+          data-testid="note-select-badge"
+          data-selected={isChecked ? 'true' : 'false'}
+          data-selection-order={String(selectionOrder)}
+          className={`pointer-events-none absolute left-[6px] top-[8px] z-10 w-[24px] h-[24px] rounded-full border-[1.5px] inline-flex items-center justify-center text-[12px] font-medium leading-none tabular-nums ${
+            isChecked
+              ? 'bg-[#2563EB] border-[#2563EB] text-white'
+              : 'bg-[var(--jl-surface-card)] border-[var(--jl-outline)]'
+          }`}
+        >
+          {isChecked ? selectionOrder : null}
+        </span>
+      )}
       <div
         data-testid="note-row-inner"
-        className={`${minRowHeightClass} py-[9px] pr-[12px] pl-[17px] flex flex-col justify-center min-w-0 w-full`}
+        className={`${minRowHeightClass} py-[9px] pr-[12px] ${
+          selectMode ? 'pl-[38px]' : 'pl-[17px]'
+        } flex flex-col justify-center min-w-0 w-full`}
       >
         {/* Line 1: single-line 14/18px title + star/vault badge + solid green #3B6D11 pin at far right */}
         <div className="flex items-center gap-[5px] min-w-0">
-          {selectMode && (
-            <span className="text-[var(--jl-success)] shrink-0 inline-flex">
-              {isChecked ? (
-                <CheckSquare className="w-3.5 h-3.5" />
-              ) : (
-                <Square className="w-3.5 h-3.5 text-[var(--jl-muted)]" />
-              )}
-            </span>
-          )}
           <h3 className="font-display text-[14px] font-medium tracking-[-0.01em] text-[var(--jl-heading)] leading-[18px] truncate min-w-0">
             {hideNoteTitle
               ? '••••••••'
@@ -1139,9 +1164,6 @@ const NoteCard = React.memo(function NoteCard({
         {/* Line 2 (Brief only): 1-line 12/16px muted preview */}
         {showPreview && (
           <div className="mt-[2px] flex items-center gap-[5px] min-w-0">
-            {selectMode && (
-              <span aria-hidden="true" className="w-3.5 h-3.5 shrink-0" />
-            )}
             <p
               className={`text-[12px] text-[var(--jl-muted)] truncate leading-[16px] min-w-0 flex-1 transition-opacity ${
                 privacyMode ? 'blur-xs group-hover:blur-none select-none' : ''
@@ -1158,9 +1180,6 @@ const NoteCard = React.memo(function NoteCard({
           className="mt-[3px] flex items-center justify-between gap-2 min-w-0"
         >
           <div className="flex flex-wrap items-center gap-x-[6px] gap-y-[2px] min-w-0 flex-1">
-            {selectMode && (
-              <span aria-hidden="true" className="w-3.5 h-3.5 shrink-0" />
-            )}
             <span className="text-[11px] font-normal leading-[15px] text-[var(--jl-muted)] shrink-0 tabular-nums">
               {formatDateCompact(note.updatedAt)}
             </span>
@@ -1349,9 +1368,22 @@ const NoteCard = React.memo(function NoteCard({
       >
       <NoteRippleRow
         onClick={() => onCardClick(note.id, 'list', selectMode)}
+        onLongPress={
+          onLongPressSelect && !selectMode
+            ? () => onLongPressSelect(note.id)
+            : undefined
+        }
         onOpenActionsMenu={
           onOpenActionsMenu
             ? (cx, cy) => onOpenActionsMenu(note.id, cx, cy)
+            : undefined
+        }
+        ariaPressed={selectMode ? isChecked : undefined}
+        ariaLabel={
+          selectMode
+            ? `${note.title || 'Untitled Note'}, ${
+                isChecked ? `selected ${selectionOrder}` : 'not selected'
+              }`
             : undefined
         }
         swipedOpen={swipedOpen}
@@ -1882,7 +1914,13 @@ export const NoteList = React.memo(function NoteList({
     setTagPopoverOpen(false);
   };
 
-  const selectedIdSet = useMemo(() => new Set(selectedIds), [selectedIds]);
+  const selectionOrderMap = useMemo(() => {
+    const map = new Map<string, number>();
+    for (let i = 0; i < selectedIds.length; i++) {
+      map.set(selectedIds[i], i + 1);
+    }
+    return map;
+  }, [selectedIds]);
   const [lazyProgressTicks, setLazyProgressTicks] = useState<
     Record<string, number>
   >({});
@@ -1925,6 +1963,16 @@ export const NoteList = React.memo(function NoteList({
     },
     []
   );
+
+  const handleCardLongPressSelect = useCallback((noteId: string) => {
+    if (selectModeRef.current) return;
+    setSwipedNoteId(null);
+    setOpenRowMenu(null);
+    setSelectMode(true);
+    setSelectedIds((prev) =>
+      prev.includes(noteId) ? prev : [...prev, noteId]
+    );
+  }, []);
 
   const handleCardOpenActionsMenu = useCallback(
     (noteId: string, clientX: number, clientY: number) => {
@@ -1998,7 +2046,8 @@ export const NoteList = React.memo(function NoteList({
         indicatorStyle={indicatorStyle}
         swipedOpen={false}
         selectMode={isSelectable}
-        isChecked={isSelectable && selectedIdSet.has(item.id)}
+        isChecked={isSelectable && selectionOrderMap.has(item.id)}
+        selectionOrder={isSelectable ? (selectionOrderMap.get(item.id) ?? 0) : 0}
         hideNoteTitle={hideNoteTitle}
         privacyMode={privacyMode}
         showUnpinButton={Boolean(options?.showUnpinButton)}
@@ -3142,7 +3191,8 @@ export const NoteList = React.memo(function NoteList({
                     indicatorStyle={indicatorStyle}
                     swipedOpen={swipedNoteId === note.id}
                     selectMode={selectMode}
-                    isChecked={selectedIdSet.has(note.id)}
+                    isChecked={selectionOrderMap.has(note.id)}
+                    selectionOrder={selectionOrderMap.get(note.id) ?? 0}
                     hideNoteTitle={hideNoteTitle}
                     privacyMode={privacyMode}
                     showNotebookChip={contextKind !== 'notebook'}
@@ -3160,6 +3210,7 @@ export const NoteList = React.memo(function NoteList({
                     )}
                     rowMenuRef={rowMenuRef}
                     onCardClick={handleCardClick}
+                    onLongPressSelect={handleCardLongPressSelect}
                     onTogglePinNote={onTogglePinNote ? handleCardTogglePin : undefined}
                     onOpenActionsMenu={handleCardOpenActionsMenu}
                     onSwipeOpenChange={handleCardSwipeOpenChange}
