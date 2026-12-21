@@ -1650,4 +1650,49 @@ html[data-perf="lite"] [data-jl-completion-burst="true"] {
   }
 }
 
+/* ============================================================================
+   PART 7E — Flat Note List Rows & Single Hard-Stop Gradient Indicator Chips
+   ============================================================================ */
+.jl-chip-expense {
+  --jl-chip-bg: #FAEEDA;
+  --jl-chip-fill: #EF9F27;
+  --jl-chip-bar-fill: #BA7517;
+  --jl-chip-border: #BA7517;
+  --jl-chip-fg: #412402;
+  --jl-chip-track: rgba(0, 0, 0, 0.12);
+}
 
+.dark .jl-chip-expense {
+  --jl-chip-bg: #412402;
+  --jl-chip-fill: #BA7517;
+  --jl-chip-bar-fill: #EF9F27;
+  --jl-chip-border: #BA7517;
+  --jl-chip-fg: #FAEEDA;
+  --jl-chip-track: rgba(255, 255, 255, 0.18);
+}
+
+.jl-chip-checklist {
+  --jl-chip-bg: #EAF3DE;
+  --jl-chip-fill: #97C459;
+  --jl-chip-bar-fill: #639922;
+  --jl-chip-border: #639922;
+  --jl-chip-fg: #173404;
+  --jl-chip-track: rgba(0, 0, 0, 0.12);
+}
+
+.dark .jl-chip-checklist {
+  --jl-chip-bg: #173404;
+  --jl-chip-fill: #639922;
+  --jl-chip-bar-fill: #97C459;
+  --jl-chip-border: #639922;
+  --jl-chip-fg: #EAF3DE;
+  --jl-chip-track: rgba(255, 255, 255, 0.18);
+}
+
+.jl-note-row-active {
+  background-color: color-mix(in srgb, var(--jl-success) 11%, var(--jl-surface-card));
+}
+
+.jl-note-row-checked {
+  background-color: color-mix(in srgb, var(--jl-success) 15%, var(--jl-surface-card));
+}

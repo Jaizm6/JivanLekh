@@ -233,9 +233,6 @@ describe('Indicator style (options 5–10, default 6)', () => {
           expect(
             container.querySelectorAll('[data-indicator-group="normal"]').length
           ).toBe(0);
-          expect(rupeeChip.className).toContain('rounded-[6px]');
-          expect(rupeeChip.className).toContain('text-[11px]');
-          expect(rupeeChip.className).not.toContain('min-w-[62px]');
         } else {
           expect(
             container.querySelectorAll('[data-indicator-group="normal"]').length
@@ -243,54 +240,54 @@ describe('Indicator style (options 5–10, default 6)', () => {
           expect(
             container.querySelectorAll('[data-indicator-group="tiny"]').length
           ).toBe(0);
-          expect(rupeeChip.className).toContain('rounded-[8px]');
-          expect(rupeeChip.className).toContain('text-[13px]');
-          expect(rupeeChip.className).toContain('min-w-[62px]');
         }
 
-        // Verify light & dark chip palette tokens
-        expect(rupeeChip.className).toContain('bg-[#FAEEDA]');
-        expect(rupeeChip.className).toContain('dark:bg-[#412402]');
-        expect(rupeeChip.className).toContain('text-[#412402]');
-        expect(rupeeChip.className).toContain('dark:text-[#FAEEDA]');
-        expect(dailyChecklistChip.className).toContain('bg-[#EAF3DE]');
-        expect(dailyChecklistChip.className).toContain('dark:bg-[#173404]');
-        expect(dailyChecklistChip.className).toContain('text-[#173404]');
-        expect(dailyChecklistChip.className).toContain('dark:text-[#EAF3DE]');
+        // Part 7E unified compact sizing across all 6 indicator styles
+        expect(rupeeChip.className).toContain('h-[17px]');
+        expect(rupeeChip.className).toContain('rounded-[5px]');
+        expect(rupeeChip.className).toContain('text-[10.5px]');
+        expect(rupeeChip.className).toContain('border-[0.5px]');
+        expect(rupeeChip.className).not.toContain('min-w-[62px]');
+        expect(rupeeChip.className).toContain(styleId === 5 ? 'pl-[9px]' : 'px-[6px]');
 
-        // Verify per-option fill geometry and absence of separate progress bar in 6, 7, 8
-        const fillEl = rupeeChip.querySelector('[data-progress-fill]') as HTMLElement;
-        expect(fillEl).toBeTruthy();
+        // Verify semantic light/dark chip token classes
+        expect(rupeeChip.className).toContain('jl-chip-expense');
+        expect(dailyChecklistChip.className).toContain('jl-chip-checklist');
+
+        // Zero child fill element — single hard-stop gradient drawn on the chip itself
+        expect(rupeeChip.querySelector('[data-progress-fill]')).toBeNull();
+        expect(rupeeChip.children.length).toBe(0);
+        expect(dailyChecklistChip.children.length).toBe(0);
+
         if (styleId === 5) {
-          expect(fillEl.getAttribute('data-progress-fill')).toBe('left-bar');
-          expect(fillEl.style.transform).toBe('scaleY(0.5)');
-          expect(rupeeChip.className).toContain('pl-[13px]');
-          expect(fillEl.parentElement?.className).toContain('bg-black/[0.12]');
-          expect(fillEl.parentElement?.className).toContain('dark:bg-white/[0.18]');
-        } else if (styleId === 6) {
-          expect(fillEl.getAttribute('data-progress-fill')).toBe('fill-right');
-          expect(fillEl.style.transform).toBe('scaleX(0.5)');
-          expect(fillEl.parentElement).toBe(rupeeChip);
+          expect(rupeeChip.style.backgroundImage).toContain(
+            'linear-gradient(to top, var(--jl-chip-fill) 50%, var(--jl-chip-track) 50%)'
+          );
+          expect(rupeeChip.style.backgroundSize).toBe('4px 100%');
         } else if (styleId === 7) {
-          expect(fillEl.getAttribute('data-progress-fill')).toBe('fill-up');
-          expect(fillEl.style.transform).toBe('scaleY(0.5)');
-          expect(fillEl.parentElement).toBe(rupeeChip);
-        } else if (styleId === 8) {
-          expect(fillEl.getAttribute('data-progress-fill')).toBe('tiny-fill');
-          expect(fillEl.style.transform).toBe('scaleX(0.5)');
-          expect(fillEl.parentElement).toBe(rupeeChip);
+          expect(rupeeChip.style.backgroundImage).toContain(
+            'linear-gradient(to top, var(--jl-chip-fill) 50%, var(--jl-chip-bg) 50%)'
+          );
+          expect(dailyChecklistChip.style.backgroundImage).toBe('none');
+          expect(dailyChecklistChip.style.backgroundColor).toBe('var(--jl-chip-bg)');
         } else if (styleId === 9) {
-          expect(fillEl.getAttribute('data-progress-fill')).toBe('tiny-inset-bar');
-          expect(fillEl.style.transform).toBe('scaleX(0.5)');
-          expect(fillEl.className).toContain('bg-[#BA7517]');
-          expect(fillEl.parentElement?.className).toContain('bg-black/[0.12]');
-          expect(fillEl.parentElement?.className).toContain('dark:bg-white/[0.18]');
+          expect(rupeeChip.style.backgroundImage).toContain(
+            'linear-gradient(to right, var(--jl-chip-bar-fill) 50%, var(--jl-chip-track) 50%)'
+          );
+          expect(rupeeChip.style.backgroundSize).toBe('calc(100% - 8px) 2.5px');
         } else if (styleId === 10) {
-          expect(fillEl.getAttribute('data-progress-fill')).toBe('tiny-bottom-bar');
-          expect(fillEl.style.transform).toBe('scaleX(0.5)');
-          expect(rupeeChip.className).toContain('pb-[4px]');
-          expect(fillEl.parentElement?.className).toContain('bg-black/[0.12]');
-          expect(fillEl.parentElement?.className).toContain('dark:bg-white/[0.18]');
+          expect(rupeeChip.style.backgroundImage).toContain(
+            'linear-gradient(to right, var(--jl-chip-fill) 50%, var(--jl-chip-track) 50%)'
+          );
+          expect(rupeeChip.style.backgroundSize).toBe('100% 2.5px');
+          expect(rupeeChip.style.backgroundPosition).toBe('left bottom');
+        } else {
+          // Styles 6 and 8: horizontal hard-stop fill
+          expect(rupeeChip.style.backgroundImage).toContain(
+            'linear-gradient(to right, var(--jl-chip-fill) 50%, var(--jl-chip-bg) 50%)'
+          );
+          expect(dailyChecklistChip.style.backgroundImage).toBe('none');
+          expect(dailyChecklistChip.style.backgroundColor).toBe('var(--jl-chip-bg)');
         }
       }
     }

@@ -400,3 +400,29 @@
   - `src/lib/__tests__/part7bCleanupAndTagAutocomplete.test.tsx`
   - `src/lib/__tests__/part7cTabsSortAndVaulted.test.tsx`
   - `docs/BUILD_LOG.md`
+
+## 2026-12-21 — PART 7E — Notes list redesign: one container, flat rows, compact sizing
+
+- **What changed**:
+  - **Single Container & Flat Rows**: Replaced separate per-row cards (`rounded`, gaps, shadows, per-row borders) with one rounded container (`rounded-[16px]`, `0.5px` border, `var(--jl-surface-card)`, `overflow-hidden`, `data-stitch-zone="craft"`) in `src/components/NoteList.tsx`. Rows are flat (`py-[9px] pr-[12px] pl-[17px]`) with `border-t-[2px] border-[var(--jl-outline)]` on rows `1..N-1` (no divider above row 0 or below last row). Active/checked rows use `.jl-note-row-active` / `.jl-note-row-checked` (`color-mix` of `--jl-success` over `--jl-surface-card`).
+  - **Divider Over Left Colour Bar**: Because `border-t-[2px]` lives on the outer `[data-testid="note-row-wrapper"]` and the `4px` left colour bar (`[data-testid="note-row-color-bar"]`) is `absolute left-0 top-0 bottom-0` inside the row below that border, every `2px` divider cuts edge-to-edge across the colour bar so neighbouring same-colour rows never merge.
+  - **Row Content & Inline Tags**: Line 1 shows a single-line `14px/18px` `font-medium` truncated title with a solid filled green pushpin (`#3B6D11`, `16px`) at far right for pinned notes (duplicate meta-row pin removed). Brief adds a 1-line `12px/16px` muted preview (`Compact` omits it). Meta row splits into a wrapping left group (plain muted `11px` date, existing folder pill, inline `#tag` text capped at 2 + `+{N}`) and a non-wrapping right group (`₹` and `✓` chips).
+  - **Unified Compact Indicator Chips (All 6 Styles)**: Added `.jl-chip-expense` / `.jl-chip-checklist` (light & dark) tokens in `src/index.css`. Rewrote `ProgressPill` to a single `<span>` (`h-[17px]`, `rounded-[5px]`, `border-[0.5px]`, `text-[10.5px]`, `px-[6px]` / `pl-[9px]` for style 5) using one hard-stop `linear-gradient` directly on the chip (zero child fill element, zero white seam; `0/0 = 0%`, `0/8` empty `--jl-chip-bg`, `1/1` solid `--jl-chip-fill`).
+  - **Virtualization & Scroll Stability**: Updated `containIntrinsicSize` to `auto 56px` (Compact) / `auto 74px` (Brief) and added `useLayoutEffect` scrollTop preservation across Compact/Brief and indicator-style toggles.
+  - **Tests**: Updated `src/lib/__tests__/indicatorStylePart9.test.tsx` for Part 7E chip geometry and hard-stop gradients; added `src/lib/__tests__/part7eNotesListRedesign.test.tsx` (5 tests).
+- **360×800 Measurements (list viewport ~584px)**:
+  - **Compact** (tagged notes): BEFORE `66px` pitch (`~8` full rows) → AFTER `56px` row / `58px` pitch incl. `2px` divider (`~10` full rows).
+  - **Brief** (tagged notes): BEFORE `88px` pitch (`~6` full rows) → AFTER `74px` row / `76px` pitch incl. `2px` divider (`~7.7` / `7` full rows).
+- **Verification**:
+  - `npm test`: 156/156 passed (23 test files)
+  - `npx tsc --noEmit`: ok
+  - `npm run build`: verified via `compile_applet` + `lint_applet`
+  - Hygiene grep (`console.log`, `TODO`, `backdrop-blur-`, `transition-all`): 0 matches in `src/`
+- **NOT DONE**: Real-device browser screenshot/pixel verification (not available in headless container); layout/height geometry verified via CSS box-model math and jsdom unit tests.
+- **Files touched**:
+  - `src/index.css`
+  - `src/components/NoteList.tsx`
+  - `src/lib/__tests__/indicatorStylePart9.test.tsx`
+  - `src/lib/__tests__/part7eNotesListRedesign.test.tsx`
+  - `docs/BUILD_LOG.md`
+
