@@ -297,3 +297,33 @@
   - `src/lib/notebookCovers.tsx`
   - `src/lib/__tests__/motionSystem.test.tsx`
   - `docs/BUILD_LOG.md`
+
+## 2026-12-20 — PART 9 — Note Card Indicator Style Selector
+
+- **What changed**:
+  - Added `NoteIndicatorStyleId` (`5 | 6 | 7 | 8 | 9 | 10`, default `6`) and `indicatorStyle?: NoteIndicatorStyleId` to `WorkspaceSettings` (`src/types/jivanlekh.ts`).
+  - Added `DEFAULT_INDICATOR_STYLE = 6`, `NOTE_INDICATOR_STYLES`, `normalizeIndicatorStyle`, and workspace default/migration normalization in `src/lib/storage.ts` (persisted and synced/backed up alongside `compactNoteList`).
+  - Added `.jl-progress-fill-y` (`transform-origin: bottom center`) in `src/index.css` for compositor-only vertical fills.
+  - Updated `ProgressPill`, `NoteCard`, view controls, and Filter & Sort `SwipeableSheet` in `src/components/NoteList.tsx`:
+    - Removed the old thin card top progress strip and added all 6 indicator variants (`5 Left bar`, `6 Fill →`, `7 Fill ↑`, `8 Tiny fill`, `9 Tiny inset bar`, `10 Tiny bottom bar`) with exact light/dark Amber (`₹`) and Green (`✓`) palettes, bar tracks (`rgba(0,0,0,0.12)` light / `rgba(255,255,255,0.18)` dark), option 9 darker bar fill (`#BA7517` / `#639922`), zero-safe `computeIndicatorPercent(done, total)`, and screen-reader `aria-label`s (`Rupee items X of Y`, `Checklist X of Y done`).
+    - Placed styles `5–7` stacked right-aligned on cards (`₹` above `✓`, `4px` gap) with title wrapping to the left, and styles `8–10` inline in the bottom metadata row after folder/tags (`₹` before `✓`, `5px` gap) with flex wrap, working across Brief and Compact modes and switching live without reload.
+  - Wired `indicatorStyle` state updates in `src/App.tsx` and added **Indicator style** selector under **Settings → Appearance → Layout & Density** in `src/components/SettingsView.tsx`.
+  - Replaced a pre-existing `transition-all` in `src/components/NotionBlockEditor.tsx` with explicit `transition-[opacity,background-color,box-shadow]` and regenerated `package-lock.json` via `npm install --package-lock-only` so strict codebase motion and lockfile CI tests pass.
+  - Added `src/lib/__tests__/indicatorStylePart9.test.tsx` (5 tests) covering `computeIndicatorPercent` (`0/4=0`, `1/2=50`, `4/4=100`, `0/0=0`), workspace persistence & backup manifest preservation, all 6 styles across Brief/Compact on sample cards, instant uncontrolled switching, and UI selectors in `NoteList`, Filter sheet, and `SettingsView`.
+- **Verification**:
+  - `npm test`: 140/140 passed (20 test files)
+  - `npx tsc --noEmit`: ok
+  - `npm run build`: ok
+- **NOT DONE**: None.
+- **Files touched**:
+  - `src/types/jivanlekh.ts`
+  - `src/lib/storage.ts`
+  - `src/index.css`
+  - `src/components/NoteList.tsx`
+  - `src/App.tsx`
+  - `src/components/SettingsView.tsx`
+  - `src/components/NotionBlockEditor.tsx`
+  - `src/lib/__tests__/indicatorStylePart9.test.tsx`
+  - `package-lock.json`
+  - `docs/BUILD_LOG.md`
+

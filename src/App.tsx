@@ -28,6 +28,7 @@ import type {
   JivanlekhWorkspaceData,
   NotebookItem,
   NoteColorId,
+  NoteIndicatorStyleId,
   NoteItem,
   ProviderConnectionState,
   ProviderCredentials,
@@ -60,6 +61,7 @@ import {
   loadProviderStates,
   loadSyncRules,
   loadWorkspaceData,
+  normalizeIndicatorStyle,
   recheckUnreadableNotesInMemory,
   saveBackupRules,
   saveProviderStates,
@@ -1280,6 +1282,9 @@ function AppWorkspace({
   const theme: 'light' | 'dark' =
     effectiveThemeConfig.mode === 'light' ? 'light' : 'dark';
   const compactNoteList = Boolean(workspace.settings?.compactNoteList);
+  const indicatorStyle = normalizeIndicatorStyle(
+    workspace.settings?.indicatorStyle
+  );
   const readOnlyByDefault = workspace.settings?.readOnlyByDefault !== false;
 
   useEffect(() => {
@@ -3789,6 +3794,18 @@ function AppWorkspace({
     }));
   };
 
+  const handleChangeIndicatorStyle = (nextStyle: NoteIndicatorStyleId) => {
+    const nowIso = new Date().toISOString();
+    setWorkspace((prev) => ({
+      ...prev,
+      settings: {
+        ...prev.settings,
+        indicatorStyle: nextStyle,
+        updatedAt: nowIso,
+      },
+    }));
+  };
+
 
   const handleUpdateSettings = (
     patch: Partial<JivanlekhWorkspaceData['settings']>
@@ -5074,9 +5091,11 @@ function AppWorkspace({
                   selectedNoteId={currentNote?.id ?? null}
                   sortBy={sortBy}
                   compact={compactNoteList}
+                  indicatorStyle={indicatorStyle}
                   hideNoteTitle={Boolean(workspace.settings?.hideNoteTitle)}
                   privacyMode={Boolean(workspace.settings?.privacyMode)}
                   onToggleCompact={handleToggleCompactNoteList}
+                  onIndicatorStyleChange={handleChangeIndicatorStyle}
                   onSortChange={(nextSort) => {
                     setSortBy(nextSort);
                     // Clear manual sortIndex overrides when user explicitly picks a sort order

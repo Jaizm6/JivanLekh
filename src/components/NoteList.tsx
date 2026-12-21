@@ -18,6 +18,7 @@ import {
   Combine,
   Copy,
   FolderInput,
+  Gauge,
   Home,
   LayoutList,
   Lock,
@@ -43,10 +44,16 @@ import { TooltipHint } from './TooltipHint';
 import type {
   NotebookItem,
   NoteColorId,
+  NoteIndicatorStyleId,
   NoteItem,
   TagItem,
   WorkspaceSpaceItem,
 } from '../types/jivanlekh';
+import {
+  DEFAULT_INDICATOR_STYLE,
+  NOTE_INDICATOR_STYLES,
+  normalizeIndicatorStyle,
+} from '../lib/storage';
 import {
   formatExpenseAmount,
   getNoteProgressForList,
@@ -155,6 +162,15 @@ function getNoteCardDerived(
 
 export type NoteSortOrder = 'updated' | 'created' | 'title';
 
+export { NOTE_INDICATOR_STYLES };
+
+export function computeIndicatorPercent(done: number, total: number): number {
+  if (!Number.isFinite(total) || total <= 0 || !Number.isFinite(done) || done <= 0) {
+    return 0;
+  }
+  return Math.min(100, Math.max(0, Math.round((done / total) * 100)));
+}
+
 interface Props {
   heading: string;
   contextKind?: 'all_notes' | 'favorites' | 'notebook' | 'tag' | 'color';
@@ -168,9 +184,11 @@ interface Props {
   selectedNoteId: string | null;
   sortBy: NoteSortOrder;
   compact: boolean;
+  indicatorStyle?: NoteIndicatorStyleId;
   hideNoteTitle?: boolean;
   privacyMode?: boolean;
   onToggleCompact: () => void;
+  onIndicatorStyleChange?: (style: NoteIndicatorStyleId) => void;
   onSortChange: (sort: NoteSortOrder) => void;
   onSelectNote: (id: string) => void;
   onCreateNote: () => void;
@@ -322,7 +340,7 @@ interface ProgressPillProps {
   variant: 'expense' | 'checklist';
   percent: number;
   title: string;
-  compact?: boolean;
+  styleId?: NoteIndicatorStyleId;
   currency?: string;
   checked: number;
   total: number;
@@ -332,75 +350,197 @@ const ProgressPill = React.memo(function ProgressPill({
   variant,
   percent,
   title,
-  compact = false,
+  styleId = DEFAULT_INDICATOR_STYLE,
   currency = '₹',
   checked,
   total,
 }: ProgressPillProps) {
   const clampedPct = Math.min(100, Math.max(0, percent));
+  const ratio = Math.max(0, Math.min(1, clampedPct / 100));
   const isExpense = variant === 'expense';
   const label = `${checked}/${total}`;
-  const minW = Math.max(compact ? 38 : 42, 20 + label.length * 6);
+  const displayText = `${isExpense ? currency : '✓'} ${label}`;
+  const ariaLabel = isExpense
+    ? currency === '₹'
+      ? `Rupee items ${checked} of ${total}`
+      : `${currency} items ${checked} of ${total}`
+    : `Checklist ${checked} of ${total} done`;
 
+  const baseColorClass = isExpense
+    ? 'bg-[#FAEEDA] dark:bg-[#412402] border-[0.5px] border-[#BA7517] text-[#412402] dark:text-[#FAEEDA]'
+    : 'bg-[#EAF3DE] dark:bg-[#173404] border-[0.5px] border-[#639922] text-[#173404] dark:text-[#EAF3DE]';
+
+  const fillColorClass = isExpense
+    ? 'bg-[#EF9F27] dark:bg-[#BA7517]'
+    : 'bg-[#97C459] dark:bg-[#639922]';
+
+  const option9BarFillClass = isExpense ? 'bg-[#BA7517]' : 'bg-[#639922]';
+  const barTrackClass = 'bg-black/[0.12] dark:bg-white/[0.18]';
+
+  if (styleId === 5) {
+    return (
+      <div
+        title={title}
+        aria-label={ariaLabel}
+        data-progress-pill={variant}
+        data-indicator-style="5"
+        data-progress-percent={String(clampedPct)}
+        className={`relative overflow-hidden select-none shrink-0 rounded-[8px] text-[13px] font-medium leading-[1.2] min-w-[62px] pt-[3px] pr-[9px] pb-[3px] pl-[13px] inline-flex items-center justify-center ${baseColorClass}`}
+      >
+        <span
+          aria-hidden="true"
+          className={`pointer-events-none absolute left-0 top-0 bottom-0 w-[5px] overflow-hidden ${barTrackClass}`}
+        >
+          <span
+            data-progress-fill="left-bar"
+            style={{
+              transform: `scaleY(${ratio})`,
+              transformOrigin: 'bottom center',
+            }}
+            className={`block w-full h-full jl-progress-fill-y ${fillColorClass}`}
+          />
+        </span>
+        <span className="relative z-10 whitespace-nowrap tabular-nums">
+          {displayText}
+        </span>
+      </div>
+    );
+  }
+
+  if (styleId === 7) {
+    return (
+      <div
+        title={title}
+        aria-label={ariaLabel}
+        data-progress-pill={variant}
+        data-indicator-style="7"
+        data-progress-percent={String(clampedPct)}
+        className={`relative overflow-hidden select-none shrink-0 rounded-[8px] text-[13px] font-medium leading-[1.2] min-w-[62px] py-[3px] px-[9px] inline-flex items-center justify-center ${baseColorClass}`}
+      >
+        <span
+          aria-hidden="true"
+          data-progress-fill="fill-up"
+          style={{
+            transform: `scaleY(${ratio})`,
+            transformOrigin: 'bottom center',
+          }}
+          className={`pointer-events-none absolute inset-0 jl-progress-fill-y ${fillColorClass}`}
+        />
+        <span className="relative z-10 whitespace-nowrap tabular-nums">
+          {displayText}
+        </span>
+      </div>
+    );
+  }
+
+  if (styleId === 8) {
+    return (
+      <div
+        title={title}
+        aria-label={ariaLabel}
+        data-progress-pill={variant}
+        data-indicator-style="8"
+        data-progress-percent={String(clampedPct)}
+        className={`relative overflow-hidden select-none shrink-0 rounded-[6px] text-[11px] font-medium leading-[1.2] py-[1px] px-[6px] inline-flex items-center justify-center ${baseColorClass}`}
+      >
+        <span
+          aria-hidden="true"
+          data-progress-fill="tiny-fill"
+          style={{
+            transform: `scaleX(${ratio})`,
+            transformOrigin: 'left center',
+          }}
+          className={`pointer-events-none absolute inset-0 jl-progress-fill ${fillColorClass}`}
+        />
+        <span className="relative z-10 whitespace-nowrap tabular-nums">
+          {displayText}
+        </span>
+      </div>
+    );
+  }
+
+  if (styleId === 9) {
+    return (
+      <div
+        title={title}
+        aria-label={ariaLabel}
+        data-progress-pill={variant}
+        data-indicator-style="9"
+        data-progress-percent={String(clampedPct)}
+        className={`relative overflow-hidden select-none shrink-0 rounded-[6px] text-[11px] font-medium leading-[1.2] pt-[3px] px-[5px] pb-[2px] inline-flex flex-col items-stretch justify-center gap-[2px] ${baseColorClass}`}
+      >
+        <span
+          aria-hidden="true"
+          className={`w-full h-[3px] rounded-[3px] overflow-hidden block ${barTrackClass}`}
+        >
+          <span
+            data-progress-fill="tiny-inset-bar"
+            style={{
+              transform: `scaleX(${ratio})`,
+              transformOrigin: 'left center',
+            }}
+            className={`block h-full w-full rounded-[3px] jl-progress-fill ${option9BarFillClass}`}
+          />
+        </span>
+        <span className="relative z-10 whitespace-nowrap tabular-nums text-center">
+          {displayText}
+        </span>
+      </div>
+    );
+  }
+
+  if (styleId === 10) {
+    return (
+      <div
+        title={title}
+        aria-label={ariaLabel}
+        data-progress-pill={variant}
+        data-indicator-style="10"
+        data-progress-percent={String(clampedPct)}
+        className={`relative overflow-hidden select-none shrink-0 rounded-[6px] text-[11px] font-medium leading-[1.2] pt-[1px] px-[6px] pb-[4px] inline-flex items-center justify-center ${baseColorClass}`}
+      >
+        <span className="relative z-10 whitespace-nowrap tabular-nums">
+          {displayText}
+        </span>
+        <span
+          aria-hidden="true"
+          className={`pointer-events-none absolute left-0 right-0 bottom-0 h-[3px] overflow-hidden ${barTrackClass}`}
+        >
+          <span
+            data-progress-fill="tiny-bottom-bar"
+            style={{
+              transform: `scaleX(${ratio})`,
+              transformOrigin: 'left center',
+            }}
+            className={`block h-full w-full jl-progress-fill ${fillColorClass}`}
+          />
+        </span>
+      </div>
+    );
+  }
+
+  // Default: style 6 (Fill →)
   return (
     <div
       title={title}
-      aria-label={title}
-      style={{ minWidth: `${minW}px` }}
-      className={`h-[20px] ${compact ? 'px-[5px]' : 'px-[6px]'} rounded-[6px] inline-flex flex-col items-stretch justify-center gap-[2.5px] shrink-0 select-none overflow-hidden border border-[var(--jl-outline-variant)] bg-[var(--jl-surface-container)] ${
-        isExpense
-          ? 'text-[var(--jl-warning)]'
-          : 'text-[var(--jl-success)]'
-      }`}
+      aria-label={ariaLabel}
+      data-progress-pill={variant}
+      data-indicator-style="6"
+      data-progress-percent={String(clampedPct)}
+      className={`relative overflow-hidden select-none shrink-0 rounded-[8px] text-[13px] font-medium leading-[1.2] min-w-[62px] py-[3px] px-[9px] inline-flex items-center justify-center ${baseColorClass}`}
     >
-      <div className="w-full h-[3px] rounded-[1px] overflow-hidden bg-[var(--jl-outline-variant)]">
-        {clampedPct > 0 && (
-          <div
-            style={{
-              transform: `scaleX(${Math.max(0, Math.min(1, clampedPct / 100))})`,
-            }}
-            className={`h-full w-full jl-progress-fill ${
-              isExpense
-                ? 'bg-[var(--jl-warning)]'
-                : 'bg-[var(--jl-success)]'
-            }`}
-          />
-        )}
-      </div>
-      <div className="flex items-center justify-center gap-[2.5px] text-[9.5px] font-bold leading-none tabular-nums">
-        {isExpense ? (
-          currency === '₹' ? (
-            <svg
-              aria-hidden="true"
-              viewBox="0 0 10 10"
-              className="w-[8px] h-[8px] shrink-0"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.45"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            >
-              <path d="M1.2 1.2H8.8M1.2 3.8H8.8M3.2 1.2C7.8 1.2 7.8 6.4 2.2 6.4L7.8 9.4" />
-            </svg>
-          ) : (
-            <span className="leading-none">{currency}</span>
-          )
-        ) : (
-          <svg
-            aria-hidden="true"
-            viewBox="0 0 10 10"
-            className="w-[8.5px] h-[8.5px] shrink-0"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.65"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          >
-            <path d="M1.2 5.5L4 8.6L9.2 1.8" />
-          </svg>
-        )}
-        <span>{label}</span>
-      </div>
+      <span
+        aria-hidden="true"
+        data-progress-fill="fill-right"
+        style={{
+          transform: `scaleX(${ratio})`,
+          transformOrigin: 'left center',
+        }}
+        className={`pointer-events-none absolute inset-0 jl-progress-fill ${fillColorClass}`}
+      />
+      <span className="relative z-10 whitespace-nowrap tabular-nums">
+        {displayText}
+      </span>
     </div>
   );
 });
@@ -887,6 +1027,7 @@ interface NoteCardProps {
   note: NoteItem;
   selected: boolean;
   compact: boolean;
+  indicatorStyle: NoteIndicatorStyleId;
   swipedOpen: boolean;
   selectMode: boolean;
   isChecked: boolean;
@@ -922,6 +1063,7 @@ const NoteCard = React.memo(function NoteCard({
   note,
   selected,
   compact,
+  indicatorStyle,
   swipedOpen,
   selectMode,
   isChecked,
@@ -954,19 +1096,52 @@ const NoteCard = React.memo(function NoteCard({
     onNotifyLazyProgressReady(note.id)
   );
   const checkPct = progress.checklist
-    ? Math.round((progress.checklist.checked / progress.checklist.total) * 100)
+    ? computeIndicatorPercent(progress.checklist.checked, progress.checklist.total)
     : 0;
   const expPct = progress.expense
-    ? progress.expense.totalAmount > 0
-      ? Math.round(
-          (progress.expense.settledAmount / progress.expense.totalAmount) * 100
-        )
-      : Math.round((progress.expense.checked / progress.expense.total) * 100)
+    ? computeIndicatorPercent(progress.expense.checked, progress.expense.total)
     : 0;
 
   const isDock = variant === 'dock';
   const showPreview = !compact && Boolean(preview);
   const rowHeightPx = compact ? 46 : showPreview ? 66 : 50;
+  const minRowHeightClass = compact
+    ? 'min-h-[46px]'
+    : showPreview
+      ? 'min-h-[66px]'
+      : 'min-h-[50px]';
+  const isTinyIndicator =
+    indicatorStyle === 8 || indicatorStyle === 9 || indicatorStyle === 10;
+  const hasIndicators = Boolean(progress.expense || progress.checklist);
+
+  const expensePill = progress.expense ? (
+    <ProgressPill
+      variant="expense"
+      styleId={indicatorStyle}
+      percent={expPct}
+      currency={progress.expense.currency}
+      checked={progress.expense.checked}
+      total={progress.expense.total}
+      title={`Expense (${progress.expense.checked}/${progress.expense.total}): ${formatExpenseAmount(
+        progress.expense.settledAmount,
+        progress.expense.currency
+      )} / ${formatExpenseAmount(
+        progress.expense.totalAmount,
+        progress.expense.currency
+      )}`}
+    />
+  ) : null;
+
+  const checklistPill = progress.checklist ? (
+    <ProgressPill
+      variant="checklist"
+      styleId={indicatorStyle}
+      percent={checkPct}
+      checked={progress.checklist.checked}
+      total={progress.checklist.total}
+      title={`Checklist: ${progress.checklist.checked}/${progress.checklist.total} (${checkPct}%)`}
+    />
+  ) : null;
 
   const cardInner = (
     <>
@@ -977,12 +1152,26 @@ const NoteCard = React.memo(function NoteCard({
           showPreview ? 'h-[20px]' : 'h-[16px]'
         } ${colorDot ?? 'bg-slate-400/75 dark:bg-slate-500/75'}`}
       />
-      <div className="h-full pl-[10px] pr-[6px] flex items-center justify-between gap-[6px] min-w-0">
+      <div
+        className={`h-full ${minRowHeightClass} pl-[10px] pr-[6px] ${
+          compact ? 'py-[4px]' : 'py-[5px]'
+        } flex items-center justify-between gap-[6px] min-w-0`}
+      >
         <div className="flex flex-col justify-center gap-[2px] min-w-0 flex-1">
           {/* Line 1: title + star/lock shifted flush left */}
-          <div className="h-[18px] flex items-center gap-[4px] min-w-0">
+          <div
+            className={`${
+              !isTinyIndicator && hasIndicators
+                ? 'min-h-[18px] items-start'
+                : 'h-[18px] items-center'
+            } flex gap-[4px] min-w-0`}
+          >
             {selectMode && (
-              <span className="text-emerald-600 dark:text-emerald-400 shrink-0">
+              <span
+                className={`text-emerald-600 dark:text-emerald-400 shrink-0 ${
+                  !isTinyIndicator && hasIndicators ? 'mt-[2px]' : ''
+                }`}
+              >
                 {isChecked ? (
                   <CheckSquare className="w-3.5 h-3.5" />
                 ) : (
@@ -990,7 +1179,13 @@ const NoteCard = React.memo(function NoteCard({
                 )}
               </span>
             )}
-            <h3 className="font-display text-[12.5px] font-bold tracking-[-0.012em] text-slate-900 dark:text-zinc-50 truncate leading-[18px]">
+            <h3
+              className={`font-display text-[12.5px] font-bold tracking-[-0.012em] text-slate-900 dark:text-zinc-50 leading-[18px] ${
+                !isTinyIndicator && hasIndicators
+                  ? 'line-clamp-2 break-words'
+                  : 'truncate'
+              }`}
+            >
               {hideNoteTitle
                 ? '••••••••'
                 : note.unreadable
@@ -998,11 +1193,17 @@ const NoteCard = React.memo(function NoteCard({
                   : note.title || 'Untitled Note'}
             </h3>
             {note.favorite && (
-              <Star className="w-3 h-3 text-amber-500 fill-amber-500 shrink-0" />
+              <Star
+                className={`w-3 h-3 text-amber-500 fill-amber-500 shrink-0 ${
+                  !isTinyIndicator && hasIndicators ? 'mt-[3px]' : ''
+                }`}
+              />
             )}
             {(note.locked || note.unreadable) && (
               <Lock
                 className={`w-3 h-3 shrink-0 ${
+                  !isTinyIndicator && hasIndicators ? 'mt-[3px]' : ''
+                } ${
                   note.unreadable
                     ? 'text-amber-500'
                     : 'text-slate-500 dark:text-zinc-400'
@@ -1027,8 +1228,14 @@ const NoteCard = React.memo(function NoteCard({
             </div>
           )}
 
-          {/* Line 3: pin + date pill + notebook chip + borderless colored tags */}
-          <div className="h-[16px] flex items-center gap-[4px] min-w-0 overflow-hidden">
+          {/* Line 3: pin + date pill + notebook chip + borderless colored tags (+ tiny indicators for 8/9/10) */}
+          <div
+            className={
+              isTinyIndicator
+                ? 'min-h-[16px] flex flex-wrap items-center gap-x-[4px] gap-y-[3px] min-w-0'
+                : 'h-[16px] flex items-center gap-[4px] min-w-0 overflow-hidden'
+            }
+          >
             {selectMode && (
               <span aria-hidden="true" className="w-3.5 h-3.5 shrink-0" />
             )}
@@ -1088,39 +1295,26 @@ const NoteCard = React.memo(function NoteCard({
                 </span>
               );
             })}
+            {isTinyIndicator && hasIndicators && (
+              <span
+                data-indicator-group="tiny"
+                className="inline-flex items-center gap-[5px] shrink-0"
+              >
+                {expensePill}
+                {checklistPill}
+              </span>
+            )}
           </div>
         </div>
 
-        {/* Right side: vertically stacked progress badges flush right */}
-        {(progress.expense || progress.checklist) && (
-          <div className="flex flex-col items-stretch justify-center gap-[2px] shrink-0">
-            {progress.expense && (
-              <ProgressPill
-                variant="expense"
-                compact
-                percent={expPct}
-                currency={progress.expense.currency}
-                checked={progress.expense.checked}
-                total={progress.expense.total}
-                title={`Expense (${progress.expense.checked}/${progress.expense.total}): ${formatExpenseAmount(
-                  progress.expense.settledAmount,
-                  progress.expense.currency
-                )} / ${formatExpenseAmount(
-                  progress.expense.totalAmount,
-                  progress.expense.currency
-                )}`}
-              />
-            )}
-            {progress.checklist && (
-              <ProgressPill
-                variant="checklist"
-                compact
-                percent={checkPct}
-                checked={progress.checklist.checked}
-                total={progress.checklist.total}
-                title={`Checklist: ${progress.checklist.checked}/${progress.checklist.total} (${checkPct}%)`}
-              />
-            )}
+        {/* Right side: vertically stacked progress badges flush right (styles 5, 6, 7) */}
+        {!isTinyIndicator && hasIndicators && (
+          <div
+            data-indicator-group="normal"
+            className="flex flex-col items-end justify-center gap-[4px] shrink-0"
+          >
+            {expensePill}
+            {checklistPill}
           </div>
         )}
       </div>
@@ -1135,7 +1329,7 @@ const NoteCard = React.memo(function NoteCard({
           containIntrinsicSize: `auto ${rowHeightPx}px`,
         }}
         className={`relative mx-1.5 mb-1.5 box-border rounded-[16px] border overflow-hidden m3-spring ${
-          compact ? 'h-[46px] rounded-[14px] mb-1' : preview ? 'h-[66px]' : 'h-[50px]'
+          compact ? 'min-h-[46px] rounded-[14px] mb-1' : preview ? 'min-h-[66px]' : 'min-h-[50px]'
         } ${
           isChecked
             ? 'border-emerald-400/80 dark:border-emerald-600/80 shadow-xs'
@@ -1155,7 +1349,7 @@ const NoteCard = React.memo(function NoteCard({
               onCardClick(note.id, 'dock', selectMode);
             }
           }}
-          className={`relative group h-full py-0 cursor-pointer transition-colors active:scale-[0.988] focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--jl-primary)] ${
+          className={`relative group h-full ${minRowHeightClass} py-0 cursor-pointer transition-colors active:scale-[0.988] focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--jl-primary)] ${
             isChecked
               ? 'bg-emerald-50/95 dark:bg-emerald-950/50'
               : selected
@@ -1235,20 +1429,20 @@ const NoteCard = React.memo(function NoteCard({
   ) : null;
 
   return (
-    <div
-      style={{
-        contentVisibility: openRowMenu ? 'visible' : 'auto',
-        containIntrinsicSize: `auto ${rowHeightPx}px`,
-        ...(initialStaggerDelayMs > 0
-          ? ({ '--jl-stagger-delay': `${initialStaggerDelayMs}ms` } as React.CSSProperties)
-          : undefined),
-      }}
-      className={`relative mx-1.5 box-border ${
-        initialStaggerDelayMs > 0 ? 'jl-list-stagger-item' : ''
-      } ${
-        compact ? 'mb-1 h-[46px]' : preview ? 'mb-1.5 h-[66px]' : 'mb-1.5 h-[50px]'
-      }`}
-    >
+      <div
+        style={{
+          contentVisibility: openRowMenu ? 'visible' : 'auto',
+          containIntrinsicSize: `auto ${rowHeightPx}px`,
+          ...(initialStaggerDelayMs > 0
+            ? ({ '--jl-stagger-delay': `${initialStaggerDelayMs}ms` } as React.CSSProperties)
+            : undefined),
+        }}
+        className={`relative mx-1.5 box-border ${
+          initialStaggerDelayMs > 0 ? 'jl-list-stagger-item' : ''
+        } ${
+          compact ? 'mb-1 min-h-[46px]' : preview ? 'mb-1.5 min-h-[66px]' : 'mb-1.5 min-h-[50px]'
+        }`}
+      >
       <NoteRippleRow
         onClick={() => onCardClick(note.id, 'list', selectMode)}
         onOpenActionsMenu={
@@ -1412,9 +1606,11 @@ export const NoteList = React.memo(function NoteList({
   selectedNoteId,
   sortBy,
   compact,
+  indicatorStyle: controlledIndicatorStyle,
   hideNoteTitle = false,
   privacyMode = false,
   onToggleCompact,
+  onIndicatorStyleChange,
   onSortChange,
   onSelectNote,
   onCreateNote,
@@ -1463,6 +1659,21 @@ export const NoteList = React.memo(function NoteList({
   onSelectSettings,
 }: Props) {
   const [sortMenuOpen, setSortMenuOpen] = useState(false);
+  const [indicatorMenuOpen, setIndicatorMenuOpen] = useState(false);
+  const [internalIndicatorStyle, setInternalIndicatorStyle] =
+    useState<NoteIndicatorStyleId>(DEFAULT_INDICATOR_STYLE);
+  const indicatorStyle = normalizeIndicatorStyle(
+    controlledIndicatorStyle ?? internalIndicatorStyle
+  );
+  const handleSelectIndicatorStyle = useCallback(
+    (nextStyle: NoteIndicatorStyleId) => {
+      if (controlledIndicatorStyle === undefined) {
+        setInternalIndicatorStyle(nextStyle);
+      }
+      onIndicatorStyleChange?.(nextStyle);
+    },
+    [controlledIndicatorStyle, onIndicatorStyleChange]
+  );
   const [filterSheetOpen, setFilterSheetOpen] = useState(false);
   const [quickStatusFilter, setQuickStatusFilter] = useState<
     'all' | 'vaulted' | 'pinned' | 'favorites'
@@ -1527,6 +1738,7 @@ export const NoteList = React.memo(function NoteList({
     left: number;
   } | null>(null);
   const sortMenuRef = useRef<HTMLDivElement | null>(null);
+  const indicatorMenuRef = useRef<HTMLDivElement | null>(null);
   const moveMenuRef = useRef<HTMLDivElement | null>(null);
   const rowMenuRef = useRef<HTMLDivElement | null>(null);
   const dockRef = useRef<HTMLDivElement | null>(null);
@@ -1598,6 +1810,20 @@ export const NoteList = React.memo(function NoteList({
     window.addEventListener('pointerdown', onPointerDown);
     return () => window.removeEventListener('pointerdown', onPointerDown);
   }, [sortMenuOpen]);
+
+  useEffect(() => {
+    if (!indicatorMenuOpen) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (
+        indicatorMenuRef.current &&
+        !indicatorMenuRef.current.contains(e.target as Node)
+      ) {
+        setIndicatorMenuOpen(false);
+      }
+    };
+    window.addEventListener('pointerdown', onPointerDown);
+    return () => window.removeEventListener('pointerdown', onPointerDown);
+  }, [indicatorMenuOpen]);
 
   useEffect(() => {
     if (!moveMenuOpen) return;
@@ -1912,6 +2138,7 @@ export const NoteList = React.memo(function NoteList({
         note={item}
         selected={item.id === selectedNoteId}
         compact={compact}
+        indicatorStyle={indicatorStyle}
         swipedOpen={false}
         selectMode={isSelectable}
         isChecked={isSelectable && selectedIdSet.has(item.id)}
@@ -2033,6 +2260,63 @@ export const NoteList = React.memo(function NoteList({
               >
                 <span>{opt.label}</span>
                 {sortBy === opt.id && <Check className="w-3.5 h-3.5" />}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+
+      <div ref={indicatorMenuRef} className="relative">
+        <TooltipHint
+          label="Indicator style"
+          description="Choose how ₹ and ✓ progress chips look on note cards"
+        >
+          <button
+            type="button"
+            onClick={() => {
+              setSortMenuOpen(false);
+              setIndicatorMenuOpen((v) => !v);
+            }}
+            aria-label="Indicator style"
+            aria-haspopup="menu"
+            aria-expanded={indicatorMenuOpen}
+            className={`w-6 h-6 rounded-full flex items-center justify-center transition-colors ${
+              indicatorMenuOpen
+                ? 'bg-[var(--jl-surface-container-high)] text-[var(--jl-heading)]'
+                : 'text-[var(--jl-on-surface)] hover:bg-[var(--jl-surface-container-high)]'
+            }`}
+          >
+            <Gauge className="w-3.5 h-3.5" />
+          </button>
+        </TooltipHint>
+
+        {indicatorMenuOpen && (
+          <div
+            role="menu"
+            aria-label="Indicator style"
+            className="absolute right-0 top-full mt-1.5 w-48 rounded-xl border jl-panel-card shadow-xl py-1 z-50"
+          >
+            <div className="px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-[var(--jl-muted)]">
+              Indicator style
+            </div>
+            {NOTE_INDICATOR_STYLES.map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                role="menuitemradio"
+                aria-checked={indicatorStyle === opt.id}
+                onClick={() => {
+                  handleSelectIndicatorStyle(opt.id);
+                  setIndicatorMenuOpen(false);
+                }}
+                className={`w-full px-2.5 py-1.5 text-left text-xs flex items-center justify-between transition-colors ${
+                  indicatorStyle === opt.id
+                    ? 'jl-tonal-chip font-semibold'
+                    : 'text-[var(--jl-on-surface)] hover:bg-[var(--jl-surface-container)]'
+                }`}
+              >
+                <span>{opt.label}</span>
+                {indicatorStyle === opt.id && <Check className="w-3.5 h-3.5" />}
               </button>
             ))}
           </div>
@@ -3050,7 +3334,7 @@ export const NoteList = React.memo(function NoteList({
               {/* M3 Expressive Dark Page Header Card with Filter, Multi-Select, Sort & Compact */}
               <div
                 className={`relative px-1.5 pt-1.5 pb-1.5 shrink-0 ${
-                  sortMenuOpen ? 'z-30' : 'z-20'
+                  sortMenuOpen || indicatorMenuOpen ? 'z-30' : 'z-20'
                 }`}
               >
                 <div className="px-2.5 py-2 rounded-[20px] border jl-header-slab flex items-center justify-between gap-2">
@@ -3239,7 +3523,7 @@ export const NoteList = React.memo(function NoteList({
             <div className="px-1.5 pt-1.5 pb-1">
               <div
                 className={`relative h-[30px] pl-3 pr-1.5 rounded-full border jl-header-slab flex items-center justify-between ${
-                  sortMenuOpen ? 'z-30' : 'z-20'
+                  sortMenuOpen || indicatorMenuOpen ? 'z-30' : 'z-20'
                 }`}
               >
                 <span className="text-[10.5px] leading-none font-extrabold uppercase tracking-wider text-[var(--jl-heading)]">
@@ -3325,7 +3609,7 @@ export const NoteList = React.memo(function NoteList({
             const sectionHeader = isFirstPinned ? (
               <div
                 className={`sticky top-0 px-1.5 pt-1.5 pb-1 jl-panel-bg ${
-                  sortMenuOpen ? 'z-30' : 'z-20'
+                  sortMenuOpen || indicatorMenuOpen ? 'z-30' : 'z-20'
                 }`}
               >
                 <div className="h-[30px] pl-3 pr-1.5 rounded-full border jl-header-slab-accent flex items-center justify-between">
@@ -3339,7 +3623,9 @@ export const NoteList = React.memo(function NoteList({
             ) : isFirstAll ? (
               <div
                 className={`sticky top-0 px-1.5 pt-1.5 pb-1 jl-panel-bg ${
-                  pinnedNotes.length === 0 && sortMenuOpen ? 'z-30' : 'z-10'
+                  pinnedNotes.length === 0 && (sortMenuOpen || indicatorMenuOpen)
+                    ? 'z-30'
+                    : 'z-10'
                 }`}
               >
                 <div className="h-[30px] pl-3 pr-1.5 rounded-full border jl-header-slab flex items-center justify-between">
@@ -3379,6 +3665,7 @@ export const NoteList = React.memo(function NoteList({
                   note={note}
                   selected={selectedNoteId === note.id}
                   compact={compact}
+                  indicatorStyle={indicatorStyle}
                   swipedOpen={swipedNoteId === note.id}
                   selectMode={selectMode}
                   isChecked={selectedIdSet.has(note.id)}
@@ -3861,6 +4148,39 @@ export const NoteList = React.memo(function NoteList({
                     <span className="truncate">{opt.label}</span>
                   </button>
                 ))}
+              </div>
+            </div>
+
+            {/* Indicator Style */}
+            <div className="space-y-2">
+              <div className="text-[10.5px] font-extrabold uppercase tracking-wider text-slate-500 dark:text-zinc-400">
+                Indicator style
+              </div>
+              <div
+                role="radiogroup"
+                aria-label="Indicator style"
+                className="grid grid-cols-2 sm:grid-cols-3 gap-1.5"
+              >
+                {NOTE_INDICATOR_STYLES.map((opt) => {
+                  const active = indicatorStyle === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      role="radio"
+                      aria-checked={active}
+                      onClick={() => handleSelectIndicatorStyle(opt.id)}
+                      className={`h-9 px-2.5 rounded-full text-xs font-semibold border flex items-center justify-center gap-1 m3-spring active:scale-95 ${
+                        active
+                          ? 'bg-emerald-600 text-white border-emerald-600 shadow-2xs'
+                          : 'bg-slate-50 dark:bg-zinc-800/80 jl-surface-secondary text-slate-700 dark:text-zinc-200 border-slate-200/80 dark:border-zinc-700/80 jl-border'
+                      }`}
+                    >
+                      {active && <Check className="w-3 h-3 shrink-0" />}
+                      <span className="truncate">{opt.label}</span>
+                    </button>
+                  );
+                })}
               </div>
             </div>
 

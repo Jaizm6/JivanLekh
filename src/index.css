@@ -320,6 +320,14 @@ html[data-jl-theme]:not([data-jl-theme="light-default"]):not([data-jl-theme="dar
   will-change: transform;
 }
 
+/* Compositor-only vertical progress fill via transform: scaleY(...) */
+.jl-progress-fill-y {
+  height: 100%;
+  transform-origin: bottom center;
+  transition: transform var(--jl-dur-progress, 220ms) var(--jl-ease-edge-clamped);
+  will-change: transform;
+}
+
 /* First-render-only list item stagger (max 12 items, 20ms apart) */
 @keyframes jl-list-stagger-in {
   0% {

@@ -4,6 +4,7 @@ import type {
   ConcreteProviderId,
   JivanlekhWorkspaceData,
   NotebookItem,
+  NoteIndicatorStyleId,
   NoteItem,
   ProviderConnectionState,
   SyncRulesConfig,
@@ -66,6 +67,29 @@ export const STORAGE_WARNING_THRESHOLD_PERCENT = 70;
 
 export const DEFAULT_WORKSPACE_ID = 'ws_personal';
 export const DEFAULT_GENERAL_NOTEBOOK_ID = 'nb_general';
+export const DEFAULT_INDICATOR_STYLE: NoteIndicatorStyleId = 6;
+
+export const NOTE_INDICATOR_STYLES: readonly {
+  id: NoteIndicatorStyleId;
+  shortLabel: string;
+  label: string;
+  size: 'normal' | 'tiny';
+}[] = [
+  { id: 5, shortLabel: 'Left bar', label: '5 Left bar', size: 'normal' },
+  { id: 6, shortLabel: 'Fill →', label: '6 Fill →', size: 'normal' },
+  { id: 7, shortLabel: 'Fill ↑', label: '7 Fill ↑', size: 'normal' },
+  { id: 8, shortLabel: 'Tiny fill', label: '8 Tiny fill', size: 'tiny' },
+  { id: 9, shortLabel: 'Tiny inset bar', label: '9 Tiny inset bar', size: 'tiny' },
+  { id: 10, shortLabel: 'Tiny bottom bar', label: '10 Tiny bottom bar', size: 'tiny' },
+];
+
+export function normalizeIndicatorStyle(value: unknown): NoteIndicatorStyleId {
+  const n = typeof value === 'string' ? Number(value.trim()) : value;
+  if (n === 5 || n === 6 || n === 7 || n === 8 || n === 9 || n === 10) {
+    return n;
+  }
+  return DEFAULT_INDICATOR_STYLE;
+}
 
 export type WorkspaceLoadResult =
   | {
@@ -378,6 +402,7 @@ export function createInitialWorkspaceData(): JivanlekhWorkspaceData {
       appLogoId: 'orange-cream',
       activeWorkspaceId: DEFAULT_WORKSPACE_ID,
       compactNoteList: false,
+      indicatorStyle: DEFAULT_INDICATOR_STYLE,
       notebookViewMode: 'covers',
       readOnlyByDefault: true,
       autoRelockSeconds: 5,
@@ -430,6 +455,8 @@ export const WORKSPACE_MIGRATIONS: WorkspaceMigration[] = [
         theme: 'light',
         themePresetId: 'warm-sepia',
         activeWorkspaceId: DEFAULT_WORKSPACE_ID,
+        compactNoteList: false,
+        indicatorStyle: DEFAULT_INDICATOR_STYLE,
         readOnlyByDefault: true,
         autoRelockSeconds: 5,
         dateDisplayFormat: 'DD-MM-YYYY',
@@ -491,6 +518,8 @@ export const WORKSPACE_MIGRATIONS: WorkspaceMigration[] = [
         theme: 'light',
         themePresetId: 'warm-sepia',
         activeWorkspaceId: DEFAULT_WORKSPACE_ID,
+        compactNoteList: false,
+        indicatorStyle: DEFAULT_INDICATOR_STYLE,
         readOnlyByDefault: true,
         autoRelockSeconds: 5,
         dateDisplayFormat: 'DD-MM-YYYY',
@@ -503,6 +532,10 @@ export const WORKSPACE_MIGRATIONS: WorkspaceMigration[] = [
         updatedAt: nowIso,
         ...rawSettings,
       };
+
+      mergedSettings.indicatorStyle = normalizeIndicatorStyle(
+        mergedSettings.indicatorStyle
+      );
 
       if (
         !mergedSettings.activeWorkspaceId ||

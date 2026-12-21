@@ -47,6 +47,10 @@ import {
   type ThemeMode,
 } from '../lib/themeSkins';
 import {
+  NOTE_INDICATOR_STYLES,
+  normalizeIndicatorStyle,
+} from '../lib/storage';
+import {
   applyPerformanceModeToDocument,
   shouldEnablePerfLite,
   type PerformanceModeSetting,
@@ -1748,6 +1752,46 @@ export function SettingsView({
                       />
                     }
                   />
+                  <div className="p-3.5 sm:p-4 space-y-2.5">
+                    <div>
+                      <p className="text-[13.5px] font-semibold text-[var(--jl-heading)]">
+                        Indicator style
+                      </p>
+                      <p className="text-[11.5px] text-[var(--jl-muted)]">
+                        Choose how the ₹ expense and ✓ checklist progress chips render on note cards.
+                      </p>
+                    </div>
+                    <div
+                      role="radiogroup"
+                      aria-label="Indicator style"
+                      className="grid grid-cols-2 sm:grid-cols-3 gap-2"
+                    >
+                      {NOTE_INDICATOR_STYLES.map((opt) => {
+                        const active =
+                          normalizeIndicatorStyle(settings.indicatorStyle) ===
+                          opt.id;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            role="radio"
+                            aria-checked={active}
+                            data-testid={`settings-indicator-style-${opt.id}`}
+                            onClick={() =>
+                              onUpdateSettings({ indicatorStyle: opt.id })
+                            }
+                            className={`min-h-[44px] px-3 rounded-xl border text-xs font-bold m3-spring ${
+                              active
+                                ? 'jl-primary-btn border-transparent'
+                                : 'jl-panel-bg border-[var(--jl-outline-variant)] text-[var(--jl-on-surface)]'
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
                 </SettingsCard>
 
                 {/* Motion & Performance Lite */}

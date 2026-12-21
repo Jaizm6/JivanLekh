@@ -2024,7 +2024,7 @@ export const NotionBlockEditor = forwardRef<NotionBlockEditorHandle, Props>(
               blockRowRefs.current[block.id] = el;
             }}
             data-block-id={block.id}
-            className={`group relative flex items-start gap-1 rounded-lg transition-all ${
+            className={`group relative flex items-start gap-1 rounded-lg transition-[opacity,background-color,box-shadow] ${
               draggedId === block.id
                 ? 'opacity-65 bg-emerald-50/75 dark:bg-emerald-950/35 ring-1 ring-emerald-400/80 shadow-sm'
                 : ''
