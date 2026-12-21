@@ -88,8 +88,10 @@ export interface PageHeaderProps {
   activeFilter?: PageHeaderActiveFilter | null;
   belowSlot?: React.ReactNode;
   className?: string;
-  /** Compact single-row header (title + muted count, round search/new/sort/menu icon buttons, expandable search). */
+  /** Compact single-row header (title + muted count, round 34px buttons, expandable search). */
   compactSingleRow?: boolean;
+  /** Controls primaryAction display in compactSingleRow: 'icon' (round +), 'pill' (+ Label), or 'responsive-pill' (icon <360px, + Label >=360px). */
+  primaryActionDisplay?: 'icon' | 'pill' | 'responsive-pill';
 }
 
 /**
@@ -112,6 +114,7 @@ export function PageHeader({
   belowSlot,
   className = '',
   compactSingleRow = false,
+  primaryActionDisplay = 'icon',
 }: PageHeaderProps) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [sortOpen, setSortOpen] = useState(false);
@@ -198,7 +201,7 @@ export function PageHeader({
                 setMenuOpen(false);
                 setSortOpen((v) => !v);
               }}
-              className={`relative w-8 h-8 min-[380px]:w-9 min-[380px]:h-9 rounded-full border border-[var(--jl-outline-variant)] inline-flex items-center justify-center transition-colors before:content-[''] before:absolute before:-inset-1 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--jl-primary)] ${
+              className={`relative w-[34px] h-[34px] rounded-full border border-[var(--jl-outline-variant)] inline-flex items-center justify-center transition-colors before:content-[''] before:absolute before:-inset-1.5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--jl-primary)] ${
                 sortOpen
                   ? 'bg-[var(--jl-primary-container)] text-[var(--jl-on-primary-container)]'
                   : 'bg-[var(--jl-surface-card)] text-[var(--jl-on-surface)] hover:bg-[var(--jl-surface-container)]'
@@ -323,7 +326,7 @@ export function PageHeader({
                 setSortOpen(false);
                 setMenuOpen((v) => !v);
               }}
-              className={`relative w-8 h-8 min-[380px]:w-9 min-[380px]:h-9 rounded-full border border-[var(--jl-outline-variant)] inline-flex items-center justify-center transition-colors before:content-[''] before:absolute before:-inset-1 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--jl-primary)] ${
+              className={`relative w-[34px] h-[34px] rounded-full border border-[var(--jl-outline-variant)] inline-flex items-center justify-center transition-colors before:content-[''] before:absolute before:-inset-1.5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--jl-primary)] ${
                 menuOpen
                   ? 'bg-[var(--jl-primary-container)] text-[var(--jl-on-primary-container)]'
                   : 'bg-[var(--jl-surface-card)] text-[var(--jl-on-surface)] hover:bg-[var(--jl-surface-container)]'
@@ -554,7 +557,7 @@ export function PageHeader({
                     setSortOpen(false);
                     setSearchOpen(true);
                   }}
-                  className="relative w-8 h-8 min-[380px]:w-9 min-[380px]:h-9 rounded-full border border-[var(--jl-outline-variant)] bg-[var(--jl-surface-card)] text-[var(--jl-on-surface)] hover:bg-[var(--jl-surface-container)] inline-flex items-center justify-center transition-colors before:content-[''] before:absolute before:-inset-1 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--jl-primary)]"
+                  className="relative w-[34px] h-[34px] rounded-full border border-[var(--jl-outline-variant)] bg-[var(--jl-surface-card)] text-[var(--jl-on-surface)] hover:bg-[var(--jl-surface-container)] inline-flex items-center justify-center transition-colors before:content-[''] before:absolute before:-inset-1.5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--jl-primary)]"
                 >
                   <Search className="w-4 h-4 stroke-[2]" />
                   {search.value && (
@@ -572,10 +575,23 @@ export function PageHeader({
                   data-testid="header-new-btn"
                   disabled={primaryAction.disabled}
                   onClick={primaryAction.onClick}
+                  title={primaryAction.ariaLabel ?? primaryAction.label}
                   aria-label={primaryAction.ariaLabel ?? primaryAction.label}
-                  className="relative w-8 h-8 min-[380px]:w-9 min-[380px]:h-9 rounded-full jl-primary-btn inline-flex items-center justify-center shrink-0 disabled:opacity-45 before:content-[''] before:absolute before:-inset-1 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--jl-primary)]"
+                  className={`relative h-[34px] rounded-full jl-primary-btn inline-flex items-center justify-center shrink-0 whitespace-nowrap disabled:opacity-45 before:content-[''] before:absolute before:-inset-1.5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--jl-primary)] ${
+                    primaryActionDisplay === 'pill'
+                      ? 'px-3 gap-1 text-xs font-bold'
+                      : primaryActionDisplay === 'responsive-pill'
+                        ? 'w-[34px] min-[360px]:w-auto min-[360px]:px-3 gap-1 text-xs font-bold'
+                        : 'w-[34px]'
+                  }`}
                 >
-                  {primaryAction.icon ?? <Plus className="w-4 h-4 stroke-[2.4]" />}
+                  {primaryAction.icon ?? <Plus className="w-4 h-4 stroke-[2.2]" />}
+                  {primaryActionDisplay === 'pill' && (
+                    <span>{primaryAction.label}</span>
+                  )}
+                  {primaryActionDisplay === 'responsive-pill' && (
+                    <span className="hidden min-[360px]:inline">{primaryAction.label}</span>
+                  )}
                 </button>
               )}
 

@@ -4570,9 +4570,9 @@ function AppWorkspace({
                     : 'Open Left Panel (Ctrl+B or Swipe Right)'
                 }
                 onClick={() => setSidebarOpen((v) => !v)}
-                className="relative w-9 h-9 rounded-full bg-white/95 dark:bg-zinc-900/95 jl-surface border border-slate-200/85 dark:border-zinc-800/90 jl-border hover:bg-emerald-50/90 dark:hover:bg-zinc-800 text-slate-700 dark:text-zinc-200 flex items-center justify-center m3-spring active:scale-90 shrink-0 shadow-xs"
+                className="relative w-[34px] h-[34px] rounded-full bg-white/95 dark:bg-zinc-900/95 jl-surface border border-slate-200/85 dark:border-zinc-800/90 jl-border hover:bg-emerald-50/90 dark:hover:bg-zinc-800 text-slate-700 dark:text-zinc-200 flex items-center justify-center m3-spring active:scale-90 shrink-0 shadow-xs before:content-[''] before:absolute before:-inset-1.5"
               >
-                <Menu className="w-4 h-4 stroke-[2.2]" />
+                <Menu className="w-4 h-4 stroke-[2]" />
                 {pendingRemindersCount > 0 && (
                   <span className="absolute -top-0.5 -right-0.5 inline-flex rounded-full h-2.5 w-2.5 bg-rose-500 ring-2 ring-white dark:ring-zinc-900" />
                 )}
@@ -4602,21 +4602,14 @@ function AppWorkspace({
                             ? 'Back to notes'
                             : backTooltip
                         }
-                        className="w-9 h-9 rounded-full bg-white/95 dark:bg-zinc-900/95 jl-surface border border-slate-200/85 dark:border-zinc-800/90 jl-border hover:bg-emerald-50 dark:hover:bg-emerald-950/50 text-slate-700 dark:text-zinc-200 hover:text-emerald-700 dark:hover:text-emerald-300 flex items-center justify-center m3-spring active:scale-90 shrink-0 shadow-xs"
+                        className="relative w-[34px] h-[34px] rounded-full bg-white/95 dark:bg-zinc-900/95 jl-surface border border-slate-200/85 dark:border-zinc-800/90 jl-border hover:bg-emerald-50 dark:hover:bg-emerald-950/50 text-slate-700 dark:text-zinc-200 hover:text-emerald-700 dark:hover:text-emerald-300 flex items-center justify-center m3-spring active:scale-90 shrink-0 shadow-xs before:content-[''] before:absolute before:-inset-1.5"
                       >
-                        <ArrowLeft className="w-4 h-4 stroke-[2.2]" />
+                        <ArrowLeft className="w-4 h-4 stroke-[2]" />
                       </button>
                     )}
                   <div
                     ref={setNoteListHeaderSlotEl}
-                    className={
-                      noteListSelectActive ||
-                      noteListDockPage === null ||
-                      noteListDockPage === 'pinned' ||
-                      noteListDockPage === 'starred'
-                        ? 'flex flex-1 items-center min-w-0'
-                        : 'hidden'
-                    }
+                    className="flex flex-1 items-center min-w-0"
                   />
                 </>
               ) : (

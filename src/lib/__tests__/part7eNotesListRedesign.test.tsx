@@ -211,7 +211,7 @@ describe('PART 7E — Notes list redesign (one container, flat rows, compact chi
     expect(compactInner.className).toContain('min-h-[56px]');
     expect(compactInner.className).toContain('py-[9px]');
     expect(compactInner.className).toContain('pr-[16px]');
-    expect(compactInner.className).toContain('pl-[15px]');
+    expect(compactInner.className).toContain('pl-[13px]');
     expect(compactWrapper.style.containIntrinsicSize).toBe('auto 56px');
     expect(compactInner.querySelector('p')).toBeNull();
 
@@ -310,20 +310,37 @@ describe('PART 7E — Notes list redesign (one container, flat rows, compact chi
     const metaRow = inner.querySelector(
       '[data-testid="note-row-meta"]'
     ) as HTMLElement;
-    expect(metaRow.className).toContain('flex-wrap');
-    const tailGroup = metaRow.querySelector(
-      '[data-testid="note-row-meta-tail"]'
+    expect(metaRow.className).toContain('items-start');
+    const leftGroup = metaRow.querySelector(
+      '[data-testid="note-row-meta-left"]'
     ) as HTMLElement;
-    expect(tailGroup).toBeTruthy();
-    expect(tailGroup.className).toContain('justify-between');
-    expect(tailGroup.className).toContain('shrink-0');
-    expect(tailGroup.querySelectorAll('[data-progress-pill]').length).toBe(2);
+    const rightGroup = metaRow.querySelector(
+      '[data-testid="note-row-meta-right"]'
+    ) as HTMLElement;
+    expect(leftGroup).toBeTruthy();
+    expect(leftGroup.className).toContain('flex-1');
+    expect(leftGroup.className).toContain('min-w-0');
+    expect(leftGroup.className).toContain('flex-wrap');
+    expect(rightGroup).toBeTruthy();
+    expect(rightGroup.className).toContain('flex-none');
+    expect(rightGroup.className).toContain('self-start');
+    expect(rightGroup.className).toContain('h-[16px]');
+    expect(rightGroup.className).toContain('whitespace-nowrap');
+    expect(rightGroup.querySelectorAll('[data-progress-pill]').length).toBe(2);
     expect(
-      tailGroup.querySelector('[data-testid="note-card-tags-more"]')?.textContent
+      leftGroup.querySelector('[data-testid="note-card-tags-more"]')?.textContent
     ).toBe('+3');
-    expect(
-      metaRow.querySelector('[data-testid="note-card-tags"]')?.className
-    ).toContain('min-w-0');
+    const tagsGroup = leftGroup.querySelector(
+      '[data-testid="note-card-tags"]'
+    ) as HTMLElement;
+    expect(tagsGroup.className).not.toContain('overflow-hidden');
+    for (const tagEl of Array.from(
+      tagsGroup.querySelectorAll('[data-testid="note-card-tag"]')
+    )) {
+      expect(tagEl.className).not.toContain('truncate');
+      expect(tagEl.className).not.toContain('max-w-[78px]');
+      expect(tagEl.className).toContain('whitespace-nowrap');
+    }
   });
 
   it('renders indicator chips empty at 0/8, fully filled at 1/1, and safe at 0/0 across fill styles', () => {

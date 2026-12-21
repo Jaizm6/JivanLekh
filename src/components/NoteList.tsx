@@ -1123,7 +1123,7 @@ const NoteCard = React.memo(function NoteCard({
       <div
         data-testid="note-row-inner"
         className={`${minRowHeightClass} py-[9px] pr-[16px] ${
-          selectMode ? 'pl-[38px]' : 'pl-[15px]'
+          selectMode ? 'pl-[36px]' : 'pl-[13px]'
         } flex flex-col justify-center min-w-0 w-full`}
       >
         {/* Line 1: single-line 14/18px title + star/vault badge + solid green #3B6D11 pin at far right */}
@@ -1198,13 +1198,16 @@ const NoteCard = React.memo(function NoteCard({
           </div>
         )}
 
-        {/* Meta row (both modes): Group 1 = date + folder pill; Group 2 (meta-tail) = tags left + chips right-aligned. If both don't fit on 1 line, Group 2 wraps together onto line 2 so chips sit right-aligned beside the wrapped tags. */}
+        {/* Meta row: Left group (flex-1 min-w-0 flex-wrap) = date, folder pill, tags (no truncation/overflow-hidden, each tag wraps to line 2 starting at date's left edge); Right group (flex-none self-start) = chips centered on the 16px date/folder line, always at the 16px right edge */}
         <div
           data-testid="note-row-meta"
-          className="mt-[3px] flex flex-wrap items-center gap-x-[6px] gap-y-[3px] min-w-0"
+          className="mt-[3px] flex items-start gap-[6px] min-w-0"
         >
-          <div className="inline-flex items-center gap-[6px] shrink-0 max-w-full min-w-0">
-            <span className="text-[11px] font-normal leading-[15px] text-[var(--jl-muted)] shrink-0 tabular-nums">
+          <div
+            data-testid="note-row-meta-left"
+            className="flex-1 min-w-0 flex flex-wrap items-center gap-x-[6px] gap-y-[2px]"
+          >
+            <span className="text-[11px] font-normal leading-[16px] text-[var(--jl-muted)] shrink-0 tabular-nums">
               {formatDateCompact(note.updatedAt)}
             </span>
             {notebook && noteNbColor && showNotebookChip && (
@@ -1218,57 +1221,45 @@ const NoteCard = React.memo(function NoteCard({
                 }}
               >
                 <Folder className="w-2.5 h-2.5 shrink-0" />
-                <span className="truncate max-w-[110px]">{notebook.name}</span>
+                <span className="truncate min-w-0 max-w-[110px]">{notebook.name}</span>
+              </span>
+            )}
+            {visibleTags.length > 0 && (
+              <span data-testid="note-card-tags" className="contents">
+                {visibleTags.map((tag) => {
+                  const tagItem = tagMap.get(tag.toLowerCase());
+                  const tColor = resolveTagColorPreset(tagItem, tag);
+                  return (
+                    <span
+                      key={tag}
+                      data-testid="note-card-tag"
+                      className="text-[11px] font-medium leading-[16px] whitespace-nowrap"
+                      style={{ color: tColor.hex }}
+                    >
+                      #{tag}
+                    </span>
+                  );
+                })}
+                {extraTagCount > 0 && (
+                  <span
+                    data-testid="note-card-tags-more"
+                    className="text-[11px] font-medium leading-[16px] text-[var(--jl-muted)] shrink-0 tabular-nums"
+                  >
+                    +{extraTagCount}
+                  </span>
+                )}
               </span>
             )}
           </div>
 
-          {(visibleTags.length > 0 || hasIndicators) && (
+          {hasIndicators && (
             <div
-              data-testid="note-row-meta-tail"
-              className="basis-auto grow shrink-0 max-w-full flex items-center justify-between gap-[6px] min-w-0"
+              data-testid="note-row-meta-right"
+              data-indicator-group="normal"
+              className="flex-none self-start h-[16px] flex items-center justify-end gap-[4px] whitespace-nowrap"
             >
-              {visibleTags.length > 0 ? (
-                <span
-                  data-testid="note-card-tags"
-                  className="inline-flex items-center gap-x-[6px] min-w-0 overflow-hidden"
-                >
-                  {visibleTags.map((tag) => {
-                    const tagItem = tagMap.get(tag.toLowerCase());
-                    const tColor = resolveTagColorPreset(tagItem, tag);
-                    return (
-                      <span
-                        key={tag}
-                        data-testid="note-card-tag"
-                        className="text-[11px] font-medium leading-[15px] truncate max-w-[78px]"
-                        style={{ color: tColor.hex }}
-                      >
-                        #{tag}
-                      </span>
-                    );
-                  })}
-                  {extraTagCount > 0 && (
-                    <span
-                      data-testid="note-card-tags-more"
-                      className="text-[11px] font-medium leading-[15px] text-[var(--jl-muted)] shrink-0 tabular-nums"
-                    >
-                      +{extraTagCount}
-                    </span>
-                  )}
-                </span>
-              ) : (
-                <span />
-              )}
-
-              {hasIndicators && (
-                <div
-                  data-indicator-group="normal"
-                  className="flex items-center justify-end gap-[4px] shrink-0 whitespace-nowrap ml-auto"
-                >
-                  {expensePill}
-                  {checklistPill}
-                </div>
-              )}
+              {expensePill}
+              {checklistPill}
             </div>
           )}
         </div>
@@ -2531,34 +2522,42 @@ export const NoteList = React.memo(function NoteList({
                       : 'hidden'
                   }
                 >
-                  {/* Flat Shared PageHeader for Notebooks Dock */}
-                  <div className="px-3 pt-2.5 pb-1.5 shrink-0">
-                    <PageHeader
-                      title="Notebooks"
-                      count={activeNotebooks.length}
-                      primaryAction={
-                        onOpenNotebooksManager
-                          ? {
-                              label: 'Manage',
-                              onClick: () => {
-                                setDockPage(null);
-                                onOpenNotebooksManager();
-                              },
-                            }
-                          : undefined
-                      }
-                      search={
-                        activeNotebooks.length > 5
-                          ? {
-                              value: dockFilterQuery,
-                              onChange: setDockFilterQuery,
-                              placeholder: 'Search notebooks…',
-                              ariaLabel: 'Search notebooks',
-                            }
-                          : undefined
-                      }
-                    />
-                  </div>
+                  {/* Single-row PageHeader for Notebooks Dock (portaled into App top bar when active) */}
+                  {isActiveTab && (() => {
+                    const notebooksHeaderBar = (
+                      <PageHeader
+                        compactSingleRow
+                        primaryActionDisplay="responsive-pill"
+                        title="Notebooks"
+                        count={activeNotebooks.length}
+                        primaryAction={
+                          onOpenNotebooksManager
+                            ? {
+                                label: 'Manage',
+                                ariaLabel: 'Manage',
+                                onClick: () => {
+                                  setDockPage(null);
+                                  onOpenNotebooksManager();
+                                },
+                              }
+                            : undefined
+                        }
+                        search={{
+                          value: dockFilterQuery,
+                          onChange: setDockFilterQuery,
+                          placeholder: 'Search notebooks…',
+                          ariaLabel: 'Search notebooks',
+                        }}
+                      />
+                    );
+                    return headerSlotEl
+                      ? createPortal(notebooksHeaderBar, headerSlotEl)
+                      : (
+                          <div className="px-2.5 pt-2 pb-1 shrink-0">
+                            {notebooksHeaderBar}
+                          </div>
+                        );
+                  })()}
 
                   <div
                     ref={(el) => {
@@ -2685,34 +2684,36 @@ export const NoteList = React.memo(function NoteList({
                       : 'hidden'
                   }
                 >
-                  {/* Flat Shared PageHeader for Tags Dock */}
-                  <div className="px-3 pt-2.5 pb-1.5 shrink-0">
-                    <PageHeader
-                      title="Tags"
-                      count={activeTags.length}
-                      primaryAction={
-                        onOpenTagsManager
-                          ? {
-                              label: 'Manage',
-                              onClick: () => {
-                                setDockPage(null);
-                                onOpenTagsManager();
-                              },
-                            }
-                          : undefined
-                      }
-                      search={
-                        activeTags.length > 5
-                          ? {
-                              value: dockFilterQuery,
-                              onChange: setDockFilterQuery,
-                              placeholder: 'Search tags…',
-                              ariaLabel: 'Search tags',
-                            }
-                          : undefined
-                      }
-                    />
-                  </div>
+                  {/* Single-row PageHeader for Tags Dock (portaled into App top bar when active; no search) */}
+                  {isActiveTab && (() => {
+                    const tagsHeaderBar = (
+                      <PageHeader
+                        compactSingleRow
+                        primaryActionDisplay="pill"
+                        title="Tags"
+                        count={activeTags.length}
+                        primaryAction={
+                          onOpenTagsManager
+                            ? {
+                                label: 'Manage',
+                                ariaLabel: 'Manage',
+                                onClick: () => {
+                                  setDockPage(null);
+                                  onOpenTagsManager();
+                                },
+                              }
+                            : undefined
+                        }
+                      />
+                    );
+                    return headerSlotEl
+                      ? createPortal(tagsHeaderBar, headerSlotEl)
+                      : (
+                          <div className="px-2.5 pt-2 pb-1 shrink-0">
+                            {tagsHeaderBar}
+                          </div>
+                        );
+                  })()}
 
                   <div
                     ref={(el) => {
@@ -2963,25 +2964,36 @@ export const NoteList = React.memo(function NoteList({
                       : 'hidden'
                   }
                 >
-                  {/* Flat Shared PageHeader for Calendar Dock */}
-                  <div className="px-3 pt-2.5 pb-1.5 shrink-0">
-                    <PageHeader
-                      title="Day Notes"
-                      count={selectedDayNotes.length}
-                      subtitle={monthName}
-                      primaryAction={
-                        onSelectDayNotes
-                          ? {
-                              label: 'Journal',
-                              onClick: () => {
-                                setDockPage(null);
-                                onSelectDayNotes();
-                              },
-                            }
-                          : undefined
-                      }
-                    />
-                  </div>
+                  {/* Single-row PageHeader for Calendar Dock (portaled into App top bar when active) */}
+                  {isActiveTab && (() => {
+                    const calendarHeaderBar = (
+                      <PageHeader
+                        compactSingleRow
+                        primaryActionDisplay="pill"
+                        title="Calendar"
+                        count={selectedDayNotes.length}
+                        primaryAction={
+                          onSelectDayNotes
+                            ? {
+                                label: 'Journal',
+                                ariaLabel: 'Journal',
+                                onClick: () => {
+                                  setDockPage(null);
+                                  onSelectDayNotes();
+                                },
+                              }
+                            : undefined
+                        }
+                      />
+                    );
+                    return headerSlotEl
+                      ? createPortal(calendarHeaderBar, headerSlotEl)
+                      : (
+                          <div className="px-2.5 pt-2 pb-1 shrink-0">
+                            {calendarHeaderBar}
+                          </div>
+                        );
+                  })()}
 
                   <div
                     ref={(el) => {

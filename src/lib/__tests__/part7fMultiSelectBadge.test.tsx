@@ -244,8 +244,8 @@ describe('PART 7F — Multi-select numbered badge for flat note list', () => {
         expect(badge0.className).toContain('border-[var(--jl-outline)]');
         expect(badge0.className).toContain('pointer-events-none');
 
-        // Text never covered: pl-[38px] clears badge right edge (6+24=30px) by 8px with unchanged row height
-        expect(inner0.className).toContain('pl-[38px]');
+        // Text never covered: pl-[36px] clears badge right edge (6+24=30px) by 6px with unchanged row height
+        expect(inner0.className).toContain('pl-[36px]');
         expect(inner0.className).toContain(compact ? 'min-h-[56px]' : 'min-h-[74px]');
         expect(bar0).toBeTruthy();
 
