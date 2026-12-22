@@ -20,6 +20,7 @@ export interface CalendarDayMarker {
   notesCount: number;
   expenseCount: number;
   checklistCount: number;
+  journalCount?: number;
 }
 
 export interface WeeklyDateStripProps {
@@ -197,16 +198,31 @@ function DayDotTrack({
     return <span aria-hidden="true" className="h-[6px] flex items-center justify-center" />;
   }
   const hasNotes = marker.notesCount > 0;
+  const hasJournal = (marker.journalCount ?? 0) > 0;
   const hasExpense = marker.expenseCount > 0;
   const hasChecklist = marker.checklistCount > 0;
-  const showTodayDot = isToday && !hasNotes;
+  const showTodayDot = isToday && !hasNotes && !hasJournal;
 
   return (
     <span
       data-testid="calendar-dot-track"
       className="h-[6px] flex items-center justify-center gap-[2.5px]"
     >
-      {hasNotes && (
+      {hasJournal && (
+        <span
+          data-dot="journal"
+          title={`${marker.journalCount} journal ${marker.journalCount === 1 ? 'entry' : 'entries'}`}
+          className="w-[4.5px] h-[4.5px] rounded-full bg-emerald-600 dark:bg-emerald-400"
+        />
+      )}
+      {hasNotes && !hasJournal && (
+        <span
+          data-dot="notes"
+          title={`${marker.notesCount} ${marker.notesCount === 1 ? 'note' : 'notes'}`}
+          className="w-[4px] h-[4px] rounded-full bg-[var(--jl-primary)]"
+        />
+      )}
+      {hasNotes && hasJournal && (
         <span
           data-dot="notes"
           title={`${marker.notesCount} ${marker.notesCount === 1 ? 'note' : 'notes'}`}

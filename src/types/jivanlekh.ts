@@ -70,6 +70,9 @@ export interface SavedSearchItem {
   query: string;
 }
 
+export type NoteKind = 'note' | 'journal';
+export type JournalEntryType = 'journal' | 'quick' | 'ops';
+
 export interface NoteItem {
   id: string;
   title: string;
@@ -79,6 +82,14 @@ export interface NoteItem {
   attributes?: NoteAttribute[];
   vimMode?: boolean;
   dayDate?: string | null;
+  /** Note kind: normal note (default) or journal entry. */
+  kind?: NoteKind;
+  /** Local calendar day internal key (YYYY-MM-DD, never UTC). */
+  dateKey?: string | null;
+  /** Local wall-clock time (HH:mm, 24h internal; displayed via formatTime). */
+  time?: string | null;
+  /** Journal entry subtype. */
+  entryType?: JournalEntryType | null;
   workspaceId?: string | null;
   tags: string[];
   pinned: boolean;
@@ -358,6 +369,7 @@ export type ActiveNavSection =
   | 'notebooks_manager'
   | 'tags_manager'
   | 'knowledge_graph'
+  | 'journal'
   | 'day_notes'
   | 'bin'
   | 'sync_backup'

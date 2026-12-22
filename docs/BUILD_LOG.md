@@ -656,3 +656,46 @@
   - `src/lib/__tests__/taxonomyAndMdzPart7.test.tsx`
   - `src/lib/__tests__/dateFormatPart8a.test.tsx`
   - `docs/BUILD_LOG.md`
+
+## 22-12-2026 — PART 8B — Journal core and Quick Log (replaces Day Notes)
+
+- **What changed**:
+  - **Model & types (`src/types/jivanlekh.ts`, `src/lib/journalModel.ts`)**: Added `NoteKind` (`'note' | 'journal'`), `JournalEntryType` (`'journal' | 'quick' | 'ops'`), optional `kind`, `dateKey` (local calendar day `YYYY-MM-DD`, never UTC), `time` (local `HH:mm`), `entryType` on `NoteItem`, and `'journal'` in `ActiveNavSection` (keeping `'day_notes'` as a legacy alias routed to Journal). Added pure zero-dependency local date/time helpers handling midnight, DST, timezone changes, and shifting an entry across days when editing time/date.
+  - **Minimal in-memory metadata index (`src/lib/metadataIndex.ts`)**: Because Part 2B had not produced a shared metadata index yet, created a lightweight in-memory `MetadataIndex` (`byId`, `journalIds`, `journalByDateKey`, `journalDateKeysDesc`, `journalTagCounts`, `calendarDotsByDate`) keyed in a `WeakMap` by `(notes, tzSignature)` so timezone/DST changes invalidate cached `dateKey`s automatically. Calendar dots and Journal list read strictly from metadata without scanning journal/vaulted bodies. Supports O(1) incremental `upsertNoteInMetadataIndex`.
+  - **Verified, crash-resumable Day Notes migration (`src/lib/journalMigration.ts`)**: Detects legacy Day Notes (`dayDate`, `YYYY-MM-DD` title prefix, `day:YYYY-MM-DD` tag), writes and read-back-verifies a safety copy (`jivanlekh_daynotes_safety_copy_v1`, kept readable after migration), records per-ID progress checkpoint (`jivanlekh_journal_migration_progress_v1`) supporting crash-and-resume, converts in place keeping exact same `note.id`, verifies counts and content against safety copy, and writes the done marker (`jivanlekh_daynotes_to_journal_migrated_v1`) only after verification passes.
+  - **Incremental search index (`src/lib/journalSearch.ts`)**: Created in-process incremental search index (covering normal notes + journal entries including `dateKey`, `DD-MM-YYYY`, and `entryType`, while never indexing locked/vaulted note bodies) wired into `App.tsx` search and Quick Log. (Web Worker wrapper not needed separately since no existing search Worker existed in the repo.)
+  - **Quick Log (`src/components/QuickLogSheet.tsx`)**: Added minimal bottom sheet (text field, Save, optional tags, `Quick` / `Ops` / `Journal` toggle) creating a journal note in O(1) (< 50 ms) without mounting the full editor, keeping the sheet open and focused for the next line, working offline, and gated behind `!appLocked`.
+  - **Lazy-loaded Journal page (`src/components/JournalView.tsx`)**: Strictly `React.lazy`-imported (`dist/assets/JournalView-B-lTmfdQ.js`, 22 KB, zero occurrences in `index-*.js`). Uses shared `PageHeader` (`prefix` back button, `New entry`, `Quick Log`), quick search, type chips, tag filter, DD-MM-YYYY date-range filters (`DateInputDDMMYYYY`), day groups newest first (with `DD-MM-YYYY`, `Today`/`Yesterday` alongside, weekday), flat Part 7 rounded list surface/rows with entry-type icons and lock badge for vaulted entries, and binary-search day-group virtualization handling 5,000 entries smoothly. No 7th bottom-bar tab added; reachable from Calendar header `Journal` button, Calendar day `Journal` chip, Notes `⋮` menu, and Sidebar.
+  - **Calendar dots & Editor metadata**: Added `journalCount` dot (`data-dot="journal"`) to `WeeklyDateStrip.tsx`, fed from `metadataIndex.calendarDotsByDate` in `NoteList.tsx` without scanning journal bodies; added compact inline `entryType` / DD-MM-YYYY date / local time (`HH:MM`) controls in `NoteEditor.tsx` when `note.kind === 'journal'`.
+  - **Removed old Day Notes UI**: Deleted `src/components/DayNotesCalendarView.tsx` and removed its import/render from `src/App.tsx`.
+  - **Intentional test updates for removed `DayNotesCalendarView`**:
+    - `src/lib/__tests__/part7bCleanupAndTagAutocomplete.test.tsx`: updated PageHeader test from `DayNotesCalendarView` (`'Day Notes'`) to `JournalView` (`'Journal'`).
+    - `src/lib/__tests__/taxonomyAndMdzPart7.test.tsx`: updated timezone grouping test from `DayNotesCalendarView` to `JournalView` (`TZ=Asia/Kolkata` vs `TZ=America/Los_Angeles`).
+    - `src/lib/__tests__/themeSystemPart5.test.tsx`: replaced `src/components/DayNotesCalendarView.tsx` with `src/components/JournalView.tsx` and `src/components/QuickLogSheet.tsx`.
+  - **Added `src/lib/__tests__/journalPart8b.test.tsx` (8 tests)**: local `dateKey` around midnight/DST/timezone change & crossing-midnight time edits; Day Notes migration (happy path, same IDs, safety copy, idempotency, crash & resume); Quick Log speed (< 50 ms) & rapid-entry UX; metadata-only calendar dots (0 body reads on vaulted entry) & search exclusion of vaulted body; 5,000-entry virtualization & lock display; lazy bundle guard verifying `JournalView` is strictly dynamically imported and `DayNotesCalendarView.tsx` is removed.
+- **Verification**:
+  - `npm test`: 205/205 passed (30 test files)
+  - `npx tsc --noEmit`: ok
+  - `npm run build` (`compile_applet` + `lint_applet`): ok
+  - Lazy chunk check: `dist/assets/JournalView-B-lTmfdQ.js` (22K), `"journal-view"` absent from `dist/assets/index-CG-lXTYM.js`
+  - Hygiene grep (`console.log(`, `TODO:`, `FIXME:`, `backdrop-blur-`, `transition-all`, `toLocaleDateString`, `toLocaleTimeString`, `Intl.DateTimeFormat`, `type="date"`, `type="datetime-local"`): 0 runtime matches (2 doc comments only).
+- **NOT DONE**: Dedicated Web Worker thread for search (no search Worker existed prior to Part 8B; implemented as a fast in-process incremental search index in `src/lib/journalSearch.ts`).
+- **Files touched**:
+  - `src/types/jivanlekh.ts`
+  - `src/lib/journalModel.ts`
+  - `src/lib/metadataIndex.ts`
+  - `src/lib/journalMigration.ts`
+  - `src/lib/journalSearch.ts`
+  - `src/components/QuickLogSheet.tsx`
+  - `src/components/JournalView.tsx`
+  - `src/components/ui/WeeklyDateStrip.tsx`
+  - `src/components/NoteList.tsx`
+  - `src/components/NoteEditor.tsx`
+  - `src/components/Sidebar.tsx`
+  - `src/App.tsx`
+  - `src/components/DayNotesCalendarView.tsx` (deleted)
+  - `src/lib/__tests__/part7bCleanupAndTagAutocomplete.test.tsx`
+  - `src/lib/__tests__/taxonomyAndMdzPart7.test.tsx`
+  - `src/lib/__tests__/themeSystemPart5.test.tsx`
+  - `src/lib/__tests__/journalPart8b.test.tsx`
+  - `docs/BUILD_LOG.md`

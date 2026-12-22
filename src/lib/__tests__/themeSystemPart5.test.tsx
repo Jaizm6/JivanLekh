@@ -273,7 +273,8 @@ describe('Part 5 — Theme tokens, Warm Cream default, Funky skin, stitch level'
       'src/components/NoteList.tsx',
       'src/components/Sidebar.tsx',
       'src/components/NotebooksTagsManagerView.tsx',
-      'src/components/DayNotesCalendarView.tsx',
+      'src/components/JournalView.tsx',
+      'src/components/QuickLogSheet.tsx',
     ];
     const forbidden = [
       '#1e1b4b',

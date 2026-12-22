@@ -211,11 +211,19 @@ const KnowledgeGraphView = lazy(() =>
     default: m.KnowledgeGraphView,
   }))
 );
-const DayNotesCalendarView = lazy(() =>
-  import('./components/DayNotesCalendarView').then((m) => ({
-    default: m.DayNotesCalendarView,
+const JournalView = lazy(() =>
+  import('./components/JournalView').then((m) => ({
+    default: m.JournalView,
   }))
 );
+import { QuickLogSheet, type QuickLogSubmitPayload } from './components/QuickLogSheet';
+import {
+  computeLocalDateKey,
+  createJournalNoteItem,
+} from './lib/journalModel';
+import { migrateDayNotesToJournal } from './lib/journalMigration';
+import { getCachedMetadataIndex } from './lib/metadataIndex';
+import { createIncrementalSearchIndex } from './lib/journalSearch';
 import {
   applyThemePaletteToDocument,
   getThemePaletteById,
@@ -866,6 +874,12 @@ function AppWorkspace({
     'calendar' | 'tags' | 'notebooks' | 'pinned' | 'starred' | null
   >(null);
 
+  const [quickLogOpen, setQuickLogOpen] = useState(false);
+  const [journalInitialDateKey, setJournalInitialDateKey] = useState<string | null>(null);
+  const dayNotesMigrationRanRef = useRef(false);
+  const searchIndexRef = useRef(createIncrementalSearchIndex());
+  const prevNotesRef = useRef<NoteItem[]>([]);
+
   const anyModalOpen = Boolean(
     syncRulesOpen ||
       backupRulesOpen ||
@@ -873,7 +887,8 @@ function AppWorkspace({
       restoreDestId ||
       themePickerOpen ||
       deleteWorkspaceTarget ||
-      pendingDeleteNoteIds
+      pendingDeleteNoteIds ||
+      quickLogOpen
   );
 
   useDrawerSwipe({
@@ -2531,6 +2546,55 @@ function AppWorkspace({
       ),
     [workspace.notes, activeWorkspaceId]
   );
+
+  // One-time verified, crash-resumable Day Notes -> Journal migration after load
+  useEffect(() => {
+    if (dayNotesMigrationRanRef.current) return;
+    dayNotesMigrationRanRef.current = true;
+    const res = migrateDayNotesToJournal(workspace.notes);
+    if (
+      res.verified &&
+      (res.status === 'migrated' || res.status === 'resumed_and_migrated') &&
+      res.migratedCount > 0
+    ) {
+      setWorkspace((prev) => ({
+        ...prev,
+        notes: res.notes,
+      }));
+    }
+  }, [workspace.notes]);
+
+  // Minimal in-memory metadata index (never reads journal bodies for dots or Journal list)
+  const metadataIndex = useMemo(
+    () => getCachedMetadataIndex(activeNotes),
+    [activeNotes]
+  );
+
+  // Incremental search index covering normal notes + journal entries
+  useMemo(() => {
+    const prev = prevNotesRef.current;
+    const idx = searchIndexRef.current;
+    if (prev.length === 0 || Math.abs(activeNotes.length - prev.length) > 10) {
+      idx.rebuild(activeNotes);
+    } else {
+      const prevMap = new Map(prev.map((n) => [n.id, n]));
+      const nextIds = new Set<string>();
+      for (let i = 0; i < activeNotes.length; i++) {
+        const n = activeNotes[i];
+        nextIds.add(n.id);
+        if (prevMap.get(n.id) !== n) {
+          idx.upsert(n);
+        }
+      }
+      for (let i = 0; i < prev.length; i++) {
+        if (!nextIds.has(prev[i].id)) {
+          idx.remove(prev[i].id);
+        }
+      }
+    }
+    prevNotesRef.current = activeNotes;
+    return idx;
+  }, [activeNotes]);
   const deletedNotes = useMemo(
     () =>
       workspace.notes.filter(
@@ -2635,12 +2699,8 @@ function AppWorkspace({
 
     const q = deferredSearchQuery.trim().toLowerCase();
     if (q) {
-      base = base.filter(
-        (n) =>
-          n.title.toLowerCase().includes(q) ||
-          (!n.locked && !n.unreadable && n.content.toLowerCase().includes(q)) ||
-          n.tags.some((t) => t.toLowerCase().includes(q))
-      );
+      const hitIds = searchIndexRef.current.search(q);
+      base = base.filter((n) => hitIds.has(n.id));
     }
 
     return [...base].sort((a, b) => {
@@ -2725,6 +2785,7 @@ function AppWorkspace({
     (isoDate: string) => {
       const existing = activeNotes.find(
         (n) =>
+          (n.kind === 'journal' && n.dateKey === isoDate) ||
           n.dayDate === isoDate ||
           n.title.startsWith(isoDate) ||
           n.tags.some((t) => normalizeTagKey(t) === `day:${isoDate}`)
@@ -2736,43 +2797,92 @@ function AppWorkspace({
         return;
       }
 
-      const nowIso = new Date().toISOString();
-      const [yyyy, mm] = isoDate.split('-');
       const displayDate = formatDate(isoDate);
-      const dayNote: NoteItem = {
-        id: `note_day_${isoDate}_${Date.now().toString(36)}`,
-        title: `${isoDate} · Daily Journal (${displayDate})`,
-        content: [
-          `# Daily Journal — ${displayDate}`,
-          '',
-          '## Top Priorities',
-          '- [ ] Key focus for today',
-          '',
-          '## Notes & Log',
-          '- ',
-        ].join('\n'),
-        workspaceId: activeWorkspaceId,
+      const entry = createJournalNoteItem({
+        title: `Journal — ${displayDate}`,
+        content: '',
+        entryType: 'journal',
+        dateKey: isoDate,
         notebookId: defaultNotebookForActiveWorkspace?.id ?? null,
-        tags: ['journal', `year-${yyyy}`, `month-${yyyy}-${mm}`],
-        dayDate: isoDate,
-        pinned: false,
-        favorite: false,
-        color: 'green',
-        createdAt: nowIso,
-        updatedAt: nowIso,
-        deletedAt: null,
-      };
+        workspaceId: activeWorkspaceId,
+        tags: ['journal'],
+      });
 
       setWorkspace((prev) => ({
         ...prev,
-        notes: [dayNote, ...prev.notes],
+        notes: [entry, ...prev.notes],
       }));
-      setSelectedNoteId(dayNote.id);
-      setNewlyCreatedNoteId(dayNote.id);
+      searchIndexRef.current.upsert(entry);
+      setSelectedNoteId(entry.id);
+      setNewlyCreatedNoteId(entry.id);
       setActiveSection('all_notes');
       setMobileShowEditor(true);
     },
     [activeNotes, activeWorkspaceId, defaultNotebookForActiveWorkspace?.id]
+  );
+
+  const handleCreateJournalEntry = useCallback(
+    (dateKey?: string) => {
+      const targetKey = dateKey || computeLocalDateKey(new Date());
+      const entry = createJournalNoteItem({
+        title: '',
+        content: '',
+        entryType: 'journal',
+        dateKey: targetKey,
+        notebookId: defaultNotebookForActiveWorkspace?.id ?? null,
+        workspaceId: activeWorkspaceId,
+        tags: [],
+      });
+      setWorkspace((prev) => ({
+        ...prev,
+        notes: [entry, ...prev.notes],
+      }));
+      searchIndexRef.current.upsert(entry);
+      setSelectedNoteId(entry.id);
+      setNewlyCreatedNoteId(entry.id);
+      setActiveSection('all_notes');
+      setMobileShowEditor(true);
+    },
+    [activeWorkspaceId, defaultNotebookForActiveWorkspace?.id]
+  );
+
+  const handleQuickLogSave = useCallback(
+    (payload: QuickLogSubmitPayload): { ok: boolean; savedAt?: Date; error?: string } => {
+      if (appLocked && workspace.settings?.appLockEnabled) {
+        return { ok: false, error: 'Unlock the app before logging.' };
+      }
+      const now = new Date();
+      const entry = createJournalNoteItem({
+        title: '',
+        content: payload.text,
+        entryType: payload.entryType,
+        tags: payload.tags,
+        notebookId: defaultNotebookForActiveWorkspace?.id ?? null,
+        workspaceId: activeWorkspaceId,
+        now,
+      });
+      // Update workspace & incremental search index directly without mounting the editor
+      setWorkspace((prev) => ({
+        ...prev,
+        notes: [entry, ...prev.notes],
+      }));
+      searchIndexRef.current.upsert(entry);
+      return { ok: true, savedAt: now };
+    },
+    [
+      appLocked,
+      workspace.settings?.appLockEnabled,
+      activeWorkspaceId,
+      defaultNotebookForActiveWorkspace?.id,
+    ]
+  );
+
+  const handleOpenJournalForDate = useCallback(
+    (dateKey: string) => {
+      setJournalInitialDateKey(dateKey);
+      navigateTo({ activeSection: 'journal' });
+    },
+    [navigateTo]
   );
 
   const handleCreateNote = () => {
@@ -4677,7 +4787,10 @@ function AppWorkspace({
             onSelectAllNotes={() => navigateTo({ activeSection: 'all_notes' })}
             onSelectFavorites={() => navigateTo({ activeSection: 'favorites' })}
             onSelectReminders={() => navigateTo({ activeSection: 'reminders' })}
-            onSelectDayNotes={() => navigateTo({ activeSection: 'day_notes' })}
+            onSelectDayNotes={() => {
+              setJournalInitialDateKey(null);
+              navigateTo({ activeSection: 'journal' });
+            }}
             onSelectKnowledgeGraph={() =>
               navigateTo({ activeSection: 'knowledge_graph' })
             }
@@ -4932,22 +5045,29 @@ function AppWorkspace({
               onBack={handleNavigateBack}
             />
           </Suspense>
-        ) : activeSection === 'day_notes' ? (
+        ) : activeSection === 'journal' || activeSection === 'day_notes' ? (
           <Suspense
             fallback={
               <div className="flex-1 flex items-center justify-center text-xs text-slate-400">
-                Loading Day Notes…
+                Loading Journal…
               </div>
             }
           >
-            <DayNotesCalendarView
+            <JournalView
               notes={activeNotes}
-              reminders={activeReminders}
-              onOpenOrCreateDayNote={handleOpenOrCreateDayNote}
-              onOpenNote={(noteId) => {
+              notebooks={activeNotebooks}
+              metadataIndex={metadataIndex}
+              initialDateKey={journalInitialDateKey}
+              onOpenEntry={(noteId) => {
                 setSelectedNoteId(noteId);
                 setActiveSection('all_notes');
                 setMobileShowEditor(true);
+              }}
+              onCreateEntry={handleCreateJournalEntry}
+              onOpenQuickLog={() => {
+                if (!(appLocked && workspace.settings?.appLockEnabled)) {
+                  setQuickLogOpen(true);
+                }
               }}
               onBack={handleNavigateBack}
             />
@@ -5154,10 +5274,18 @@ function AppWorkspace({
                   onOpenTagsManager={() =>
                     navigateTo({ activeSection: 'tags_manager' })
                   }
-                  onSelectDayNotes={() =>
-                    navigateTo({ activeSection: 'day_notes' })
-                  }
+                  onSelectDayNotes={() => {
+                    setJournalInitialDateKey(null);
+                    navigateTo({ activeSection: 'journal' });
+                  }}
                   onOpenOrCreateDayNote={handleOpenOrCreateDayNote}
+                  onOpenQuickLog={() => {
+                    if (!(appLocked && workspace.settings?.appLockEnabled)) {
+                      setQuickLogOpen(true);
+                    }
+                  }}
+                  onOpenJournalForDate={handleOpenJournalForDate}
+                  metadataIndex={metadataIndex}
                   onSelectReminders={() =>
                     navigateTo({ activeSection: 'reminders' })
                   }
@@ -6334,6 +6462,13 @@ function AppWorkspace({
           </div>
         );
       })()}
+
+      {/* Quick Log Bottom Sheet (never shown while app is locked) */}
+      <QuickLogSheet
+        open={quickLogOpen && !(appLocked && workspace.settings?.appLockEnabled)}
+        onClose={() => setQuickLogOpen(false)}
+        onSave={handleQuickLogSave}
+      />
 
       {/* Local App Lock Screen Overlay */}
       {appLocked && workspace.settings?.appLockEnabled && (

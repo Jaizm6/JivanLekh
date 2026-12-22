@@ -20,7 +20,7 @@ import {
 } from '../taxonomyUtils';
 import { NotebooksTagsManagerView } from '../../components/NotebooksTagsManagerView';
 import { NoteList } from '../../components/NoteList';
-import { DayNotesCalendarView } from '../../components/DayNotesCalendarView';
+import { JournalView } from '../../components/JournalView';
 import * as backupExportImport from '../backupExportImport';
 import type {
   NotebookItem,
@@ -225,71 +225,50 @@ describe('Part 7 — Notebooks, tags, note list & calendar fixes', () => {
       process.env.TZ = 'Asia/Kolkata';
       expect(toLocalIsoDateKey(lateUtcIso)).toBe('2026-12-20');
 
-      const kolkataReminders: ReminderItem[] = [
-        {
-          id: 'rem_1',
-          noteId: 'n_kolkata',
-          title: 'Evening check',
-          dueAt: lateUtcIso,
-          repeat: 'none',
-          completed: false,
-          createdAt: lateUtcIso,
-          updatedAt: lateUtcIso,
-        },
-      ];
       const kolkataNotes = [
         makeNote({
           id: 'n_kolkata',
           title: 'Late UTC note',
+          kind: 'journal',
+          entryType: 'journal',
           createdAt: lateUtcIso,
           updatedAt: lateUtcIso,
         }),
       ];
 
       mount(
-        <DayNotesCalendarView
+        <JournalView
           key="kolkata"
           notes={kolkataNotes}
-          reminders={kolkataReminders}
-          onOpenOrCreateDayNote={vi.fn()}
-          onOpenNote={vi.fn()}
+          notebooks={[]}
+          initialDateKey="2026-12-20"
+          onOpenEntry={vi.fn()}
+          onCreateEntry={vi.fn()}
+          onOpenQuickLog={vi.fn()}
           onBack={vi.fn()}
         />
       );
-
-      // Expand to Month view so Dec 19 and Dec 20 are both rendered regardless of week anchor
-      clickEl(findButtonByText('Month'));
-
-      // Select Dec 20 in Asia/Kolkata -> should show the note and reminder
-      const dec20Btn = Array.from(container.querySelectorAll('button')).find(
-        (b) => b.textContent?.trim() === '20'
-      );
-      clickEl(dec20Btn);
+      expect(container.textContent).toContain('20-12-2026');
       expect(container.textContent).toContain('Late UTC note');
-      expect(container.textContent).toContain('Evening check');
 
       // Switch to America/Los_Angeles -> same timestamp is 2026-12-19
       process.env.TZ = 'America/Los_Angeles';
       expect(toLocalIsoDateKey(lateUtcIso)).toBe('2026-12-19');
 
       mount(
-        <DayNotesCalendarView
+        <JournalView
           key="la"
           notes={kolkataNotes}
-          reminders={kolkataReminders}
-          onOpenOrCreateDayNote={vi.fn()}
-          onOpenNote={vi.fn()}
+          notebooks={[]}
+          initialDateKey="2026-12-19"
+          onOpenEntry={vi.fn()}
+          onCreateEntry={vi.fn()}
+          onOpenQuickLog={vi.fn()}
           onBack={vi.fn()}
         />
       );
-
-      clickEl(findButtonByText('Month'));
-      const dec19Btn = Array.from(container.querySelectorAll('button')).find(
-        (b) => b.textContent?.trim() === '19'
-      );
-      clickEl(dec19Btn);
+      expect(container.textContent).toContain('19-12-2026');
       expect(container.textContent).toContain('Late UTC note');
-      expect(container.textContent).toContain('Evening check');
     });
 
     it('NoteList dock calendar uses all active calendarNotes instead of filtered notes list', () => {

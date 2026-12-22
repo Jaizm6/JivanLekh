@@ -955,9 +955,9 @@ export function Sidebar({
                 onClick={() =>
                   onSelectDayNotes && navigateAndClose(onSelectDayNotes)
                 }
-                title="Automated Calendar Day Notes (Year → Month → Day Journal)"
+                title="Journal (entries grouped by local day)"
                 className={`group px-2.5 py-2.5 rounded-[24px] border text-left flex items-center gap-2 m3-spring active:scale-[0.96] shadow-2xs ${
-                  activeSection === 'day_notes'
+                  activeSection === 'journal' || activeSection === 'day_notes'
                     ? 'bg-emerald-600 text-white border-emerald-600 rounded-full shadow-xs'
                     : 'bg-emerald-50/80 dark:bg-emerald-950/35 hover:bg-emerald-100/85 dark:hover:bg-emerald-950/55 text-slate-800 dark:text-zinc-100 border-emerald-200/75 dark:border-emerald-900/60'
                 }`}
@@ -966,14 +966,14 @@ export function Sidebar({
                   shape="arch"
                   className="w-8 h-8 shrink-0 m3-shape-interactive"
                   fillClassName={
-                    activeSection === 'day_notes'
+                    activeSection === 'journal' || activeSection === 'day_notes'
                       ? 'text-white/25'
                       : 'text-emerald-200/90 dark:text-emerald-900/90'
                   }
                 >
                   <Calendar
                     className={`w-3.5 h-3.5 shrink-0 ${
-                      activeSection === 'day_notes'
+                      activeSection === 'journal' || activeSection === 'day_notes'
                         ? 'text-white'
                         : 'text-emerald-700 dark:text-emerald-300'
                     }`}
@@ -981,16 +981,16 @@ export function Sidebar({
                 </M3Shape>
                 <div className="min-w-0">
                   <div className="text-[11.5px] font-extrabold truncate leading-tight">
-                    Day Notes
+                    Journal
                   </div>
                   <div
                     className={`text-[9.5px] font-medium truncate ${
-                      activeSection === 'day_notes'
+                      activeSection === 'journal' || activeSection === 'day_notes'
                         ? 'text-emerald-100'
                         : 'text-emerald-700/75 dark:text-emerald-300/70'
                     }`}
                   >
-                    Daily Journal
+                    Daily Log
                   </div>
                 </div>
               </button>

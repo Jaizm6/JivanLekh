@@ -10,7 +10,7 @@ import {
 import { NoteList } from '../../components/NoteList';
 import { PageHeader } from '../../components/ui/PageHeader';
 import { TagAutocompleteInput } from '../../components/ui/TagAutocompleteInput';
-import { DayNotesCalendarView } from '../../components/DayNotesCalendarView';
+import { JournalView } from '../../components/JournalView';
 import { RemindersView } from '../../components/RemindersView';
 import { TrashBinView } from '../../components/TrashBinView';
 
@@ -232,19 +232,20 @@ describe('PART 7B — Note list cleanup, consistent headers, tag autocomplete', 
     expect(tGroup?.textContent).toContain('#project');
   });
 
-  it('uses shared flat PageHeader on DayNotes, Reminders, and Bin views', () => {
+  it('uses shared flat PageHeader on Journal, Reminders, and Bin views', () => {
     act(() => {
       root.render(
-        <DayNotesCalendarView
+        <JournalView
           notes={[]}
-          reminders={[]}
-          onOpenOrCreateDayNote={vi.fn()}
-          onOpenNote={vi.fn()}
+          notebooks={[]}
+          onOpenEntry={vi.fn()}
+          onCreateEntry={vi.fn()}
+          onOpenQuickLog={vi.fn()}
           onBack={vi.fn()}
         />
       );
     });
-    expect(container.querySelector('[data-testid="page-header"] h1')?.textContent).toBe('Day Notes');
+    expect(container.querySelector('[data-testid="page-header"] h1')?.textContent).toBe('Journal');
 
     act(() => {
       root.render(

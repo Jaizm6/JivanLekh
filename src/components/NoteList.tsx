@@ -57,6 +57,11 @@ import {
   toLocalIsoDateKey,
 } from '../lib/taxonomyUtils';
 import { formatDate, formatWeekdayShort } from '../lib/dateFormat';
+import {
+  getCachedMetadataIndex,
+  type MetadataIndex,
+} from '../lib/metadataIndex';
+import { resolveNoteDateKey } from '../lib/journalModel';
 import { M3Shape } from './M3Shape';
 import { NOTE_COLORS } from './Sidebar';
 import { PageHeader, type PageHeaderMenuSection } from './ui/PageHeader';
@@ -237,6 +242,9 @@ interface Props {
   onOpenTagsManager?: () => void;
   onSelectDayNotes?: () => void;
   onOpenOrCreateDayNote?: (isoDate: string) => void;
+  onOpenQuickLog?: () => void;
+  onOpenJournalForDate?: (dateKey: string) => void;
+  metadataIndex?: MetadataIndex;
   onSelectReminders?: () => void;
   onSelectSyncBackup?: () => void;
   onSelectBin?: () => void;
@@ -1607,6 +1615,9 @@ export const NoteList = React.memo(function NoteList({
   onOpenTagsManager,
   onSelectDayNotes,
   onOpenOrCreateDayNote,
+  onOpenQuickLog,
+  onOpenJournalForDate,
+  metadataIndex: externalMetadataIndex,
 }: Props) {
   const [internalIndicatorStyle, setInternalIndicatorStyle] =
     useState<NoteIndicatorStyleId>(DEFAULT_INDICATOR_STYLE);
@@ -1886,7 +1897,12 @@ export const NoteList = React.memo(function NoteList({
         const hitBody =
           !n.locked && !n.unreadable && (n.content || '').toLowerCase().includes(q);
         const hitTag = n.tags.some((t) => t.toLowerCase().includes(q));
-        if (!hitTitle && !hitBody && !hitTag) return false;
+        const hitJournalMeta =
+          n.kind === 'journal' &&
+          (resolveNoteDateKey(n).includes(q) ||
+            formatDate(resolveNoteDateKey(n)).includes(q) ||
+            (n.entryType ?? 'journal').includes(q));
+        if (!hitTitle && !hitBody && !hitTag && !hitJournalMeta) return false;
       }
       return true;
     });
@@ -1959,13 +1975,20 @@ export const NoteList = React.memo(function NoteList({
     }));
   }, []);
 
+  const effectiveMetadataIndex = useMemo(
+    () => externalMetadataIndex ?? getCachedMetadataIndex(calendarNotes ?? notes),
+    [externalMetadataIndex, calendarNotes, notes]
+  );
+
   const calendarNotesByDate = useMemo(() => {
     const calendarSourceNotes = calendarNotes ?? notes;
     const map = new Map<string, NoteItem[]>();
     for (const n of calendarSourceNotes) {
       if (n.deletedAt) continue;
       const isoKey =
-        toLocalIsoDateKey(n.dayDate) || toLocalIsoDateKey(n.updatedAt);
+        n.kind === 'journal'
+          ? resolveNoteDateKey(n)
+          : toLocalIsoDateKey(n.dayDate) || toLocalIsoDateKey(n.updatedAt);
       if (!isoKey) continue;
       const arr = map.get(isoKey) ?? [];
       arr.push(n);
@@ -1976,27 +1999,37 @@ export const NoteList = React.memo(function NoteList({
 
   const getCalendarDayMarker = useCallback(
     (iso: string): CalendarDayMarker => {
+      const dot = effectiveMetadataIndex.calendarDotsByDate.get(iso);
       const dayNotes = calendarNotesByDate.get(iso);
-      if (!dayNotes || dayNotes.length === 0) {
+      if ((!dot || dot.notesCount === 0) && (!dayNotes || dayNotes.length === 0)) {
         return EMPTY_DAY_MARKER;
       }
       let expenseCount = 0;
       let checklistCount = 0;
-      for (const n of dayNotes) {
-        if (n.unreadable || n.locked) continue;
-        const p = getNoteProgressForList(n, () =>
-          handleNotifyLazyProgressReady(n.id)
-        );
-        if (p.expense && p.expense.total > 0) expenseCount += 1;
-        if (p.checklist && p.checklist.total > 0) checklistCount += 1;
+      if (dayNotes) {
+        for (const n of dayNotes) {
+          // Never scan journal note bodies or locked notes for calendar dots
+          if (n.kind === 'journal' || n.unreadable || n.locked) continue;
+          const p = getNoteProgressForList(n, () =>
+            handleNotifyLazyProgressReady(n.id)
+          );
+          if (p.expense && p.expense.total > 0) expenseCount += 1;
+          if (p.checklist && p.checklist.total > 0) checklistCount += 1;
+        }
       }
       return {
-        notesCount: dayNotes.length,
+        notesCount: dot?.notesCount ?? dayNotes?.length ?? 0,
+        journalCount: dot?.journalCount ?? 0,
         expenseCount,
         checklistCount,
       };
     },
-    [calendarNotesByDate, handleNotifyLazyProgressReady, lazyProgressTicks]
+    [
+      effectiveMetadataIndex,
+      calendarNotesByDate,
+      handleNotifyLazyProgressReady,
+      lazyProgressTicks,
+    ]
   );
 
   const onSelectNoteRef = useRef(onSelectNote);
@@ -2369,6 +2402,27 @@ export const NoteList = React.memo(function NoteList({
             else setSelectMode(true);
           },
         },
+        ...(onSelectDayNotes
+          ? [
+              {
+                id: 'open_journal',
+                label: 'Open Journal',
+                onSelect: () => {
+                  setDockPage(null);
+                  onSelectDayNotes();
+                },
+              },
+            ]
+          : []),
+        ...(onOpenQuickLog
+          ? [
+              {
+                id: 'open_quick_log',
+                label: 'Quick Log',
+                onSelect: onOpenQuickLog,
+              },
+            ]
+          : []),
       ],
     },
   ];
@@ -3027,23 +3081,41 @@ export const NoteList = React.memo(function NoteList({
                             ? `Today · ${readableSelectedDate}`
                             : readableSelectedDate}
                         </span>
-                        {onOpenOrCreateDayNote && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setDockPage(null);
-                              onOpenOrCreateDayNote(selectedCalIso);
-                            }}
-                            className="h-7.5 px-3 rounded-full bg-emerald-100/90 dark:bg-emerald-950/80 hover:bg-emerald-600 text-emerald-800 dark:text-emerald-200 hover:text-white text-[11px] font-bold inline-flex items-center gap-1 m3-spring active:scale-95 shrink-0"
-                          >
-                            <Plus className="w-3.5 h-3.5" />
-                            <span>
-                              {selectedCalIso === todayIso
-                                ? "Today's Note"
-                                : 'New Note'}
-                            </span>
-                          </button>
-                        )}
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          {onOpenJournalForDate &&
+                            (effectiveMetadataIndex.calendarDotsByDate.get(selectedCalIso)
+                              ?.journalCount ?? 0) > 0 && (
+                              <button
+                                type="button"
+                                data-testid="calendar-open-journal-day"
+                                onClick={() => {
+                                  setDockPage(null);
+                                  onOpenJournalForDate(selectedCalIso);
+                                }}
+                                className="h-7.5 px-2.5 rounded-full border border-[var(--jl-outline-variant)] bg-[var(--jl-surface-card)] text-[11px] font-bold text-[var(--jl-heading)] inline-flex items-center gap-1 active:scale-95 transition-transform shrink-0"
+                              >
+                                <BookOpen className="w-3 h-3" aria-hidden="true" />
+                                <span>Journal</span>
+                              </button>
+                            )}
+                          {onOpenOrCreateDayNote && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setDockPage(null);
+                                onOpenOrCreateDayNote(selectedCalIso);
+                              }}
+                              className="h-7.5 px-3 rounded-full bg-emerald-100/90 dark:bg-emerald-950/80 hover:bg-emerald-600 text-emerald-800 dark:text-emerald-200 hover:text-white text-[11px] font-bold inline-flex items-center gap-1 m3-spring active:scale-95 shrink-0"
+                            >
+                              <Plus className="w-3.5 h-3.5" />
+                              <span>
+                                {selectedCalIso === todayIso
+                                  ? "Today's Note"
+                                  : 'New Note'}
+                              </span>
+                            </button>
+                          )}
+                        </div>
                       </div>
 
                       {selectedDayNotes.length > 0 ? (

@@ -90,6 +90,7 @@ import {
 } from 'lucide-react';
 import type {
   AttachmentMeta,
+  JournalEntryType,
   NoteAttribute,
   NotebookItem,
   NoteColorId,
@@ -99,6 +100,12 @@ import type {
   WorkspaceSettings,
 } from '../types/jivanlekh';
 import type { ShareCardThemeId } from './FloatingPopupNote';
+import { DateInputDDMMYYYY } from './ui/DateInputDDMMYYYY';
+import {
+  resolveJournalDateTimePatch,
+  resolveNoteDateKey,
+  resolveNoteTimeHHmm,
+} from '../lib/journalModel';
 import {
   BULLET_LIST_STYLES,
   type BlockType,
@@ -6034,6 +6041,73 @@ export const NoteEditor = React.memo(function NoteEditor({
             <span className="tabular-nums">
               Updated {formatDateTime(note.updatedAt)}
             </span>
+
+            {note.kind === 'journal' && (
+              <div
+                data-testid="editor-journal-meta"
+                className="inline-flex items-center flex-wrap gap-1.5"
+              >
+                <select
+                  aria-label="Journal entry type"
+                  value={note.entryType ?? 'journal'}
+                  disabled={isReadOnly}
+                  onChange={(e) =>
+                    onUpdateNote(note.id, {
+                      entryType: e.target.value as JournalEntryType,
+                    })
+                  }
+                  className="h-7 px-2 rounded-lg border border-[var(--jl-outline-variant)] bg-[var(--jl-surface-card)] text-[11px] font-semibold text-[var(--jl-heading)]"
+                >
+                  <option value="journal">Journal</option>
+                  <option value="quick">Quick</option>
+                  <option value="ops">Ops</option>
+                </select>
+                <div className="w-[144px]">
+                  <DateInputDDMMYYYY
+                    value={resolveNoteDateKey(note)}
+                    disabled={isReadOnly}
+                    compact
+                    ariaLabel="Journal entry date (DD-MM-YYYY)"
+                    testId="editor-journal-date"
+                    onChange={(nextIso) => {
+                      if (!nextIso) return;
+                      const patch = resolveJournalDateTimePatch(
+                        nextIso,
+                        resolveNoteTimeHHmm(note)
+                      );
+                      if (patch) onUpdateNote(note.id, patch);
+                    }}
+                  />
+                </div>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  aria-label="Journal entry time (HH:MM)"
+                  data-testid="editor-journal-time"
+                  disabled={isReadOnly}
+                  defaultValue={resolveNoteTimeHHmm(note)}
+                  key={`${note.id}-${note.time ?? ''}-${note.dateKey ?? ''}`}
+                  onBlur={(e) => {
+                    const patch = resolveJournalDateTimePatch(
+                      resolveNoteDateKey(note),
+                      e.target.value
+                    );
+                    if (patch) {
+                      onUpdateNote(note.id, patch);
+                    } else {
+                      e.currentTarget.value = resolveNoteTimeHHmm(note);
+                    }
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.currentTarget.blur();
+                    }
+                  }}
+                  placeholder="HH:MM"
+                  className="w-[64px] h-[30px] px-2 rounded-lg border border-[var(--jl-outline-variant)] bg-[var(--jl-surface-card)] text-[11px] font-medium tabular-nums text-[var(--jl-heading)]"
+                />
+              </div>
+            )}
 
             {note.tags.map((t) => {
               const matchedTag = tags.find(

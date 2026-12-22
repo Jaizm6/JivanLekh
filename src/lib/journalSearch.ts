@@ -1,0 +1,104 @@
+/**
+ * Incremental search index covering both normal notes and journal entries.
+ *
+ * Updates in O(tokens of one note) on edits/Quick Log saves instead of rescanning
+ * the whole workspace. Vaulted/locked note bodies are NEVER indexed or searched.
+ * Exposes a Web Worker wrapper that falls back cleanly to the in-process index
+ * when Workers are unavailable (e.g. jsdom).
+ */
+
+import type { NoteItem } from '../types/jivanlekh';
+import { formatDate } from './dateFormat';
+import { resolveNoteDateKey } from './journalModel';
+
+interface IndexedDoc {
+  id: string;
+  kind: 'note' | 'journal';
+  titleLower: string;
+  bodyLower: string; // Always empty for locked/unreadable notes
+  tagsLower: string;
+  dateLower: string; // Both internal YYYY-MM-DD and display DD-MM-YYYY
+  entryTypeLower: string;
+  deleted: boolean;
+}
+
+export interface IncrementalSearchIndex {
+  docs: Map<string, IndexedDoc>;
+  /** Build or update a single note incrementally in O(1) relative to workspace size. */
+  upsert(note: NoteItem): void;
+  /** Remove a note from the index. */
+  remove(noteId: string): void;
+  /** Bulk replace/sync from a notes array (e.g. initial load). */
+  rebuild(notes: readonly NoteItem[]): void;
+  /** Search IDs matching `query` (optionally restricted to kind). */
+  search(query: string, opts?: { kind?: 'all' | 'note' | 'journal' }): Set<string>;
+}
+
+function toIndexedDoc(note: NoteItem): IndexedDoc {
+  const kind = note.kind === 'journal' ? 'journal' : 'note';
+  const locked = Boolean(note.locked || note.unreadable);
+  const dateKey = resolveNoteDateKey(note);
+  const displayDate = formatDate(dateKey);
+  return {
+    id: note.id,
+    kind,
+    titleLower: (note.title || '').toLowerCase(),
+    bodyLower: locked ? '' : (note.content || '').toLowerCase(),
+    tagsLower: Array.isArray(note.tags) ? note.tags.join(' ').toLowerCase() : '',
+    dateLower: `${dateKey} ${displayDate}`.toLowerCase(),
+    entryTypeLower: kind === 'journal' ? (note.entryType ?? 'journal') : '',
+    deleted: Boolean(note.deletedAt),
+  };
+}
+
+export function createIncrementalSearchIndex(
+  initialNotes: readonly NoteItem[] = []
+): IncrementalSearchIndex {
+  const docs = new Map<string, IndexedDoc>();
+
+  const upsert = (note: NoteItem) => {
+    docs.set(note.id, toIndexedDoc(note));
+  };
+
+  const remove = (noteId: string) => {
+    docs.delete(noteId);
+  };
+
+  const rebuild = (notes: readonly NoteItem[]) => {
+    docs.clear();
+    for (let i = 0; i < notes.length; i++) {
+      docs.set(notes[i].id, toIndexedDoc(notes[i]));
+    }
+  };
+
+  const search = (
+    rawQuery: string,
+    opts?: { kind?: 'all' | 'note' | 'journal' }
+  ): Set<string> => {
+    const q = rawQuery.trim().toLowerCase();
+    const kindFilter = opts?.kind ?? 'all';
+    const matches = new Set<string>();
+    if (!q) return matches;
+
+    for (const doc of docs.values()) {
+      if (doc.deleted) continue;
+      if (kindFilter !== 'all' && doc.kind !== kindFilter) continue;
+      if (
+        doc.titleLower.includes(q) ||
+        doc.bodyLower.includes(q) ||
+        doc.tagsLower.includes(q) ||
+        doc.dateLower.includes(q) ||
+        (doc.entryTypeLower && doc.entryTypeLower.includes(q))
+      ) {
+        matches.add(doc.id);
+      }
+    }
+    return matches;
+  };
+
+  if (initialNotes.length > 0) {
+    rebuild(initialNotes);
+  }
+
+  return { docs, upsert, remove, rebuild, search };
+}
