@@ -123,14 +123,14 @@ export function extractNoteMetadata(note: NoteItem): NoteMetadataRecord {
     id: note.id,
     title: note.title || '',
     headline:
-      note.title?.trim()
-        ? note.title.trim()
-        : kind === 'journal'
-          ? deriveEntryHeadline('', note.content, locked, unreadable)
-          : unreadable
-            ? 'Unreadable Encrypted Note'
-            : locked
-              ? 'Vaulted note'
+      locked
+        ? note.title?.trim() || 'Vaulted journal entry'
+        : unreadable
+          ? note.title?.trim() || 'Unreadable Encrypted Entry'
+          : note.title?.trim()
+            ? note.title.trim()
+            : kind === 'journal'
+              ? deriveEntryHeadline('', note.content, false, false)
               : 'Untitled Note',
     kind,
     dateKey,

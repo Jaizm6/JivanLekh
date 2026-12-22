@@ -699,3 +699,25 @@
   - `src/lib/__tests__/themeSystemPart5.test.tsx`
   - `src/lib/__tests__/journalPart8b.test.tsx`
   - `docs/BUILD_LOG.md`
+
+## 22-12-2026 — PART 8B2 — Audit of Part 8B
+
+- **What changed**:
+  - Fixed empty-title vaulted journal entry leak in `src/lib/metadataIndex.ts`: checked `locked` and `unreadable` before calling `deriveEntryHeadline('', note.content, ...)` so `note.content` is strictly never read even when `title` is empty.
+  - Added migration failure-path test (safety copy write failure leaves notes untouched and migrated marker unset), empty-title vaulted 0-read / zero-plaintext tests (index, search, and rendered `JournalView`), tightened 5,000-entry open assertion to `< 100 ms`, and added `dist/assets/` chunk isolation verification to `src/lib/__tests__/journalPart8b.test.tsx`.
+- **Audit results**:
+  1. Day Notes migration: fixed test coverage (added safety-copy write failure check confirming no done marker and untouched notes); IDs, safety copy, verification, crash-and-resume, and old UI removal verified.
+  2. `dateKey` local day: OK (midnight, DST, and `Asia/Kolkata` vs `America/Los_Angeles` tests pass).
+  3. Quick Log `< 50 ms` without full editor: OK (benchmark test passes).
+  4. Calendar dots from metadata index: OK (journal dots come from `metadataIndex.calendarDotsByDate` in one pass with zero body scans; non-journal `₹`/`✓` dots retain existing cached progress behavior).
+  5. Lazy bundle guard & 5,000-entry `< 100 ms`: fixed (tightened open threshold from `< 250 ms` to `< 100 ms` and added `dist/assets/JournalView-*.js` vs `index-*.js` chunk check).
+  6. Vaulted entries plaintext isolation: fixed (`metadataIndex.ts` no longer evaluates `note.content` when `locked`/`unreadable` with an empty title; verified 0 reads & 0 plaintext in index, search, and DOM).
+- **Verification**:
+  - `npm test`: 206/206 passed (30 test files)
+  - `npx tsc --noEmit`: ok
+  - `npm run build` (`compile_applet` + `lint_applet`): ok
+- **NOT DONE**: None.
+- **Files touched**:
+  - `src/lib/metadataIndex.ts`
+  - `src/lib/__tests__/journalPart8b.test.tsx`
+  - `docs/BUILD_LOG.md`

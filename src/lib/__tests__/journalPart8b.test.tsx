@@ -186,6 +186,25 @@ describe('PART 8B — Day Notes migration (happy path, crash & resume, counts, s
     expect(resumed.notes.every((n) => n.kind === 'journal')).toBe(true);
     expect(resumed.notes.map((n) => n.id)).toEqual(['d1', 'd2', 'd3']);
   });
+
+  it('refuses to write migrated marker and leaves notes untouched if safety copy write fails', () => {
+    const failingStorage = {
+      getItem: () => null,
+      setItem: () => {
+        throw new Error('QuotaExceededError');
+      },
+      removeItem: () => {},
+    };
+    const notes: NoteItem[] = [
+      makeNote({ id: 'safe1', title: '2026-12-20 Day', content: 'Keep me', dayDate: '2026-12-20' }),
+    ];
+    const res = migrateDayNotesToJournal(notes, { storage: failingStorage });
+    expect(res.status).toBe('failed');
+    expect(res.verified).toBe(false);
+    expect(res.notes[0].kind).toBeUndefined();
+    expect(res.notes[0].content).toBe('Keep me');
+    expect(isDayNotesMigrationVerified(failingStorage)).toBe(false);
+  });
 });
 
 describe('PART 8B — Quick Log speed, sheet UX, and locked handling', () => {
@@ -288,16 +307,59 @@ describe('PART 8B — calendar dots from metadata index (zero body scan) & vault
       enumerable: true,
     });
 
-    const idx = buildMetadataIndex([vaultedNote]);
+    let emptyTitleVaultedReads = 0;
+    const emptyTitleVaulted = makeNote({
+      id: 'v2_empty',
+      title: '',
+      kind: 'journal',
+      entryType: 'quick',
+      dateKey: '2026-12-22',
+      time: '11:00',
+      locked: true,
+    });
+    Object.defineProperty(emptyTitleVaulted, 'content', {
+      get() {
+        emptyTitleVaultedReads += 1;
+        return 'EMPTY_TITLE_SECRET_VALUE';
+      },
+      enumerable: true,
+    });
+
+    const idx = buildMetadataIndex([vaultedNote, emptyTitleVaulted]);
     expect(vaultedContentReads).toBe(0);
-    expect(getJournalCountForDate(idx, '2026-12-22')).toBe(1);
+    expect(emptyTitleVaultedReads).toBe(0);
+    expect(idx.byId.get('v2_empty')?.headline).toBe('Vaulted journal entry');
+    expect(JSON.stringify(Array.from(idx.byId.values()))).not.toContain('TOP_SECRET_BODY_TEXT');
+    expect(JSON.stringify(Array.from(idx.byId.values()))).not.toContain('EMPTY_TITLE_SECRET_VALUE');
+    expect(getJournalCountForDate(idx, '2026-12-22')).toBe(2);
 
     // Search must NEVER match vaulted body text
-    const searchIdx = createIncrementalSearchIndex([vaultedNote]);
+    const searchIdx = createIncrementalSearchIndex([vaultedNote, emptyTitleVaulted]);
     expect(vaultedContentReads).toBe(0);
+    expect(emptyTitleVaultedReads).toBe(0);
     expect(searchIdx.search('TOP_SECRET_BODY_TEXT').size).toBe(0);
+    expect(searchIdx.search('EMPTY_TITLE_SECRET_VALUE').size).toBe(0);
     expect(searchIdx.search('Private Log').has('v1')).toBe(true);
     expect(searchIdx.search('22-12-2026').has('v1')).toBe(true);
+
+    // Rendered JournalView must show zero vaulted plaintext
+    act(() => {
+      root.render(
+        <JournalView
+          notes={[vaultedNote, emptyTitleVaulted]}
+          notebooks={[]}
+          metadataIndex={idx}
+          onOpenEntry={vi.fn()}
+          onCreateEntry={vi.fn()}
+          onOpenQuickLog={vi.fn()}
+          onBack={vi.fn()}
+        />
+      );
+    });
+    expect(container.textContent).not.toContain('TOP_SECRET_BODY_TEXT');
+    expect(container.textContent).not.toContain('EMPTY_TITLE_SECRET_VALUE');
+    expect(container.innerHTML).not.toContain('EMPTY_TITLE_SECRET_VALUE');
+    expect(container.querySelectorAll('[aria-label="Vaulted entry"]').length).toBe(2);
 
     // Incremental upsert updates calendar dots without rebuild
     const quick = createJournalNoteItem({
@@ -394,7 +456,7 @@ describe('PART 8B — 5,000-entry virtualization (< 100 ms) & vaulted display', 
       );
     });
     const renderMs = performance.now() - t0;
-    expect(renderMs).toBeLessThan(250);
+    expect(renderMs).toBeLessThan(100);
 
     // Virtualization: only a small bounded slice of the 1,000 day groups is mounted
     const mountedGroups = container.querySelectorAll('[data-testid="journal-day-group"]').length;
@@ -407,7 +469,7 @@ describe('PART 8B — 5,000-entry virtualization (< 100 ms) & vaulted display', 
 });
 
 describe('PART 8B — bundle guard (JournalView stays strictly lazy-loaded)', () => {
-  it('ensures JournalView is only dynamically imported and never statically imported into eager entry modules', () => {
+  it('ensures JournalView is only dynamically imported and isolated in its own build chunk', () => {
     const rootDir = process.cwd();
     const appSrc = fs.readFileSync(path.join(rootDir, 'src', 'App.tsx'), 'utf8');
     expect(appSrc).toMatch(/lazy\s*\(\s*\(\)\s*=>\s*import\(['"]\.\/components\/JournalView['"]\)/);
@@ -421,5 +483,19 @@ describe('PART 8B — bundle guard (JournalView stays strictly lazy-loaded)', ()
 
     // Old DayNotesCalendarView file must be removed
     expect(fs.existsSync(path.join(rootDir, 'src', 'components', 'DayNotesCalendarView.tsx'))).toBe(false);
+
+    // When dist/ exists, verify JournalView is a separate chunk and absent from main index-*.js
+    const assetsDir = path.join(rootDir, 'dist', 'assets');
+    if (fs.existsSync(assetsDir)) {
+      const files = fs.readdirSync(assetsDir);
+      const journalChunks = files.filter((f) => /^JournalView-.*\.js$/.test(f));
+      const mainChunks = files.filter((f) => /^index-.*\.js$/.test(f));
+      expect(journalChunks.length).toBeGreaterThanOrEqual(1);
+      expect(mainChunks.length).toBeGreaterThanOrEqual(1);
+      for (const mainFile of mainChunks) {
+        const content = fs.readFileSync(path.join(assetsDir, mainFile), 'utf8');
+        expect(content).not.toContain('journal-view');
+      }
+    }
   });
 });
