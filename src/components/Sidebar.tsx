@@ -36,6 +36,7 @@ import type {
 } from '../types/jivanlekh';
 import { JivanlekhLogo, useAppLogo } from './JivanlekhLogo';
 import { M3Shape } from './M3Shape';
+import { ClockCard } from './clock/ClockCard';
 
 export const NOTE_COLORS: {
   id: NoteColorId;
@@ -419,6 +420,8 @@ export function Sidebar({
               </button>
             </div>
           </div>
+
+          <ClockCard />
 
           {/* WORKSPACES SWITCHER (M3 Expressive Stadium Pill) */}
           <div

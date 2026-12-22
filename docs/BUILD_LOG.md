@@ -530,3 +530,29 @@
   - `src/lib/__tests__/part7eNotesListRedesign.test.tsx`
   - `src/lib/__tests__/part7bCleanupAndTagAutocomplete.test.tsx`
   - `docs/BUILD_LOG.md`
+
+## 2026-12-21 — Left Panel Clock Card (400×170 Final Design + Sunday-First Week Strip)
+
+- **What changed**:
+  - **Shared Clock Constants & Equal-Arc Superellipse Math (`src/components/clock/clockConstants.ts`)**: Defined shared color tokens (`RED #B5122B`, `NAVY #0F172A`, `GREEN #0F7A3A`, `SLATE #64748B`, `DIVIDER #DCDFE8`, `FACE #F7F8FC`, `GREEN_TINT #E6F6EA`, `GREEN_BORDER #9FD3AE`, `CHIP #F1F3F9`, `RED_TINT #FDE7EA`, `CARD_BG #FFFFFF`, `CARD_BORDER #C9CFDD`), `400×170` layout geometry (`radius 22`, `1px` border, `20px` top/bottom vertical balance), `145×145` closed superellipse path (`|x|^4 + |y|^4 = 72.5^4`, `128` points), 60 equal-arc-length ticks along `|x|^4 + |y|^4 = 66^4` pointing inward along curve normals (`< 1%` spacing variance), 12 aligned numerals on `|x|^4 + |y|^4 = 50^4`, tapered hands (`>= 2px` clearance to every tick), and Sunday-first week-strip helper (`WEEK_START = 0`).
+  - **Single-SVG Clock Card (`src/components/clock/ClockCard.tsx`)**: Renders as one `viewBox="0 0 400 170"` SVG scaling proportionally by `aspect-[400/170]` with zero margins and zero `min-height`, bundled local `@fontsource/roboto-condensed@5.3.1` (`700.css`, OFL-1.1) with solid digit fills (zero ghost/unlit segments), `AM/PM` pill, date row (`MON 21 DECEMBER 2026`), Sunday-first `S M T W T F S` strip (Today solid `GREEN` + white text, Sunday `RED-TINT` + `RED` text, Mon–Sat `CHIP` + `NAVY` text), plus 1s tick, local midnight rollover timer, and `visibilitychange`/`focus` wake refresh with full unmount cleanup.
+  - **Left Panel Placement (`src/components/Sidebar.tsx`)**: Added `<ClockCard />` immediately below the top JivanLekh logo card in the left navigation panel, spaced only by the container's `gap-2` token.
+  - **Dependency & License Hygiene**: Exact-pinned `@fontsource/roboto-condensed@5.3.1` (`OFL-1.1`, ≥14 days old) in `package.json`, imported in `src/main.tsx`, and added notices to `THIRD_PARTY_NOTICES.md` and `src/lib/thirdPartyNotices.ts`.
+  - **Tests**: Added `src/lib/__tests__/clockCard.test.tsx` (9 tests) covering 400×170 geometry & vertical symmetry, squircle path & 60 equal-arc ticks, hand polygons/angles & `>= 2px` tick clearance, golden `11:51:53 PM` digital rendering with zero ghost digits, Sunday-first `WEEK_START = 0` week-strip colors/year/leap rollovers & fake-timer midnight rollover + timer cleanup, and left Sidebar placement below the logo.
+- **Verification**:
+  - `npm test`: 187/187 passed (28 test files)
+  - `npx tsc --noEmit`: ok
+  - `npm run build` (`compile_applet` + `lint_applet`): ok
+  - Hygiene grep (`console.log`, `TODO`, `backdrop-blur-`, `transition-all`): 0 matches
+- **NOT DONE (Device-only checks)**: Real-phone visual check of final height, spacing symmetry, tick evenness, colors, font rendering at 360px/412px widths, and midnight rollover after device sleep.
+- **Files touched**:
+  - `package.json`
+  - `package-lock.json`
+  - `src/main.tsx`
+  - `src/lib/thirdPartyNotices.ts`
+  - `THIRD_PARTY_NOTICES.md`
+  - `src/components/clock/clockConstants.ts`
+  - `src/components/clock/ClockCard.tsx`
+  - `src/components/Sidebar.tsx`
+  - `src/lib/__tests__/clockCard.test.tsx`
+  - `docs/BUILD_LOG.md`

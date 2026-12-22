@@ -4550,14 +4550,26 @@ function AppWorkspace({
         <header className="sticky top-0 z-40 w-full max-w-full border-b border-slate-200/75 dark:border-zinc-800/85 jl-border bg-[#eef3fb] dark:bg-[#0b0e14] jl-surface-secondary transition-colors shrink-0">
           <div
             className={`min-h-12 flex items-center justify-between min-w-0 ${
-              isNotesView ? 'px-2.5 md:px-0 py-1.5 md:py-0' : 'px-2.5 sm:px-4 py-1.5 gap-2'
+              isNotesView &&
+              (noteListDockPage === 'notebooks' ||
+                noteListDockPage === 'tags' ||
+                noteListDockPage === 'calendar')
+                ? 'px-2.5 md:px-0 pt-[7px] pb-[10px]'
+                : isNotesView
+                  ? 'px-2.5 md:px-0 py-1.5 md:py-0'
+                  : 'px-2.5 sm:px-4 py-1.5 gap-2'
             }`}
           >
             <div
               className={`flex items-center gap-1.5 min-w-0 ${
-                isNotesView
-                  ? 'w-full md:w-76 lg:w-80 md:px-3 md:min-h-12 md:border-r md:border-slate-200/80 dark:md:border-slate-800 jl-border shrink-0'
-                  : 'shrink-0'
+                isNotesView &&
+                (noteListDockPage === 'notebooks' ||
+                  noteListDockPage === 'tags' ||
+                  noteListDockPage === 'calendar')
+                  ? 'w-full md:w-76 lg:w-80 md:px-3 md:border-r md:border-slate-200/80 dark:md:border-slate-800 jl-border shrink-0'
+                  : isNotesView
+                    ? 'w-full md:w-76 lg:w-80 md:px-3 md:min-h-12 md:border-r md:border-slate-200/80 dark:md:border-slate-800 jl-border shrink-0'
+                    : 'shrink-0'
               }`}
             >
               <button

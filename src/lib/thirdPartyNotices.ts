@@ -49,6 +49,15 @@ export const THIRD_PARTY_NOTICES: ThirdPartyNoticeEntry[] = [
     "note": "SIL Open Font License 1.1 (font copyright and license notice retained)."
   },
   {
+    "name": "@fontsource/roboto-condensed",
+    "version": "5.3.1",
+    "license": "OFL-1.1",
+    "copyright": "Copyright 2011 Google Inc. All Rights Reserved. RobotoCondensed-Italic[wght].ttf: Copyright 2011 Google Inc. All Rights Reserved.",
+    "repository": "https://github.com/fontsource/font-files",
+    "direct": true,
+    "note": "SIL Open Font License 1.1 (font copyright and license notice retained)."
+  },
+  {
     "name": "@noble/ciphers",
     "version": "2.4.0",
     "license": "MIT",

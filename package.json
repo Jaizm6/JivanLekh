@@ -23,6 +23,7 @@
     "@fontsource/dm-sans": "^5.3.1",
     "@fontsource/jetbrains-mono": "^5.3.1",
     "@fontsource/plus-jakarta-sans": "^5.3.1",
+    "@fontsource/roboto-condensed": "5.3.1",
     "@noble/ciphers": "^2.4.0",
     "@noble/hashes": "^2.4.0",
     "jszip": "^3.10.2",

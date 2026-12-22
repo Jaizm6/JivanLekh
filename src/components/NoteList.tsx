@@ -6,8 +6,6 @@ import {
   BookOpen,
   Calendar,
   Check,
-  ChevronLeft,
-  ChevronRight,
   ChevronsDown,
   ChevronsUp,
   Combine,
@@ -62,7 +60,17 @@ import { M3Shape } from './M3Shape';
 import { NOTE_COLORS } from './Sidebar';
 import { PageHeader, type PageHeaderMenuSection } from './ui/PageHeader';
 import { TagAutocompleteInput } from './ui/TagAutocompleteInput';
+import {
+  WeeklyDateStrip,
+  type CalendarDayMarker,
+} from './ui/WeeklyDateStrip';
 import { getFirstRenderStaggerDelayMs } from '../utils/motion';
+
+const EMPTY_DAY_MARKER: CalendarDayMarker = {
+  notesCount: 0,
+  expenseCount: 0,
+  checklistCount: 0,
+};
 
 let NOTE_PREVIEW_CACHE = new WeakMap<NoteItem, string>();
 
@@ -1698,9 +1706,7 @@ export const NoteList = React.memo(function NoteList({
   }, []);
 
   const [dockFilterQuery, setDockFilterQuery] = useState('');
-  const [calendarExpanded, setCalendarExpanded] = useState(false);
   const todayIso = useMemo(() => formatLocalIsoDate(new Date()), []);
-  const [calCursor, setCalCursor] = useState(() => new Date());
   const [selectedCalIso, setSelectedCalIso] = useState<string>(todayIso);
   const [openRowMenu, setOpenRowMenu] = useState<{
     noteId: string;
@@ -1955,6 +1961,46 @@ export const NoteList = React.memo(function NoteList({
       [noteId]: (prev[noteId] ?? 0) + 1,
     }));
   }, []);
+
+  const calendarNotesByDate = useMemo(() => {
+    const calendarSourceNotes = calendarNotes ?? notes;
+    const map = new Map<string, NoteItem[]>();
+    for (const n of calendarSourceNotes) {
+      if (n.deletedAt) continue;
+      const isoKey =
+        toLocalIsoDateKey(n.dayDate) || toLocalIsoDateKey(n.updatedAt);
+      if (!isoKey) continue;
+      const arr = map.get(isoKey) ?? [];
+      arr.push(n);
+      map.set(isoKey, arr);
+    }
+    return map;
+  }, [calendarNotes, notes]);
+
+  const getCalendarDayMarker = useCallback(
+    (iso: string): CalendarDayMarker => {
+      const dayNotes = calendarNotesByDate.get(iso);
+      if (!dayNotes || dayNotes.length === 0) {
+        return EMPTY_DAY_MARKER;
+      }
+      let expenseCount = 0;
+      let checklistCount = 0;
+      for (const n of dayNotes) {
+        if (n.unreadable || n.locked) continue;
+        const p = getNoteProgressForList(n, () =>
+          handleNotifyLazyProgressReady(n.id)
+        );
+        if (p.expense && p.expense.total > 0) expenseCount += 1;
+        if (p.checklist && p.checklist.total > 0) checklistCount += 1;
+      }
+      return {
+        notesCount: dayNotes.length,
+        expenseCount,
+        checklistCount,
+      };
+    },
+    [calendarNotesByDate, handleNotifyLazyProgressReady, lazyProgressTicks]
+  );
 
   const onSelectNoteRef = useRef(onSelectNote);
   onSelectNoteRef.current = onSelectNote;
@@ -2553,7 +2599,7 @@ export const NoteList = React.memo(function NoteList({
                     return headerSlotEl
                       ? createPortal(notebooksHeaderBar, headerSlotEl)
                       : (
-                          <div className="px-2.5 pt-2 pb-1 shrink-0">
+                          <div className="px-2.5 pt-[7px] pb-[10px] border-b border-[var(--jl-outline-variant)] shrink-0">
                             {notebooksHeaderBar}
                           </div>
                         );
@@ -2564,7 +2610,7 @@ export const NoteList = React.memo(function NoteList({
                       tabScrollContainerRefs.current.notebooks = el;
                     }}
                     onScroll={(e) => handleTabScroll('notebooks', e)}
-                    className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-3 pb-4"
+                    className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-3 pt-[8px] pb-4"
                   >
                     {filteredNotebooks.length > 0 ? (
                       <div className="grid grid-cols-3 gap-2">
@@ -2709,7 +2755,7 @@ export const NoteList = React.memo(function NoteList({
                     return headerSlotEl
                       ? createPortal(tagsHeaderBar, headerSlotEl)
                       : (
-                          <div className="px-2.5 pt-2 pb-1 shrink-0">
+                          <div className="px-2.5 pt-[7px] pb-[10px] border-b border-[var(--jl-outline-variant)] shrink-0">
                             {tagsHeaderBar}
                           </div>
                         );
@@ -2720,7 +2766,7 @@ export const NoteList = React.memo(function NoteList({
                       tabScrollContainerRefs.current.tags = el;
                     }}
                     onScroll={(e) => handleTabScroll('tags', e)}
-                    className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-3 pb-4 space-y-3"
+                    className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-3 pt-[8px] pb-4 space-y-3"
                   >
                     {/* Note Colors (kept strictly separate from #Tags) */}
                     {onSelectColor && (
@@ -2913,36 +2959,7 @@ export const NoteList = React.memo(function NoteList({
           {(dockPage === 'calendar' || visitedDockTabsRef.current.has('calendar')) &&
             (() => {
               const isActiveTab = dockPage === 'calendar';
-              const calYear = calCursor.getFullYear();
-              const calMonth = calCursor.getMonth();
-              const monthName = calCursor.toLocaleDateString(undefined, {
-                month: 'long',
-                year: 'numeric',
-              });
-              const firstWeekday = new Date(calYear, calMonth, 1).getDay();
-              const daysInMonth = new Date(calYear, calMonth + 1, 0).getDate();
-              const cells: Array<{ day: number; iso: string } | null> = [];
-              for (let i = 0; i < firstWeekday; i++) cells.push(null);
-              for (let d = 1; d <= daysInMonth; d++) {
-                const iso = `${calYear}-${String(calMonth + 1).padStart(
-                  2,
-                  '0'
-                )}-${String(d).padStart(2, '0')}`;
-                cells.push({ day: d, iso });
-              }
-              const calendarSourceNotes = calendarNotes ?? notes;
-              const notesByDate = new Map<string, NoteItem[]>();
-              for (const n of calendarSourceNotes) {
-                if (n.deletedAt) continue;
-                const isoKey =
-                  toLocalIsoDateKey(n.dayDate) ||
-                  toLocalIsoDateKey(n.updatedAt);
-                if (!isoKey) continue;
-                const arr = notesByDate.get(isoKey) ?? [];
-                arr.push(n);
-                notesByDate.set(isoKey, arr);
-              }
-              const selectedDayNotes = notesByDate.get(selectedCalIso) ?? [];
+              const selectedDayNotes = calendarNotesByDate.get(selectedCalIso) ?? [];
               const selectedDateObj = new Date(`${selectedCalIso}T12:00:00`);
               const readableSelectedDate = Number.isNaN(
                 selectedDateObj.getTime()
@@ -2989,7 +3006,7 @@ export const NoteList = React.memo(function NoteList({
                     return headerSlotEl
                       ? createPortal(calendarHeaderBar, headerSlotEl)
                       : (
-                          <div className="px-2.5 pt-2 pb-1 shrink-0">
+                          <div className="px-2.5 pt-[7px] pb-[10px] border-b border-[var(--jl-outline-variant)] shrink-0">
                             {calendarHeaderBar}
                           </div>
                         );
@@ -3000,135 +3017,14 @@ export const NoteList = React.memo(function NoteList({
                       tabScrollContainerRefs.current.calendar = el;
                     }}
                     onScroll={(e) => handleTabScroll('calendar', e)}
-                    className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-3 pb-4 space-y-3"
+                    className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-3 pt-[8px] pb-4 space-y-3"
                   >
-                    {/* Compact 1-Row Week Strip (expandable to Full Month Calendar on tap) */}
-                    <div className="p-2.5 rounded-[22px] bg-white dark:bg-zinc-900/95 jl-surface border border-slate-200/75 dark:border-zinc-800/80 jl-border space-y-2 shadow-2xs">
-                      <div className="flex items-center justify-between gap-1.5 px-0.5">
-                        <button
-                          type="button"
-                          onClick={() => setCalendarExpanded((v) => !v)}
-                          className={`h-6.5 px-2.5 rounded-full text-[11px] font-bold inline-flex items-center gap-1 m3-spring active:scale-95 shrink-0 ${
-                            calendarExpanded
-                              ? 'bg-emerald-600 text-white'
-                              : 'bg-slate-100 dark:bg-zinc-800 text-slate-700 dark:text-zinc-200 hover:bg-emerald-50 dark:hover:bg-emerald-950/60 hover:text-emerald-700'
-                          }`}
-                        >
-                          <Calendar className="w-3 h-3 shrink-0" />
-                          <span>{calendarExpanded ? 'Week' : 'Month'}</span>
-                        </button>
-
-                        {/* Connected Nav Group */}
-                        <div className="inline-flex items-center gap-[2px]">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              if (calendarExpanded) {
-                                setCalCursor(new Date(calYear, calMonth - 1, 1));
-                              } else {
-                                const base = new Date(`${selectedCalIso}T12:00:00`);
-                                base.setDate(base.getDate() - 7);
-                                const nextIso = formatLocalIsoDate(base);
-                                setSelectedCalIso(nextIso);
-                                setCalCursor(base);
-                              }
-                            }}
-                            aria-label={calendarExpanded ? 'Previous month' : 'Previous week'}
-                            className="w-7 h-6.5 rounded-l-full rounded-r-[6px] bg-slate-100 dark:bg-zinc-800 hover:bg-emerald-100/80 dark:hover:bg-emerald-950/60 text-slate-700 dark:text-zinc-200 flex items-center justify-center m3-spring active:scale-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--jl-primary)]"
-                          >
-                            <ChevronLeft className="w-3.5 h-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setCalCursor(new Date());
-                              setSelectedCalIso(todayIso);
-                            }}
-                            className="h-6.5 px-2.5 rounded-[6px] bg-emerald-50 dark:bg-emerald-950/60 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 text-[11px] font-bold text-emerald-700 dark:text-emerald-300 m3-spring active:scale-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--jl-primary)]"
-                          >
-                            Today
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              if (calendarExpanded) {
-                                setCalCursor(new Date(calYear, calMonth + 1, 1));
-                              } else {
-                                const base = new Date(`${selectedCalIso}T12:00:00`);
-                                base.setDate(base.getDate() + 7);
-                                const nextIso = formatLocalIsoDate(base);
-                                setSelectedCalIso(nextIso);
-                                setCalCursor(base);
-                              }
-                            }}
-                            aria-label={calendarExpanded ? 'Next month' : 'Next week'}
-                            className="w-7 h-6.5 rounded-r-full rounded-l-[6px] bg-slate-100 dark:bg-zinc-800 hover:bg-emerald-100/80 dark:hover:bg-emerald-950/60 text-slate-700 dark:text-zinc-200 flex items-center justify-center m3-spring active:scale-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--jl-primary)]"
-                          >
-                            <ChevronRight className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
-                      </div>
-
-                      <div className="grid grid-cols-7 gap-1 text-center">
-                        {['S', 'M', 'T', 'W', 'T', 'F', 'S'].map((wd, idx) => (
-                          <span
-                            key={`${wd}_${idx}`}
-                            className="text-[10px] font-bold text-slate-400 dark:text-zinc-500"
-                          >
-                            {wd}
-                          </span>
-                        ))}
-                        {(calendarExpanded
-                          ? cells
-                          : (() => {
-                              const anchor = new Date(`${selectedCalIso}T12:00:00`);
-                              const sunday = new Date(anchor);
-                              sunday.setDate(anchor.getDate() - anchor.getDay());
-                              return Array.from({ length: 7 }, (_, i) => {
-                                const d = new Date(sunday);
-                                d.setDate(sunday.getDate() + i);
-                                const iso = formatLocalIsoDate(d);
-                                return { day: d.getDate(), iso };
-                              });
-                            })()
-                        ).map((cell, idx) => {
-                          if (!cell) {
-                            return <span key={`empty_${idx}`} className="h-8" />;
-                          }
-                          const isToday = cell.iso === todayIso;
-                          const isSelected = cell.iso === selectedCalIso;
-                          const dayNotesCount =
-                            notesByDate.get(cell.iso)?.length ?? 0;
-                          return (
-                            <button
-                              key={cell.iso}
-                              type="button"
-                              onClick={() => setSelectedCalIso(cell.iso)}
-                              className={`relative h-8 text-[11.5px] font-semibold flex flex-col items-center justify-center m3-spring active:scale-90 ${
-                                isSelected
-                                  ? 'rounded-full bg-emerald-600 text-white font-extrabold shadow-xs'
-                                  : isToday
-                                    ? 'rounded-[11px] bg-emerald-50 dark:bg-emerald-950/70 text-emerald-700 dark:text-emerald-300 font-extrabold ring-1.5 ring-emerald-500/60'
-                                    : 'rounded-[11px] text-slate-700 dark:text-zinc-200 hover:bg-slate-100 dark:hover:bg-zinc-800'
-                              }`}
-                            >
-                              <span className="leading-none tabular-nums">
-                                {cell.day}
-                              </span>
-                              {dayNotesCount > 0 && (
-                                <span
-                                  className={`mt-0.5 w-1.5 h-1 rounded-full ${
-                                    isSelected
-                                      ? 'bg-white'
-                                      : 'bg-emerald-500 dark:bg-emerald-400'
-                                  }`}
-                                />
-                              )}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
+                    <WeeklyDateStrip
+                      selectedIso={selectedCalIso}
+                      todayIso={todayIso}
+                      onSelectDate={setSelectedCalIso}
+                      getDayMarker={getCalendarDayMarker}
+                    />
 
                     {/* Selected Day Notes Section */}
                     <div className="space-y-2">

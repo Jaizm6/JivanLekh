@@ -1,4 +1,4 @@
-import React, { useEffect, useId, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import {
   ArrowDown,
   ArrowDownWideNarrow,
@@ -94,6 +94,56 @@ export interface PageHeaderProps {
   primaryActionDisplay?: 'icon' | 'pill' | 'responsive-pill';
 }
 
+export type CompactHeaderFallbackLevel = 0 | 1 | 2 | 3;
+
+export interface CompactHeaderMeasureInput {
+  availableWidth: number;
+  titleWidth: number;
+  countWidth: number;
+  controlsWithPillWidth: number;
+  controlsWithIconWidth: number;
+  canShowPill: boolean;
+  hasCount: boolean;
+  safetyBufferPx?: number;
+}
+
+/**
+ * Progressive fallback order for compactSingleRow when the row runs out of room:
+ * 0: full (+ Manage / + Journal pill, · N count, full title)
+ * 1: (a) icon-only 34px round + button, · N count, full title
+ * 2: (b) icon-only 34px round + button, count hidden, full title
+ * 3: (c) icon-only 34px round + button, count hidden, title truncates with ellipsis
+ */
+export function computeCompactHeaderFallbackLevel({
+  availableWidth,
+  titleWidth,
+  countWidth,
+  controlsWithPillWidth,
+  controlsWithIconWidth,
+  canShowPill,
+  hasCount,
+  safetyBufferPx = 6,
+}: CompactHeaderMeasureInput): CompactHeaderFallbackLevel {
+  if (availableWidth <= 0) return canShowPill ? 0 : 1;
+  // pl-0.5 (2px) + gap-1.5 (6px) between title group and controls
+  const baseGap = 8 + safetyBufferPx;
+  const countGap = hasCount && countWidth > 0 ? 4 + countWidth : 0;
+
+  if (
+    canShowPill &&
+    titleWidth + countGap + baseGap + controlsWithPillWidth <= availableWidth
+  ) {
+    return 0;
+  }
+  if (titleWidth + countGap + baseGap + controlsWithIconWidth <= availableWidth) {
+    return 1;
+  }
+  if (titleWidth + baseGap + controlsWithIconWidth <= availableWidth) {
+    return 2;
+  }
+  return 3;
+}
+
 /**
  * Shared flat PageHeader (no filled bar or card slab).
  * Default: Row 1 title/actions, Row 2 search, Row 3 active filter chip.
@@ -119,14 +169,117 @@ export function PageHeader({
   const [menuOpen, setMenuOpen] = useState(false);
   const [sortOpen, setSortOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
+  const canShowCompactPill =
+    compactSingleRow &&
+    Boolean(primaryAction) &&
+    (primaryActionDisplay === 'pill' || primaryActionDisplay === 'responsive-pill');
+  const [compactFallbackLevel, setCompactFallbackLevel] =
+    useState<CompactHeaderFallbackLevel>(() => (canShowCompactPill ? 0 : 1));
   const menuContainerRef = useRef<HTMLDivElement | null>(null);
   const sortContainerRef = useRef<HTMLDivElement | null>(null);
   const internalSearchInputRef = useRef<HTMLInputElement | null>(null);
+  const compactRowRef = useRef<HTMLDivElement | null>(null);
+  const compactMeasureRef = useRef<HTMLDivElement | null>(null);
+  const measureTitleRef = useRef<HTMLSpanElement | null>(null);
+  const measureCountRef = useRef<HTMLSpanElement | null>(null);
+  const measurePillRef = useRef<HTMLSpanElement | null>(null);
+  const compactActionsRef = useRef<HTMLSpanElement | null>(null);
   const menuId = useId();
   const sortMenuId = useId();
 
   const hasMenu = Boolean(menuSections && menuSections.length > 0);
   const hasSort = Boolean(sortControl && sortControl.options.length > 0);
+  const hasSearch = Boolean(search);
+  const hasPrimaryAction = Boolean(primaryAction);
+  const hasCount = count !== undefined;
+
+  const recalcCompactFallback = useCallback(() => {
+    if (!compactSingleRow || searchOpen) return;
+    const rowEl = compactRowRef.current;
+    if (!rowEl) return;
+
+    const availableWidth = rowEl.clientWidth;
+    const titleRectW = measureTitleRef.current?.getBoundingClientRect().width ?? 0;
+    const countRectW = hasCount
+      ? (measureCountRef.current?.getBoundingClientRect().width ?? 0)
+      : 0;
+    const pillRectW = canShowCompactPill
+      ? (measurePillRef.current?.getBoundingClientRect().width ?? 0)
+      : 0;
+    const actionsW = compactActionsRef.current
+      ? compactActionsRef.current.getBoundingClientRect().width
+      : 0;
+
+    // Fallback character estimates only when real DOM layout widths are 0 (e.g. jsdom/SSR)
+    const isNarrowViewport =
+      typeof window !== 'undefined' && window.innerWidth > 0 && window.innerWidth < 360;
+    const titleWidth =
+      titleRectW > 0
+        ? titleRectW
+        : title.length * (isNarrowViewport ? 9.6 : 10.6);
+    const countWidth = hasCount
+      ? countRectW > 0
+        ? countRectW
+        : 10 + String(count).length * 7.5
+      : 0;
+    const pillWidth = canShowCompactPill && primaryAction
+      ? pillRectW > 0
+        ? pillRectW
+        : 24 + 16 + 4 + primaryAction.label.length * 7.2
+      : 34;
+
+    const iconBtnCount =
+      (hasSearch ? 1 : 0) +
+      (hasPrimaryAction ? 1 : 0) +
+      (hasSort ? 1 : 0) +
+      (hasMenu ? 1 : 0);
+    const actionsExtra = actionsW > 0 ? actionsW + 4 : 0;
+    const controlsWithIconWidth =
+      actionsExtra +
+      iconBtnCount * 34 +
+      Math.max(0, iconBtnCount - 1) * 4;
+    const controlsWithPillWidth = canShowCompactPill
+      ? controlsWithIconWidth - 34 + pillWidth
+      : controlsWithIconWidth;
+
+    const nextLevel = computeCompactHeaderFallbackLevel({
+      availableWidth,
+      titleWidth,
+      countWidth,
+      controlsWithPillWidth,
+      controlsWithIconWidth,
+      canShowPill: canShowCompactPill,
+      hasCount,
+    });
+    setCompactFallbackLevel((prev) => (prev === nextLevel ? prev : nextLevel));
+  }, [
+    compactSingleRow,
+    searchOpen,
+    title,
+    count,
+    hasCount,
+    canShowCompactPill,
+    primaryAction,
+    hasSearch,
+    hasPrimaryAction,
+    hasSort,
+    hasMenu,
+  ]);
+
+  useLayoutEffect(() => {
+    if (!compactSingleRow) return;
+    recalcCompactFallback();
+  }, [compactSingleRow, recalcCompactFallback]);
+
+  useEffect(() => {
+    if (!compactSingleRow || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(() => {
+      recalcCompactFallback();
+    });
+    if (compactRowRef.current) observer.observe(compactRowRef.current);
+    if (compactMeasureRef.current) observer.observe(compactMeasureRef.current);
+    return () => observer.disconnect();
+  }, [compactSingleRow, searchOpen, recalcCompactFallback]);
 
   const assignSearchInputRef = (node: HTMLInputElement | null) => {
     internalSearchInputRef.current = node;
@@ -468,12 +621,49 @@ export function PageHeader({
       </>
     );
 
+    const showCompactPill = canShowCompactPill && compactFallbackLevel === 0;
+    const showCompactCount = hasCount && compactFallbackLevel < 2;
+    const truncateCompactTitle = compactFallbackLevel === 3;
+
     return (
       <div
+        ref={compactRowRef}
         data-testid="page-header"
         data-compact-single-row="true"
+        data-fallback-level={String(compactFallbackLevel)}
         className={`relative flex items-center gap-1.5 min-w-0 w-full ${className}`}
       >
+        {/* Off-flow measurement strip inherits active font family, size & weight */}
+        <div
+          ref={compactMeasureRef}
+          aria-hidden="true"
+          className="pointer-events-none select-none invisible absolute top-0 left-0 h-0 overflow-hidden flex items-baseline gap-2 whitespace-nowrap"
+        >
+          <span
+            ref={measureTitleRef}
+            className="font-display text-[17px] min-[360px]:text-[19px] tracking-tight leading-tight whitespace-nowrap"
+            style={{ fontWeight: 'var(--jl-title-weight, 700)' }}
+          >
+            {title}
+          </span>
+          {hasCount && (
+            <span
+              ref={measureCountRef}
+              className="text-[12.5px] font-medium tabular-nums whitespace-nowrap"
+            >
+              · {count}
+            </span>
+          )}
+          {canShowCompactPill && primaryAction && (
+            <span
+              ref={measurePillRef}
+              className="h-[34px] px-3 gap-1 text-xs font-bold inline-flex items-center whitespace-nowrap"
+            >
+              {primaryAction.icon ?? <Plus className="w-4 h-4 stroke-[2.2]" />}
+              <span>{primaryAction.label}</span>
+            </span>
+          )}
+        </div>
         {search && searchOpen ? (
           <div
             data-testid="header-search-expanded"
@@ -520,11 +710,13 @@ export function PageHeader({
           </div>
         ) : (
           <>
-            <div className="flex items-baseline gap-1 min-w-0 flex-1 pl-0.5">
+            <div className="flex items-baseline gap-1 min-w-0 flex-1 pl-0.5 overflow-hidden">
               {prefix}
               <h1
                 data-testid="page-header-title"
-                className="font-display text-[17px] min-[360px]:text-[19px] tracking-tight leading-tight whitespace-nowrap shrink-0"
+                className={`font-display text-[17px] min-[360px]:text-[19px] tracking-tight leading-tight whitespace-nowrap ${
+                  truncateCompactTitle ? 'truncate min-w-0' : 'shrink-0'
+                }`}
                 style={{
                   fontWeight: 'var(--jl-title-weight, 700)',
                   color: 'var(--jl-heading)',
@@ -532,7 +724,7 @@ export function PageHeader({
               >
                 {title}
               </h1>
-              {count !== undefined && (
+              {showCompactCount && (
                 <span
                   data-testid="page-header-count"
                   aria-label={`${count} items`}
@@ -545,7 +737,11 @@ export function PageHeader({
             </div>
 
             <div className="flex items-center gap-1 shrink-0">
-              {actions}
+              {actions && (
+                <span ref={compactActionsRef} className="inline-flex items-center gap-1 shrink-0">
+                  {actions}
+                </span>
+              )}
               {search && (
                 <button
                   type="button"
@@ -573,25 +769,19 @@ export function PageHeader({
                 <button
                   type="button"
                   data-testid="header-new-btn"
+                  data-display-mode={showCompactPill ? 'pill' : 'icon'}
                   disabled={primaryAction.disabled}
                   onClick={primaryAction.onClick}
                   title={primaryAction.ariaLabel ?? primaryAction.label}
                   aria-label={primaryAction.ariaLabel ?? primaryAction.label}
                   className={`relative h-[34px] rounded-full jl-primary-btn inline-flex items-center justify-center shrink-0 whitespace-nowrap disabled:opacity-45 before:content-[''] before:absolute before:-inset-1.5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--jl-primary)] ${
-                    primaryActionDisplay === 'pill'
+                    showCompactPill
                       ? 'px-3 gap-1 text-xs font-bold'
-                      : primaryActionDisplay === 'responsive-pill'
-                        ? 'w-[34px] min-[360px]:w-auto min-[360px]:px-3 gap-1 text-xs font-bold'
-                        : 'w-[34px]'
+                      : 'w-[34px]'
                   }`}
                 >
                   {primaryAction.icon ?? <Plus className="w-4 h-4 stroke-[2.2]" />}
-                  {primaryActionDisplay === 'pill' && (
-                    <span>{primaryAction.label}</span>
-                  )}
-                  {primaryActionDisplay === 'responsive-pill' && (
-                    <span className="hidden min-[360px]:inline">{primaryAction.label}</span>
-                  )}
+                  {showCompactPill && <span>{primaryAction.label}</span>}
                 </button>
               )}
 
