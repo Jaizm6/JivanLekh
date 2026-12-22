@@ -8,6 +8,7 @@ import React, {
 } from 'react';
 import { createPortal } from 'react-dom';
 import { isImageCachedSync, markImageCached } from '../../utils/motion';
+import { DateInputDDMMYYYY } from '../ui/DateInputDDMMYYYY';
 import {
   AlertCircle,
   ArrowDown,
@@ -4301,18 +4302,19 @@ export const MindMapBlock = React.memo(function MindMapBlock({
                 <option value="3">P3 · Normal</option>
               </select>
 
-              <input
-                type="date"
-                aria-label="Due date"
+              <DateInputDDMMYYYY
+                compact
+                ariaLabel="Due date (DD-MM-YYYY)"
+                testId="mindmap-due-date-input"
                 value={selectedNode.dueDate || ''}
-                onChange={(e) =>
+                onChange={(isoDate) =>
                   updateAnyNodeById(
                     selectedNode.id,
-                    (n) => ({ ...n, dueDate: e.target.value || undefined }),
+                    (n) => ({ ...n, dueDate: isoDate || undefined }),
                     true
                   )
                 }
-                className="h-7 px-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-xs text-slate-700 dark:text-slate-200"
+                className="w-[126px]"
               />
             </div>
           )}

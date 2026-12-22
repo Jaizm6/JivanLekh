@@ -7,6 +7,7 @@ import React, {
   useState,
 } from 'react';
 import { createPortal } from 'react-dom';
+import { formatDate } from '../../lib/dateFormat';
 import {
   Calendar,
   ChevronDown,
@@ -172,7 +173,7 @@ function formatPillDate(iso: string): { short: string; weekdayLong: string } {
   const { year, month, day } = parseIsoDateParts(iso);
   const dow = new Date(Date.UTC(year, month, day)).getUTCDay();
   return {
-    short: `${MONTH_SHORT[month]} ${day}, ${year}`,
+    short: formatDate(iso),
     weekdayLong: WEEKDAY_LONG[dow],
   };
 }
@@ -180,7 +181,7 @@ function formatPillDate(iso: string): { short: string; weekdayLong: string } {
 function formatAccessibleDayLabel(iso: string): string {
   const { year, month, day } = parseIsoDateParts(iso);
   const dow = new Date(Date.UTC(year, month, day)).getUTCDay();
-  return `${WEEKDAY_LONG[dow]}, ${MONTH_LONG[month]} ${day}, ${year}`;
+  return `${WEEKDAY_LONG[dow]}, ${formatDate(iso)}`;
 }
 
 function DayDotTrack({

@@ -13,6 +13,7 @@ import {
   stripUnreadableNoteFields,
   toBase64Fast,
 } from './cryptoXChaCha';
+import { formatFilenameDateTimeStamp } from './dateFormat';
 
 export const SYNC_PBKDF2_ITERATIONS = PBKDF2_ITERATIONS_NEW; // 600,000 iterations for new data
 export const LEGACY_PBKDF2_ITERATIONS = 100_000;
@@ -1124,11 +1125,5 @@ export async function deserializeWorkspaceFromSync(
 }
 
 export function formatBackupFilename(date = new Date()): string {
-  const pad = (n: number) => String(n).padStart(2, '0');
-  const yyyy = date.getFullYear();
-  const mm = pad(date.getMonth() + 1);
-  const dd = pad(date.getDate());
-  const hh = pad(date.getHours());
-  const min = pad(date.getMinutes());
-  return `Jivanlekh-backup-${yyyy}-${mm}-${dd}-${hh}${min}.json`;
+  return `JivanLekh-backup-${formatFilenameDateTimeStamp(date)}.json`;
 }

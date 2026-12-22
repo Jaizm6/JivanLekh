@@ -3,6 +3,7 @@ import {
   reportStorageFailure,
   writeLocalStorageVerified,
 } from './storageErrors';
+import { formatDate, formatDateTime } from './dateFormat';
 
 export interface NoteTemplateItem {
   id: string;
@@ -220,18 +221,8 @@ export function deleteCustomNoteTemplate(templateId: string): NoteTemplateItem[]
 
 export function hydrateTemplateTokens(raw: string): string {
   const now = new Date();
-  const dateStr = now.toLocaleDateString(undefined, {
-    day: '2-digit',
-    month: 'short',
-    year: 'numeric',
-  });
-  const dateTimeStr = now.toLocaleString(undefined, {
-    day: '2-digit',
-    month: 'short',
-    year: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-  });
+  const dateStr = formatDate(now);
+  const dateTimeStr = formatDateTime(now);
   return raw
     .replace(/\{\{date\}\}/gi, dateStr)
     .replace(/\{\{datetime\}\}/gi, dateTimeStr);

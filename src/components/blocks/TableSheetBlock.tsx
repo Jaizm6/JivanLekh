@@ -6,6 +6,7 @@ import React, {
   useRef,
   useState,
 } from 'react';
+import { formatDate, formatDateTime } from '../../lib/dateFormat';
 import {
   AlignCenter,
   AlignLeft,
@@ -1134,9 +1135,9 @@ function evaluateSheetFormulaInternal(
         return s.slice(start - 1, start - 1 + count);
       }
       case 'TODAY':
-        return new Date().toISOString().slice(0, 10);
+        return formatDate(new Date());
       case 'NOW':
-        return new Date().toLocaleString();
+        return formatDateTime(new Date());
       case 'ROW':
         return currentR + 1;
       case 'COLUMN':

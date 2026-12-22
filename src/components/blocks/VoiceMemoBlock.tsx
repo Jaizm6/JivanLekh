@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Mic, Square, Trash2 } from 'lucide-react';
+import { formatDateTime } from '../../lib/dateFormat';
 
 interface Props {
   label: string;
@@ -98,11 +99,7 @@ export function VoiceMemoBlock({
             typeof reader.result === 'string' ? reader.result : undefined;
           onSaveAudio({
             label:
-              label ||
-              `Voice Memo ${new Date().toLocaleTimeString([], {
-                hour: '2-digit',
-                minute: '2-digit',
-              })}`,
+              label || `Voice Memo ${formatDateTime(new Date())}`,
             audioDataUrl: dataUrl,
             durationSec: totalSec,
           });

@@ -51,13 +51,10 @@ import {
   normalizeTagName,
   type DuplicateTagGroup,
 } from '../lib/taxonomyUtils';
+import { formatDate } from '../lib/dateFormat';
 
 function formatDayMonthShort(iso: string | null | undefined): string {
-  if (!iso) return '—';
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return '—';
-  const month = d.toLocaleDateString(undefined, { month: 'short' });
-  return `${d.getDate()} ${month}`;
+  return formatDate(iso);
 }
 
 interface Props {

@@ -19,6 +19,7 @@ import {
   type WorkspaceBackupPreview,
 } from './backupExportImport';
 import { sha256Hex, stripDeviceOnlySettings } from './cryptoBackup';
+import { formatFilenameDateTimeStamp } from './dateFormat';
 import {
   getOrCreateSessionMasterKey,
   sealNoteForStorage,
@@ -565,14 +566,8 @@ export async function parseImportedBackupFile(
   return parseImportedWorkspaceBackup(fileText, password);
 }
 
-function formatSafetySnapshotFilename(date: Date = new Date()): string {
-  const pad = (n: number) => String(n).padStart(2, '0');
-  const y = date.getFullYear();
-  const m = pad(date.getMonth() + 1);
-  const d = pad(date.getDate());
-  const hh = pad(date.getHours());
-  const mm = pad(date.getMinutes());
-  return `Jivanlekh-safety-before-import-${y}-${m}-${d}-${hh}${mm}.json`;
+export function formatSafetySnapshotFilename(date: Date = new Date()): string {
+  return `JivanLekh-safety-before-import-${formatFilenameDateTimeStamp(date)}.json`;
 }
 
 /**

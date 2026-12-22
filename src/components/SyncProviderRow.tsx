@@ -11,6 +11,7 @@ import type {
 } from '../types/jivanlekh';
 import type { ProviderMeta } from '../lib/providerCatalog';
 import { ProviderLogo } from './ProviderLogos';
+import { formatDateRelative } from '../lib/dateFormat';
 
 interface Props {
   meta: ProviderMeta;
@@ -42,19 +43,7 @@ function formatRelativeTime(iso?: string | null): string {
 function formatBackupTime(iso: string): string {
   const dt = new Date(iso);
   if (Number.isNaN(dt.getTime())) return iso;
-  const pad = (n: number) => String(n).padStart(2, '0');
-  const hhmm = `${pad(dt.getHours())}:${pad(dt.getMinutes())}`;
-  const now = new Date();
-  const sameDay =
-    dt.getFullYear() === now.getFullYear() &&
-    dt.getMonth() === now.getMonth() &&
-    dt.getDate() === now.getDate();
-  if (sameDay) return hhmm;
-  const datePart = dt.toLocaleDateString(undefined, {
-    month: 'short',
-    day: 'numeric',
-  });
-  return `${datePart}, ${hhmm}`;
+  return formatDateRelative(dt, new Date(), { includeTime: true });
 }
 
 function needsSignIn(state: ProviderConnectionState): boolean {

@@ -332,7 +332,7 @@ export interface RemoteVaultMeta {
 export interface BackupSnapshotRecord {
   id: string;
   destinationId: BackupDestinationId;
-  filename: string; // Jivanlekh-backup-YYYY-MM-DD-HHmm.json
+  filename: string; // JivanLekh-backup-DD-MM-YYYY-HHmm.json (legacy YYYY-MM-DD also recognized)
   createdAt: string;
   contentHash: string;
   encrypted: boolean;

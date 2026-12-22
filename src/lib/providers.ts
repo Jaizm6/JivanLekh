@@ -24,6 +24,10 @@ import {
   type SyncDeserializeResult,
 } from './cryptoBackup';
 import {
+  formatFilenamePreciseStamp,
+  sortByTimestampDesc,
+} from './dateFormat';
+import {
   serializeEncryptedBackupFile,
   serializeWorkspaceBackupManifest,
 } from './backupExportImport';
@@ -592,21 +596,36 @@ export interface RemoteSyncArchiveResult {
   archiveName: string | null;
 }
 
-function formatSyncArchiveFilename(
+export function formatSyncArchiveFilename(
   syncBaseName: 'jivanlekh-sync',
   now = new Date()
 ): string {
-  const stamp = now.toISOString().replace(/[:.]/g, '-');
+  const stamp = formatFilenamePreciseStamp(now);
   return `${syncBaseName}.replaced-${stamp}.json`;
 }
 
-function isSyncArchiveFilename(
+export function isSyncArchiveFilename(
   name: string,
   syncBaseName: 'jivanlekh-sync'
 ): boolean {
+  if (!name.startsWith(`${syncBaseName}.replaced-`) || !name.endsWith('.json')) {
+    return false;
+  }
+  const stamp = name.slice(`${syncBaseName}.replaced-`.length, -'.json'.length);
+  // Recognize both new DD-MM-YYYY-HHmmss-SSS and legacy ISO YYYY-MM-DDTHH-mm-ss-SSSZ stamps
   return (
-    name.startsWith(`${syncBaseName}.replaced-`) && name.endsWith('.json')
+    /^\d{2}-\d{2}-\d{4}-\d{6}-\d{3}$/.test(stamp) ||
+    /^\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z$/i.test(stamp)
   );
+}
+
+/** Picks stale archives beyond keepCount using metadata timestamps (never filenames). */
+export function selectStaleArchivesByTimestamp<T>(
+  items: readonly T[],
+  getTimestampMs: (item: T) => number,
+  keepCount: number = MAX_REPLACED_SYNC_ARCHIVES
+): T[] {
+  return sortByTimestampDesc(items, getTimestampMs).slice(keepCount);
 }
 
 async function tryGoogleDriveSyncArchive(
@@ -645,17 +664,24 @@ async function tryGoogleDriveSyncArchive(
       `'${folderId}' in parents and name contains '${syncBaseName}.replaced-' and trashed=false`
     );
     const listRes = await fetch(
-      `https://www.googleapis.com/drive/v3/files?spaces=drive&q=${q}&orderBy=createdTime%20desc&fields=files(id,name)`,
+      `https://www.googleapis.com/drive/v3/files?spaces=drive&q=${q}&orderBy=createdTime%20desc&fields=files(id,name,createdTime,modifiedTime)`,
       { headers: { Authorization: `Bearer ${accessToken}` } }
     );
     if (listRes.ok) {
       const listJson = (await listRes.json()) as {
-        files?: { id: string; name: string }[];
+        files?: {
+          id: string;
+          name: string;
+          createdTime?: string;
+          modifiedTime?: string;
+        }[];
       };
-      const sorted = (listJson.files ?? [])
-        .filter((f) => isSyncArchiveFilename(f.name, syncBaseName))
-        .sort((a, b) => b.name.localeCompare(a.name));
-      const stale = sorted.slice(MAX_REPLACED_SYNC_ARCHIVES);
+      const matched = (listJson.files ?? []).filter((f) =>
+        isSyncArchiveFilename(f.name, syncBaseName)
+      );
+      const stale = selectStaleArchivesByTimestamp(matched, (f) =>
+        Date.parse(f.createdTime || f.modifiedTime || '')
+      );
       await Promise.all(
         stale.map((f) =>
           fetch(`https://www.googleapis.com/drive/v3/files/${f.id}`, {
@@ -706,16 +732,18 @@ async function tryDropboxArchiveSyncFile(
           '.tag'?: string;
           name: string;
           path_lower?: string;
+          server_modified?: string;
+          client_modified?: string;
         }>;
       };
-      const sorted = (listJson.entries ?? [])
-        .filter(
-          (entry) =>
-            entry['.tag'] === 'file' &&
-            isSyncArchiveFilename(entry.name, 'jivanlekh-sync')
-        )
-        .sort((a, b) => b.name.localeCompare(a.name));
-      const stale = sorted.slice(MAX_REPLACED_SYNC_ARCHIVES);
+      const matched = (listJson.entries ?? []).filter(
+        (entry) =>
+          entry['.tag'] === 'file' &&
+          isSyncArchiveFilename(entry.name, 'jivanlekh-sync')
+      );
+      const stale = selectStaleArchivesByTimestamp(matched, (entry) =>
+        Date.parse(entry.server_modified || entry.client_modified || '')
+      );
       await Promise.all(
         stale.map((entry) =>
           fetch('https://api.dropboxapi.com/2/files/delete_v2', {
@@ -802,19 +830,30 @@ async function tryLocalFolderArchiveSyncFile(): Promise<RemoteSyncArchiveResult>
   try {
     const ops = dirHandle as DirectoryHandleArchiveOps;
     if (ops.values && ops.removeEntry) {
-      const archiveNames: string[] = [];
+      const archiveEntries: Array<{ name: string; modifiedMs: number }> = [];
       for await (const entry of ops.values()) {
         if (
           entry.kind === 'file' &&
           isSyncArchiveFilename(entry.name, 'jivanlekh-sync')
         ) {
-          archiveNames.push(entry.name);
+          let modifiedMs = 0;
+          try {
+            const file = await (entry as FileSystemFileHandle).getFile();
+            modifiedMs = Number.isFinite(file.lastModified)
+              ? file.lastModified
+              : 0;
+          } catch {
+            modifiedMs = 0;
+          }
+          archiveEntries.push({ name: entry.name, modifiedMs });
         }
       }
-      const sorted = archiveNames.sort((a, b) => b.localeCompare(a));
-      const stale = sorted.slice(MAX_REPLACED_SYNC_ARCHIVES);
-      for (const oldName of stale) {
-        await ops.removeEntry(oldName);
+      const stale = selectStaleArchivesByTimestamp(
+        archiveEntries,
+        (e) => e.modifiedMs
+      );
+      for (const oldEntry of stale) {
+        await ops.removeEntry(oldEntry.name);
       }
     }
   } catch {

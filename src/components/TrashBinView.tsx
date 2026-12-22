@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Bell, BookOpen, FileText, RotateCcw, Trash2 } from 'lucide-react';
 import type { NotebookItem, NoteItem, ReminderItem } from '../types/jivanlekh';
 import { getRemainingTrashDays } from '../lib/syncMerge';
+import { formatDate } from '../lib/dateFormat';
 import { PageHeader } from './ui/PageHeader';
 
 interface Props {
@@ -181,9 +182,7 @@ export function TrashBinView({
                       )}
                       <p className="text-[11px] text-slate-400 dark:text-slate-500 tabular-nums mt-1">
                         Note · Deleted{' '}
-                        {note.deletedAt
-                          ? new Date(note.deletedAt).toLocaleDateString()
-                          : ''}
+                        {note.deletedAt ? formatDate(note.deletedAt) : ''}
                         {' · '}Auto-purges in {daysLeft}{' '}
                         {daysLeft === 1 ? 'day' : 'days'}
                       </p>

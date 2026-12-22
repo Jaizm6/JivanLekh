@@ -23,6 +23,7 @@ import { computeWorkspaceCounts } from '../lib/backupExportImport';
 import { SwipeableSheet } from './ui/SwipeableSheet';
 import { normalizeBackupPassword } from '../lib/cryptoBackup';
 import { buildSafeFileAccept } from '../lib/notesImporter';
+import { formatDateTime } from '../lib/dateFormat';
 import {
   WorkspaceBackupPreviewCard,
   type PendingEncryptedBackupFile,
@@ -373,7 +374,7 @@ export function RestoreSnapshotModal({
                         )}
                       </div>
                       <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">
-                        {new Date(snap.createdAt).toLocaleString()} ·{' '}
+                        {formatDateTime(snap.createdAt)} ·{' '}
                         {snap.itemCount} items · {formatBytes(snap.sizeBytes)}
                       </p>
                     </div>
@@ -432,7 +433,7 @@ export function RestoreSnapshotModal({
                     >
                       <div className="min-w-0">
                         <p className="text-xs font-medium text-slate-900 dark:text-slate-100 tabular-nums">
-                          {new Date(snap.createdAt).toLocaleString()}
+                          {formatDateTime(snap.createdAt)}
                         </p>
                         <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">
                           {noteCountLabel}

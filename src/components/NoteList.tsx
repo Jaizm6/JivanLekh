@@ -56,6 +56,7 @@ import {
   partitionPinnedAndRegularNotes,
   toLocalIsoDateKey,
 } from '../lib/taxonomyUtils';
+import { formatDate, formatWeekdayShort } from '../lib/dateFormat';
 import { M3Shape } from './M3Shape';
 import { NOTE_COLORS } from './Sidebar';
 import { PageHeader, type PageHeaderMenuSection } from './ui/PageHeader';
@@ -243,11 +244,7 @@ interface Props {
 }
 
 function formatDateCompact(iso: string): string {
-  const date = new Date(iso);
-  return date.toLocaleDateString(undefined, {
-    month: 'short',
-    day: 'numeric',
-  });
+  return formatDate(iso);
 }
 
 function getColorDot(color?: NoteColorId | null): string | null {
@@ -2964,12 +2961,8 @@ export const NoteList = React.memo(function NoteList({
               const readableSelectedDate = Number.isNaN(
                 selectedDateObj.getTime()
               )
-                ? selectedCalIso
-                : selectedDateObj.toLocaleDateString(undefined, {
-                    weekday: 'short',
-                    month: 'short',
-                    day: 'numeric',
-                  });
+                ? formatDate(selectedCalIso)
+                : `${formatWeekdayShort(selectedDateObj)} · ${formatDate(selectedCalIso)}`;
 
               return (
                 <div

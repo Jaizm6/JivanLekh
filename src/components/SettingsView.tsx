@@ -2104,22 +2104,14 @@ export function SettingsView({
                   />
                   <CardRow
                     title="Date Format"
-                    description="Preferred date layout across notes and reminders."
+                    description="Permanent DD-MM-YYYY format across the app, exports, logs, and filenames."
                     control={
-                      <select
-                        value={settings.dateDisplayFormat || 'DD-MM-YYYY'}
-                        onChange={(e) =>
-                          onUpdateSettings({
-                            dateDisplayFormat: e.target
-                              .value as WorkspaceSettings['dateDisplayFormat'],
-                          })
-                        }
-                        className="h-8 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs tabular-nums"
+                      <span
+                        data-testid="settings-date-format-badge"
+                        className="h-8 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-mono font-semibold inline-flex items-center tabular-nums text-slate-800 dark:text-slate-200"
                       >
-                        <option value="DD-MM-YYYY">DD-MM-YYYY</option>
-                        <option value="MM-DD-YYYY">MM-DD-YYYY</option>
-                        <option value="YYYY-MM-DD">YYYY-MM-DD</option>
-                      </select>
+                        DD-MM-YYYY
+                      </span>
                     }
                   />
                   <CardRow

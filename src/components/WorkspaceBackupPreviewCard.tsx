@@ -13,6 +13,7 @@ import {
   type WorkspaceBackupPreview,
 } from '../lib/backupExportImport';
 import { normalizeBackupPassword } from '../lib/cryptoBackup';
+import { formatDateTime } from '../lib/dateFormat';
 
 export interface PendingEncryptedBackupFile {
   filename: string;
@@ -148,7 +149,7 @@ export function WorkspaceBackupPreviewCard({
             <p className="text-[11px] font-mono text-slate-500 dark:text-slate-400 truncate mt-0.5">
               {preview.filename}
               {preview.createdAt
-                ? ` · ${new Date(preview.createdAt).toLocaleString()}`
+                ? ` · ${formatDateTime(preview.createdAt)}`
                 : ''}
             </p>
           </div>

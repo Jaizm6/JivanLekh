@@ -598,3 +598,61 @@
   - `src/lib/__tests__/part7eNotesListRedesign.test.tsx`
   - `src/lib/__tests__/part7gListSurfaceAndHeaderFit.test.tsx`
   - `docs/BUILD_LOG.md`
+
+## 22-12-2026 — PART 8A — Date format DD-MM-YYYY everywhere
+
+- **What changed**:
+  - Added permanent Rule 8 (`DD-MM-YYYY` everywhere for user-facing dates, exports, filenames, logs, diagnostics, reports, and `docs/BUILD_LOG.md`) to `GEMINI_RULES.md`. Stored data and machine formats (ISO timestamps, JSON keys, sync manifests) remain untouched.
+  - Created shared zero-dependency pure & bounded-LRU-cached formatter/parser `src/lib/dateFormat.ts` (`formatDate`, `formatTime`, `formatDateTime`, `formatDateRelative`, `parseUserDate`, `parseUserDateTime`, `formatIsoToDateInput`, `formatFilenameDateStamp`, `formatFilenameDateTimeStamp`, `formatFilenamePreciseStamp`, `isRecognizedBackupFilename`, `sortByTimestampDesc`, `setAppTimeFormat`, `getAppTimeFormat`). Respects user's `12h`/`24h` time setting; relative labels (`Today ·`, `Yesterday ·`) always accompany the full `DD-MM-YYYY` date.
+  - Created custom Sunday-first picker `src/components/ui/DateInputDDMMYYYY.tsx` (accepts `DD-MM-YYYY`, `DD/MM/YYYY`, `DD.MM.YYYY`; rejects impossible dates; never swaps day/month; emits `YYYY-MM-DD`) and replaced native `<input type="date">` (`MindMapBlock.tsx`) and `<input type="datetime-local">` (`RemindersView.tsx`).
+  - Audited and replaced every user-facing date display across note list rows, editor menus/properties/version history/updated line, notebooks & tags manager, weekly date strip & monthly popover (week stays Sunday-first), Day Notes calendar, clock card (`MON 21-12-2026`), reminders, conflict copies, backup & sync screens, diagnostics & logs, exports/imports, trash, templates, perf report, floating share card, `TableSheetBlock` (`TODAY`/`NOW`), `VoiceMemoBlock`, `SettingsView` (fixed `DD-MM-YYYY` badge), and `App.tsx` (synced `setAppTimeFormat`, day note titles, `$date$`/`$time$`).
+  - Switched generated filenames for backups, exports, safety snapshots, logs, and replaced sync archives to `DD-MM-YYYY`; kept recognition for legacy `YYYY-MM-DD` filenames; exported `formatSafetySnapshotFilename` from `src/lib/providerCatalog.ts`; updated `src/lib/providers.ts` (Google Drive, Dropbox, Local folder) to sort and retain sync archives strictly by metadata timestamps instead of filenames.
+  - Updated `formatNextScheduledBackup` in `src/components/sync/SyncBackupShared.tsx` to return `Next: <formatDateRelative(..., { includeTime: true })>` directly and removed unused `formatTime` import.
+  - Updated two intentional pre-existing display assertions to match the new permanent `DD-MM-YYYY` format:
+    - `src/lib/__tests__/clockCard.test.tsx`: `'MON 21 DECEMBER 2026'` → `'MON 21-12-2026'`.
+    - `src/lib/__tests__/taxonomyAndMdzPart7.test.tsx`: `/Updated\s+12\s+\w+\s+·\s+1 pinned/` → `/Updated\s+12-12-2026\s+·\s+1 pinned/`.
+  - Added `src/lib/__tests__/dateFormatPart8a.test.tsx` (9 tests) covering formatter edge cases (month ends, leap day, single digits, year boundaries, DST), `12h`/`24h` time respect, relative dates keeping full `DD-MM-YYYY`, cache speed, parser validation & no day/month swap, `DateInputDDMMYYYY` UI, filename generation & legacy recognition, metadata-timestamp retention, and a static scan verifying zero `toLocaleDateString`, `toLocaleTimeString`, `Intl.DateTimeFormat`, `type="date"`, `type="datetime-local"`, or `MM/DD/YYYY` placeholders in UI/lib code.
+- **Verification**:
+  - `npm test`: 197/197 passed (29 test files)
+  - `npx tsc --noEmit`: ok
+  - `npm run build` (`compile_applet` + `lint_applet`): ok
+  - Hygiene grep (`console.log(`, `TODO:`, `FIXME:`, `toLocaleDateString`, `toLocaleTimeString`, `Intl.DateTimeFormat`, `type="date"`, `type="datetime-local"`): 0 runtime matches (2 doc comments only).
+- **NOT DONE**: None.
+- **Files touched**:
+  - `GEMINI_RULES.md`
+  - `src/lib/dateFormat.ts`
+  - `src/components/ui/DateInputDDMMYYYY.tsx`
+  - `src/lib/taxonomyUtils.ts`
+  - `src/lib/cryptoBackup.ts`
+  - `src/lib/providerCatalog.ts`
+  - `src/lib/backupExportImport.ts`
+  - `src/lib/noteTemplates.ts`
+  - `src/lib/selfTest.ts`
+  - `src/lib/perf.ts`
+  - `src/lib/providers.ts`
+  - `src/types/jivanlekh.ts`
+  - `src/components/clock/clockConstants.ts`
+  - `src/components/clock/ClockCard.tsx`
+  - `src/components/NoteList.tsx`
+  - `src/components/NotebooksTagsManagerView.tsx`
+  - `src/components/ui/WeeklyDateStrip.tsx`
+  - `src/components/DayNotesCalendarView.tsx`
+  - `src/components/TrashBinView.tsx`
+  - `src/components/NotesImporterPanel.tsx`
+  - `src/components/WorkspaceBackupPreviewCard.tsx`
+  - `src/components/RestoreSnapshotModal.tsx`
+  - `src/components/FloatingPopupNote.tsx`
+  - `src/components/SyncProviderRow.tsx`
+  - `src/components/sync/SyncBackupShared.tsx`
+  - `src/components/DiagnosticsPanel.tsx`
+  - `src/components/RemindersView.tsx`
+  - `src/components/NoteEditor.tsx`
+  - `src/components/blocks/MindMapBlock.tsx`
+  - `src/components/blocks/TableSheetBlock.tsx`
+  - `src/components/blocks/VoiceMemoBlock.tsx`
+  - `src/components/SettingsView.tsx`
+  - `src/App.tsx`
+  - `src/lib/__tests__/clockCard.test.tsx`
+  - `src/lib/__tests__/taxonomyAndMdzPart7.test.tsx`
+  - `src/lib/__tests__/dateFormatPart8a.test.tsx`
+  - `docs/BUILD_LOG.md`

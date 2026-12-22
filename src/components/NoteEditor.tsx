@@ -127,6 +127,12 @@ import { NotebookCoverArt } from '../lib/notebookCovers';
 import { NOTE_COLORS } from './Sidebar';
 import { SwipeableToast } from './ui/SwipeableToast';
 import { popStarOrBadge } from '../utils/motion';
+import {
+  formatDate,
+  formatDateTime,
+  formatDateWithWeekday,
+  formatTime,
+} from '../lib/dateFormat';
 import type { BlockEditorHandle, MarkdownChangeMeta } from './BlockEditor';
 import {
   HISTORY_TYPING_IDLE_MS,
@@ -2717,13 +2723,7 @@ export const NoteEditor = React.memo(function NoteEditor({
                         Created
                       </div>
                       <div className="font-medium text-slate-700 dark:text-slate-200 tabular-nums truncate">
-                        {new Date(note.createdAt).toLocaleString([], {
-                          month: 'short',
-                          day: 'numeric',
-                          year: 'numeric',
-                          hour: '2-digit',
-                          minute: '2-digit',
-                        })}
+                        {formatDateTime(note.createdAt)}
                       </div>
                     </div>
                     <div className="min-w-0">
@@ -2731,13 +2731,7 @@ export const NoteEditor = React.memo(function NoteEditor({
                         Edited
                       </div>
                       <div className="font-medium text-slate-700 dark:text-slate-200 tabular-nums truncate">
-                        {new Date(note.updatedAt).toLocaleString([], {
-                          month: 'short',
-                          day: 'numeric',
-                          year: 'numeric',
-                          hour: '2-digit',
-                          minute: '2-digit',
-                        })}
+                        {formatDateTime(note.updatedAt)}
                       </div>
                     </div>
                   </div>
@@ -4371,33 +4365,19 @@ export const NoteEditor = React.memo(function NoteEditor({
                 const formats = [
                   {
                     label: 'Full Date',
-                    value: now.toLocaleDateString(undefined, {
-                      weekday: 'short',
-                      day: '2-digit',
-                      month: 'short',
-                      year: 'numeric',
-                    }),
+                    value: formatDateWithWeekday(now),
                   },
                   {
                     label: 'Date & Time',
-                    value: now.toLocaleString(undefined, {
-                      day: '2-digit',
-                      month: 'short',
-                      year: 'numeric',
-                      hour: '2-digit',
-                      minute: '2-digit',
-                    }),
+                    value: formatDateTime(now),
                   },
                   {
-                    label: 'ISO Date',
-                    value: now.toISOString().slice(0, 10),
+                    label: 'Date (DD-MM-YYYY)',
+                    value: formatDate(now),
                   },
                   {
                     label: 'Time Only',
-                    value: now.toLocaleTimeString(undefined, {
-                      hour: '2-digit',
-                      minute: '2-digit',
-                    }),
+                    value: formatTime(now),
                   },
                 ];
                 return formats.map((f) => (
@@ -5399,7 +5379,7 @@ export const NoteEditor = React.memo(function NoteEditor({
                 Created
               </div>
               <div className="font-medium text-slate-700 dark:text-slate-200 tabular-nums mt-0.5 truncate">
-                {new Date(note.createdAt).toLocaleDateString()}
+                {formatDate(note.createdAt)}
               </div>
             </div>
             <div className="min-w-0 overflow-hidden p-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
@@ -5407,7 +5387,7 @@ export const NoteEditor = React.memo(function NoteEditor({
                 Last Edited
               </div>
               <div className="font-medium text-slate-700 dark:text-slate-200 tabular-nums mt-0.5 truncate">
-                {new Date(note.updatedAt).toLocaleString()}
+                {formatDateTime(note.updatedAt)}
               </div>
             </div>
             <div className="min-w-0 overflow-hidden p-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
@@ -5726,7 +5706,7 @@ export const NoteEditor = React.memo(function NoteEditor({
                       }`}
                     >
                       <span className="truncate text-slate-700 dark:text-slate-300 tabular-nums">
-                        {new Date(rev.savedAt).toLocaleString()} · {rev.content.length} chars
+                        {formatDateTime(rev.savedAt)} · {rev.content.length} chars
                       </span>
                       <div className="flex items-center gap-2.5 shrink-0">
                         <button
@@ -5763,7 +5743,7 @@ export const NoteEditor = React.memo(function NoteEditor({
               <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
                 <div className="px-3 py-1.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2 text-[11px] bg-slate-100/70 dark:bg-slate-950/70">
                   <span className="font-semibold text-slate-700 dark:text-slate-200">
-                    Diff: Revision ({new Date(diffTarget.savedAt).toLocaleTimeString()}) vs Current
+                    Diff: Revision ({formatDateTime(diffTarget.savedAt)}) vs Current
                   </span>
                   <button
                     type="button"
@@ -6052,7 +6032,7 @@ export const NoteEditor = React.memo(function NoteEditor({
             }`}
           >
             <span className="tabular-nums">
-              Updated {new Date(note.updatedAt).toLocaleString()}
+              Updated {formatDateTime(note.updatedAt)}
             </span>
 
             {note.tags.map((t) => {

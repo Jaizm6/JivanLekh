@@ -354,7 +354,7 @@ export const ClockCard = React.memo(function ClockCard({
               {display.weekdayText}
             </tspan>
             <tspan data-testid="clock-date-daymonth" fill={CLOCK_COLORS.NAVY}>
-              {` ${display.dayMonthText} `}
+              {` ${display.dayMonthText}`}
             </tspan>
             <tspan data-testid="clock-date-year" fill={CLOCK_COLORS.GREEN}>
               {display.yearText}

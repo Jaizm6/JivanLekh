@@ -18,6 +18,7 @@ import type {
   TagItem,
 } from '../types/jivanlekh';
 import { TagAutocompleteInput } from './ui/TagAutocompleteInput';
+import { formatDateTime } from '../lib/dateFormat';
 import {
   buildSafeFileAccept,
   estimateImportQuotaImpact,
@@ -1059,7 +1060,7 @@ export function NotesImporterPanel({
                     {batch.noteCount} note{batch.noteCount === 1 ? '' : 's'} imported
                   </p>
                   <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                    {new Date(batch.importedAt).toLocaleString()}
+                    {formatDateTime(batch.importedAt)}
                   </p>
                 </div>
                 <button

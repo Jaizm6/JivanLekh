@@ -13,6 +13,7 @@ import {
   StickyNote,
   X,
 } from 'lucide-react';
+import { formatDate } from '../lib/dateFormat';
 import type { NoteItem } from '../types/jivanlekh';
 import { stripInlineFormatting } from '../lib/inlineRichText';
 import {
@@ -175,11 +176,7 @@ export function exportNoteAsShareCardPng(options: {
   // Meta kicker (Notebook · Date)
   ctx.font = '600 12px "DM Sans", system-ui, sans-serif';
   ctx.fillStyle = p.mutedFg;
-  const dateLabel = new Date(updatedAt).toLocaleDateString(undefined, {
-    year: 'numeric',
-    month: 'short',
-    day: 'numeric',
-  });
+  const dateLabel = formatDate(updatedAt);
   const tagText = tags.length > 0 ? ` · ${tags.map((t) => `#${t}`).join(' ')}` : '';
   ctx.fillText(
     `${notebookName} · ${dateLabel}${tagText}`.slice(0, 82),

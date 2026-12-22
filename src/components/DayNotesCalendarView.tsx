@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import type { NoteItem, ReminderItem } from '../types/jivanlekh';
 import { formatLocalIsoDate, toLocalIsoDateKey } from '../lib/taxonomyUtils';
+import { formatDate, formatTime } from '../lib/dateFormat';
 import { PageHeader } from './ui/PageHeader';
 
 interface Props {
@@ -130,7 +131,7 @@ export function DayNotesCalendarView({
           label: 'Today',
           icon: <Sparkles className="w-3.5 h-3.5" />,
           onClick: () => onOpenOrCreateDayNote(todayIso),
-          ariaLabel: `Open today (${todayIso})`,
+          ariaLabel: `Open today (${formatDate(todayIso)})`,
         }}
         menuSections={[
           {
@@ -314,7 +315,7 @@ export function DayNotesCalendarView({
                 Selected Date
               </span>
               <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100 mt-0.5">
-                {selectedIso}
+                {formatDate(selectedIso)}
               </h3>
             </div>
 
@@ -348,7 +349,7 @@ export function DayNotesCalendarView({
             </div>
           ) : (
             <p className="text-xs text-slate-400">
-              No dedicated Day Note created for {selectedIso} yet. Click
+              No dedicated Day Note created for {formatDate(selectedIso)} yet. Click
               &ldquo;Create Day Note&rdquo; to generate a structured daily
               template with tasks and logs.
             </p>
@@ -389,7 +390,7 @@ export function DayNotesCalendarView({
           {/* Notes created on this date */}
           <div className="space-y-1.5 pt-2 border-t border-slate-100 dark:border-slate-800">
             <div className="text-[10.5px] font-bold uppercase tracking-wider text-slate-400">
-              Notes Created on {selectedIso} ({selectedDayNotes.length})
+              Notes Created on {formatDate(selectedIso)} ({selectedDayNotes.length})
             </div>
             {selectedDayNotes.length === 0 ? (
               <p className="text-xs text-slate-400">No notes created on this day.</p>
@@ -405,10 +406,7 @@ export function DayNotesCalendarView({
                     {n.title || 'Untitled Note'}
                   </span>
                   <span className="text-[10px] font-mono text-slate-400 shrink-0">
-                    {new Date(n.createdAt).toLocaleTimeString([], {
-                      hour: '2-digit',
-                      minute: '2-digit',
-                    })}
+                    {formatTime(n.createdAt)}
                   </span>
                 </button>
               ))

@@ -2,6 +2,9 @@ import React, { useState } from 'react';
 import { Bell, CheckCircle2, Circle, Plus, Repeat, Trash2 } from 'lucide-react';
 import type { NoteItem, ReminderItem } from '../types/jivanlekh';
 import { PageHeader } from './ui/PageHeader';
+import { DateInputDDMMYYYY } from './ui/DateInputDDMMYYYY';
+import { formatDateTime } from '../lib/dateFormat';
+import { formatLocalIsoDate } from '../lib/taxonomyUtils';
 
 interface Props {
   reminders: ReminderItem[];
@@ -27,13 +30,17 @@ export function RemindersView({
   onOpenLinkedNote,
 }: Props) {
   const [title, setTitle] = useState('');
-  const [dueAt, setDueAt] = useState(() => {
+  const [dueDateIso, setDueDateIso] = useState(() => {
     const d = new Date(Date.now() + 3600_000 * 2);
     d.setMinutes(0, 0, 0);
-    return new Date(d.getTime() - d.getTimezoneOffset() * 60000)
-      .toISOString()
-      .slice(0, 16);
+    return formatLocalIsoDate(d);
   });
+  const [dueTime, setDueTime] = useState(() => {
+    const d = new Date(Date.now() + 3600_000 * 2);
+    d.setMinutes(0, 0, 0);
+    return `${String(d.getHours()).padStart(2, '0')}:00`;
+  });
+  const [dateError, setDateError] = useState<string | null>(null);
   const [repeat, setRepeat] = useState<ReminderItem['repeat']>('none');
   const [noteId, setNoteId] = useState<string>('');
   const [searchQuery, setSearchQuery] = useState('');
@@ -45,10 +52,28 @@ export function RemindersView({
     e.preventDefault();
     const cleaned = title.trim();
     if (!cleaned) return;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(dueDateIso)) {
+      setDateError('Enter a valid date (DD-MM-YYYY).');
+      return;
+    }
+    const timeMatch = /^(\d{2}):(\d{2})$/.exec(dueTime.trim());
+    const hh = timeMatch ? Number(timeMatch[1]) : 9;
+    const mm = timeMatch ? Number(timeMatch[2]) : 0;
+    if (!timeMatch || hh > 23 || mm > 59) {
+      setDateError('Enter a valid time (HH:MM, 00:00–23:59).');
+      return;
+    }
+    const [y, m, d] = dueDateIso.split('-').map(Number);
+    const localDue = new Date(y, m - 1, d, hh, mm, 0, 0);
+    if (Number.isNaN(localDue.getTime())) {
+      setDateError('Enter a valid date and time.');
+      return;
+    }
+    setDateError(null);
     onCreateReminder({
       title: cleaned,
       noteId: noteId || null,
-      dueAt: new Date(dueAt).toISOString(),
+      dueAt: localDue.toISOString(),
       repeat,
     });
     setTitle('');
@@ -135,12 +160,31 @@ export function RemindersView({
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-            <input
-              type="datetime-local"
-              value={dueAt}
-              onChange={(e) => setDueAt(e.target.value)}
-              className="h-8.5 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-mono text-slate-800 dark:text-slate-200"
-            />
+            <div className="flex items-center gap-1.5 min-w-0">
+              <DateInputDDMMYYYY
+                value={dueDateIso}
+                onChange={(nextIso) => {
+                  setDueDateIso(nextIso);
+                  if (nextIso) setDateError(null);
+                }}
+                ariaLabel="Reminder date (DD-MM-YYYY)"
+                testId="reminder-date-input"
+                className="flex-1 min-w-0"
+              />
+              <input
+                type="text"
+                inputMode="numeric"
+                aria-label="Reminder time (HH:MM)"
+                data-testid="reminder-time-input"
+                value={dueTime}
+                placeholder="HH:MM"
+                onChange={(e) => {
+                  setDueTime(e.target.value);
+                  setDateError(null);
+                }}
+                className="w-[70px] h-8.5 px-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-mono tabular-nums text-slate-800 dark:text-slate-200 shrink-0"
+              />
+            </div>
             <select
               value={repeat}
               onChange={(e) => setRepeat(e.target.value as ReminderItem['repeat'])}
@@ -164,6 +208,11 @@ export function RemindersView({
               ))}
             </select>
           </div>
+          {dateError && (
+            <p className="text-[11px] font-medium text-rose-600 dark:text-rose-400">
+              {dateError}
+            </p>
+          )}
         </form>
 
         {/* Reminders List */}
@@ -220,7 +269,7 @@ export function RemindersView({
                               : 'text-slate-500 dark:text-slate-400'
                           }
                         >
-                          {new Date(rem.dueAt).toLocaleString()}
+                          {formatDateTime(rem.dueAt)}
                         </span>
                         {rem.repeat !== 'none' && (
                           <span className="inline-flex items-center gap-1 text-slate-500 dark:text-slate-400">

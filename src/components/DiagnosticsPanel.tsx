@@ -11,6 +11,10 @@ import {
 } from 'lucide-react';
 import { APP_VERSION } from '../lib/appConfig';
 import {
+  formatDateTime,
+  formatFilenameDateStamp,
+} from '../lib/dateFormat';
+import {
   clearAppLogs,
   detectAppPlatform,
   exportAppLogsJson,
@@ -57,15 +61,7 @@ function formatBytes(bytes: number): string {
 }
 
 function formatTime(ms: number): string {
-  try {
-    return new Date(ms).toLocaleTimeString([], {
-      hour: '2-digit',
-      minute: '2-digit',
-      second: '2-digit',
-    });
-  } catch {
-    return '';
-  }
+  return formatDateTime(ms, { seconds: true });
 }
 
 export interface DiagnosticsPanelProps {
@@ -168,7 +164,7 @@ export function DiagnosticsPanel({
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `jivanlekh-logs-v${APP_VERSION}.json`;
+      a.download = `jivanlekh-logs-v${APP_VERSION}-${formatFilenameDateStamp()}.json`;
       document.body.appendChild(a);
       a.click();
       a.remove();

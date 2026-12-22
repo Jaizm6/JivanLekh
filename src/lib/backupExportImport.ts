@@ -16,6 +16,7 @@ import {
   stripUnreadableNoteFields,
   unsealNoteFromStorage,
 } from './cryptoXChaCha';
+import { formatDate, formatFilenameDateStamp } from './dateFormat';
 
 // ============================================================================
 // 1. CANONICAL SCHEMAS & TYPES
@@ -268,8 +269,8 @@ export function triggerBlobDownload(blob: Blob, filename: string): void {
  */
 export function exportWorkspaceAsJsonFile(workspace: JivanlekhWorkspaceData): string {
   const now = new Date();
-  const dateStamp = now.toISOString().slice(0, 10);
-  const filename = `Jivanlekh-export-${dateStamp}.json`;
+  const dateStamp = formatFilenameDateStamp(now);
+  const filename = `JivanLekh-export-${dateStamp}.json`;
   const { plaintextJson } = serializeWorkspaceBackupManifest(
     workspace,
     'manual_export',
@@ -294,8 +295,8 @@ export async function exportWorkspaceAsEncryptedFile(
     throw new Error('Enter a passphrase to encrypt the XChaCha20-Poly1305 backup export.');
   }
   const now = new Date();
-  const dateStamp = now.toISOString().slice(0, 10);
-  const filename = `Jivanlekh-encrypted-${dateStamp}.jlbackup.json`;
+  const dateStamp = formatFilenameDateStamp(now);
+  const filename = `JivanLekh-encrypted-${dateStamp}.jlbackup.json`;
   const { plaintextJson } = serializeWorkspaceBackupManifest(
     workspace,
     'manual_export',
@@ -318,8 +319,8 @@ export async function exportWorkspaceAsEncryptedFile(
  * Exports unlocked active notes as a single combined Markdown document (`.md`).
  */
 export function exportNotesAsMarkdownBundleFile(notes: NoteItem[]): string {
-  const dateStamp = new Date().toISOString().slice(0, 10);
-  const filename = `Jivanlekh-notes-${dateStamp}.md`;
+  const dateStamp = formatFilenameDateStamp(new Date());
+  const filename = `JivanLekh-notes-${dateStamp}.md`;
   const bundle = notes
     .filter((n) => !n.locked && !n.deletedAt && !n.unreadable)
     .map((n) => {
@@ -427,8 +428,8 @@ export async function exportWorkspaceAsMarkdownZipFile(
     zip.file(candidatePath, mdContent);
   }
 
-  const dateStamp = new Date().toISOString().slice(0, 10);
-  const filename = `Jivanlekh-markdown-archive-${dateStamp}.zip`;
+  const dateStamp = formatFilenameDateStamp(new Date());
+  const filename = `JivanLekh-markdown-archive-${dateStamp}.zip`;
   const blob = await zip.generateAsync({
     type: 'blob',
     compression: 'DEFLATE',
@@ -680,7 +681,7 @@ export async function buildWorkspaceMdzArchive(
   const indexLines: string[] = [
     '# JivanLekh Notes Export',
     '',
-    `Exported ${activeNotes.length} unlocked note${activeNotes.length === 1 ? '' : 's'} on ${new Date().toISOString().slice(0, 10)}.`,
+    `Exported ${activeNotes.length} unlocked note${activeNotes.length === 1 ? '' : 's'} on ${formatDate(new Date())}.`,
     '',
   ];
   for (const [nbName, entries] of catalogByNotebook.entries()) {
@@ -706,8 +707,8 @@ export async function buildWorkspaceMdzArchive(
   };
   zip.file('manifest.json', JSON.stringify(manifest, null, 2));
 
-  const dateStamp = nowIso.slice(0, 10);
-  const filename = `Jivanlekh-notes-${dateStamp}.mdz`;
+  const dateStamp = formatFilenameDateStamp(new Date(nowIso));
+  const filename = `JivanLekh-notes-${dateStamp}.mdz`;
   const blob = await zip.generateAsync({
     type: 'blob',
     compression: 'DEFLATE',

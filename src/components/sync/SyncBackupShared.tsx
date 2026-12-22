@@ -33,6 +33,10 @@ import {
   type ProviderMeta,
 } from '../../lib/providerCatalog';
 import { SyncProviderRow } from '../SyncProviderRow';
+import {
+  formatDateRelative,
+  formatDateTime,
+} from '../../lib/dateFormat';
 
 export type StatusTone = 'green' | 'amber' | 'red';
 
@@ -183,21 +187,11 @@ export function getLastBackupInfo(
     return { atIso: null, place: null, timeText: 'No backup yet' };
   }
   const dt = new Date(latest.atIso);
-  const pad = (n: number) => String(n).padStart(2, '0');
-  const hhmm = `${pad(dt.getHours())}:${pad(dt.getMinutes())}`;
   const now = new Date();
-  const sameDay =
-    dt.getFullYear() === now.getFullYear() &&
-    dt.getMonth() === now.getMonth() &&
-    dt.getDate() === now.getDate();
-  const datePart = sameDay
-    ? 'Today'
-    : dt.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
-
   return {
     atIso: latest.atIso,
     place: latest.place,
-    timeText: `${datePart} ${hhmm}`,
+    timeText: formatDateRelative(dt, now, { includeTime: true }),
   };
 }
 
@@ -206,9 +200,7 @@ export function formatNextScheduledBackup(backupRules: BackupRulesConfig): strin
   if (backupRules.nextScheduledBackupAt) {
     const dt = new Date(backupRules.nextScheduledBackupAt);
     if (!Number.isNaN(dt.getTime())) {
-      const pad = (n: number) => String(n).padStart(2, '0');
-      const hhmm = `${pad(dt.getHours())}:${pad(dt.getMinutes())}`;
-      return `Next: ${hhmm}`;
+      return `Next: ${formatDateRelative(dt, new Date(), { includeTime: true })}`;
     }
   }
   if (backupRules.schedule === '24h') {
@@ -602,7 +594,7 @@ export function SyncBackupAttentionList({
                     >
                       <span className="truncate">
                         [Conflict Copy] {conf.title} ·{' '}
-                        {new Date(conf.detectedAt).toLocaleString()}
+                        {formatDateTime(conf.detectedAt)}
                       </span>
                       {onOpenConflictNote && (
                         <button

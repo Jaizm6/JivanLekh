@@ -227,6 +227,11 @@ import {
   resolveSkinFromLegacyPresetId,
 } from './lib/themeSkins';
 import { applyPerformanceModeToDocument } from './utils/motion';
+import {
+  formatDate,
+  formatTime,
+  setAppTimeFormat,
+} from './lib/dateFormat';
 
 function hasRealNoteChange(base: NoteItem, patch: Partial<NoteItem>): boolean {
   for (const key of Object.keys(patch) as (keyof NoteItem)[]) {
@@ -1303,6 +1308,10 @@ function AppWorkspace({
   useEffect(() => {
     applyPerformanceModeToDocument(workspace.settings?.performanceMode ?? 'auto');
   }, [workspace.settings?.performanceMode]);
+
+  useEffect(() => {
+    setAppTimeFormat(workspace.settings?.dateFormat === '24h' ? '24h' : '12h');
+  }, [workspace.settings?.dateFormat]);
 
   useEffect(() => {
     applyAppLogoFavicon(workspace.settings?.appLogoId);
@@ -2728,27 +2737,13 @@ function AppWorkspace({
       }
 
       const nowIso = new Date().toISOString();
-      const [yyyy, mm, dd] = isoDate.split('-');
-      const monthNames = [
-        'Jan',
-        'Feb',
-        'Mar',
-        'Apr',
-        'May',
-        'Jun',
-        'Jul',
-        'Aug',
-        'Sep',
-        'Oct',
-        'Nov',
-        'Dec',
-      ];
-      const monthLabel = monthNames[Math.max(0, Number(mm) - 1)] || mm;
+      const [yyyy, mm] = isoDate.split('-');
+      const displayDate = formatDate(isoDate);
       const dayNote: NoteItem = {
         id: `note_day_${isoDate}_${Date.now().toString(36)}`,
-        title: `${isoDate} · Daily Journal (${monthLabel} ${Number(dd)}, ${yyyy})`,
+        title: `${isoDate} · Daily Journal (${displayDate})`,
         content: [
-          `# Daily Journal — ${monthLabel} ${Number(dd)}, ${yyyy}`,
+          `# Daily Journal — ${displayDate}`,
           '',
           '## Top Priorities',
           '- [ ] Key focus for today',
@@ -2786,11 +2781,8 @@ function AppWorkspace({
     const fmt = workspace.settings?.defaultTitleFormat?.trim() || '';
     const defaultTitle = fmt
       ? fmt
-          .replace(/\$date\$/gi, now.toLocaleDateString())
-          .replace(
-            /\$time\$/gi,
-            now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-          )
+          .replace(/\$date\$/gi, formatDate(now))
+          .replace(/\$time\$/gi, formatTime(now))
       : '';
     const newNote: NoteItem = {
       id: `note_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,

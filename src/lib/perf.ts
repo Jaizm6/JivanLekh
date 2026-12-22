@@ -1,3 +1,5 @@
+import { formatDateTime } from './dateFormat';
+
 export const PERF_STORAGE_KEY = 'jl_perf';
 
 export interface PerfTimingEntry {
@@ -289,7 +291,7 @@ export function formatPerfDiagnosticsReport(): string {
     for (const t of snap.slowestTimings.slice(0, 20)) {
       const detail = t.detail ? ` [${t.detail}]` : '';
       lines.push(
-        `${t.durationMs.toFixed(2)}ms  ${t.label}${detail}  (${new Date(t.at).toLocaleTimeString()})`
+        `${t.durationMs.toFixed(2)}ms  ${t.label}${detail}  (${formatDateTime(t.at, { seconds: true })})`
       );
     }
   }
@@ -302,7 +304,7 @@ export function formatPerfDiagnosticsReport(): string {
   } else {
     for (const lt of snap.longTasks.slice(0, 20)) {
       lines.push(
-        `${lt.durationMs.toFixed(2)}ms  ${lt.name} @ +${lt.startTime.toFixed(0)}ms  (${new Date(lt.at).toLocaleTimeString()})`
+        `${lt.durationMs.toFixed(2)}ms  ${lt.name} @ +${lt.startTime.toFixed(0)}ms  (${formatDateTime(lt.at, { seconds: true })})`
       );
     }
   }

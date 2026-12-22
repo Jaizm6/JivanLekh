@@ -15,6 +15,7 @@ import { getSnapshotStore, type SnapshotStore } from './snapshotStore';
 import { measureLocalStorageUsage } from './storage';
 import { writeLocalStorageVerified } from './storageErrors';
 import { createWorkspaceAutosaveController } from './workspaceAutosave';
+import { formatDateTime } from './dateFormat';
 
 export const SELF_TEST_STORAGE_KEY = 'jivanlekh_selftest_tmp_v1';
 export const SELF_TEST_IDB_NAME = 'jivanlekh_selftest_db_v1';
@@ -512,7 +513,7 @@ export function formatGeminiDiagnosticReport(params: {
     '== Environment ==',
     `Version: ${params.appVersion}`,
     `Platform: ${platform}`,
-    `Captured: ${new Date().toISOString()}`,
+    `Captured: ${formatDateTime(new Date(), { seconds: true })}`,
     '',
     '== Self-Test Result ==',
   ];
@@ -535,7 +536,7 @@ export function formatGeminiDiagnosticReport(params: {
     lines.push('(No log entries recorded)');
   } else {
     for (const entry of recentLogs) {
-      const ts = new Date(entry.time).toISOString();
+      const ts = formatDateTime(entry.time, { seconds: true });
       const metrics = entry.fields
         ? ` ${JSON.stringify(entry.fields)}`
         : '';

@@ -1,4 +1,5 @@
 import type { NotebookItem, NoteItem, TagItem } from '../types/jivanlekh';
+import { formatDate } from './dateFormat';
 
 const DEFAULT_WORKSPACE_ID = 'ws_default';
 
@@ -34,16 +35,10 @@ export function toLocalIsoDateKey(
 }
 
 /**
- * Formats a short readable date in the user's local locale (e.g. "12 Dec").
+ * Formats a date in the permanent DD-MM-YYYY format (e.g. "22-12-2026").
  */
 export function formatShortLocalDate(iso: string | null | undefined): string {
-  if (!iso) return '—';
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return '—';
-  return d.toLocaleDateString(undefined, {
-    day: 'numeric',
-    month: 'short',
-  });
+  return formatDate(iso);
 }
 
 export function normalizeTagName(raw: string): string {

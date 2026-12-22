@@ -353,7 +353,7 @@ describe('ClockCard geometry, typography, equal-arc ticks & hand clearance', () 
     const dateText = container.querySelector('[data-testid="clock-date"]') as SVGTextElement;
     expect(dateText.getAttribute('y')).toBe(String(DATE_ROW_LAYOUT.baselineY));
     expect(dateText.getAttribute('textLength')).toBe(String(DATE_ROW_LAYOUT.textLength));
-    expect(dateText.textContent).toBe('MON 21 DECEMBER 2026');
+    expect(dateText.textContent).toBe('MON 21-12-2026');
     expect(container.querySelector('[data-testid="clock-date-weekday"]')?.getAttribute('fill')).toBe(CLOCK_COLORS.RED);
     expect(container.querySelector('[data-testid="clock-date-daymonth"]')?.getAttribute('fill')).toBe(CLOCK_COLORS.NAVY);
     expect(container.querySelector('[data-testid="clock-date-year"]')?.getAttribute('fill')).toBe(CLOCK_COLORS.GREEN);

@@ -137,20 +137,6 @@ export const WEEK_STRIP_LAYOUT = {
 } as const;
 
 const WEEKDAY_SHORT_UPPER = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'] as const;
-const MONTH_UPPER = [
-  'JANUARY',
-  'FEBRUARY',
-  'MARCH',
-  'APRIL',
-  'MAY',
-  'JUNE',
-  'JULY',
-  'AUGUST',
-  'SEPTEMBER',
-  'OCTOBER',
-  'NOVEMBER',
-  'DECEMBER',
-] as const;
 
 function superellipsePointAtPhi(halfSize: number, phi: number): [number, number] {
   const s = Math.sin(phi);
@@ -354,10 +340,12 @@ export function buildClockDisplayData(now: Date): ClockDisplayData {
   const day = now.getDate();
   const dow = now.getDay();
 
+  const dd = String(day).padStart(2, '0');
+  const mm = String(monthIdx + 1).padStart(2, '0');
   const weekdayText = WEEKDAY_SHORT_UPPER[dow];
-  const dayMonthText = `${day} ${MONTH_UPPER[monthIdx]}`;
+  const dayMonthText = `${dd}-${mm}-`;
   const yearText = String(year);
-  const fullDateText = `${weekdayText} ${dayMonthText} ${yearText}`;
+  const fullDateText = `${weekdayText} ${dayMonthText}${yearText}`;
 
   const handAngles = computeHandAngles(h24, m, s);
 

@@ -404,7 +404,7 @@ describe('Part 7 — Notebooks, tags, note list & calendar fixes', () => {
       expect(row).toBeTruthy();
       expect(row!.textContent).toContain('Field Notes');
       expect(row!.textContent).toContain('1 pinned');
-      expect(row!.textContent).toMatch(/Updated\s+12\s+\w+\s+·\s+1 pinned/);
+      expect(row!.textContent).toMatch(/Updated\s+12-12-2026\s+·\s+1 pinned/);
       expect(row!.textContent).toContain('2');
 
       const openBtn = container.querySelector(
