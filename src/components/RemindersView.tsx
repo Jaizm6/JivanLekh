@@ -19,6 +19,7 @@ interface Props {
   onSoftDeleteReminder: (id: string) => void;
   onOpenLinkedNote: (noteId: string) => void;
   onBack?: () => void;
+  headerSlotEl?: HTMLElement | null;
 }
 
 export function RemindersView({
@@ -28,6 +29,7 @@ export function RemindersView({
   onToggleReminder,
   onSoftDeleteReminder,
   onOpenLinkedNote,
+  headerSlotEl = null,
 }: Props) {
   const [title, setTitle] = useState('');
   const [dueDateIso, setDueDateIso] = useState(() => {
@@ -92,49 +94,63 @@ export function RemindersView({
       return Date.parse(a.dueAt) - Date.parse(b.dueAt);
     });
 
+  const headerNode = (
+    <PageHeader
+      compactSingleRow
+      portalTarget={headerSlotEl}
+      title="Reminders"
+      count={sorted.length}
+      search={{
+        value: searchQuery,
+        onChange: setSearchQuery,
+        placeholder: 'Search reminders',
+        ariaLabel: 'Search reminders',
+      }}
+      menuAriaLabel="Reminders options"
+      menuSections={[
+        {
+          id: 'show',
+          label: 'Show',
+          items: (
+            [
+              { id: 'all', label: 'All' },
+              { id: 'pending', label: 'Pending' },
+              { id: 'completed', label: 'Completed' },
+            ] as const
+          ).map((opt) => ({
+            id: `show_${opt.id}`,
+            label: opt.label,
+            role: 'menuitemradio' as const,
+            checked: statusFilter === opt.id,
+            onSelect: () => setStatusFilter(opt.id),
+          })),
+        },
+      ]}
+    />
+  );
+
   return (
     <div className="flex-1 flex flex-col min-w-0 h-full overflow-y-auto jl-panel-bg">
+      {headerSlotEl ? (
+        headerNode
+      ) : (
+        <div className="px-2.5 h-12 flex items-center border-b border-[var(--jl-outline-variant)] shrink-0 sticky top-0 z-30 jl-panel-bg">
+          {headerNode}
+        </div>
+      )}
       <div className="max-w-3xl w-full mx-auto flex flex-col">
-        <PageHeader
-          title="Reminders"
-          count={sorted.length}
-          subtitle="Time-based reminders linked to notes."
-          search={{
-            value: searchQuery,
-            onChange: setSearchQuery,
-            placeholder: 'Search reminders',
-            ariaLabel: 'Search reminders',
-          }}
-          activeFilter={
-            statusFilter !== 'all'
-              ? {
-                  label: statusFilter === 'pending' ? 'Pending' : 'Completed',
-                  onClear: () => setStatusFilter('all'),
-                }
-              : null
-          }
-          menuAriaLabel="Reminders options"
-          menuSections={[
-            {
-              id: 'show',
-              label: 'Show',
-              items: (
-                [
-                  { id: 'all', label: 'All' },
-                  { id: 'pending', label: 'Pending' },
-                  { id: 'completed', label: 'Completed' },
-                ] as const
-              ).map((opt) => ({
-                id: `show_${opt.id}`,
-                label: opt.label,
-                role: 'menuitemradio' as const,
-                checked: statusFilter === opt.id,
-                onSelect: () => setStatusFilter(opt.id),
-              })),
-            },
-          ]}
-        />
-
+        {statusFilter !== 'all' && (
+          <div className="px-3.5 sm:px-5 pt-2 flex items-center">
+            <button
+              type="button"
+              onClick={() => setStatusFilter('all')}
+              className="h-7 px-2.5 rounded-full jl-tonal-chip border text-xs font-semibold inline-flex items-center gap-1"
+            >
+              <span>{statusFilter === 'pending' ? 'Pending' : 'Completed'}</span>
+              <span aria-hidden="true">×</span>
+            </button>
+          </div>
+        )}
         <div className="px-3.5 sm:px-5 py-4 space-y-5">
         {/* Add Reminder Form */}
         <form

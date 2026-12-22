@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ArrowLeft,
   BookOpen,
   Folder,
   Lock,
@@ -40,6 +39,7 @@ export interface JournalViewProps {
   onCreateEntry: (dateKey?: string) => void;
   onOpenQuickLog: () => void;
   onBack: () => void;
+  headerSlotEl?: HTMLElement | null;
 }
 
 const COLOR_BAR_HEX: Record<NoteColorId, string> = {
@@ -102,7 +102,8 @@ export function JournalView({
   onOpenEntry,
   onCreateEntry,
   onOpenQuickLog,
-  onBack,
+  onBack: _onBack,
+  headerSlotEl = null,
 }: JournalViewProps) {
   const [searchQuery, setSearchQuery] = useState('');
   const [typeFilter, setTypeFilter] = useState<'all' | JournalEntryType>('all');
@@ -322,66 +323,77 @@ export function JournalView({
     );
   };
 
+  const journalHeaderNode = (
+    <PageHeader
+      compactSingleRow
+      portalTarget={headerSlotEl}
+      title="Journal"
+      count={totalFilteredEntries}
+      primaryActionDisplay="responsive-pill"
+      primaryAction={{
+        label: 'New entry',
+        shortLabel: 'New',
+        icon: <Plus className="w-4 h-4 stroke-[2.2]" />,
+        onClick: () => onCreateEntry(todayDateKey),
+        ariaLabel: 'New journal entry for today',
+      }}
+      search={{
+        value: searchQuery,
+        onChange: setSearchQuery,
+        placeholder: 'Search journal entries, tags, or dates…',
+        ariaLabel: 'Search journal entries',
+      }}
+      menuAriaLabel="Journal options"
+      menuSections={[
+        {
+          id: 'actions',
+          label: 'Actions',
+          items: [
+            {
+              id: 'quick_log',
+              label: 'Quick Log',
+              icon: <Zap className="w-3.5 h-3.5" />,
+              onSelect: onOpenQuickLog,
+            },
+          ],
+        },
+        {
+          id: 'filters',
+          label: 'Filters',
+          items: [
+            {
+              id: 'toggle_filters',
+              label: showFilters ? 'Hide date & tag filters' : 'Show date & tag filters',
+              onSelect: () => setShowFilters((v) => !v),
+            },
+            ...(hasActiveFilters
+              ? [
+                  {
+                    id: 'clear_filters',
+                    label: 'Clear all filters',
+                    onSelect: clearFilters,
+                  },
+                ]
+              : []),
+          ],
+        },
+      ]}
+    />
+  );
+
   return (
     <div
       data-testid="journal-view"
       data-stitch-zone="craft"
       className="flex-1 flex flex-col min-w-0 h-full jl-panel-bg overflow-hidden"
     >
-      <PageHeader
-        title="Journal"
-        count={totalFilteredEntries}
-        subtitle="Entries grouped by local day."
-        prefix={
-          <button
-            type="button"
-            onClick={onBack}
-            aria-label="Back"
-            className="min-w-[40px] min-h-[40px] -ml-1 rounded-full flex items-center justify-center text-[var(--jl-on-surface)] hover:bg-[var(--jl-surface-container)] focus-visible:outline-2 focus-visible:outline-[var(--jl-primary)]"
-          >
-            <ArrowLeft className="w-4 h-4" />
-          </button>
-        }
-        primaryAction={{
-          label: 'New entry',
-          icon: <Plus className="w-3.5 h-3.5" />,
-          onClick: () => onCreateEntry(todayDateKey),
-          ariaLabel: 'New journal entry for today',
-        }}
-        actions={
-          <button
-            type="button"
-            onClick={onOpenQuickLog}
-            aria-label="Open Quick Log"
-            className="min-h-[36px] px-2.5 rounded-full border border-[var(--jl-outline-variant)] bg-[var(--jl-surface-card)] text-xs font-semibold text-[var(--jl-heading)] inline-flex items-center gap-1 hover:bg-[var(--jl-surface-container)] focus-visible:outline-2 focus-visible:outline-[var(--jl-primary)] shrink-0"
-          >
-            <Zap className="w-3.5 h-3.5 text-[var(--jl-primary)]" aria-hidden="true" />
-            <span className="hidden sm:inline">Quick Log</span>
-          </button>
-        }
-        menuSections={[
-          {
-            id: 'filters',
-            label: 'Filters',
-            items: [
-              {
-                id: 'toggle_filters',
-                label: showFilters ? 'Hide date & tag filters' : 'Show date & tag filters',
-                onSelect: () => setShowFilters((v) => !v),
-              },
-              ...(hasActiveFilters
-                ? [
-                    {
-                      id: 'clear_filters',
-                      label: 'Clear all filters',
-                      onSelect: clearFilters,
-                    },
-                  ]
-                : []),
-            ],
-          },
-        ]}
-      />
+      {headerSlotEl ? (
+        journalHeaderNode
+      ) : (
+        <div className="px-2.5 h-12 flex items-center border-b border-[var(--jl-outline-variant)] shrink-0 sticky top-0 z-30 jl-panel-bg">
+          {journalHeaderNode}
+        </div>
+      )}
 
       {/* Quick search & filter controls */}
       <div className="shrink-0 px-3 pt-2 pb-2 border-b border-[var(--jl-outline-variant)] space-y-2 bg-[var(--jl-surface)]">

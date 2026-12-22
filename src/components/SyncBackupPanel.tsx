@@ -78,6 +78,7 @@ interface Props {
   ) => Promise<LegacyCloudMigrationResult>;
   onDismissLegacyCloudSync?: () => void;
   onBack?: () => void;
+  headerSlotEl?: HTMLElement | null;
 }
 
 export function SyncBackupPanel({
@@ -113,6 +114,7 @@ export function SyncBackupPanel({
   onOpenConflictNote,
   onImportLegacyCloudSync,
   onDismissLegacyCloudSync,
+  headerSlotEl = null,
 }: Props) {
   const [showLegacyImportCard, setShowLegacyImportCard] = useState(() =>
     shouldShowLegacyCloudImportCard()
@@ -416,56 +418,68 @@ export function SyncBackupPanel({
     </div>
   ) : null;
 
+  const headerNode = (
+    <PageHeader
+      compactSingleRow
+      portalTarget={headerSlotEl}
+      title="Sync & Backup"
+      primaryActionDisplay="responsive-pill"
+      primaryAction={
+        isAutoSyncActive
+          ? {
+              label: runtimeStatus === 'syncing' ? 'Syncing…' : 'Sync Now',
+              icon: (
+                <RefreshCw
+                  className={`w-3.5 h-3.5 ${
+                    runtimeStatus === 'syncing' ? 'animate-spin motion-reduce:animate-none' : ''
+                  }`}
+                />
+              ),
+              disabled: runtimeStatus === 'syncing',
+              onClick: onSyncNow,
+            }
+          : undefined
+      }
+      menuAriaLabel="Sync and backup options"
+      menuSections={[
+        {
+          id: 'sync_backup_actions',
+          label: 'Actions',
+          items: [
+            {
+              id: 'sync_rules',
+              label: 'Sync Rules',
+              onSelect: onOpenSyncRules,
+            },
+            {
+              id: 'backup_rules',
+              label: 'Backup Rules',
+              onSelect: onOpenBackupRules,
+            },
+            {
+              id: 'backup_local',
+              label: 'Back up to Device',
+              onSelect: () => onBackupDestination('local_device'),
+            },
+          ],
+        },
+      ]}
+    />
+  );
+
   return (
     <div
       data-stitch-override="off"
-      className="flex-1 overflow-y-auto jl-panel-bg"
+      className="flex-1 flex flex-col overflow-y-auto jl-panel-bg"
     >
-      <div className="max-w-3xl mx-auto">
-        <PageHeader
-          title="Sync & Backup"
-          subtitle={activeName}
-          primaryAction={
-            isAutoSyncActive
-              ? {
-                  label: runtimeStatus === 'syncing' ? 'Syncing…' : 'Sync Now',
-                  icon: (
-                    <RefreshCw
-                      className={`w-3.5 h-3.5 ${
-                        runtimeStatus === 'syncing' ? 'animate-spin motion-reduce:animate-none' : ''
-                      }`}
-                    />
-                  ),
-                  disabled: runtimeStatus === 'syncing',
-                  onClick: onSyncNow,
-                }
-              : undefined
-          }
-          menuAriaLabel="Sync and backup options"
-          menuSections={[
-            {
-              id: 'sync_backup_actions',
-              label: 'Actions',
-              items: [
-                {
-                  id: 'sync_rules',
-                  label: 'Sync Rules',
-                  onSelect: onOpenSyncRules,
-                },
-                {
-                  id: 'backup_rules',
-                  label: 'Backup Rules',
-                  onSelect: onOpenBackupRules,
-                },
-                {
-                  id: 'backup_local',
-                  label: 'Back up to Device',
-                  onSelect: () => onBackupDestination('local_device'),
-                },
-              ],
-            },
-          ]}
-        />
+      {headerSlotEl ? (
+        headerNode
+      ) : (
+        <div className="px-2.5 h-12 flex items-center border-b border-[var(--jl-outline-variant)] shrink-0 sticky top-0 z-30 jl-panel-bg">
+          {headerNode}
+        </div>
+      )}
+      <div className="max-w-3xl w-full mx-auto">
         <div className="p-3.5 sm:p-6 space-y-5">
         {/* (1) Status card */}
         <SyncBackupStatusCard

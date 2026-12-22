@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   ArrowDown,
   ArrowDownWideNarrow,
@@ -92,6 +93,8 @@ export interface PageHeaderProps {
   compactSingleRow?: boolean;
   /** Controls primaryAction display in compactSingleRow: 'icon' (round +), 'pill' (+ Label), or 'responsive-pill' (icon <360px, + Label >=360px). */
   primaryActionDisplay?: 'icon' | 'pill' | 'responsive-pill';
+  /** Optional app-shell header slot DOM node to portal into (sticky top bar with instant load). */
+  portalTarget?: HTMLElement | null;
 }
 
 export type CompactHeaderFallbackLevel = 0 | 1 | 2 | 3;
@@ -165,6 +168,7 @@ export function PageHeader({
   className = '',
   compactSingleRow = false,
   primaryActionDisplay = 'icon',
+  portalTarget = null,
 }: PageHeaderProps) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [sortOpen, setSortOpen] = useState(false);
@@ -625,7 +629,7 @@ export function PageHeader({
     const showCompactCount = hasCount && compactFallbackLevel < 2;
     const truncateCompactTitle = compactFallbackLevel === 3;
 
-    return (
+    const compactHeaderEl = (
       <div
         ref={compactRowRef}
         data-testid="page-header"
@@ -791,6 +795,8 @@ export function PageHeader({
         )}
       </div>
     );
+
+    return portalTarget ? createPortal(compactHeaderEl, portalTarget) : compactHeaderEl;
   }
 
   return (
@@ -1201,5 +1207,40 @@ export function PageHeader({
 
       {belowSlot}
     </header>
+  );
+}
+
+/**
+ * Lightweight skeleton rendered below the sticky shell PageHeader while a
+ * lazy-loaded route chunk fetches, keeping header position locked with zero shift.
+ */
+export function LazyPageSkeleton({
+  title,
+  portalTarget,
+}: {
+  title: string;
+  portalTarget?: HTMLElement | null;
+}) {
+  return (
+    <div
+      data-testid="lazy-page-skeleton"
+      className="flex-1 flex flex-col min-w-0 h-full overflow-hidden jl-panel-bg"
+      aria-busy="true"
+      aria-label={`Loading ${title}`}
+    >
+      {portalTarget ? (
+        <PageHeader compactSingleRow portalTarget={portalTarget} title={title} />
+      ) : (
+        <div className="px-2.5 h-12 flex items-center border-b border-[var(--jl-outline-variant)] shrink-0">
+          <PageHeader compactSingleRow title={title} />
+        </div>
+      )}
+      <div className="flex-1 px-4 py-5 space-y-3 max-w-3xl w-full mx-auto">
+        <div className="h-4 w-40 rounded-md bg-[var(--jl-surface-container)] animate-pulse motion-reduce:animate-none" />
+        <div className="h-20 w-full rounded-[18px] bg-[var(--jl-surface-container)]/80 animate-pulse motion-reduce:animate-none" />
+        <div className="h-16 w-full rounded-[18px] bg-[var(--jl-surface-container)]/60 animate-pulse motion-reduce:animate-none" />
+        <div className="h-16 w-full rounded-[18px] bg-[var(--jl-surface-container)]/50 animate-pulse motion-reduce:animate-none" />
+      </div>
+    </div>
   );
 }

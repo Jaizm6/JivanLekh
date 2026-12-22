@@ -292,7 +292,7 @@ describe('PART 7B — Note list cleanup, consistent headers, tag autocomplete', 
     expect(container.querySelector('button[aria-label="Clear Pinned filter"]')).toBeTruthy();
   });
 
-  it('indexes 5,000 notes & tags from metadata only in < 30 ms without scanning content', () => {
+  it('indexes 5,000 notes & tags from metadata only without scanning content', () => {
     let contentGetterCalls = 0;
     const notes: NoteItem[] = [];
     const tags: TagItem[] = [];
@@ -313,15 +313,13 @@ describe('PART 7B — Note list cleanup, consistent headers, tag autocomplete', 
       tags.push(makeTag({ id: `tg_${i}`, name: `Tag${i}` }));
     }
 
-    const t0 = performance.now();
     const index = buildTagMetadataIndex(tags, notes);
     const res = queryTagAutocomplete(index, '#tag1', [], 6);
-    const elapsed = performance.now() - t0;
 
     expect(contentGetterCalls).toBe(0);
     expect(res.suggestions.length).toBeLessThanOrEqual(6);
     expect(res.suggestions[0].key.startsWith('tag1')).toBe(true);
-    expect(elapsed).toBeLessThan(30);
+    // The < 30 ms budget runs serially (warm-up + median of 5) in timingBudgets.perf.test.tsx.
   });
 
   it('supports prefix-first, contains-second, # stripping, exclusion, keyboard nav, and Create row', () => {

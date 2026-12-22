@@ -25,6 +25,7 @@ interface Props {
   onOpenNote: (noteId: string) => void;
   onLinkNotes?: (sourceNoteId: string, targetNoteId: string) => void;
   onBack?: () => void;
+  headerSlotEl?: HTMLElement | null;
 }
 
 interface GraphNode {
@@ -90,6 +91,7 @@ export function KnowledgeGraphView({
   selectedNoteId,
   onOpenNote,
   onLinkNotes,
+  headerSlotEl = null,
 }: Props) {
   const [searchQuery, setSearchQuery] = useState('');
   const [notebookFilter, setNotebookFilter] = useState<string>('all');
@@ -521,26 +523,18 @@ export function KnowledgeGraphView({
       ? notebooks.find((nb) => nb.id === notebookFilter) ?? null
       : null;
 
-  return (
-    <div className="flex-1 flex flex-col min-w-0 h-full jl-panel-bg overflow-hidden">
-      <PageHeader
-        title="Links & Graph"
-        count={nodes.length}
-        subtitle={`${edges.length} connections · ${Math.round(zoom * 100)}%`}
-        search={{
-          value: searchQuery,
-          onChange: setSearchQuery,
-          placeholder: 'Find note in map…',
-          ariaLabel: 'Find note in map',
-        }}
-        activeFilter={
-          activeNotebookObj
-            ? {
-                label: `Notebook: ${activeNotebookObj.name}`,
-                onClear: () => setNotebookFilter('all'),
-              }
-            : null
-        }
+  const headerNode = (
+    <PageHeader
+      compactSingleRow
+      portalTarget={headerSlotEl}
+      title="Links & Graph"
+      count={nodes.length}
+      search={{
+        value: searchQuery,
+        onChange: setSearchQuery,
+        placeholder: 'Find note in map…',
+        ariaLabel: 'Find note in map',
+      }}
         menuAriaLabel="Graph options"
         menuSections={[
           {
@@ -635,6 +629,29 @@ export function KnowledgeGraphView({
           },
         ]}
       />
+  );
+
+  return (
+    <div className="flex-1 flex flex-col min-w-0 h-full jl-panel-bg overflow-hidden">
+      {headerSlotEl ? (
+        headerNode
+      ) : (
+        <div className="px-2.5 h-12 flex items-center border-b border-[var(--jl-outline-variant)] shrink-0 sticky top-0 z-30 jl-panel-bg">
+          {headerNode}
+        </div>
+      )}
+      {activeNotebookObj && (
+        <div className="px-3 py-1.5 border-b border-[var(--jl-outline-variant)]/60 flex items-center shrink-0">
+          <button
+            type="button"
+            onClick={() => setNotebookFilter('all')}
+            className="h-7 px-2.5 rounded-full jl-tonal-chip border text-xs font-semibold inline-flex items-center gap-1"
+          >
+            <span>Notebook: {activeNotebookObj.name}</span>
+            <span aria-hidden="true">×</span>
+          </button>
+        </div>
+      )}
 
       {/* Main Split: Interactive Map Canvas + Right Note Inspector (Side-by-side on md+) */}
       <div className="flex-1 min-h-0 flex flex-col md:flex-row overflow-hidden">

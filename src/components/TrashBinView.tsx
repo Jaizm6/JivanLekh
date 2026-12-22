@@ -17,6 +17,7 @@ interface Props {
   onHardDeleteReminder: (id: string) => void;
   onEmptyBin: () => void;
   onBack?: () => void;
+  headerSlotEl?: HTMLElement | null;
 }
 
 export function TrashBinView({
@@ -31,6 +32,7 @@ export function TrashBinView({
   onHardDeleteReminder,
   onEmptyBin,
   onBack,
+  headerSlotEl = null,
 }: Props) {
   const [confirmEmpty, setConfirmEmpty] = useState(false);
   const [pendingForeverDelete, setPendingForeverDelete] = useState<{
@@ -41,34 +43,45 @@ export function TrashBinView({
   const totalCount =
     deletedNotes.length + deletedNotebooks.length + deletedReminders.length;
 
-  return (
-    <div className="flex-1 overflow-y-auto jl-panel-bg">
-      <div className="max-w-3xl mx-auto flex flex-col">
-        <PageHeader
-          title="Bin"
-          count={totalCount}
-          subtitle="Recoverable for 30 days before auto-purging."
-          menuAriaLabel="Bin options"
-          menuSections={
-            totalCount > 0
-              ? [
+  const headerNode = (
+    <PageHeader
+      compactSingleRow
+      portalTarget={headerSlotEl}
+      title="Bin"
+      count={totalCount}
+      menuAriaLabel="Bin options"
+      menuSections={
+        totalCount > 0
+          ? [
+              {
+                id: 'bin_actions',
+                label: 'Actions',
+                items: [
                   {
-                    id: 'bin_actions',
-                    label: 'Actions',
-                    items: [
-                      {
-                        id: 'empty_bin',
-                        label: 'Empty Bin',
-                        icon: <Trash2 className="w-3.5 h-3.5" />,
-                        destructive: true,
-                        onSelect: () => setConfirmEmpty(true),
-                      },
-                    ],
+                    id: 'empty_bin',
+                    label: 'Empty Bin',
+                    icon: <Trash2 className="w-3.5 h-3.5" />,
+                    destructive: true,
+                    onSelect: () => setConfirmEmpty(true),
                   },
-                ]
-              : undefined
-          }
-        />
+                ],
+              },
+            ]
+          : undefined
+      }
+    />
+  );
+
+  return (
+    <div className="flex-1 flex flex-col overflow-y-auto jl-panel-bg">
+      {headerSlotEl ? (
+        headerNode
+      ) : (
+        <div className="px-2.5 h-12 flex items-center border-b border-[var(--jl-outline-variant)] shrink-0 sticky top-0 z-30 jl-panel-bg">
+          {headerNode}
+        </div>
+      )}
+      <div className="max-w-3xl w-full mx-auto flex flex-col">
 
         <div className="px-3.5 sm:px-5 py-4 space-y-4">
         {totalCount > 0 && confirmEmpty && (

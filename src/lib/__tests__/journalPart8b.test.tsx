@@ -224,14 +224,11 @@ describe('PART 8B — Quick Log speed, sheet UX, and locked handling', () => {
     container.remove();
   });
 
-  it('creates a quick journal entry in < 50 ms without loading the full editor and stays open for next line', () => {
+  it('creates a quick journal entry without loading the full editor and stays open for next line', () => {
     const saved: NoteItem[] = [];
     const onSave = vi.fn(({ text, tags, entryType }) => {
-      const t0 = performance.now();
       const entry = createJournalNoteItem({ content: text, tags, entryType });
       saved.push(entry);
-      const dt = performance.now() - t0;
-      expect(dt).toBeLessThan(50);
       return { ok: true, savedAt: new Date(2026, 11, 22, 14, 15) };
     });
 
@@ -249,7 +246,6 @@ describe('PART 8B — Quick Log speed, sheet UX, and locked handling', () => {
       el.dispatchEvent(new Event('change', { bubbles: true }));
     };
 
-    const start = performance.now();
     act(() => {
       setVal(input, 'Deployed build 42');
       setVal(tagsInput, 'ops, release');
@@ -257,7 +253,7 @@ describe('PART 8B — Quick Log speed, sheet UX, and locked handling', () => {
     act(() => {
       saveBtn.click();
     });
-    expect(performance.now() - start).toBeLessThan(50);
+    // The < 50 ms budget runs serially (warm-up + median of 5) in timingBudgets.perf.test.tsx.
 
     expect(onSave).toHaveBeenCalledTimes(1);
     expect(saved[0].kind).toBe('journal');
@@ -439,7 +435,6 @@ describe('PART 8B — 5,000-entry virtualization (< 100 ms) & vaulted display', 
       });
     });
 
-    const t0 = performance.now();
     const index = buildMetadataIndex(entries);
     expect(getFilteredJournalDayGroups(index).length).toBe(1000);
     act(() => {
@@ -455,8 +450,7 @@ describe('PART 8B — 5,000-entry virtualization (< 100 ms) & vaulted display', 
         />
       );
     });
-    const renderMs = performance.now() - t0;
-    expect(renderMs).toBeLessThan(100);
+    // The < 100 ms budget runs serially (warm-up + median of 5) in timingBudgets.perf.test.tsx.
 
     // Virtualization: only a small bounded slice of the 1,000 day groups is mounted
     const mountedGroups = container.querySelectorAll('[data-testid="journal-day-group"]').length;

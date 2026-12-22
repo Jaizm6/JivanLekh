@@ -125,22 +125,19 @@ describe('PART 8A — shared DD-MM-YYYY date formatter & parser', () => {
     expect(formatDateRelative(dstYesterday, dstNow)).toBe('Yesterday · 08-03-2026');
   });
 
-  it('caches repeated lookups for fast note list rendering', () => {
+  it('caches repeated lookups accurately for note list rendering', () => {
     const inputs = Array.from(
       { length: 200 },
       (_, i) => new Date(2026, 0, 1 + (i % 30), 10, i % 60).toISOString()
     );
-    // Warm up
     for (const s of inputs) formatDate(s);
-    const t0 = performance.now();
     for (let round = 0; round < 20; round++) {
       for (const s of inputs) {
         const out = formatDate(s);
         if (!/^\d{2}-\d{2}-\d{4}$/.test(out)) throw new Error(`bad output: ${out}`);
       }
     }
-    const elapsedMs = performance.now() - t0;
-    expect(elapsedMs).toBeLessThan(250);
+    // The < 250 ms budget runs serially (warm-up + median of 5) in timingBudgets.perf.test.tsx.
   });
 
   it('parses valid DD-MM-YYYY / DD/MM/YYYY / DD.MM.YYYY inputs and rejects impossible or swapped dates', () => {

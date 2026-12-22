@@ -101,6 +101,7 @@ interface Props {
   onDeleteUnusedTags?: (tagIds?: string[]) => void;
   initialNotebookLayout?: 'grid' | 'list';
   onBack: () => void;
+  headerSlotEl?: HTMLElement | null;
 }
 
 type SortMode = 'count' | 'name' | 'recent';
@@ -383,6 +384,7 @@ export function NotebooksTagsManagerView({
   onDeleteUnusedTags,
   initialNotebookLayout = 'grid',
   onBack: _onBack,
+  headerSlotEl = null,
 }: Props) {
   const [query, setQuery] = useState('');
   const [sortBy, setSortBy] = useState<SortMode>('count');
@@ -720,121 +722,137 @@ export function NotebooksTagsManagerView({
             : []),
         ];
 
+  const headerNode = (
+    <PageHeader
+      compactSingleRow
+      portalTarget={headerSlotEl}
+      title={initialTab === 'notebooks' ? 'Notebooks' : 'Tags'}
+      count={
+        initialTab === 'notebooks'
+          ? activeNotebooks.length
+          : activeTags.length
+      }
+      primaryActionDisplay="responsive-pill"
+      primaryAction={{
+        label: initialTab === 'notebooks' ? 'New Notebook' : 'New Tag',
+        shortLabel: 'New',
+        onClick: () => {
+          if (initialTab === 'notebooks') {
+            setCreatingNotebook((v) => !v);
+          } else {
+            setTagCreateError(null);
+            setCreatingTag((v) => !v);
+          }
+        },
+      }}
+      sortControl={{
+        ariaLabel:
+          initialTab === 'notebooks' ? 'Sort notebooks' : 'Sort tags',
+        value: sortBy,
+        direction: sortDirection,
+        onChange: (next) => {
+          const mode = next as SortMode;
+          setSortBy(mode);
+          setSortDirection(mode === 'name' ? 'asc' : 'desc');
+        },
+        onDirectionChange: setSortDirection,
+        options: [
+          { id: 'count', label: 'Most notes' },
+          { id: 'name', label: 'A–Z' },
+          { id: 'recent', label: 'Recent use' },
+        ],
+      }}
+      menuSections={managerMenuSections}
+      menuAriaLabel={
+        initialTab === 'notebooks' ? 'Notebooks options' : 'Tags options'
+      }
+      search={{
+        value: query,
+        onChange: setQuery,
+        placeholder:
+          initialTab === 'notebooks'
+            ? 'Search notebooks…'
+            : 'Search tags…',
+        ariaLabel:
+          initialTab === 'notebooks'
+            ? 'Search notebooks'
+            : 'Search tags',
+      }}
+    />
+  );
+
   return (
     <div
       data-stitch-zone="craft"
-      className="flex-1 h-full overflow-y-auto jl-panel-bg"
+      className="flex-1 flex flex-col h-full overflow-y-auto jl-panel-bg"
     >
-      <div className="max-w-6xl mx-auto flex flex-col">
-        <PageHeader
-          title={initialTab === 'notebooks' ? 'Notebooks' : 'Tags'}
-          count={
-            initialTab === 'notebooks'
-              ? activeNotebooks.length
-              : activeTags.length
-          }
-          primaryAction={{
-            label: initialTab === 'notebooks' ? 'New Notebook' : 'New Tag',
-            shortLabel: 'New',
-            onClick: () => {
-              if (initialTab === 'notebooks') {
-                setCreatingNotebook((v) => !v);
-              } else {
-                setTagCreateError(null);
-                setCreatingTag((v) => !v);
-              }
-            },
-          }}
-          sortControl={{
-            ariaLabel:
-              initialTab === 'notebooks' ? 'Sort notebooks' : 'Sort tags',
-            value: sortBy,
-            direction: sortDirection,
-            onChange: (next) => {
-              const mode = next as SortMode;
-              setSortBy(mode);
-              setSortDirection(mode === 'name' ? 'asc' : 'desc');
-            },
-            onDirectionChange: setSortDirection,
-            options: [
-              { id: 'count', label: 'Most notes' },
-              { id: 'name', label: 'A–Z' },
-              { id: 'recent', label: 'Recent use' },
-            ],
-          }}
-          menuSections={managerMenuSections}
-          menuAriaLabel={
-            initialTab === 'notebooks' ? 'Notebooks options' : 'Tags options'
-          }
-          search={{
-            value: query,
-            onChange: setQuery,
-            placeholder:
-              initialTab === 'notebooks'
-                ? 'Search notebooks…'
-                : 'Search tags…',
-            ariaLabel:
-              initialTab === 'notebooks'
-                ? 'Search notebooks'
-                : 'Search tags',
-          }}
-          activeFilter={
-            initialTab === 'tags' && showUnusedOnly
-              ? {
-                  label: 'Unused tags',
-                  onClear: () => setShowUnusedOnly(false),
-                }
-              : null
-          }
-          belowSlot={
-            <div
-              role="tablist"
-              aria-label="Organize section"
-              className="flex items-center gap-1 pt-0.5"
+      {headerSlotEl ? (
+        headerNode
+      ) : (
+        <div className="px-2.5 h-12 flex items-center border-b border-[var(--jl-outline-variant)] shrink-0 sticky top-0 z-30 jl-panel-bg">
+          {headerNode}
+        </div>
+      )}
+      <div className="max-w-6xl w-full mx-auto flex flex-col">
+        <div className="px-3 sm:px-5 pt-2.5 pb-0.5 flex items-center flex-wrap gap-2">
+          <div
+            role="tablist"
+            aria-label="Organize section"
+            className="flex items-center gap-1"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={initialTab === 'notebooks'}
+              onClick={() => {
+                onSwitchTab('notebooks');
+                setQuery('');
+              }}
+              className={`min-h-[40px] px-3 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--jl-primary)] ${
+                initialTab === 'notebooks'
+                  ? 'bg-[var(--jl-primary-container)] text-[var(--jl-on-primary-container)]'
+                  : 'text-[var(--jl-muted)] hover:bg-[var(--jl-surface-container)] hover:text-[var(--jl-heading)]'
+              }`}
             >
-              <button
-                type="button"
-                role="tab"
-                aria-selected={initialTab === 'notebooks'}
-                onClick={() => {
-                  onSwitchTab('notebooks');
-                  setQuery('');
-                }}
-                className={`min-h-[40px] px-3 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--jl-primary)] ${
-                  initialTab === 'notebooks'
-                    ? 'bg-[var(--jl-primary-container)] text-[var(--jl-on-primary-container)]'
-                    : 'text-[var(--jl-muted)] hover:bg-[var(--jl-surface-container)] hover:text-[var(--jl-heading)]'
-                }`}
-              >
-                <BookOpen className="w-3.5 h-3.5 shrink-0" />
-                <span>Notebooks</span>
-                <span className="text-[11px] tabular-nums opacity-80">
-                  {activeNotebooks.length}
-                </span>
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={initialTab === 'tags'}
-                onClick={() => {
-                  onSwitchTab('tags');
-                  setQuery('');
-                }}
-                className={`min-h-[40px] px-3 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--jl-primary)] ${
-                  initialTab === 'tags'
-                    ? 'bg-[var(--jl-primary-container)] text-[var(--jl-on-primary-container)]'
-                    : 'text-[var(--jl-muted)] hover:bg-[var(--jl-surface-container)] hover:text-[var(--jl-heading)]'
-                }`}
-              >
-                <Tag className="w-3.5 h-3.5 shrink-0" />
-                <span>Tags</span>
-                <span className="text-[11px] tabular-nums opacity-80">
-                  {activeTags.length}
-                </span>
-              </button>
-            </div>
-          }
-        />
+              <BookOpen className="w-3.5 h-3.5 shrink-0" />
+              <span>Notebooks</span>
+              <span className="text-[11px] tabular-nums opacity-80">
+                {activeNotebooks.length}
+              </span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={initialTab === 'tags'}
+              onClick={() => {
+                onSwitchTab('tags');
+                setQuery('');
+              }}
+              className={`min-h-[40px] px-3 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--jl-primary)] ${
+                initialTab === 'tags'
+                  ? 'bg-[var(--jl-primary-container)] text-[var(--jl-on-primary-container)]'
+                  : 'text-[var(--jl-muted)] hover:bg-[var(--jl-surface-container)] hover:text-[var(--jl-heading)]'
+              }`}
+            >
+              <Tag className="w-3.5 h-3.5 shrink-0" />
+              <span>Tags</span>
+              <span className="text-[11px] tabular-nums opacity-80">
+                {activeTags.length}
+              </span>
+            </button>
+          </div>
+          {initialTab === 'tags' && showUnusedOnly && (
+            <button
+              type="button"
+              onClick={() => setShowUnusedOnly(false)}
+              aria-label="Clear Unused tags filter"
+              className="h-7 px-2.5 rounded-full jl-tonal-chip border text-xs font-semibold inline-flex items-center gap-1"
+            >
+              <span>Unused tags</span>
+              <span aria-hidden="true">×</span>
+            </button>
+          )}
+        </div>
 
         <div className="px-3 sm:px-5 py-3 sm:py-4 space-y-3">
 

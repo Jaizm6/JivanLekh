@@ -242,6 +242,8 @@ import {
   setAppTimeFormat,
   type ListDateStyle,
 } from './lib/dateFormat';
+import { LazyPageSkeleton } from './components/ui/PageHeader';
+import { resolveShellPageHeaderTitle } from './lib/pageRegistry';
 
 function hasRealNoteChange(base: NoteItem, patch: Partial<NoteItem>): boolean {
   for (const key of Object.keys(patch) as (keyof NoteItem)[]) {
@@ -870,6 +872,8 @@ function AppWorkspace({
   const [editorHeaderSlotEl, setEditorHeaderSlotEl] =
     useState<HTMLDivElement | null>(null);
   const [noteListHeaderSlotEl, setNoteListHeaderSlotEl] =
+    useState<HTMLDivElement | null>(null);
+  const [pageHeaderSlotEl, setPageHeaderSlotEl] =
     useState<HTMLDivElement | null>(null);
   const [noteListSelectActive, setNoteListSelectActive] = useState(false);
   const [noteListDockPage, setNoteListDockPage] = useState<
@@ -4666,29 +4670,18 @@ function AppWorkspace({
 
       {/* Unified Compact Top Navbar (mobile & desktop; hidden in Focus Mode) */}
       {!focusMode && (
-        <header className="sticky top-0 z-40 w-full max-w-full border-b border-slate-200/75 dark:border-zinc-800/85 jl-border bg-[#eef3fb] dark:bg-[#0b0e14] jl-surface-secondary transition-colors shrink-0">
+        <header className="sticky top-0 z-40 w-full max-w-full pt-[env(safe-area-inset-top)] border-b border-slate-200/75 dark:border-zinc-800/85 jl-border bg-[#eef3fb] dark:bg-[#0b0e14] jl-surface-secondary transition-colors shrink-0">
           <div
-            className={`min-h-12 flex items-center justify-between min-w-0 ${
-              isNotesView &&
-              (noteListDockPage === 'notebooks' ||
-                noteListDockPage === 'tags' ||
-                noteListDockPage === 'calendar')
-                ? 'px-2.5 md:px-0 pt-[7px] pb-[10px]'
-                : isNotesView
-                  ? 'px-2.5 md:px-0 py-1.5 md:py-0'
-                  : 'px-2.5 sm:px-4 py-1.5 gap-2'
+            data-testid="app-shell-header-bar"
+            className={`min-h-12 h-12 flex items-center justify-between min-w-0 ${
+              isNotesView ? 'px-2.5 md:px-0' : 'px-2.5 gap-1.5'
             }`}
           >
             <div
               className={`flex items-center gap-1.5 min-w-0 ${
-                isNotesView &&
-                (noteListDockPage === 'notebooks' ||
-                  noteListDockPage === 'tags' ||
-                  noteListDockPage === 'calendar')
-                  ? 'w-full md:w-76 lg:w-80 md:px-3 md:border-r md:border-slate-200/80 dark:md:border-slate-800 jl-border shrink-0'
-                  : isNotesView
-                    ? 'w-full md:w-76 lg:w-80 md:px-3 md:min-h-12 md:border-r md:border-slate-200/80 dark:md:border-slate-800 jl-border shrink-0'
-                    : 'shrink-0'
+                isNotesView
+                  ? 'w-full md:w-76 lg:w-80 md:px-3 md:min-h-12 md:border-r md:border-slate-200/80 dark:md:border-slate-800 jl-border shrink-0'
+                  : 'flex-1 w-full'
               }`}
             >
               <button
@@ -4716,6 +4709,7 @@ function AppWorkspace({
                       activeSection !== 'all_notes') && (
                       <button
                         type="button"
+                        data-testid="shell-back-btn"
                         onClick={() => {
                           if (noteListDockPage !== null) {
                             setNoteListDockPage(null);
@@ -4740,21 +4734,28 @@ function AppWorkspace({
                     )}
                   <div
                     ref={setNoteListHeaderSlotEl}
+                    data-testid="shell-notelist-header-slot"
                     className="flex flex-1 items-center min-w-0"
                   />
                 </>
               ) : (
-                <div className="flex items-center gap-2 min-w-0">
+                <>
                   <button
                     type="button"
+                    data-testid="shell-back-btn"
                     onClick={handleNavigateBack}
                     title={backTooltip}
                     aria-label={backTooltip}
-                    className="w-9 h-9 rounded-full bg-white/95 dark:bg-zinc-900/95 jl-surface border border-slate-200/85 dark:border-zinc-800/90 jl-border hover:bg-emerald-50 dark:hover:bg-emerald-950/50 text-slate-700 dark:text-zinc-200 hover:text-emerald-700 dark:hover:text-emerald-300 flex items-center justify-center m3-spring active:scale-90 shrink-0 shadow-xs"
+                    className="relative w-[34px] h-[34px] rounded-full bg-white/95 dark:bg-zinc-900/95 jl-surface border border-slate-200/85 dark:border-zinc-800/90 jl-border hover:bg-emerald-50 dark:hover:bg-emerald-950/50 text-slate-700 dark:text-zinc-200 hover:text-emerald-700 dark:hover:text-emerald-300 flex items-center justify-center m3-spring active:scale-90 shrink-0 shadow-xs before:content-[''] before:absolute before:-inset-1.5"
                   >
-                    <ArrowLeft className="w-4 h-4 stroke-[2.2]" />
+                    <ArrowLeft className="w-4 h-4 stroke-[2]" />
                   </button>
-                </div>
+                  <div
+                    ref={setPageHeaderSlotEl}
+                    data-testid="shell-page-header-slot"
+                    className="flex flex-1 items-center min-w-0"
+                  />
+                </>
               )}
             </div>
 
@@ -4842,12 +4843,14 @@ function AppWorkspace({
         {activeSection === 'sync_backup' ? (
           <Suspense
             fallback={
-              <div className="flex-1 flex items-center justify-center text-xs text-slate-400">
-                Loading…
-              </div>
+              <LazyPageSkeleton
+                title={resolveShellPageHeaderTitle('sync_backup')}
+                portalTarget={pageHeaderSlotEl}
+              />
             }
           >
             <SyncBackupPanel
+              headerSlotEl={pageHeaderSlotEl}
               workspace={workspace}
               syncRules={syncRules}
               backupRules={backupRules}
@@ -4943,12 +4946,14 @@ function AppWorkspace({
         ) : activeSection === 'bin' ? (
           <Suspense
             fallback={
-              <div className="flex-1 flex items-center justify-center text-xs text-slate-400">
-                Loading…
-              </div>
+              <LazyPageSkeleton
+                title={resolveShellPageHeaderTitle('bin')}
+                portalTarget={pageHeaderSlotEl}
+              />
             }
           >
             <TrashBinView
+              headerSlotEl={pageHeaderSlotEl}
               deletedNotes={deletedNotes}
               deletedNotebooks={deletedNotebooks}
               deletedReminders={deletedReminders}
@@ -4965,12 +4970,14 @@ function AppWorkspace({
         ) : activeSection === 'reminders' ? (
           <Suspense
             fallback={
-              <div className="flex-1 flex items-center justify-center text-xs text-slate-400">
-                Loading…
-              </div>
+              <LazyPageSkeleton
+                title={resolveShellPageHeaderTitle('reminders')}
+                portalTarget={pageHeaderSlotEl}
+              />
             }
           >
             <RemindersView
+              headerSlotEl={pageHeaderSlotEl}
               reminders={activeReminders}
               notes={activeNotes}
               onCreateReminder={handleCreateReminder}
@@ -4987,12 +4994,14 @@ function AppWorkspace({
         ) : activeSection === 'settings' ? (
           <Suspense
             fallback={
-              <div className="flex-1 flex items-center justify-center text-xs text-slate-400">
-                Loading…
-              </div>
+              <LazyPageSkeleton
+                title={resolveShellPageHeaderTitle('settings', settingsSubSection)}
+                portalTarget={pageHeaderSlotEl}
+              />
             }
           >
             <SettingsView
+              headerSlotEl={pageHeaderSlotEl}
               workspace={workspace}
               settings={workspace.settings}
               activePalette={activePalette}
@@ -5023,12 +5032,14 @@ function AppWorkspace({
           activeSection === 'tags_manager' ? (
           <Suspense
             fallback={
-              <div className="flex-1 flex items-center justify-center text-xs text-slate-400">
-                Loading…
-              </div>
+              <LazyPageSkeleton
+                title={resolveShellPageHeaderTitle(activeSection)}
+                portalTarget={pageHeaderSlotEl}
+              />
             }
           >
             <NotebooksTagsManagerView
+              headerSlotEl={pageHeaderSlotEl}
               initialTab={
                 activeSection === 'tags_manager' ? 'tags' : 'notebooks'
               }
@@ -5065,12 +5076,14 @@ function AppWorkspace({
         ) : activeSection === 'journal' || activeSection === 'day_notes' ? (
           <Suspense
             fallback={
-              <div className="flex-1 flex items-center justify-center text-xs text-slate-400">
-                Loading Journal…
-              </div>
+              <LazyPageSkeleton
+                title={resolveShellPageHeaderTitle(activeSection)}
+                portalTarget={pageHeaderSlotEl}
+              />
             }
           >
             <JournalView
+              headerSlotEl={pageHeaderSlotEl}
               notes={activeNotes}
               notebooks={activeNotebooks}
               metadataIndex={metadataIndex}
@@ -5092,12 +5105,14 @@ function AppWorkspace({
         ) : activeSection === 'knowledge_graph' ? (
           <Suspense
             fallback={
-              <div className="flex-1 flex items-center justify-center text-xs text-slate-400">
-                Loading Knowledge Graph…
-              </div>
+              <LazyPageSkeleton
+                title={resolveShellPageHeaderTitle('knowledge_graph')}
+                portalTarget={pageHeaderSlotEl}
+              />
             }
           >
             <KnowledgeGraphView
+              headerSlotEl={pageHeaderSlotEl}
               notes={activeNotes}
               notebooks={activeNotebooks}
               tags={activeTags}

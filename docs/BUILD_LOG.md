@@ -746,3 +746,82 @@
   - `GEMINI_RULES.md`
   - `src/lib/__tests__/listDateShortPart8a2.test.tsx`
   - `docs/BUILD_LOG.md`
+
+
+## 22-12-2026 — PART 7J — One consistent page header on EVERY page
+- **Page header audit (31 registered routes / views)**:
+  | # | ID | Label | Kind | Component | Prior header | Status after PART 7J |
+  | --- | --- | --- | --- | --- | --- | --- |
+  | 1 | `all_notes` | Notes | top_level | `src/components/NoteList.tsx` | Shared `compactSingleRow` `PageHeader` in shell slot | Compliant (`48px` sticky shell slot) |
+  | 2 | `dock_notebooks` | Notebooks | dock_tab | `src/components/NoteList.tsx` | Shared `compactSingleRow` `PageHeader` in shell slot | Compliant (`48px` sticky shell slot) |
+  | 3 | `dock_tags` | Tags | dock_tab | `src/components/NoteList.tsx` | Shared `compactSingleRow` `PageHeader` in shell slot | Compliant (`48px` sticky shell slot) |
+  | 4 | `dock_calendar` | Calendar | dock_tab | `src/components/NoteList.tsx` | Shared `compactSingleRow` `PageHeader` in shell slot | Compliant (`48px` sticky shell slot) |
+  | 5 | `favorites` | Starred | subpage | `src/components/NoteList.tsx` | Shared `compactSingleRow` `PageHeader` in shell slot | Compliant (`48px` sticky shell slot) |
+  | 6 | `notebook` | Notebook | subpage | `src/components/NoteList.tsx` | Shared `compactSingleRow` `PageHeader` in shell slot | Compliant (`48px` sticky shell slot) |
+  | 7 | `tag` | Tag | subpage | `src/components/NoteList.tsx` | Shared `compactSingleRow` `PageHeader` in shell slot | Compliant (`48px` sticky shell slot) |
+  | 8 | `color` | Color | subpage | `src/components/NoteList.tsx` | Shared `compactSingleRow` `PageHeader` in shell slot | Compliant (`48px` sticky shell slot) |
+  | 9 | `journal` | Journal | subpage | `src/components/JournalView.tsx` | Non-compact in-body `PageHeader` with inline Back button | Fixed (`compactSingleRow`, portaled to `48px` shell slot) |
+  | 10 | `day_notes` | Journal | subpage | `src/components/JournalView.tsx` | Alias to `JournalView` non-compact header | Fixed (`compactSingleRow`, portaled to `48px` shell slot) |
+  | 11 | `reminders` | Reminders | subpage | `src/components/RemindersView.tsx` | Non-compact in-body `PageHeader` inside `max-w-3xl` | Fixed (`compactSingleRow`, portaled to `48px` shell slot) |
+  | 12 | `sync_backup` | Sync & Backup | subpage | `src/components/SyncBackupPanel.tsx` | Non-compact in-body `PageHeader` inside `max-w-3xl` | Fixed (`compactSingleRow`, portaled to `48px` shell slot) |
+  | 13 | `bin` | Bin | subpage | `src/components/TrashBinView.tsx` | Non-compact in-body `PageHeader` inside `max-w-3xl` | Fixed (`compactSingleRow`, portaled to `48px` shell slot) |
+  | 14 | `notebooks_manager` | Notebooks | subpage | `src/components/NotebooksTagsManagerView.tsx` | Non-compact in-body `PageHeader` with embedded tabs | Fixed (`compactSingleRow`, portaled to `48px` shell slot; tabs/filter chip below header) |
+  | 15 | `tags_manager` | Tags | subpage | `src/components/NotebooksTagsManagerView.tsx` | Non-compact in-body `PageHeader` with embedded tabs | Fixed (`compactSingleRow`, portaled to `48px` shell slot; restored `aria-label="Clear Unused tags filter"`) |
+  | 16 | `knowledge_graph` | Links & Graph | subpage | `src/components/KnowledgeGraphView.tsx` | Non-compact in-body `PageHeader` | Fixed (`compactSingleRow`, portaled to `48px` shell slot) |
+  | 17 | `settings` | Settings | subpage | `src/components/SettingsView.tsx` | Non-compact `PageHeader` inside `max-w-2xl` with padding overrides | Fixed (`compactSingleRow`, portaled to `48px` shell slot) |
+  | 18–31 | `settings_*` (14 subpages) | Display & Appearance, Editor, Behaviour, Notifications, Backup & Sync, Import Notes, Privacy & Security, Help & Shortcuts, About, Privacy Policy, Open source notices, Changelog, Performance diagnostics, Diagnostics | settings_subpage | `src/components/SettingsView.tsx` | `SettingsSubpageHeader` inside `max-w-2xl` with custom spacing | Fixed (`compactSingleRow`, portaled to `48px` shell slot) |
+- **What changed**:
+  - Created `src/lib/pageRegistry.ts` defining `PAGE_HEADER_HEIGHT_PX = 48`, canonical `PAGE_REGISTRY` (31 entries), `SETTINGS_SUBPAGE_TITLES`, and `resolveShellPageHeaderTitle`.
+  - Added `portalTarget?: HTMLElement | null` and exported `LazyPageSkeleton` in `src/components/ui/PageHeader.tsx` (stays in main bundle for instant zero-shift lazy-route headers).
+  - Unified `src/App.tsx` sticky shell `<header>` (`pt-[env(safe-area-inset-top)]`, `h-12 min-h-12`, `data-testid="app-shell-header-bar"`, fixed Menu + Back button position with `data-testid="shell-back-btn"` and `data-testid="shell-page-header-slot"`), wired `headerSlotEl` into all 7 lazy views, and replaced all 7 plain `"Loading…"` Suspense fallbacks with `<LazyPageSkeleton>`.
+  - Migrated `RemindersView`, `TrashBinView`, `SyncBackupPanel`, `NotebooksTagsManagerView`, `KnowledgeGraphView`, `JournalView`, and `SettingsView` (Hub + 14 subpages) to `compactSingleRow` portaled into `headerSlotEl` with consistent `48px` standalone fallback.
+  - Restored `aria-label="Clear Unused tags filter"` on the moved unused-tags filter chip in `src/components/NotebooksTagsManagerView.tsx`.
+  - Added permanent Rule 9 (`PageHeader` enforcement) in `GEMINI_RULES.md`.
+  - Added `src/lib/__tests__/pageHeaderPart7j.test.tsx` enforcing route-registry coverage, shell slot portaling across secondary pages + `LazyPageSkeleton`, strict action ordering (`search -> primary -> sort -> menu`), and 320/360/412px + 1.3× font-scale fallback rules.
+- **Final header height**: `48px` (`h-12`, safe-area aware via `pt-[env(safe-area-inset-top)]`).
+- **Verification**:
+  - `npx tsc --noEmit`: ok
+  - `npm run build` (`compile_applet` + `lint_applet`): ok
+  - `npm test`: `32/32` unit files (`216/216` tests) + `1/1` perf file (`4/4` tests) green across 3 consecutive runs.
+  - Hygiene grep (`console.log`, `TODO:`, `FIXME:`, `backdrop-blur-`, `transition-all`): clean.
+- **NOT DONE**: None.
+- **Files touched**:
+  - `src/lib/pageRegistry.ts`
+  - `src/components/ui/PageHeader.tsx`
+  - `src/components/RemindersView.tsx`
+  - `src/components/TrashBinView.tsx`
+  - `src/components/SyncBackupPanel.tsx`
+  - `src/components/NotebooksTagsManagerView.tsx`
+  - `src/components/KnowledgeGraphView.tsx`
+  - `src/components/JournalView.tsx`
+  - `src/components/SettingsView.tsx`
+  - `src/App.tsx`
+  - `GEMINI_RULES.md`
+  - `src/lib/__tests__/pageHeaderPart7j.test.tsx`
+  - `docs/BUILD_LOG.md`
+
+
+## 22-12-2026 — PART 8A3 — Stabilize timing tests
+- **What changed**:
+  - Split timing/benchmark assertions into a dedicated serial Vitest config (`vitest.perf.config.ts`: `include: ['src/**/*.perf.test.{ts,tsx}']`, `fileParallelism: false`, `maxWorkers: 1`, `pool: 'forks'`, `isolate: true`, `sequence.concurrent: false`, `environment: 'jsdom'`, `__APP_VERSION__` define) while excluding `**/*.perf.test.{ts,tsx}` from the parallel unit config (`vitest.config.ts`, also with `environment: 'jsdom'` and `__APP_VERSION__` define).
+  - Updated `package.json` scripts so `npm test` runs `test:unit` then `test:perf` serially.
+  - Added `src/lib/__tests__/helpers/measureMedian.ts` (`measureMedianMs(fn, runs = 5)` performing 1 untimed warm-up followed by the median of 5 timed runs).
+  - Added `src/lib/__tests__/timingBudgets.perf.test.tsx` keeping all 4 exact timing budgets unchanged (`< 30 ms` 5,000-note tag metadata index, `< 250 ms` cached `formatDate` 20×200 lookups, `< 50 ms` Quick Log entry creation, `< 100 ms` 5,000-entry `JournalView` open).
+  - Removed duplicate raw single-run `performance.now()` assertions from `part7bCleanupAndTagAutocomplete.test.tsx`, `dateFormatPart8a.test.tsx`, and `journalPart8b.test.tsx` while keeping every functional assertion intact.
+- **Verification (3 consecutive full `npm test` runs)**:
+  - Run 1: unit `32/32` (`216/216`) + perf `1/1` (`4/4`, `560 ms`) — pass
+  - Run 2: unit `32/32` (`216/216`) + perf `1/1` (`4/4`, `548 ms`) — pass
+  - Run 3: unit `32/32` (`216/216`) + perf `1/1` (`4/4`, `525 ms`) — pass
+  - `npx tsc --noEmit` & `npm run build`: ok
+- **NOT DONE**: None.
+- **Files touched**:
+  - `vitest.config.ts`
+  - `vitest.perf.config.ts`
+  - `package.json`
+  - `src/lib/__tests__/helpers/measureMedian.ts`
+  - `src/lib/__tests__/timingBudgets.perf.test.tsx`
+  - `src/lib/__tests__/part7bCleanupAndTagAutocomplete.test.tsx`
+  - `src/lib/__tests__/dateFormatPart8a.test.tsx`
+  - `src/lib/__tests__/journalPart8b.test.tsx`
+  - `docs/BUILD_LOG.md`
+

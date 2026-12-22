@@ -182,23 +182,34 @@ interface Props {
   activeSubSection?: SettingsSectionId | null;
   onChangeSubSection?: (section: SettingsSectionId | null) => void;
   isSyncLockFree?: () => boolean;
+  headerSlotEl?: HTMLElement | null;
 }
 
-/** JivanOS compact single-row subpage header: eyebrow + large title + optional right action (Back is handled by the unified Global Top Bar) */
+/** Shared single-row sticky subpage header (Back is handled by the unified Global Top Bar) */
 function SettingsSubpageHeader({
   title,
   actions,
+  portalTarget = null,
 }: {
   title: string;
   onBack?: () => void;
   actions?: React.ReactNode;
+  portalTarget?: HTMLElement | null;
 }) {
-  return (
+  const node = (
     <PageHeader
+      compactSingleRow
+      portalTarget={portalTarget}
       title={title}
       actions={actions}
-      className="px-0 sm:px-0 pt-0 pb-2"
     />
+  );
+  return portalTarget ? (
+    node
+  ) : (
+    <div className="px-2.5 h-12 flex items-center border-b border-[var(--jl-outline-variant)] shrink-0 sticky top-0 z-30 jl-panel-bg">
+      {node}
+    </div>
   );
 }
 
@@ -412,6 +423,7 @@ export function SettingsView({
   activeSubSection,
   onChangeSubSection,
   isSyncLockFree,
+  headerSlotEl = null,
 }: Props) {
   const activeLogo = useAppLogo();
   const [internalSection, setInternalSection] =
@@ -1133,22 +1145,70 @@ export function SettingsView({
     about_diagnostics: 'Diagnostics',
   };
 
+  const settingsHubHeaderNode = (
+    <PageHeader
+      compactSingleRow
+      portalTarget={headerSlotEl}
+      title="Settings"
+      search={{
+        value: searchQuery,
+        onChange: setSearchQuery,
+        placeholder: 'Search settings',
+        ariaLabel: 'Search settings',
+      }}
+    />
+  );
+
   return (
-    <div className="flex-1 h-full overflow-y-auto jl-panel-bg">
+    <div className="flex-1 flex flex-col h-full overflow-y-auto jl-panel-bg">
+      {activeSection === null ? (
+        headerSlotEl ? (
+          settingsHubHeaderNode
+        ) : (
+          <div className="px-2.5 h-12 flex items-center border-b border-[var(--jl-outline-variant)] shrink-0 sticky top-0 z-30 jl-panel-bg">
+            {settingsHubHeaderNode}
+          </div>
+        )
+      ) : (
+        <SettingsSubpageHeader
+          title={sectionTitles[activeSection]}
+          portalTarget={headerSlotEl}
+          onBack={() =>
+            setActiveSection(
+              activeSection === 'about_privacy' ||
+                activeSection === 'about_notices' ||
+                activeSection === 'about_changelog' ||
+                activeSection === 'about_perf' ||
+                activeSection === 'about_diagnostics'
+                ? 'about'
+                : null
+            )
+          }
+          actions={
+            activeSection === 'appearance' && hasUnsavedTheme ? (
+              <button
+                type="button"
+                onClick={() => onSelectThemePalette(draftPalette)}
+                className="h-8 px-3 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold shrink-0"
+              >
+                Save Theme
+              </button>
+            ) : activeSection === 'backup_sync' ? (
+              <button
+                type="button"
+                onClick={onOpenSyncBackupHub}
+                className="h-8 px-3 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold shrink-0"
+              >
+                Open Hub
+              </button>
+            ) : undefined
+          }
+        />
+      )}
       <div className="max-w-2xl mx-auto px-3.5 sm:px-6 py-4 sm:py-6 pb-16 w-full min-w-0">
         {activeSection === null ? (
           /* ===================== JIVANOS SETTINGS HUB ===================== */
           <div className="space-y-3.5 w-full min-w-0 m3-page-enter">
-            <PageHeader
-              title="Settings"
-              search={{
-                value: searchQuery,
-                onChange: setSearchQuery,
-                placeholder: 'Search settings',
-                ariaLabel: 'Search settings',
-              }}
-              className="px-0 sm:px-0 pt-0 pb-2"
-            />
 
             {searchQuery.trim() ? (
               filteredRows.length === 0 ? (
@@ -1219,39 +1279,6 @@ export function SettingsView({
         ) : (
           /* ===================== JIVANOS IN-PAGE SUBSCREENS ===================== */
           <div key={activeSection} className="space-y-4 w-full min-w-0 jl-detail-tab-panel">
-            <SettingsSubpageHeader
-              title={sectionTitles[activeSection]}
-              onBack={() =>
-                setActiveSection(
-                  activeSection === 'about_privacy' ||
-                    activeSection === 'about_notices' ||
-                    activeSection === 'about_changelog' ||
-                    activeSection === 'about_perf' ||
-                    activeSection === 'about_diagnostics'
-                    ? 'about'
-                    : null
-                )
-              }
-              actions={
-                activeSection === 'appearance' && hasUnsavedTheme ? (
-                  <button
-                    type="button"
-                    onClick={() => onSelectThemePalette(draftPalette)}
-                    className="h-8 px-3.5 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold"
-                  >
-                    Save Theme
-                  </button>
-                ) : activeSection === 'backup_sync' ? (
-                  <button
-                    type="button"
-                    onClick={onOpenSyncBackupHub}
-                    className="h-8 px-3.5 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold"
-                  >
-                    Open Hub
-                  </button>
-                ) : undefined
-              }
-            />
 
 
             {/* 2. DISPLAY & APPEARANCE (Skins, Mode, Stitch, Accent, JSON Export/Import & Legacy Palettes) */}
