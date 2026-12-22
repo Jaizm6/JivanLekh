@@ -72,6 +72,7 @@ export interface SavedSearchItem {
 
 export type NoteKind = 'note' | 'journal';
 export type JournalEntryType = 'journal' | 'quick' | 'ops';
+export type OpsStatus = 'Done' | 'Failed' | 'Rolled back' | 'Info';
 
 export interface NoteItem {
   id: string;
@@ -90,6 +91,10 @@ export interface NoteItem {
   time?: string | null;
   /** Journal entry subtype. */
   entryType?: JournalEntryType | null;
+  /** Optional ops log fields (when entryType === 'ops'). */
+  opsDevice?: string | null;
+  opsTicket?: string | null;
+  opsStatus?: OpsStatus | null;
   workspaceId?: string | null;
   tags: string[];
   pinned: boolean;
@@ -211,6 +216,7 @@ export interface WorkspaceSettings {
   defaultHomepage?: 'all_notes' | 'favorites' | 'reminders';
   dateFormat?: '12h' | '24h';
   dateDisplayFormat?: 'DD-MM-YYYY' | 'MM-DD-YYYY' | 'YYYY-MM-DD';
+  listDateStyle?: 'DD-MON' | 'DD-MM';
   defaultTitleFormat?: string;
   defaultEditorMode?: 'blocks' | 'markdown';
   editorFontFamily?: 'sans' | 'display' | 'serif' | 'mono';
@@ -223,6 +229,8 @@ export interface WorkspaceSettings {
   customDictionary?: string[];
   hideNoteTitle?: boolean;
   privacyMode?: boolean;
+  /** Show the "On This Day" card on the Journal page (defaults to true). */
+  showOnThisDay?: boolean;
   notificationsEnabled?: boolean;
   appLockEnabled?: boolean;
   /** Legacy plaintext PIN — automatically migrated to appLockPinHash on startup and stripped before sync/backup. */

@@ -1,4 +1,9 @@
-import type { JournalEntryType, NoteColorId, NoteItem } from '../types/jivanlekh';
+import type {
+  JournalEntryType,
+  NoteColorId,
+  NoteItem,
+  OpsStatus,
+} from '../types/jivanlekh';
 import {
   formatDate,
   formatDateRelative,
@@ -12,6 +17,37 @@ export const JOURNAL_ENTRY_TYPES: readonly JournalEntryType[] = [
   'quick',
   'ops',
 ];
+
+export const OPS_STATUSES: readonly OpsStatus[] = [
+  'Done',
+  'Failed',
+  'Rolled back',
+  'Info',
+];
+
+export function isLeapYear(year: number): boolean {
+  return (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0;
+}
+
+/**
+ * Returns the `MM-DD` lookup keys for "On This Day".
+ * On 28-02 in a non-leap year, also includes `02-29` so leap-day entries appear.
+ */
+export function getOnThisDayLookupKeys(dateKey: string): {
+  year: number;
+  monthDayKeys: string[];
+} | null {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec((dateKey || '').trim());
+  if (!m) return null;
+  const year = Number(m[1]);
+  const mm = m[2];
+  const dd = m[3];
+  const monthDayKeys = [`${mm}-${dd}`];
+  if (mm === '02' && dd === '28' && !isLeapYear(year)) {
+    monthDayKeys.push('02-29');
+  }
+  return { year, monthDayKeys };
+}
 
 function pad2(n: number): string {
   return n < 10 ? `0${n}` : String(n);
@@ -219,6 +255,9 @@ export interface CreateJournalEntryOptions {
   workspaceId?: string | null;
   color?: NoteColorId | null;
   locked?: boolean;
+  opsDevice?: string | null;
+  opsTicket?: string | null;
+  opsStatus?: OpsStatus | null;
   now?: Date;
 }
 
@@ -253,6 +292,9 @@ export function createJournalNoteItem(opts: CreateJournalEntryOptions = {}): Not
     dayDate: dateKey,
     time,
     entryType,
+    opsDevice: entryType === 'ops' ? (opts.opsDevice?.trim() || null) : null,
+    opsTicket: entryType === 'ops' ? (opts.opsTicket?.trim() || null) : null,
+    opsStatus: entryType === 'ops' ? (opts.opsStatus ?? 'Info') : null,
     tags,
     pinned: false,
     favorite: false,

@@ -461,6 +461,7 @@ export function createInitialWorkspaceData(): JivanlekhWorkspaceData {
       readOnlyByDefault: true,
       autoRelockSeconds: 5,
       dateDisplayFormat: 'DD-MM-YYYY',
+      listDateStyle: 'DD-MON',
       editorFontFamily: 'sans',
       editorFontSize: 15,
       editorLineHeight: 1.6,
@@ -514,6 +515,7 @@ export const WORKSPACE_MIGRATIONS: WorkspaceMigration[] = [
         readOnlyByDefault: true,
         autoRelockSeconds: 5,
         dateDisplayFormat: 'DD-MM-YYYY',
+        listDateStyle: 'DD-MON',
         editorFontFamily: 'sans',
         editorFontSize: 15,
         editorLineHeight: 1.6,
@@ -577,6 +579,7 @@ export const WORKSPACE_MIGRATIONS: WorkspaceMigration[] = [
         readOnlyByDefault: true,
         autoRelockSeconds: 5,
         dateDisplayFormat: 'DD-MM-YYYY',
+        listDateStyle: 'DD-MON',
         editorFontFamily: 'sans',
         editorFontSize: 15,
         editorLineHeight: 1.6,
@@ -613,6 +616,13 @@ export const WORKSPACE_MIGRATIONS: WorkspaceMigration[] = [
         mergedSettings.noteSortDirection !== 'desc'
       ) {
         mergedSettings.noteSortDirection = 'desc';
+      }
+      if (
+        mergedSettings.listDateStyle !== undefined &&
+        mergedSettings.listDateStyle !== 'DD-MON' &&
+        mergedSettings.listDateStyle !== 'DD-MM'
+      ) {
+        mergedSettings.listDateStyle = 'DD-MON';
       }
 
       if (

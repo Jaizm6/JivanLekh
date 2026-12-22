@@ -56,7 +56,14 @@ import {
   partitionPinnedAndRegularNotes,
   toLocalIsoDateKey,
 } from '../lib/taxonomyUtils';
-import { formatDate, formatWeekdayShort } from '../lib/dateFormat';
+import {
+  DEFAULT_LIST_DATE_STYLE,
+  formatDate,
+  formatDateShort,
+  formatWeekdayShort,
+  normalizeListDateStyle,
+  type ListDateStyle,
+} from '../lib/dateFormat';
 import {
   getCachedMetadataIndex,
   type MetadataIndex,
@@ -186,12 +193,14 @@ interface Props {
   sortDirection?: 'asc' | 'desc';
   compact: boolean;
   indicatorStyle?: NoteIndicatorStyleId;
+  listDateStyle?: ListDateStyle;
   hideNoteTitle?: boolean;
   privacyMode?: boolean;
   searchQuery?: string;
   onSearchChange?: (query: string) => void;
   onToggleCompact: () => void;
   onIndicatorStyleChange?: (style: NoteIndicatorStyleId) => void;
+  onListDateStyleChange?: (style: ListDateStyle) => void;
   onSortChange: (sort: NoteSortOrder) => void;
   onSortDirectionChange?: (direction: 'asc' | 'desc') => void;
   onSelectNote: (id: string) => void;
@@ -251,8 +260,8 @@ interface Props {
   onSelectSettings?: () => void;
 }
 
-function formatDateCompact(iso: string): string {
-  return formatDate(iso);
+function formatDateCompact(iso: string, style: ListDateStyle): string {
+  return formatDateShort(iso, style);
 }
 
 function getColorDot(color?: NoteColorId | null): string | null {
@@ -986,6 +995,7 @@ interface NoteCardProps {
   selected: boolean;
   compact: boolean;
   indicatorStyle: NoteIndicatorStyleId;
+  listDateStyle: ListDateStyle;
   swipedOpen: boolean;
   selectMode: boolean;
   isChecked: boolean;
@@ -1025,6 +1035,7 @@ const NoteCard = React.memo(function NoteCard({
   selected,
   compact,
   indicatorStyle,
+  listDateStyle,
   swipedOpen,
   selectMode,
   isChecked,
@@ -1220,8 +1231,11 @@ const NoteCard = React.memo(function NoteCard({
             data-testid="note-row-meta-left"
             className="flex-1 min-w-0 flex flex-wrap items-center gap-x-[6px] gap-y-[2px]"
           >
-            <span className="text-[11px] font-normal leading-[16px] text-[var(--jl-muted)] shrink-0 tabular-nums">
-              {formatDateCompact(note.updatedAt)}
+            <span
+              data-testid="note-row-date"
+              className="text-[11px] font-normal leading-[16px] text-[var(--jl-muted)] shrink-0 tabular-nums"
+            >
+              {formatDateCompact(note.updatedAt, listDateStyle)}
             </span>
             {notebook && noteNbColor && showNotebookChip && (
               <span
@@ -1579,12 +1593,14 @@ export const NoteList = React.memo(function NoteList({
   sortDirection: controlledSortDirection,
   compact,
   indicatorStyle: controlledIndicatorStyle,
+  listDateStyle: controlledListDateStyle,
   hideNoteTitle = false,
   privacyMode = false,
   searchQuery: controlledSearchQuery,
   onSearchChange,
   onToggleCompact,
   onIndicatorStyleChange,
+  onListDateStyleChange,
   onSortChange,
   onSortDirectionChange,
   onSelectNote,
@@ -1632,6 +1648,20 @@ export const NoteList = React.memo(function NoteList({
       onIndicatorStyleChange?.(nextStyle);
     },
     [controlledIndicatorStyle, onIndicatorStyleChange]
+  );
+  const [internalListDateStyle, setInternalListDateStyle] =
+    useState<ListDateStyle>(DEFAULT_LIST_DATE_STYLE);
+  const listDateStyle = normalizeListDateStyle(
+    controlledListDateStyle ?? internalListDateStyle
+  );
+  const handleSelectListDateStyle = useCallback(
+    (nextStyle: ListDateStyle) => {
+      if (controlledListDateStyle === undefined) {
+        setInternalListDateStyle(nextStyle);
+      }
+      onListDateStyleChange?.(nextStyle);
+    },
+    [controlledListDateStyle, onListDateStyleChange]
   );
 
   const [showFilter, setShowFilter] = useState<ShowFilterId>('all');
@@ -2145,6 +2175,7 @@ export const NoteList = React.memo(function NoteList({
         selected={item.id === selectedNoteId}
         compact={compact}
         indicatorStyle={indicatorStyle}
+        listDateStyle={listDateStyle}
         swipedOpen={false}
         selectMode={isSelectable}
         isChecked={isSelectable && selectionOrderMap.has(item.id)}
@@ -2335,9 +2366,48 @@ export const NoteList = React.memo(function NoteList({
         },
       ],
       renderCustomContent: (closeMenu) => (
-        <div className="mt-1 pt-1.5 pb-1 px-2.5 border-t border-[var(--jl-outline-variant)]">
-          <div
-            className="px-0.5 pb-1.5 text-[10px] font-bold uppercase tracking-wider"
+        <div className="mt-1 pt-1.5 pb-1 px-2.5 border-t border-[var(--jl-outline-variant)] space-y-2.5">
+          <div>
+            <div
+              className="px-0.5 pb-1.5 text-[10px] font-bold uppercase tracking-wider"
+              style={{ color: 'var(--jl-muted)' }}
+            >
+              List date
+            </div>
+            <div
+              role="radiogroup"
+              aria-label="List date format"
+              data-testid="list-date-style-toggle"
+              className="grid grid-cols-2 gap-1.5"
+            >
+              {(['DD-MON', 'DD-MM'] as const).map((styleId) => {
+                const active = listDateStyle === styleId;
+                return (
+                  <button
+                    key={styleId}
+                    type="button"
+                    role="radio"
+                    aria-checked={active}
+                    data-testid={`list-date-style-${styleId}`}
+                    onClick={() => {
+                      handleSelectListDateStyle(styleId);
+                      closeMenu();
+                    }}
+                    className={`min-h-[36px] px-2 rounded-lg text-[11px] font-semibold tabular-nums transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--jl-primary)] ${
+                      active
+                        ? 'border-2 bg-[var(--jl-primary-container)] text-[var(--jl-on-primary-container)] border-[var(--jl-primary)]'
+                        : 'border bg-transparent border-[var(--jl-outline-variant)] text-[var(--jl-on-surface)] hover:bg-[var(--jl-surface-container)]'
+                    }`}
+                  >
+                    {styleId}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+          <div>
+            <div
+              className="px-0.5 pb-1.5 text-[10px] font-bold uppercase tracking-wider"
             style={{ color: 'var(--jl-muted)' }}
           >
             Chip style
@@ -2384,6 +2454,7 @@ export const NoteList = React.memo(function NoteList({
                 </button>
               );
             })}
+          </div>
           </div>
         </div>
       ),
@@ -3269,6 +3340,7 @@ export const NoteList = React.memo(function NoteList({
                   selected={selectedNoteId === note.id}
                   compact={compact}
                   indicatorStyle={indicatorStyle}
+                  listDateStyle={listDateStyle}
                   swipedOpen={swipedNoteId === note.id}
                   selectMode={selectMode}
                   isChecked={selectionOrderMap.has(note.id)}

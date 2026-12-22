@@ -238,7 +238,9 @@ import { applyPerformanceModeToDocument } from './utils/motion';
 import {
   formatDate,
   formatTime,
+  normalizeListDateStyle,
   setAppTimeFormat,
+  type ListDateStyle,
 } from './lib/dateFormat';
 
 function hasRealNoteChange(base: NoteItem, patch: Partial<NoteItem>): boolean {
@@ -1312,6 +1314,9 @@ function AppWorkspace({
   const compactNoteList = Boolean(workspace.settings?.compactNoteList);
   const indicatorStyle = normalizeIndicatorStyle(
     workspace.settings?.indicatorStyle
+  );
+  const listDateStyle = normalizeListDateStyle(
+    workspace.settings?.listDateStyle
   );
   const readOnlyByDefault = workspace.settings?.readOnlyByDefault !== false;
 
@@ -3957,6 +3962,18 @@ function AppWorkspace({
     }));
   };
 
+  const handleChangeListDateStyle = (nextStyle: ListDateStyle) => {
+    const nowIso = new Date().toISOString();
+    setWorkspace((prev) => ({
+      ...prev,
+      settings: {
+        ...prev.settings,
+        listDateStyle: nextStyle,
+        updatedAt: nowIso,
+      },
+    }));
+  };
+
 
   const handleUpdateSettings = (
     patch: Partial<JivanlekhWorkspaceData['settings']>
@@ -5149,12 +5166,14 @@ function AppWorkspace({
                   sortDirection={sortDirection}
                   compact={compactNoteList}
                   indicatorStyle={indicatorStyle}
+                  listDateStyle={listDateStyle}
                   hideNoteTitle={Boolean(workspace.settings?.hideNoteTitle)}
                   privacyMode={Boolean(workspace.settings?.privacyMode)}
                   searchQuery={searchQuery}
                   onSearchChange={setSearchQuery}
                   onToggleCompact={handleToggleCompactNoteList}
                   onIndicatorStyleChange={handleChangeIndicatorStyle}
+                  onListDateStyleChange={handleChangeListDateStyle}
                   onSortChange={(nextSort) => {
                     const nextDir: 'asc' | 'desc' =
                       nextSort === 'title' ? 'asc' : 'desc';

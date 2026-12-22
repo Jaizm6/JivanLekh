@@ -7,9 +7,16 @@
  * Calendar dots and the Journal page read from this index in O(1)/one pass.
  */
 
-import type { JournalEntryType, NoteColorId, NoteItem, NoteKind } from '../types/jivanlekh';
+import type {
+  JournalEntryType,
+  NoteColorId,
+  NoteItem,
+  NoteKind,
+  OpsStatus,
+} from '../types/jivanlekh';
 import {
   deriveEntryHeadline,
+  getOnThisDayLookupKeys,
   resolveNoteDateKey,
   resolveNoteTimeHHmm,
 } from './journalModel';
@@ -23,6 +30,9 @@ export interface NoteMetadataRecord {
   dateKey: string;
   time: string;
   entryType: JournalEntryType | null;
+  opsDevice: string | null;
+  opsTicket: string | null;
+  opsStatus: OpsStatus | null;
   tags: readonly string[];
   tagKeys: readonly string[];
   notebookId: string | null;
@@ -42,12 +52,32 @@ export interface CalendarDotBucket {
   journalCount: number;
 }
 
+export interface OnThisDayEntry {
+  id: string;
+  dateKey: string;
+  time: string;
+  year: number;
+  entryType: JournalEntryType;
+  locked: boolean;
+  /** Strictly "Vaulted entry" when locked; never exposes plaintext title or body. */
+  label: string;
+  opsDevice: string | null;
+  opsStatus: OpsStatus | null;
+}
+
+export interface OnThisDayYearGroup {
+  year: number;
+  entries: OnThisDayEntry[];
+}
+
 export interface MetadataIndex {
   byId: Map<string, NoteMetadataRecord>;
   /** Active (non-trashed) journal entry IDs sorted newest dateKey + time first. */
   journalIds: string[];
   /** Active journal entry IDs grouped by local dateKey (newest time first). */
   journalByDateKey: Map<string, string[]>;
+  /** Active journal entry IDs grouped by `MM-DD` for instant O(1) "On This Day" lookup. */
+  journalByMonthDay: Map<string, string[]>;
   /** Sorted unique dateKeys descending (newest day first). */
   journalDateKeysDesc: string[];
   /** Tag counts across active journal entries (lowercase key). */
@@ -136,6 +166,18 @@ export function extractNoteMetadata(note: NoteItem): NoteMetadataRecord {
     dateKey,
     time,
     entryType: kind === 'journal' ? (note.entryType ?? 'journal') : null,
+    opsDevice:
+      kind === 'journal' && !locked && !unreadable
+        ? (note.opsDevice?.trim() || null)
+        : null,
+    opsTicket:
+      kind === 'journal' && !locked && !unreadable
+        ? (note.opsTicket?.trim() || null)
+        : null,
+    opsStatus:
+      kind === 'journal' && !locked && !unreadable
+        ? (note.opsStatus ?? null)
+        : null,
     tags: rawTags,
     tagKeys,
     notebookId: note.notebookId ?? null,
@@ -201,6 +243,7 @@ export function buildMetadataIndex(notes: readonly NoteItem[]): MetadataIndex {
 
   journalRecords.sort(compareJournalMetaDesc);
   const journalIds: string[] = new Array(journalRecords.length);
+  const journalByMonthDay = new Map<string, string[]>();
   const journalDateKeysDesc: string[] = [];
   let prevDay = '';
 
@@ -213,6 +256,15 @@ export function buildMetadataIndex(notes: readonly NoteItem[]): MetadataIndex {
       journalByDateKey.set(rec.dateKey, bucket);
     }
     bucket.push(rec.id);
+    const mdKey = rec.dateKey.slice(5, 10);
+    if (mdKey.length === 5) {
+      let mdBucket = journalByMonthDay.get(mdKey);
+      if (!mdBucket) {
+        mdBucket = [];
+        journalByMonthDay.set(mdKey, mdBucket);
+      }
+      mdBucket.push(rec.id);
+    }
     if (rec.dateKey !== prevDay) {
       journalDateKeysDesc.push(rec.dateKey);
       prevDay = rec.dateKey;
@@ -223,6 +275,7 @@ export function buildMetadataIndex(notes: readonly NoteItem[]): MetadataIndex {
     byId,
     journalIds,
     journalByDateKey,
+    journalByMonthDay,
     journalDateKeysDesc,
     journalTagCounts,
     journalTagDisplay,
@@ -302,6 +355,7 @@ export function upsertNoteInMetadataIndex(
   }
 
   const journalByDateKey = new Map(prev.journalByDateKey);
+  const journalByMonthDay = new Map(prev.journalByMonthDay);
   const journalTagCounts = new Map(prev.journalTagCounts);
   const journalTagDisplay = new Map(prev.journalTagDisplay);
   const journalDateKeysDesc = [...prev.journalDateKeysDesc];
@@ -317,6 +371,13 @@ export function upsertNoteInMetadataIndex(
       } else {
         journalByDateKey.set(oldRec.dateKey, filtered);
       }
+    }
+    const oldMdKey = oldRec.dateKey.slice(5, 10);
+    const oldMdBucket = journalByMonthDay.get(oldMdKey);
+    if (oldMdBucket) {
+      const filteredMd = oldMdBucket.filter((id) => id !== oldRec.id);
+      if (filteredMd.length === 0) journalByMonthDay.delete(oldMdKey);
+      else journalByMonthDay.set(oldMdKey, filteredMd);
     }
     for (const k of oldRec.tagKeys) {
       const c = (journalTagCounts.get(k) ?? 0) - 1;
@@ -338,6 +399,17 @@ export function upsertNoteInMetadataIndex(
       return compareJournalRecordsInDayDesc(ra, rb);
     });
     journalByDateKey.set(newRec.dateKey, bucket);
+    const newMdKey = newRec.dateKey.slice(5, 10);
+    if (newMdKey.length === 5) {
+      const mdBucket = [...(journalByMonthDay.get(newMdKey) ?? []), newRec.id];
+      mdBucket.sort((idA, idB) => {
+        const ra = byId.get(idA);
+        const rb = byId.get(idB);
+        if (!ra || !rb) return 0;
+        return compareJournalMetaDesc(ra, rb);
+      });
+      journalByMonthDay.set(newMdKey, mdBucket);
+    }
     if (!journalDateKeysDesc.includes(newRec.dateKey)) {
       journalDateKeysDesc.push(newRec.dateKey);
       journalDateKeysDesc.sort((a, b) => (a > b ? -1 : a < b ? 1 : 0));
@@ -363,6 +435,7 @@ export function upsertNoteInMetadataIndex(
     byId,
     journalIds,
     journalByDateKey,
+    journalByMonthDay,
     journalDateKeysDesc,
     journalTagCounts,
     journalTagDisplay,
@@ -418,11 +491,25 @@ export function getFilteredJournalDayGroups(
       if (tagKey && !rec.tagKeys.includes(tagKey)) continue;
       if (q) {
         const hitHeadline = !rec.locked && !rec.unreadable && rec.headline.toLowerCase().includes(q);
-        const hitTitle = rec.title.toLowerCase().includes(q);
+        const hitTitle = !rec.locked && !rec.unreadable && rec.title.toLowerCase().includes(q);
         const hitTag = rec.tagKeys.some((k) => k.includes(q));
         const hitType = (rec.entryType ?? 'journal').includes(q);
         const hitDate = dateKey.includes(q);
-        if (!hitHeadline && !hitTitle && !hitTag && !hitType && !hitDate) continue;
+        const hitOpsDevice = Boolean(rec.opsDevice && rec.opsDevice.toLowerCase().includes(q));
+        const hitOpsTicket = Boolean(rec.opsTicket && rec.opsTicket.toLowerCase().includes(q));
+        const hitOpsStatus = Boolean(rec.opsStatus && rec.opsStatus.toLowerCase().includes(q));
+        if (
+          !hitHeadline &&
+          !hitTitle &&
+          !hitTag &&
+          !hitType &&
+          !hitDate &&
+          !hitOpsDevice &&
+          !hitOpsTicket &&
+          !hitOpsStatus
+        ) {
+          continue;
+        }
       }
       entries.push(rec);
     }
@@ -433,4 +520,83 @@ export function getFilteredJournalDayGroups(
   }
 
   return groups;
+}
+
+/**
+ * Returns "On This Day" entries from earlier years grouped by year (newest first).
+ * Reads exclusively from the `journalByMonthDay` metadata map (never scans note bodies).
+ * Handles leap day (29-02 entries appear on 28-02 in non-leap years) and strictly
+ * redacts vaulted entries to "Vaulted entry" + year until unlocked.
+ */
+export function getOnThisDayGroups(
+  index: MetadataIndex,
+  targetDateKey: string
+): OnThisDayYearGroup[] {
+  const lookup = getOnThisDayLookupKeys(targetDateKey);
+  if (!lookup) return [];
+
+  const seenIds = new Set<string>();
+  const byYear = new Map<number, OnThisDayEntry[]>();
+
+  for (let k = 0; k < lookup.monthDayKeys.length; k++) {
+    const ids = index.journalByMonthDay.get(lookup.monthDayKeys[k]);
+    if (!ids) continue;
+    for (let i = 0; i < ids.length; i++) {
+      const id = ids[i];
+      if (seenIds.has(id)) continue;
+      seenIds.add(id);
+      const rec = index.byId.get(id);
+      if (!rec || rec.deletedAt || rec.kind !== 'journal') continue;
+      const year = Number(rec.dateKey.slice(0, 4));
+      if (!Number.isFinite(year) || year >= lookup.year) continue;
+
+      const isRedacted = rec.locked || rec.unreadable;
+      const entry: OnThisDayEntry = {
+        id: rec.id,
+        dateKey: rec.dateKey,
+        time: rec.time,
+        year,
+        entryType: rec.entryType ?? 'journal',
+        locked: isRedacted,
+        label: isRedacted ? 'Vaulted entry' : rec.headline,
+        opsDevice: isRedacted ? null : rec.opsDevice,
+        opsStatus: isRedacted ? null : rec.opsStatus,
+      };
+      const arr = byYear.get(year);
+      if (arr) arr.push(entry);
+      else byYear.set(year, [entry]);
+    }
+  }
+
+  const yearsDesc = Array.from(byYear.keys()).sort((a, b) => b - a);
+  return yearsDesc.map((year) => {
+    const entries = byYear.get(year)!;
+    entries.sort((a, b) => (a.time > b.time ? -1 : a.time < b.time ? 1 : 0));
+    return { year, entries };
+  });
+}
+
+/** O(1) count of "On This Day" entries from earlier years (for Calendar entry point). */
+export function getOnThisDayCount(
+  index: MetadataIndex,
+  targetDateKey: string
+): number {
+  const lookup = getOnThisDayLookupKeys(targetDateKey);
+  if (!lookup) return 0;
+  let count = 0;
+  const seen = new Set<string>();
+  for (let k = 0; k < lookup.monthDayKeys.length; k++) {
+    const ids = index.journalByMonthDay.get(lookup.monthDayKeys[k]);
+    if (!ids) continue;
+    for (let i = 0; i < ids.length; i++) {
+      const id = ids[i];
+      if (seen.has(id)) continue;
+      seen.add(id);
+      const rec = index.byId.get(id);
+      if (!rec || rec.deletedAt || rec.kind !== 'journal') continue;
+      const year = Number(rec.dateKey.slice(0, 4));
+      if (Number.isFinite(year) && year < lookup.year) count += 1;
+    }
+  }
+  return count;
 }

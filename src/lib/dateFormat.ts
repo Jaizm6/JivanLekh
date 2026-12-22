@@ -7,6 +7,13 @@
  */
 
 export type TimeFormatMode = '12h' | '24h';
+export type ListDateStyle = 'DD-MON' | 'DD-MM';
+
+export const DEFAULT_LIST_DATE_STYLE: ListDateStyle = 'DD-MON';
+
+export function normalizeListDateStyle(value: unknown): ListDateStyle {
+  return value === 'DD-MM' ? 'DD-MM' : 'DD-MON';
+}
 
 export interface ParsedUserDate {
   year: number;
@@ -28,6 +35,21 @@ export interface FormatDateTimeOptions extends FormatTimeOptions {
 export interface FormatDateRelativeOptions extends FormatTimeOptions {
   includeTime?: boolean;
 }
+
+const MONTH_SHORT = [
+  'Jan',
+  'Feb',
+  'Mar',
+  'Apr',
+  'May',
+  'Jun',
+  'Jul',
+  'Aug',
+  'Sep',
+  'Oct',
+  'Nov',
+  'Dec',
+] as const;
 
 const WEEKDAY_SHORT = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as const;
 const WEEKDAY_SHORT_UPPER = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'] as const;
@@ -188,6 +210,33 @@ export function formatDate(
   const d = toValidDate(input);
   if (!d) return '—';
   return cacheSet(key, formatDateFromObj(d));
+}
+
+/**
+ * Formats a date compactly for note list rows ONLY (`DD-MON` or `DD-MM`, e.g. `21-Dec` or `21-12`).
+ * When the date's year differs from `now`'s year, appends `-{YYYY}` (`21-Dec-2025` / `21-12-2025`).
+ * Pure and cached; never uses Intl / toLocaleDateString.
+ */
+export function formatDateShort(
+  input: Date | string | number | null | undefined,
+  style: ListDateStyle = DEFAULT_LIST_DATE_STYLE,
+  now: Date = new Date()
+): string {
+  if (input === null || input === undefined || input === '') return '—';
+  const resolvedStyle: ListDateStyle = style === 'DD-MM' ? 'DD-MM' : 'DD-MON';
+  const currentYear = now.getFullYear();
+  const key = makeCacheKey('ds', input, `${resolvedStyle}|${currentYear}`);
+  if (key === null) return '—';
+  const cached = formatCache.get(key);
+  if (cached !== undefined) return cached;
+  const d = toValidDate(input);
+  if (!d) return '—';
+  const dd = pad2(d.getDate());
+  const mid =
+    resolvedStyle === 'DD-MM' ? pad2(d.getMonth() + 1) : MONTH_SHORT[d.getMonth()];
+  const base = `${dd}-${mid}`;
+  const out = d.getFullYear() !== currentYear ? `${base}-${d.getFullYear()}` : base;
+  return cacheSet(key, out);
 }
 
 /**

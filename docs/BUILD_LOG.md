@@ -721,3 +721,28 @@
   - `src/lib/metadataIndex.ts`
   - `src/lib/__tests__/journalPart8b.test.tsx`
   - `docs/BUILD_LOG.md`
+
+
+## 22-12-2026 — PART 8A2 — Short date in the note list rows
+- **What changed**:
+  - Added `ListDateStyle` (`'DD-MON' | 'DD-MM'`), `DEFAULT_LIST_DATE_STYLE` (`'DD-MON'`), `normalizeListDateStyle`, `MONTH_SHORT` (`Jan`..`Dec`), and cached `formatDateShort(input, style, now)` in `src/lib/dateFormat.ts` (pure arithmetic, no `toLocaleDateString` / `Intl`). Appends `-{YYYY}` whenever the date's year differs from the current year (e.g. `21-Dec-2025` / `21-12-2025`).
+  - Added `listDateStyle?: 'DD-MON' | 'DD-MM'` on `WorkspaceSettings` (`src/types/jivanlekh.ts`) with default `'DD-MON'` and load-time sanitization in `src/lib/storage.ts`.
+  - Updated `NoteList` rows (both Compact and Brief) to display `formatDateShort(note.updatedAt, listDateStyle)` keeping the exact 11px muted `leading-[16px]` plain text span (no height/wrapping change, no scroll jump).
+  - Added `"List date: DD-MON / DD-MM"` segmented radio toggle inside the `⋮` **View** section (`src/components/NoteList.tsx`) wired to `workspace.settings.listDateStyle` in `src/App.tsx`.
+  - Recorded the note list row exception inside Rule 8 of `GEMINI_RULES.md`; all other surfaces keep full `DD-MM-YYYY`.
+  - Added `src/lib/__tests__/listDateShortPart8a2.test.tsx` (all 12 months in both styles, single-digit days, `29-02`, current vs non-current year suffix, setting default/migration persistence, Brief/Compact rendering + `⋮` View menu toggle).
+- **Verification**:
+  - `npm test`: 209/211 in full parallel run (2 timing assertions contended under parallel jsdom load: `journalPart8b.test.tsx` 104.59 ms vs 100 ms, `part7bCleanupAndTagAutocomplete.test.tsx` 62.18 ms vs 30 ms); both passed 15/15 immediately on rerun (`211/211` across 31 test files).
+  - `npx tsc --noEmit`: ok
+  - `npm run build` (`compile_applet` + `lint_applet`): ok
+  - Hygiene & date-API scan: clean (`dateFormatPart8a.test.tsx` 9/9 passed).
+- **NOT DONE**: None (PART 8C UI wiring remains paused as requested until resumed).
+- **Files touched**:
+  - `src/lib/dateFormat.ts`
+  - `src/types/jivanlekh.ts`
+  - `src/lib/storage.ts`
+  - `src/components/NoteList.tsx`
+  - `src/App.tsx`
+  - `GEMINI_RULES.md`
+  - `src/lib/__tests__/listDateShortPart8a2.test.tsx`
+  - `docs/BUILD_LOG.md`

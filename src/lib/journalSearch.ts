@@ -19,6 +19,7 @@ interface IndexedDoc {
   tagsLower: string;
   dateLower: string; // Both internal YYYY-MM-DD and display DD-MM-YYYY
   entryTypeLower: string;
+  opsLower: string; // device, ticket, status (empty when locked)
   deleted: boolean;
 }
 
@@ -47,6 +48,10 @@ function toIndexedDoc(note: NoteItem): IndexedDoc {
     tagsLower: Array.isArray(note.tags) ? note.tags.join(' ').toLowerCase() : '',
     dateLower: `${dateKey} ${displayDate}`.toLowerCase(),
     entryTypeLower: kind === 'journal' ? (note.entryType ?? 'journal') : '',
+    opsLower:
+      kind === 'journal' && !locked
+        ? [note.opsDevice, note.opsTicket, note.opsStatus].filter(Boolean).join(' ').toLowerCase()
+        : '',
     deleted: Boolean(note.deletedAt),
   };
 }
@@ -88,7 +93,8 @@ export function createIncrementalSearchIndex(
         doc.bodyLower.includes(q) ||
         doc.tagsLower.includes(q) ||
         doc.dateLower.includes(q) ||
-        (doc.entryTypeLower && doc.entryTypeLower.includes(q))
+        (doc.entryTypeLower && doc.entryTypeLower.includes(q)) ||
+        (doc.opsLower && doc.opsLower.includes(q))
       ) {
         matches.add(doc.id);
       }
