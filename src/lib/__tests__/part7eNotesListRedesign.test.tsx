@@ -226,7 +226,7 @@ describe('PART 7E — Notes list redesign (one container, flat rows, compact chi
       '[data-testid="solid-pin-icon"]'
     ) as SVGElement;
     expect(pinSvg).toBeTruthy();
-    expect(pinSvg.getAttribute('fill')).toBe('#3B6D11');
+    expect(pinSvg.getAttribute('fill')).toBe('var(--jl-pin-color, #3B6D11)');
     expect(pinSvg.getAttribute('class')).toContain('w-4');
     expect(pinSvg.getAttribute('class')).toContain('h-4');
     expect(pinSvg.parentElement?.className).toContain('ml-auto');

@@ -556,3 +556,45 @@
   - `src/components/Sidebar.tsx`
   - `src/lib/__tests__/clockCard.test.tsx`
   - `docs/BUILD_LOG.md`
+
+## 2026-12-21 — PART 7H — Note list surface = editor page color
+
+- **What changed**:
+  - Updated `--jl-list-surface` across all 15 `html[data-skin][data-theme-mode]` blocks and the `:root` fallback in `src/index.css` to alias `var(--jl-surface-card)` directly (exact match to NoteEditor's `.jl-surface` / `--jl-bg` token; 0% drift, no separate mixed color). No other styling, panel backgrounds, borders, dividers, or components were changed.
+  - Before → After (list vs editor `--jl-surface-card`):
+    - **Warm Cream**: `#FBF9EE` / `#261F1A` / `#14100C` → `#FFFFFF` / `#211B16` / `#14100C`
+    - **Emerald Classic**: `#F8FAFC` / `#1B273D` / `#121A1D` → `#FFFFFF` / `#162032` / `#0E1416`
+    - **Monochrome + Red**: `#F9F9FA` / `#1E1E24` / `#151518` → `#FFFFFF` / `#19191D` / `#121214`
+    - **Minimal**: `#FCFCFC` / `#202026` / `#151519` → `#FFFFFF` / `#1B1B1F` / `#111114`
+    - **Funky / Stitch**: `#FDF8F1` / `#241A33` / `#171021` → `#FFFFFF` / `#1E152B` / `#140D1C`
+  - Updated `src/lib/__tests__/part7gListSurfaceAndHeaderFit.test.tsx` to assert exact aliasing to `var(--jl-surface-card)` (and `--jl-bg`), dark/AMOLED not darker than editor, separation from `--jl-surface`, and WCAG contrast across all 15 combos: heading `15.60–19.90:1`, body `13.24–17.85:1`, muted `6.93–10.01:1`, active green muted `5.69–8.14:1`, checked blue muted `6.02–8.65:1`, 2px divider `4.21–5.24:1`.
+- **Verification**:
+  - `npm test`: 187/187 passed (28 test files)
+  - `npx tsc --noEmit`: ok
+  - `npm run build` (`compile_applet` + `lint_applet`): ok
+- **Files touched**:
+  - `src/index.css`
+  - `src/lib/__tests__/part7gListSurfaceAndHeaderFit.test.tsx`
+  - `docs/BUILD_LOG.md`
+
+## 2026-12-21 — PART 7I — Dark-mode contrast on the note list
+
+- **What changed**:
+  - Updated dark/amoled `.jl-chip-expense` (`--jl-chip-fill: #9A6110`, `--jl-chip-fg: #FDF6EA`; same amber hue) and `.jl-chip-checklist` (`--jl-chip-fill: #4E7A19`, `--jl-chip-fg: #F2F8EA`; same green hue) in `src/index.css`.
+  - Added `--jl-pin-color: #3B6D11` in `:root` and `--jl-pin-color: #6CA632` in `.dark` (`src/index.css`), and bound `SolidPushpinIcon` in `src/components/NoteList.tsx` to `fill="var(--jl-pin-color, #3B6D11)"` (light mode stays `#3B6D11`).
+  - Left light mode, borders, dividers, and layout unchanged.
+  - Added PART 7I dark/amoled contrast test in `src/lib/__tests__/part7gListSurfaceAndHeaderFit.test.tsx` (10 dark/amoled skin/mode combos) and updated pin fill assertion in `src/lib/__tests__/part7eNotesListRedesign.test.tsx`.
+- **Lowest contrast ratios (all dark/amoled skins)**:
+  - Expense (`₹`) chip text: `4.78:1` on fill, `13.23:1` on bg, `15.19:1` min on list surface.
+  - Checklist (`✓`) chip text: `4.70:1` on fill, `12.68:1` on bg, `15.07:1` min on list surface.
+  - Pushpin: `5.55:1` min on list surface (`emerald-classic/dark`).
+- **Verification**:
+  - `npm test`: 188/188 passed (28 test files)
+  - `npx tsc --noEmit`: ok
+  - `npm run build` (`compile_applet` + `lint_applet`): ok
+- **Files touched**:
+  - `src/index.css`
+  - `src/components/NoteList.tsx`
+  - `src/lib/__tests__/part7eNotesListRedesign.test.tsx`
+  - `src/lib/__tests__/part7gListSurfaceAndHeaderFit.test.tsx`
+  - `docs/BUILD_LOG.md`

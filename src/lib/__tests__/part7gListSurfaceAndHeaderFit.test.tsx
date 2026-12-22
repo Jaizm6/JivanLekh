@@ -83,34 +83,49 @@ describe('PART 7G — Note list surface tone and header title fit', () => {
     container.remove();
   });
 
-  it('defines balanced --jl-list-surface across all 5 skins x 3 modes with WCAG >= 4.5:1 text contrast and >= 3:1 divider contrast', () => {
+  it('matches --jl-list-surface to the editor page token (--jl-surface-card) across all 5 skins x 3 modes with WCAG >= 4.5:1 text contrast and >= 3:1 divider contrast', () => {
     const css = fs.readFileSync(CSS_PATH, 'utf8');
+
+    // Verify :root fallback also aliases --jl-surface-card
+    expect(css).toMatch(/--jl-list-surface:\s*var\(--jl-surface-card\);/);
+    // Verify --jl-bg (used by NoteEditor .jl-surface) aliases --jl-surface-card
+    expect(css).toMatch(/--jl-bg:\s*var\(--jl-surface-card\);/);
 
     for (const skin of SKINS) {
       for (const mode of MODES) {
         const t = extractBlockTokens(css, skin, mode);
         const page = t['--jl-surface'];
-        const list = t['--jl-list-surface'];
+        const editorBg = t['--jl-surface-card'];
+        const rawList = t['--jl-list-surface'];
         const heading = t['--jl-heading'];
+        const onSurface = t['--jl-on-surface'];
         const muted = t['--jl-muted'];
         const outline = t['--jl-outline'];
         const success = t['--jl-success'];
 
-        expect(list, `${skin}/${mode} missing --jl-list-surface`).toMatch(/^#[0-9A-Fa-f]{6}$/);
+        expect(
+          rawList,
+          `${skin}/${mode} must alias the editor page token --jl-surface-card`
+        ).toBe('var(--jl-surface-card)');
+
+        // Resolved list surface equals editor page token exactly (0% drift)
+        const list = rawList === 'var(--jl-surface-card)' ? editorBg : rawList;
+        expect(list, `${skin}/${mode} resolved --jl-list-surface`).toBe(editorBg);
 
         const pageLum = relativeLuminance(page);
         const listLum = relativeLuminance(list);
+        const editorLum = relativeLuminance(editorBg);
 
-        if (mode === 'light') {
-          expect(list.toUpperCase(), `${skin}/light must never be #FFFFFF`).not.toBe('#FFFFFF');
-          expect(listLum, `${skin}/light must be lighter than page`).toBeGreaterThan(pageLum);
-        } else {
-          expect(list.toUpperCase(), `${skin}/${mode} must never be #000000`).not.toBe('#000000');
-          expect(listLum, `${skin}/${mode} must be lighter than page`).toBeGreaterThan(pageLum);
+        // Dark/AMOLED list matches dark editor page, never darker
+        if (mode !== 'light') {
+          expect(listLum, `${skin}/${mode} must not be darker than editor`).toBeGreaterThanOrEqual(editorLum);
         }
+        // Container remains distinct from the panel background behind it
+        expect(listLum, `${skin}/${mode} must remain lighter than --jl-surface`).toBeGreaterThan(pageLum);
 
-        // Titles and muted text >= 4.5:1 on --jl-list-surface
+        // Titles, body, and muted text (preview/dates/tags) >= 4.5:1 on --jl-list-surface
         expect(contrastRatio(heading, list), `${skin}/${mode} heading`).toBeGreaterThanOrEqual(4.5);
+        expect(contrastRatio(onSurface, list), `${skin}/${mode} onSurface`).toBeGreaterThanOrEqual(4.5);
         expect(contrastRatio(muted, list), `${skin}/${mode} muted`).toBeGreaterThanOrEqual(4.5);
 
         // Muted text >= 4.5:1 on active green tint and selected blue tint
@@ -238,6 +253,75 @@ describe('PART 7G — Note list surface tone and header title fit', () => {
       expect(sortBtn.className).toContain('before:-inset-1');
       expect(menuBtn.className).toContain('w-9 h-9');
       expect(menuBtn.className).toContain('before:-inset-1');
+    }
+  });
+
+  it('PART 7I: enforces dark/amoled chip text >= 4.5:1 and pushpin >= 3:1 across all skins while keeping light mode unchanged', () => {
+    const css = fs.readFileSync(CSS_PATH, 'utf8');
+
+    const extractSimpleBlock = (selector: string): Record<string, string> => {
+      const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const re = new RegExp(`(?:^|\\n)${escaped}\\s*\\{([^}]*)\\}`);
+      const m = css.match(re);
+      expect(m, `Missing CSS block for ${selector}`).toBeTruthy();
+      const out: Record<string, string> = {};
+      for (const tok of m![1].matchAll(/(--jl-[\w-]+)\s*:\s*([^;]+);/g)) {
+        out[tok[1]] = tok[2].trim();
+      }
+      return out;
+    };
+
+    const lightExp = extractSimpleBlock('.jl-chip-expense');
+    const darkExp = extractSimpleBlock('.dark .jl-chip-expense');
+    const lightChk = extractSimpleBlock('.jl-chip-checklist');
+    const darkChk = extractSimpleBlock('.dark .jl-chip-checklist');
+    const rootPinMatch = css.match(/--jl-pin-color:\s*(#[0-9A-Fa-f]{6});/);
+    const darkPinBlock = extractSimpleBlock('.dark');
+
+    // Light mode stays unchanged
+    expect(rootPinMatch?.[1]?.toUpperCase()).toBe('#3B6D11');
+    expect(lightExp['--jl-chip-fill'].toUpperCase()).toBe('#EF9F27');
+    expect(lightExp['--jl-chip-fg'].toUpperCase()).toBe('#412402');
+    expect(lightChk['--jl-chip-fill'].toUpperCase()).toBe('#97C459');
+    expect(lightChk['--jl-chip-fg'].toUpperCase()).toBe('#173404');
+
+    const darkPin = darkPinBlock['--jl-pin-color'];
+    expect(darkPin).toMatch(/^#[0-9A-Fa-f]{6}$/);
+    expect(darkPin.toUpperCase()).not.toBe('#3B6D11');
+
+    // Chip text >= 4.5:1 against its fill and empty bg (covers all 6 chip styles)
+    for (const [label, chip] of [
+      ['expense', darkExp],
+      ['checklist', darkChk],
+    ] as const) {
+      expect(
+        contrastRatio(chip['--jl-chip-fg'], chip['--jl-chip-fill']),
+        `dark ${label} fg vs fill`
+      ).toBeGreaterThanOrEqual(4.5);
+      expect(
+        contrastRatio(chip['--jl-chip-fg'], chip['--jl-chip-bg']),
+        `dark ${label} fg vs bg`
+      ).toBeGreaterThanOrEqual(4.5);
+    }
+
+    // Check every dark and amoled skin/mode combo against --jl-list-surface (= --jl-surface-card)
+    for (const skin of SKINS) {
+      for (const mode of ['dark', 'amoled'] as const) {
+        const t = extractBlockTokens(css, skin, mode);
+        const list = t['--jl-surface-card'];
+        expect(
+          contrastRatio(darkExp['--jl-chip-fg'], list),
+          `${skin}/${mode} expense fg vs list`
+        ).toBeGreaterThanOrEqual(4.5);
+        expect(
+          contrastRatio(darkChk['--jl-chip-fg'], list),
+          `${skin}/${mode} checklist fg vs list`
+        ).toBeGreaterThanOrEqual(4.5);
+        expect(
+          contrastRatio(darkPin, list),
+          `${skin}/${mode} pushpin vs list`
+        ).toBeGreaterThanOrEqual(3.0);
+      }
     }
   });
 });

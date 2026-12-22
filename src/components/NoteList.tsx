@@ -340,7 +340,7 @@ function SolidPushpinIcon({ className = 'w-4 h-4' }: { className?: string }) {
   return (
     <svg
       viewBox="0 0 24 24"
-      fill="#3B6D11"
+      fill="var(--jl-pin-color, #3B6D11)"
       aria-hidden="true"
       data-testid="solid-pin-icon"
       className={className}
