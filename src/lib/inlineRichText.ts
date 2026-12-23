@@ -132,7 +132,7 @@ export function isLikelyUrl(raw: string): boolean {
   return false;
 }
 
-function parseSafeFontSize(raw: string | null | undefined): number | null {
+export function parseSafeFontSize(raw: string | null | undefined): number | null {
   if (!raw) return null;
   const m = /^\s*(\d{1,3})(?:\.\d+)?px\s*$/i.exec(raw);
   if (!m) return null;

@@ -3462,6 +3462,10 @@ export function SettingsView({
                   </button>
                   <DiagnosticsPanel
                     isSyncLockFree={isSyncLockFree}
+                    onEnablePerfLite={() => {
+                      applyPerformanceModeToDocument('on');
+                      onUpdateSettings({ performanceMode: 'on' });
+                    }}
                     issueEnv={{
                       notesCount,
                       journalCount,

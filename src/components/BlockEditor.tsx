@@ -115,29 +115,60 @@ import type { ExpenseChecklistRow } from '../lib/expenseParser';
 import { measure, notifyPerfRender } from '../lib/perf';
 import { recordAnomaly, recordBreadcrumb, recordPasteEvent } from '../lib/appLog';
 import { HEAVY_BLOCK_TYPES } from '../lib/selfHeal';
+import {
+  ASYNC_PASTE_THRESHOLD_BYTES,
+  PASTE_INSERT_CHUNK_BUDGET_MS,
+  classifyPlainLine,
+  hasStructuredBlockSyntaxInLines,
+  htmlHasRichStructure,
+  looksLikeStructuredText,
+  parseClipboardPayload,
+  parseClipboardPayloadAsync,
+  type PasteBlock,
+  type PasteParseResult,
+} from '../lib/pastePipeline';
 
-function countPasteLinesMeta(plain: string): Record<string, number> {
-  let total = 0;
-  let blank = 0;
-  let checkbox = 0;
-  let bullet = 0;
-  let numbered = 0;
-  let heading = 0;
-  let codeFence = 0;
-  if (plain) {
-    const lines = plain.replace(/\r\n/g, '\n').split('\n');
-    total = lines.length;
-    for (let i = 0; i < lines.length; i++) {
-      const l = lines[i].trimStart();
-      if (!l) blank += 1;
-      else if (/^[-*+]\s+\[[ xX]\](\s|$)/.test(l)) checkbox += 1;
-      else if (/^[-*+]\s+/.test(l)) bullet += 1;
-      else if (/^\d+[.)]\s+/.test(l)) numbered += 1;
-      else if (/^#{1,6}\s+/.test(l)) heading += 1;
-      else if (/^```/.test(l)) codeFence += 1;
-    }
+const INDENT_PADDING_CLASSES = [
+  '',
+  'pl-5',
+  'pl-10',
+  'pl-14',
+  'pl-16',
+  'pl-20',
+  'pl-24',
+  'pl-28',
+  'pl-32',
+] as const;
+
+function getIndentPaddingClass(indent?: number): string {
+  if (!indent || indent <= 0) return '';
+  const idx = Math.min(INDENT_PADDING_CLASSES.length - 1, Math.floor(indent));
+  return INDENT_PADDING_CLASSES[idx];
+}
+
+function logPasteResult(result: PasteParseResult): void {
+  const { stats } = result;
+  if (stats.blocksCreated === 0 && stats.sizeBytes === 0) return;
+  recordPasteEvent({
+    formats: stats.formats,
+    sizeBytes: stats.sizeBytes,
+    lineCounts: { ...stats.lineCounts },
+    blocksCreated: stats.blocksCreated,
+    parseMs: stats.parseMs,
+  });
+  if (
+    stats.checkboxLinesFound > 0 &&
+    stats.checklistItemsCreated !== stats.checkboxLinesFound
+  ) {
+    recordAnomaly(
+      'PASTE_CHECKLIST_MISMATCH',
+      `Expected ${stats.checkboxLinesFound} checklist items from paste, got ${stats.checklistItemsCreated}`,
+      {
+        expected: stats.checkboxLinesFound,
+        actual: stats.checklistItemsCreated,
+      }
+    );
   }
-  return { total, blank, checkbox, bullet, numbered, heading, codeFence };
 }
 
 function getBlockRawTextForFallback(
@@ -379,6 +410,7 @@ export interface EditorBlock {
   tableMeta?: TableSheetMeta;
   listStyle?: ListStyleOption;
   listStart?: number;
+  indent?: number;
   blockColor?: EditorColorId | null;
   blockBg?: EditorColorId | null;
   // JivanLekh-Next custom block fields
@@ -825,54 +857,15 @@ function isTableSeparatorLine(line: string): boolean {
 const PASTE_DETECT_SAMPLE_CHARS = 20 * 1024;
 
 function looksLikeMarkdownBlockText(text: string): boolean {
-  const sample = (text || '')
-    .slice(0, PASTE_DETECT_SAMPLE_CHARS)
-    .replace(/\r\n/g, '\n');
-  if (!sample.trim()) return false;
-  return (
-    /(^|\n)\s*#{1,6}\s+\S/.test(sample) ||
-    /(^|\n)\s*(`{3,}|~{3,})/.test(sample) ||
-    /(^|\n)\s*\|.+\|\s*\n\s*\|?\s*:?-{2,}:?\s*\|/.test(sample) ||
-    /(^|\n)\s*[-*+]\s+\S/.test(sample) ||
-    /(^|\n)\s*\d+\.\s+\S/.test(sample) ||
-    /(^|\n)\s*>\s+\S/.test(sample) ||
-    /(^|\n)\s*(?:---|___|\*\*\*)\s*(\n|$)/.test(sample) ||
-    /(^|\n)\s*:::(?:toggle|expense|sketch|voice|video|mindmap|network|chart|toc|bookmark|embed|mermaid|pdf|include|tabs|canvas|columns)\b/i.test(
-      sample
-    )
-  );
+  return looksLikeStructuredText(text);
 }
 
 function htmlHasSemanticRichStructure(html: string): boolean {
-  const sample = (html || '').slice(0, PASTE_DETECT_SAMPLE_CHARS);
-  return /<(?:h[1-6]|ul|ol|li|table|thead|tbody|tr|th|td|pre|blockquote|hr|code-block|ms-code-block)\b/i.test(
-    sample
-  );
+  return htmlHasRichStructure(html);
 }
 
 function hasMarkdownBlockSyntaxInLines(lines: string[]): boolean {
-  for (let i = 0; i < lines.length; i += 1) {
-    const line = lines[i];
-    if (
-      /^\s*#{1,6}\s+\S/.test(line) ||
-      /^\s*(?:```|~~~)/.test(line) ||
-      /^\s*(?:[-*+]\s+\S|\d+\.\s+\S|(?:-\s*)?\[[ xX]\]\s+\S)/.test(line) ||
-      /^\s*>\s+\S/.test(line) ||
-      /^\s*(?:---|___|\*\*\*)\s*$/.test(line) ||
-      /^\s*:::(?:toggle|expense|sketch|voice|video|mindmap|network|chart|toc|bookmark|embed|mermaid|pdf|include|tabs|canvas|columns)\b/i.test(
-        line
-      )
-    ) {
-      return true;
-    }
-    if (line.includes('|')) {
-      if (isTableSeparatorLine(line)) return true;
-      if (i + 1 < lines.length && isTableSeparatorLine(lines[i + 1])) {
-        return true;
-      }
-    }
-  }
-  return false;
+  return hasStructuredBlockSyntaxInLines(lines);
 }
 
 const blockMarkdownCache = new WeakMap<EditorBlock, string>();
@@ -937,12 +930,12 @@ export function parseMarkdownToBlocks(markdown: string): EditorBlock[] {
       continue;
     }
 
-    // Reset active list style runs on non-matching lines (supports -, *, + bullets)
+    // Reset active list style runs on non-matching lines (unified classifier ensures checklist wins over bullet/number)
     const isHorizontalRule = /^(?:[-*_]\s*){3,}$/.test(trimmedLine);
-    const isTodoLine = /^\s*[-*+]\s+\[( |x|X)\]\s*/.test(line);
-    const isBulletLine =
-      !isHorizontalRule && !isTodoLine && /^\s*[-*+]\s+/.test(line);
-    const isNumberedLine = /^\s*\d+\.\s+/.test(line);
+    const classifiedLine = classifyPlainLine(line);
+    const isTodoLine = classifiedLine.kind === 'todo';
+    const isBulletLine = !isHorizontalRule && classifiedLine.kind === 'bullet';
+    const isNumberedLine = classifiedLine.kind === 'numbered';
     if (!isBulletLine && trimmedLine !== '') pendingBulletStyle = undefined;
     if (!isNumberedLine && trimmedLine !== '') pendingNumberedStyle = undefined;
 
@@ -1401,39 +1394,53 @@ export function parseMarkdownToBlocks(markdown: string): EditorBlock[] {
       continue;
     }
 
-    const todoMatch = /^\s*[-*+]\s+\[( |x|X)\]\s*(.*)$/.exec(line);
-    if (todoMatch) {
+    if (classifiedLine.kind === 'todo') {
       pushBlock({
         id: makeId(),
         type: 'todo',
-        checked: todoMatch[1].toLowerCase() === 'x',
-        text: todoMatch[2],
+        checked: Boolean(classifiedLine.checked),
+        text: classifiedLine.text,
+        ...(classifiedLine.indent > 0 ? { indent: classifiedLine.indent } : {}),
       });
       i++;
       continue;
     }
 
-    if (/^\s*[-*+]\s+/.test(line)) {
+    if (classifiedLine.kind === 'bullet') {
+      const style =
+        pendingBulletStyle ??
+        (classifiedLine.bulletStyle && classifiedLine.bulletStyle !== 'disc'
+          ? (classifiedLine.bulletStyle as BulletListStyle)
+          : undefined);
       pushBlock({
         id: makeId(),
         type: 'bullet',
-        text: line.replace(/^\s*[-*+]\s+/, ''),
-        ...(pendingBulletStyle ? { listStyle: pendingBulletStyle } : {}),
+        text: classifiedLine.text,
+        ...(classifiedLine.indent > 0 ? { indent: classifiedLine.indent } : {}),
+        ...(style ? { listStyle: style } : {}),
       });
       i++;
       continue;
     }
 
-    const numberedMatch = /^\s*(\d+)\.\s+(.*)$/.exec(line);
-    if (numberedMatch) {
-      const parsedNum = Number(numberedMatch[1]);
+    if (classifiedLine.kind === 'numbered') {
+      const parsedNum = classifiedLine.listStart ?? 1;
       const prevBlk = blocks[blocks.length - 1];
-      const isNewNumberedRun = !prevBlk || prevBlk.type !== 'numbered';
+      const isNewNumberedRun =
+        !prevBlk ||
+        prevBlk.type !== 'numbered' ||
+        (prevBlk.indent ?? 0) !== classifiedLine.indent;
+      const style =
+        pendingNumberedStyle ??
+        (classifiedLine.numberedStyle && classifiedLine.numberedStyle !== 'decimal'
+          ? (classifiedLine.numberedStyle as NumberedListStyle)
+          : undefined);
       pushBlock({
         id: makeId(),
         type: 'numbered',
-        text: numberedMatch[2],
-        ...(pendingNumberedStyle ? { listStyle: pendingNumberedStyle } : {}),
+        text: classifiedLine.text,
+        ...(classifiedLine.indent > 0 ? { indent: classifiedLine.indent } : {}),
+        ...(style ? { listStyle: style } : {}),
         ...(isNewNumberedRun && Number.isFinite(parsedNum) && parsedNum > 1
           ? { listStart: parsedNum }
           : {}),
@@ -1533,8 +1540,10 @@ export function serializeBlocksToMarkdown(blocks: EditorBlock[]): string {
             return `:::toggle-h2 ${b.text}\n${b.childrenText || ''}\n:::`;
           case 'toggle_h3':
             return `:::toggle-h3 ${b.text}\n${b.childrenText || ''}\n:::`;
-          case 'todo':
-            return `- [${b.checked ? 'x' : ' '}] ${b.text}`;
+          case 'todo': {
+            const pad = b.indent && b.indent > 0 ? '  '.repeat(b.indent) : '';
+            return `${pad}- [${b.checked ? 'x' : ' '}] ${b.text}`;
+          }
           case 'expense': {
             const cur = b.expenseCurrency || '₹';
             const lines = (b.expenseRows || []).map(
@@ -1543,6 +1552,7 @@ export function serializeBlocksToMarkdown(blocks: EditorBlock[]): string {
             return `:::expense ${cur}\n${lines.join('\n')}\n:::`;
           }
           case 'bullet': {
+            const pad = b.indent && b.indent > 0 ? '  '.repeat(b.indent) : '';
             const style: BulletListStyle =
               b.listStyle && VALID_BULLET_STYLES.has(b.listStyle)
                 ? (b.listStyle as BulletListStyle)
@@ -1552,10 +1562,11 @@ export function serializeBlocksToMarkdown(blocks: EditorBlock[]): string {
               (style !== 'disc' || prevBulletStyle !== null);
             prevBulletStyle = style;
             return needsHeader
-              ? `<!-- list-style:${style} -->\n- ${b.text}`
-              : `- ${b.text}`;
+              ? `<!-- list-style:${style} -->\n${pad}- ${b.text}`
+              : `${pad}- ${b.text}`;
           }
           case 'numbered': {
+            const pad = b.indent && b.indent > 0 ? '  '.repeat(b.indent) : '';
             const style: NumberedListStyle =
               b.listStyle && VALID_NUMBERED_STYLES.has(b.listStyle)
                 ? (b.listStyle as NumberedListStyle)
@@ -1572,8 +1583,8 @@ export function serializeBlocksToMarkdown(blocks: EditorBlock[]): string {
               styleChanged && (style !== 'decimal' || prevNumStyle !== null);
             prevNumStyle = style;
             return needsHeader
-              ? `<!-- list-style:${style} -->\n${numCounter}. ${b.text}`
-              : `${numCounter}. ${b.text}`;
+              ? `<!-- list-style:${style} -->\n${pad}${numCounter}. ${b.text}`
+              : `${pad}${numCounter}. ${b.text}`;
           }
           case 'quote':
             return `> ${b.text}`;
@@ -1744,6 +1755,10 @@ interface RichTextBlockProps {
   onPasteStructuredBlocks?: (blocks: EditorBlock[], blockId?: string) => void;
   onPasteClipboardBlocks?: (blocks: PastedClipboardBlock[], blockId?: string) => void;
   onPasteLargePlainTextAsCodeBlock?: (text: string, blockId?: string) => void;
+  onPasteExternalPayload?: (
+    payload: { plain: string; html: string },
+    blockId?: string
+  ) => void;
   onCompositionStartProp?: () => void;
   onCompositionEndProp?: (val: string, blockId?: string) => void;
 }
@@ -1790,6 +1805,7 @@ const RichTextBlock = memo(function RichTextBlock({
   onPasteStructuredBlocks,
   onPasteClipboardBlocks,
   onPasteLargePlainTextAsCodeBlock,
+  onPasteExternalPayload,
   onCompositionStartProp,
   onCompositionEndProp,
 }: RichTextBlockProps) {
@@ -2484,159 +2500,76 @@ const RichTextBlock = memo(function RichTextBlock({
           return;
         }
 
-        // 3. Rich HTML clipboard payload (internal or external web/document paste)
+        // 3. Internal rich clipboard fallback (same session copy/paste)
         const html = e.clipboardData.getData('text/html');
         const plain = e.clipboardData.getData('text/plain');
+        if (!html && !plain) return;
 
+        if (plain) {
+          const normPlain = normalizeClipboardPlain(plain);
+          if (
+            normPlain &&
+            lastInternalRichClipboard &&
+            Date.now() - lastInternalRichClipboard.copiedAt < 15 * 60 * 1000 &&
+            lastInternalRichClipboard.normalizedPlain === normPlain
+          ) {
+            if (
+              lastInternalRichClipboard.blocks &&
+              lastInternalRichClipboard.blocks.length > 0 &&
+              onPasteStructuredBlocks
+            ) {
+              measure('editor:paste:insert', () => {
+                onPasteStructuredBlocks(lastInternalRichClipboard!.blocks!, blockId);
+              });
+              return;
+            }
+            if (lastInternalRichClipboard.inlineStoredText && range) {
+              measure('editor:paste:insert', () => {
+                insertSafeInlineIntoRange(
+                  el,
+                  range,
+                  lastInternalRichClipboard!.inlineStoredText!
+                );
+                const nextVal = domElementToStoredInlineText(el).replace(/\u200B/g, '');
+                lastEmittedRef.current = nextVal;
+                el.dataset.empty =
+                  stripInlineFormatting(nextVal).trim().length === 0 ? 'true' : 'false';
+                onChangeValue(nextVal, blockId);
+                onSelectionActivity?.(el);
+              });
+              return;
+            }
+          }
+        }
+
+        // 4. Unified shared paste pipeline (Notes & Journal use the exact same path)
         const detection = measure('editor:paste:detect', () => {
-          const normalizedPlain = (plain || '').replace(/\r\n/g, '\n');
+          const normalizedPlain = (plain || '').replace(/\r\n?/g, '\n');
           const hasMdBlock = Boolean(plain) && looksLikeMarkdownBlockText(plain);
           const hasRichHtml = Boolean(html) && htmlHasSemanticRichStructure(html);
           const lines = normalizedPlain ? normalizedPlain.split('\n') : [];
           const isLargePlainNoMd =
-            lines.length > 300 && !hasMdBlock && !hasMarkdownBlockSyntaxInLines(lines);
+            lines.length > 300 &&
+            !hasMdBlock &&
+            !hasRichHtml &&
+            !hasMarkdownBlockSyntaxInLines(lines);
+          const isMultiLine = normalizedPlain.includes('\n');
           return {
             normalizedPlain,
             hasMdBlock,
             hasRichHtml,
             lines,
             isLargePlainNoMd,
+            isMultiLine,
           };
         });
 
-        if (
-          plain &&
-          onPasteStructuredBlocks &&
-          detection.hasMdBlock &&
-          !detection.hasRichHtml
-        ) {
-          const p0 = performance.now();
-          const mdBlocks = measure('editor:paste:parse', () =>
-            parseMarkdownToBlocks(plain)
-          );
-          const parseMs = performance.now() - p0;
-          if (mdBlocks.length > 0) {
-            const lc = countPasteLinesMeta(detection.normalizedPlain);
-            recordPasteEvent({
-              formats: html ? ['text/plain', 'text/html'] : ['text/plain'],
-              sizeBytes: plain.length + (html ? html.length : 0),
-              lineCounts: lc,
-              blocksCreated: mdBlocks.length,
-              parseMs,
-            });
-            if (lc.checkbox > 0) {
-              let todoCreated = 0;
-              for (const mb of mdBlocks) {
-                if (mb.type === 'todo') todoCreated += 1;
-              }
-              if (todoCreated < lc.checkbox) {
-                recordAnomaly(
-                  'PASTE_CHECKLIST_MISMATCH',
-                  `Expected ${lc.checkbox} todo blocks from paste, got ${todoCreated}`,
-                  { expected: lc.checkbox, actual: todoCreated }
-                );
-              }
-            }
-            measure('editor:paste:insert', () => {
-              onPasteStructuredBlocks(mdBlocks, blockId);
-            });
-            return;
-          }
-        }
-
-        if (html && detection.hasRichHtml) {
-          const parsedBlocks = measure('editor:paste:parse', () =>
-            clipboardHtmlToStoredBlocks(html)
-          );
-          if (
-            (parsedBlocks.length > 1 ||
-              (parsedBlocks.length === 1 &&
-                (parsedBlocks[0].type === 'table' ||
-                  parsedBlocks[0].type === 'code' ||
-                  parsedBlocks[0].type === 'divider'))) &&
-            onPasteClipboardBlocks
-          ) {
-            measure('editor:paste:insert', () => {
-              onPasteClipboardBlocks(parsedBlocks, blockId);
-            });
-            return;
-          }
-          if (parsedBlocks.length === 1 && range) {
-            measure('editor:paste:insert', () => {
-              insertSafeInlineIntoRange(el, range, parsedBlocks[0].text);
-              const nextVal = domElementToStoredInlineText(el).replace(/\u200B/g, '');
-              lastEmittedRef.current = nextVal;
-              el.dataset.empty =
-                stripInlineFormatting(nextVal).trim().length === 0 ? 'true' : 'false';
-              onChangeValue(nextVal, blockId);
-              onSelectionActivity?.(el);
-            });
-            return;
-          }
-        }
-
-        // 4. Plain text fallback
-        if (!plain) return;
-        const normPlain = normalizeClipboardPlain(plain);
-        if (
-          normPlain &&
-          lastInternalRichClipboard &&
-          Date.now() - lastInternalRichClipboard.copiedAt < 15 * 60 * 1000 &&
-          lastInternalRichClipboard.normalizedPlain === normPlain
-        ) {
-          if (
-            lastInternalRichClipboard.blocks &&
-            lastInternalRichClipboard.blocks.length > 0 &&
-            onPasteStructuredBlocks
-          ) {
-            measure('editor:paste:insert', () => {
-              onPasteStructuredBlocks(lastInternalRichClipboard!.blocks!, blockId);
-            });
-            return;
-          }
-          if (lastInternalRichClipboard.inlineStoredText && range) {
-            measure('editor:paste:insert', () => {
-              insertSafeInlineIntoRange(
-                el,
-                range,
-                lastInternalRichClipboard!.inlineStoredText!
-              );
-              const nextVal = domElementToStoredInlineText(el).replace(/\u200B/g, '');
-              lastEmittedRef.current = nextVal;
-              el.dataset.empty =
-                stripInlineFormatting(nextVal).trim().length === 0 ? 'true' : 'false';
-              onChangeValue(nextVal, blockId);
-              onSelectionActivity?.(el);
-            });
-            return;
-          }
-        }
-
-        if (html && !detection.hasRichHtml && !detection.isLargePlainNoMd) {
-          const parsedBlocks = measure('editor:paste:parse', () =>
-            clipboardHtmlToStoredBlocks(html)
-          );
-          if (parsedBlocks.length === 1 && range) {
-            measure('editor:paste:insert', () => {
-              insertSafeInlineIntoRange(el, range, parsedBlocks[0].text);
-              const nextVal = domElementToStoredInlineText(el).replace(/\u200B/g, '');
-              lastEmittedRef.current = nextVal;
-              el.dataset.empty =
-                stripInlineFormatting(nextVal).trim().length === 0 ? 'true' : 'false';
-              onChangeValue(nextVal, blockId);
-              onSelectionActivity?.(el);
-            });
-            return;
-          }
-        }
-
-        // Large plain text (> 300 lines, no Markdown block syntax) -> paste as ONE code block
+        // Large plain text (> 300 lines, zero markdown/checklist/list markers) -> one code block
         if (detection.isLargePlainNoMd && onPasteLargePlainTextAsCodeBlock) {
-          const lc = countPasteLinesMeta(detection.normalizedPlain);
           recordPasteEvent({
             formats: html ? ['text/plain', 'text/html'] : ['text/plain'],
-            sizeBytes: plain.length + (html ? html.length : 0),
-            lineCounts: lc,
+            sizeBytes: (plain?.length ?? 0) + (html?.length ?? 0),
+            lineCounts: { total: detection.lines.length },
             blocksCreated: 1,
             parseMs: 0,
           });
@@ -2646,46 +2579,68 @@ const RichTextBlock = memo(function RichTextBlock({
           return;
         }
 
+        // Structured paste (any rich HTML, markdown/checklist/symbol line, or multi-line plain text)
         if (
-          onPasteStructuredBlocks &&
-          (detection.hasMdBlock || detection.normalizedPlain.includes('\n'))
+          onPasteExternalPayload &&
+          (detection.hasRichHtml || detection.hasMdBlock || detection.isMultiLine)
         ) {
-          const p0 = performance.now();
-          const mdBlocks = measure('editor:paste:parse', () =>
-            parseMarkdownToBlocks(plain)
+          onPasteExternalPayload({ plain, html }, blockId);
+          return;
+        }
+
+        // Single-line structured/HTML fallback via the exact same pipeline
+        if (detection.hasRichHtml || detection.hasMdBlock || detection.isMultiLine) {
+          const res = measure('editor:paste:parse', () =>
+            parseClipboardPayload({ plain, html })
           );
-          const parseMs = performance.now() - p0;
+          logPasteResult(res);
           if (
-            mdBlocks.length > 1 ||
-            (mdBlocks.length === 1 && mdBlocks[0].type !== 'paragraph')
+            res.blocks.length === 1 &&
+            res.blocks[0].type === 'paragraph' &&
+            range
           ) {
-            const lc = countPasteLinesMeta(detection.normalizedPlain);
-            recordPasteEvent({
-              formats: html ? ['text/plain', 'text/html'] : ['text/plain'],
-              sizeBytes: plain.length + (html ? html.length : 0),
-              lineCounts: lc,
-              blocksCreated: mdBlocks.length,
-              parseMs,
-            });
             measure('editor:paste:insert', () => {
-              onPasteStructuredBlocks(mdBlocks, blockId);
+              insertSafeInlineIntoRange(el, range, res.blocks[0].text);
+              const nextVal = domElementToStoredInlineText(el).replace(/\u200B/g, '');
+              lastEmittedRef.current = nextVal;
+              el.dataset.empty =
+                stripInlineFormatting(nextVal).trim().length === 0 ? 'true' : 'false';
+              onChangeValue(nextVal, blockId);
+              onSelectionActivity?.(el);
+            });
+            return;
+          }
+          if (res.blocks.length > 0 && onPasteClipboardBlocks) {
+            measure('editor:paste:insert', () => {
+              onPasteClipboardBlocks(
+                res.blocks as unknown as PastedClipboardBlock[],
+                blockId
+              );
             });
             return;
           }
         }
 
-        const nonEmptyLines = measure('editor:paste:parse', () =>
-          detection.lines.filter((l) => l.length > 0)
-        );
-        if (nonEmptyLines.length > 1 && onPasteClipboardBlocks) {
-          measure('editor:paste:insert', () => {
-            onPasteClipboardBlocks(
-              nonEmptyLines.map((l) => ({ type: 'paragraph', text: l })),
-              blockId
-            );
-          });
-          return;
+        // Single-line styled HTML (bold/italic/link span without block structure)
+        if (html && !detection.hasRichHtml && range) {
+          const res = measure('editor:paste:parse', () =>
+            parseClipboardPayload({ html, preferHtml: true })
+          );
+          if (res.blocks.length === 1 && res.blocks[0].type === 'paragraph') {
+            measure('editor:paste:insert', () => {
+              insertSafeInlineIntoRange(el, range, res.blocks[0].text);
+              const nextVal = domElementToStoredInlineText(el).replace(/\u200B/g, '');
+              lastEmittedRef.current = nextVal;
+              el.dataset.empty =
+                stripInlineFormatting(nextVal).trim().length === 0 ? 'true' : 'false';
+              onChangeValue(nextVal, blockId);
+              onSelectionActivity?.(el);
+            });
+            return;
+          }
         }
+
+        if (!plain) return;
 
         if (!range || !sel) return;
         // Smart URL paste
@@ -4554,7 +4509,7 @@ function ColumnsBlock({
                             </div>
                           ) : (
                             <div
-                              className={`flex items-start ${
+                              className={`flex items-start ${getIndentPaddingClass(child.indent)} ${
                                 child.type === 'bullet' ? 'gap-1' : 'gap-1.5'
                               }`}
                             >
@@ -4859,6 +4814,10 @@ interface BlockRowProps {
   onPasteStructuredById: (incoming: EditorBlock[], id?: string) => void;
   onPasteClipboardById: (incoming: PastedClipboardBlock[], id?: string) => void;
   onPasteLargePlainTextById: (text: string, id?: string) => void;
+  onPasteExternalPayloadById?: (
+    payload: { plain: string; html: string },
+    id?: string
+  ) => void;
   onInsertParagraphAfter: (id: string) => void;
   onUnwrapColumns: (id: string, extracted: EditorBlock[]) => void;
   onPopOutColumnBlock: (id: string, extracted: EditorBlock, direction: 'above' | 'below') => void;
@@ -4945,6 +4904,7 @@ const BlockRow = memo(function BlockRow({
   onPasteStructuredById,
   onPasteClipboardById,
   onPasteLargePlainTextById,
+  onPasteExternalPayloadById,
   onInsertParagraphAfter,
   onUnwrapColumns,
   onPopOutColumnBlock,
@@ -5773,7 +5733,7 @@ const BlockRow = memo(function BlockRow({
           </BlockErrorBoundary>
         ) : (
           <div
-            className={`flex items-start ${
+            className={`flex items-start ${getIndentPaddingClass(block.indent)} ${
               block.type === 'bullet'
                 ? 'gap-1'
                 : block.type === 'numbered'
@@ -5833,6 +5793,7 @@ const BlockRow = memo(function BlockRow({
               onPasteStructuredBlocks={onPasteStructuredById}
               onPasteClipboardBlocks={onPasteClipboardById}
               onPasteLargePlainTextAsCodeBlock={onPasteLargePlainTextById}
+              onPasteExternalPayload={onPasteExternalPayloadById}
               placeholder={
                 readOnly
                   ? ''
@@ -6188,6 +6149,7 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
     blockId: string;
     rawText: string;
   } | null>(null);
+  const [pasteProgressHint, setPasteProgressHint] = useState<string | null>(null);
 
   const lastSerializedRef = useRef<string>(markdown);
   const prevPropMarkdownRef = useRef<string>(markdown);
@@ -6226,17 +6188,27 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
   const pendingCodePasteBlockIdRef = useRef<string | null>(null);
   const pendingCodePasteEmittedRef = useRef(false);
 
-  // Idle-frame chunked paste queue (keeps >48-block pastes responsive)
+  // Idle-frame chunked paste queue (keeps >24-block pastes responsive)
   const pendingPasteQueueRef = useRef<{
     remaining: EditorBlock[];
     insertAfterId: string | null;
     selectAllOnComplete: boolean;
     replaceLastHistoryStep: boolean;
+    startedAt?: number;
+    totalBlocks?: number;
   } | null>(null);
   const pendingPasteTimerRef = useRef<{
     kind: 'idle' | 'timeout';
     handle: number;
   } | null>(null);
+  const asyncPasteCancelRef = useRef<{ cancelled: boolean } | null>(null);
+  const pendingAsyncPasteRef = useRef<{
+    signal: { cancelled: boolean };
+    payload: { plain: string; html: string };
+    targetId?: string;
+    originNoteId: string;
+  } | null>(null);
+  const pasteProgressTimerRef = useRef<number | null>(null);
 
   // Long-note visible-block windowing state
   const blockHeightsRef = useRef<Map<string, number>>(new Map());
@@ -6564,8 +6536,17 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
     }
   }, []);
 
+  const clearPasteProgressHint = useCallback(() => {
+    if (pasteProgressTimerRef.current !== null) {
+      window.clearTimeout(pasteProgressTimerRef.current);
+      pasteProgressTimerRef.current = null;
+    }
+    setPasteProgressHint(null);
+  }, []);
+
   const drainPendingPasteChunksSync = useCallback((): boolean => {
     cancelPendingPasteTimer();
+    clearPasteProgressHint();
     const pending = pendingPasteQueueRef.current;
     if (!pending || pending.remaining.length === 0) {
       pendingPasteQueueRef.current = null;
@@ -6594,12 +6575,13 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
       );
     }
     return true;
-  }, [applyBlocksState, cancelPendingPasteTimer]);
+  }, [applyBlocksState, cancelPendingPasteTimer, clearPasteProgressHint]);
 
   const scheduleNextPasteChunk = useCallback(() => {
     cancelPendingPasteTimer();
     if (!pendingPasteQueueRef.current || pendingPasteQueueRef.current.remaining.length === 0) {
       pendingPasteQueueRef.current = null;
+      clearPasteProgressHint();
       return;
     }
     const runChunk = () => {
@@ -6607,12 +6589,20 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
       const pending = pendingPasteQueueRef.current;
       if (!pending || pending.remaining.length === 0) {
         pendingPasteQueueRef.current = null;
+        clearPasteProgressHint();
         return;
       }
-      const chunk = pending.remaining
-        .slice(0, LARGE_PASTE_IDLE_CHUNK_SIZE)
-        .map(cloneBlockFresh);
-      const rest = pending.remaining.slice(LARGE_PASTE_IDLE_CHUNK_SIZE);
+      // Time-sliced insertion: keep each UI-thread chunk <= 2.5ms dev budget (<= 15ms at 6x slow-CPU)
+      const chunkStart = performance.now();
+      const maxCount = Math.min(LARGE_PASTE_IDLE_CHUNK_SIZE, pending.remaining.length);
+      const chunk: EditorBlock[] = [];
+      while (chunk.length < maxCount) {
+        chunk.push(cloneBlockFresh(pending.remaining[chunk.length]));
+        if (chunk.length >= 8 && performance.now() - chunkStart >= PASTE_INSERT_CHUNK_BUDGET_MS) {
+          break;
+        }
+      }
+      const rest = pending.remaining.slice(chunk.length);
       const cur = blocksRef.current;
       const afterIdx = pending.insertAfterId
         ? cur.findIndex((b) => b.id === pending.insertAfterId)
@@ -6632,6 +6622,13 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
           Array.from(new Set([...prev, ...chunk.map((c) => c.id)]))
         );
       }
+      if (pending.startedAt && performance.now() - pending.startedAt > 300) {
+        const total = pending.totalBlocks ?? 0;
+        const done = Math.max(0, total - rest.length);
+        setPasteProgressHint(
+          total > 0 ? `Pasting blocks (${done}/${total})…` : 'Pasting blocks…'
+        );
+      }
       if (rest.length > 0) {
         pendingPasteQueueRef.current = {
           ...pending,
@@ -6642,12 +6639,13 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
       } else {
         const replaceLast = pending.replaceLastHistoryStep;
         pendingPasteQueueRef.current = null;
+        clearPasteProgressHint();
         dirtyRef.current = true;
         dirtyStructuralRef.current = true;
         if (replaceLast) {
           dirtyReplaceLastHistoryRef.current = true;
         }
-        // Emit once after all idle chunks finish
+        // Emit once after all idle chunks finish (ONE undo step for the entire paste)
         const md = serializeBlocksToMarkdown(blocksRef.current);
         dirtyRef.current = false;
         dirtyStructuralRef.current = false;
@@ -6676,13 +6674,65 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
       const handle = window.setTimeout(runChunk, 16);
       pendingPasteTimerRef.current = { kind: 'timeout', handle };
     }
-  }, [applyBlocksState, cancelPendingPasteTimer]);
+  }, [applyBlocksState, cancelPendingPasteTimer, clearPasteProgressHint]);
 
   const flushPendingEmission = useCallback(
     (targetNoteIdOverride?: string, forceDuringComposition = true) => {
       clearEmissionTimers();
       if (isComposingRef.current && !forceDuringComposition) {
         return;
+      }
+      if (pendingAsyncPasteRef.current) {
+        const pendingAsync = pendingAsyncPasteRef.current;
+        pendingAsyncPasteRef.current = null;
+        pendingAsync.signal.cancelled = true;
+        if (asyncPasteCancelRef.current === pendingAsync.signal) {
+          asyncPasteCancelRef.current = null;
+        }
+        clearPasteProgressHint();
+        if (pendingAsync.originNoteId === activeNoteIdRef.current) {
+          const res = parseClipboardPayload(pendingAsync.payload);
+          logPasteResult(res);
+          if (res.blocks.length > 0) {
+            const incomingBlocks = res.blocks.map((pb) => ({
+              id: makeId(),
+              type: pb.type as BlockType,
+              text: pb.text,
+              ...(pb.type === 'todo' && typeof pb.checked === 'boolean' ? { checked: pb.checked } : {}),
+              ...(pb.indent && pb.indent > 0 ? { indent: pb.indent } : {}),
+              ...(pb.type === 'table' && pb.rows?.length ? { rows: pb.rows } : {}),
+              ...(pb.type === 'code' && pb.language ? { language: normalizeCodeLanguage(pb.language) } : {}),
+              ...(pb.type === 'numbered' && typeof pb.listStart === 'number' && pb.listStart > 1 ? { listStart: pb.listStart } : {}),
+              ...(pb.listStyle ? { listStyle: pb.listStyle as ListStyleOption } : {}),
+              ...(pb.type === 'callout' && pb.calloutKind ? { calloutKind: pb.calloutKind } : {}),
+              ...(pb.type === 'expense'
+                ? {
+                    expenseCurrency: pb.expenseCurrency || '₹',
+                    expenseRows: pb.expenseRows ? pb.expenseRows.map((r) => ({ ...r, id: makeId() })) : [],
+                  }
+                : {}),
+            }));
+            const cur = blocksRef.current;
+            const foundIdx = pendingAsync.targetId
+              ? cur.findIndex((b) => b.id === pendingAsync.targetId)
+              : Math.max(0, cur.length - 1);
+            const idx = foundIdx >= 0 ? foundIdx : Math.max(0, cur.length - 1);
+            const targetBlk = cur[idx];
+            const replaceEmpty =
+              targetBlk &&
+              targetBlk.type === 'paragraph' &&
+              stripInlineFormatting(targetBlk.text).trim() === '';
+            const next = cur.slice();
+            if (replaceEmpty) {
+              next.splice(idx, 1, ...incomingBlocks);
+            } else {
+              next.splice(idx + 1, 0, ...incomingBlocks);
+            }
+            applyBlocksState(next);
+            dirtyRef.current = true;
+            dirtyStructuralRef.current = true;
+          }
+        }
       }
       if (pendingPasteQueueRef.current) {
         drainPendingPasteChunksSync();
@@ -6725,7 +6775,7 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
         targetNoteId: noteTargetId,
       });
     },
-    [clearEmissionTimers, drainPendingPasteChunksSync]
+    [applyBlocksState, clearEmissionTimers, clearPasteProgressHint, drainPendingPasteChunksSync]
   );
 
   const scheduleDebouncedEmission = useCallback(
@@ -6827,6 +6877,12 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
     (nextMarkdown: string) => {
       clearEmissionTimers();
       cancelPendingPasteTimer();
+      clearPasteProgressHint();
+      if (asyncPasteCancelRef.current) {
+        asyncPasteCancelRef.current.cancelled = true;
+        asyncPasteCancelRef.current = null;
+      }
+      pendingAsyncPasteRef.current = null;
       pendingPasteQueueRef.current = null;
       isComposingRef.current = false;
       dirtyRef.current = false;
@@ -7997,6 +8053,8 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
             insertAfterId: syncSlice[syncSlice.length - 1]?.id ?? null,
             selectAllOnComplete: true,
             replaceLastHistoryStep: false,
+            startedAt: performance.now(),
+            totalBlocks: incoming.length,
           };
           scheduleNextPasteChunk();
         } else {
@@ -8030,6 +8088,8 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
           insertAfterId: lastSync?.id ?? null,
           selectAllOnComplete: false,
           replaceLastHistoryStep: false,
+          startedAt: performance.now(),
+          totalBlocks: incoming.length,
         };
         scheduleNextPasteChunk();
       } else {
@@ -8040,14 +8100,14 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
     });
   };
 
-  const insertPastedClipboardBlocksAt = (
-    index: number,
-    pasted: PastedClipboardBlock[]
-  ) => {
-    const newBlocks: EditorBlock[] = pasted.map((pb) => {
+  const pasteBlocksToEditorBlocks = (pasted: PasteBlock[]): EditorBlock[] =>
+    pasted.map((pb) => {
       const created = createBlockOfType(pb.type as BlockType, pb.text);
       if (pb.type === 'todo' && typeof pb.checked === 'boolean') {
         created.checked = pb.checked;
+      }
+      if (pb.indent && pb.indent > 0) {
+        created.indent = pb.indent;
       }
       if (pb.type === 'table' && pb.rows && pb.rows.length > 0) {
         created.rows = pb.rows;
@@ -8058,9 +8118,111 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
       if (pb.type === 'numbered' && typeof pb.listStart === 'number' && pb.listStart > 1) {
         created.listStart = pb.listStart;
       }
+      if (pb.listStyle) {
+        created.listStyle = pb.listStyle as ListStyleOption;
+      }
+      if (pb.type === 'callout' && pb.calloutKind) {
+        created.calloutKind = pb.calloutKind;
+      }
+      if (pb.type === 'expense') {
+        created.expenseCurrency = pb.expenseCurrency || '₹';
+        created.expenseRows = pb.expenseRows
+          ? pb.expenseRows.map((r) => ({ ...r, id: makeId() }))
+          : [];
+      }
       return created;
     });
-    insertStructuredBlocksAfterIndex(index, newBlocks, true);
+
+  const handlePasteExternalPayload = (
+    payload: { plain: string; html: string },
+    targetId?: string
+  ) => {
+    if (readOnlyRef.current) return;
+    const resolveTargetIndex = (): number => {
+      const cur = blocksRef.current;
+      if (!targetId) return Math.max(0, cur.length - 1);
+      const found = cur.findIndex((b) => b.id === targetId);
+      return found >= 0 ? found : Math.max(0, cur.length - 1);
+    };
+    const totalSize = (payload.plain?.length ?? 0) + (payload.html?.length ?? 0);
+    const hasRichHtml = Boolean(payload.html) && htmlHasSemanticRichStructure(payload.html);
+
+    if (totalSize > ASYNC_PASTE_THRESHOLD_BYTES && payload.plain && !hasRichHtml) {
+      if (asyncPasteCancelRef.current) {
+        asyncPasteCancelRef.current.cancelled = true;
+      }
+      const signal = { cancelled: false };
+      asyncPasteCancelRef.current = signal;
+      const originNoteId = activeNoteIdRef.current;
+      pendingAsyncPasteRef.current = {
+        signal,
+        payload,
+        targetId,
+        originNoteId,
+      };
+      if (pasteProgressTimerRef.current !== null) {
+        window.clearTimeout(pasteProgressTimerRef.current);
+      }
+      let hintVisible = false;
+      pasteProgressTimerRef.current = window.setTimeout(() => {
+        if (!signal.cancelled && activeNoteIdRef.current === originNoteId) {
+          hintVisible = true;
+          setPasteProgressHint('Pasting blocks…');
+        }
+      }, 300);
+
+      void parseClipboardPayloadAsync(payload, {
+        signal,
+        onProgress: (frac) => {
+          if (!signal.cancelled && activeNoteIdRef.current === originNoteId && hintVisible) {
+            setPasteProgressHint(`Pasting blocks (${Math.round(frac * 100)}%)…`);
+          }
+        },
+      }).then((res) => {
+        if (asyncPasteCancelRef.current === signal) {
+          asyncPasteCancelRef.current = null;
+        }
+        if (pendingAsyncPasteRef.current?.signal === signal) {
+          pendingAsyncPasteRef.current = null;
+        }
+        if (signal.cancelled || activeNoteIdRef.current !== originNoteId) {
+          clearPasteProgressHint();
+          return;
+        }
+        logPasteResult(res);
+        if (res.blocks.length > 0) {
+          insertStructuredBlocksAfterIndex(
+            resolveTargetIndex(),
+            pasteBlocksToEditorBlocks(res.blocks),
+            true
+          );
+        } else {
+          clearPasteProgressHint();
+        }
+      });
+      return;
+    }
+
+    const res = measure('editor:paste:parse', () => parseClipboardPayload(payload));
+    logPasteResult(res);
+    if (res.blocks.length > 0) {
+      insertStructuredBlocksAfterIndex(
+        resolveTargetIndex(),
+        pasteBlocksToEditorBlocks(res.blocks),
+        true
+      );
+    }
+  };
+
+  const insertPastedClipboardBlocksAt = (
+    index: number,
+    pasted: PastedClipboardBlock[]
+  ) => {
+    insertStructuredBlocksAfterIndex(
+      index,
+      pasteBlocksToEditorBlocks(pasted as unknown as PasteBlock[]),
+      true
+    );
   };
 
   const serializeBlocksToClipboardPayload = (targetBlocks: EditorBlock[]) => {
@@ -9628,6 +9790,7 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
     deleteBlock,
     insertStructuredBlocksAfterIndex,
     insertPastedClipboardBlocksAt,
+    handlePasteExternalPayload,
     resolveSlashCommandSelection,
     applyBlocksState,
     commitBlocks,
@@ -9648,6 +9811,7 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
     deleteBlock,
     insertStructuredBlocksAfterIndex,
     insertPastedClipboardBlocksAt,
+    handlePasteExternalPayload,
     resolveSlashCommandSelection,
     applyBlocksState,
     commitBlocks,
@@ -9849,6 +10013,12 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
   const handlePasteLargePlainTextByIdCb = useCallback(
     (text: string, id?: string) => {
       rowHandlersRef.current.handleLargePlainTextPaste(text, id);
+    },
+    []
+  );
+  const handlePasteExternalPayloadByIdCb = useCallback(
+    (payload: { plain: string; html: string }, id?: string) => {
+      rowHandlersRef.current.handlePasteExternalPayload(payload, id);
     },
     []
   );
@@ -10374,44 +10544,8 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
         }
         const html = e.clipboardData.getData('text/html');
         const plain = e.clipboardData.getData('text/plain');
-        const detection = measure('editor:paste:detect', () => {
-          const normalizedPlain = (plain || '').replace(/\r\n/g, '\n');
-          const hasMdBlock = Boolean(plain) && looksLikeMarkdownBlockText(plain);
-          const hasRichHtml = Boolean(html) && htmlHasSemanticRichStructure(html);
-          const lines = normalizedPlain ? normalizedPlain.split('\n') : [];
-          const isLargePlainNoMd =
-            lines.length > 300 && !hasMdBlock && !hasMarkdownBlockSyntaxInLines(lines);
-          return { normalizedPlain, hasMdBlock, hasRichHtml, isLargePlainNoMd };
-        });
+        if (!html && !plain) return;
 
-        if (plain && detection.hasMdBlock && !detection.hasRichHtml) {
-          const p0 = performance.now();
-          const mdBlocks = measure('editor:paste:parse', () =>
-            parseMarkdownToBlocks(plain)
-          );
-          const parseMs = performance.now() - p0;
-          if (mdBlocks.length > 0) {
-            const lc = countPasteLinesMeta(detection.normalizedPlain);
-            recordPasteEvent({
-              formats: html ? ['text/plain', 'text/html'] : ['text/plain'],
-              sizeBytes: plain.length + (html ? html.length : 0),
-              lineCounts: lc,
-              blocksCreated: mdBlocks.length,
-              parseMs,
-            });
-            insertStructuredBlocksAfterIndex(firstIdx, mdBlocks, true);
-            return;
-          }
-        }
-        if (html && detection.hasRichHtml) {
-          const parsedBlocks = measure('editor:paste:parse', () =>
-            clipboardHtmlToStoredBlocks(html)
-          );
-          if (parsedBlocks.length > 0) {
-            insertPastedClipboardBlocksAt(firstIdx, parsedBlocks);
-            return;
-          }
-        }
         if (plain) {
           const normPlain = normalizeClipboardPlain(plain);
           if (
@@ -10429,18 +10563,34 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
             );
             return;
           }
-          if (detection.isLargePlainNoMd) {
-            handleLargePlainTextPaste(detection.normalizedPlain, curBlocks[firstIdx]?.id);
-            return;
-          }
-          const mdBlocks = measure('editor:paste:parse', () =>
-            parseMarkdownToBlocks(plain)
-          );
-          if (mdBlocks.length > 0) {
-            insertStructuredBlocksAfterIndex(firstIdx, mdBlocks, true);
-            return;
-          }
         }
+
+        const detection = measure('editor:paste:detect', () => {
+          const normalizedPlain = (plain || '').replace(/\r\n?/g, '\n');
+          const hasMdBlock = Boolean(plain) && looksLikeMarkdownBlockText(plain);
+          const hasRichHtml = Boolean(html) && htmlHasSemanticRichStructure(html);
+          const lines = normalizedPlain ? normalizedPlain.split('\n') : [];
+          const isLargePlainNoMd =
+            lines.length > 300 &&
+            !hasMdBlock &&
+            !hasRichHtml &&
+            !hasMarkdownBlockSyntaxInLines(lines);
+          return { normalizedPlain, isLargePlainNoMd, lines };
+        });
+
+        if (detection.isLargePlainNoMd) {
+          recordPasteEvent({
+            formats: html ? ['text/plain', 'text/html'] : ['text/plain'],
+            sizeBytes: (plain?.length ?? 0) + (html?.length ?? 0),
+            lineCounts: { total: detection.lines.length },
+            blocksCreated: 1,
+            parseMs: 0,
+          });
+          handleLargePlainTextPaste(detection.normalizedPlain, curBlocks[firstIdx]?.id);
+          return;
+        }
+
+        handlePasteExternalPayload({ plain, html }, curBlocks[firstIdx]?.id);
         });
       }}
       onKeyDown={(e) => {
@@ -10688,6 +10838,7 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
             onPasteStructuredById={handlePasteStructuredByIdCb}
             onPasteClipboardById={handlePasteClipboardByIdCb}
             onPasteLargePlainTextById={handlePasteLargePlainTextByIdCb}
+            onPasteExternalPayloadById={handlePasteExternalPayloadByIdCb}
             onInsertParagraphAfter={handleInsertParagraphAfterCb}
             onUnwrapColumns={handleUnwrapColumnsCb}
             onPopOutColumnBlock={handlePopOutColumnBlockCb}
@@ -10878,6 +11029,17 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
               <X className="w-3.5 h-3.5" />
             </button>
           </div>
+        </div>
+      )}
+
+      {pasteProgressHint && !readOnly && (
+        <div
+          role="status"
+          aria-live="polite"
+          data-testid="paste-progress-hint"
+          className="fixed bottom-4 left-1/2 -translate-x-1/2 z-50 px-3 py-1.5 rounded-xl bg-slate-900/90 dark:bg-slate-100/90 text-white dark:text-slate-900 shadow-lg text-xs font-medium"
+        >
+          {pasteProgressHint}
         </div>
       )}
 

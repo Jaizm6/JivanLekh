@@ -971,4 +971,36 @@
   - `src/lib/__tests__/syncBackupRedesignPart6.test.tsx`
   - `docs/BUILD_LOG.md`
 
-
+## 22-12-2026 — PART 2C — Paste pipeline: correct and fast, one shared path for Notes and Journal
+- **Measurement environment note**: Real Chromium / Playwright is **not available** in this container (`chromium`, `google-chrome`, `playwright` absent). Benchmarks were measured in Vitest/jsdom under the **one-sixth slow-CPU rule** (`<= 50 ms` first visible batch, `<= 16 ms` longest single task/chunk; `2.5 ms` dev-machine slice budget ≈ `15 ms` at `6x` CPU throttling).
+- **What changed**:
+  - **Unified paste pipeline (`src/lib/pastePipeline.ts`)**: Shared pure classifier (`classifyPlainLine`), plain-text parser (`parsePlainTextToPasteBlocks`), safe DOMParser HTML parser (`parseHtmlToPasteBlocks`), sync payload router (`parseClipboardPayload`), and time-sliced async parser (`parseClipboardPayloadAsync` for `> 20 KB` plain text with `<= 2.5 ms` dev slice budget / `180`-line cap).
+  - **Checklist-wins recognition**: Supports Markdown (`- [ ]`, `- [x]`, `- [X]`, `* [ ]`, `+ [ ]`, `[ ]`, `[x]`, `1. [ ]`, `1) [x]`, `a. [ ]`, `b) [x]`), Unicode glyphs (`☐ ☑ ☒ ✓ ✔ ✅ ⬜ ⬛ ▢ ◻ ◼`, standalone or after bullet/number), `( )`/`(x)`, and HTML controls (`<input type="checkbox">` direct or inside `<p>`/`<label>`/`<span>`, `role="checkbox"`, `aria-checked`, Evernote `<en-todo checked="..."/>` normalized before HTML5 parsing, `data-type="taskItem"`, and glyphs). Preserves indentation (`tabs`, `2`/`4` spaces, nested HTML `<ul>`/`<ol>`), checked state, mixed runs, headings, code fences, quotes, callouts, tables, links, dividers, and expense checklist lines (`expenseParser.ts`, explicit currency required so `"Check port 8080"` stays a todo).
+  - **Shared editor integration (`src/components/BlockEditor.tsx`)**: Both Notes and Journal share `BlockEditor` -> `pastePipeline.ts`. Added optional in-memory `indent?: number` (serialized as standard `'  '.repeat(indent)` prefix, zero saved-data schema change; indent `0` is byte-identical; rendered via Tailwind padding classes). Replaced duplicated editable/container `onPaste` branches with `handlePasteExternalPayload`, updated detection helpers so Unicode/bare checklists never become code blocks, added `> 300 ms` progress hint, kept time-sliced insertion (`<= 2.5 ms` per chunk) and single-step undo emission, and added synchronous drain of in-flight `pendingAsyncPasteRef` on `flush()` so rapid save/blur/close never drops pasted content. Logged every paste via 1B `recordPasteEvent` + `recordAnomaly('PASTE_CHECKLIST_MISMATCH', ...)`.
+  - **Low-end hint (`src/components/DiagnosticsPanel.tsx`, `src/components/SettingsView.tsx`)**: Added dismissible `"App feels slow? Try Performance Lite"` banner when `getIssueEvents()` records `>= 5` long tasks (`> 50 ms`) and Performance Lite is off; dismissal persists in `localStorage` (`jl_perf_lite_hint_dismissed`); never enables silently.
+  - **Tests**: Added `src/lib/__tests__/pastePipelinePart2c.test.tsx` (8 tests, 49 plain-text patterns + HTML sources + expense + nesting + identical Note/Journal output + single-step undo + typing-interrupted paste + async slicing + low-end hint) and `src/lib/__tests__/pastePipelinePart2c.perf.test.tsx` (serial 20 KB & 100 KB fixtures). Exported `parseSafeFontSize` from `src/lib/inlineRichText.ts`.
+- **BEFORE vs AFTER (mixed-note fixtures, jsdom / 1/6 slow-CPU rule)**:
+  | Metric | BEFORE (20 KB / 100 KB) | AFTER (20 KB / 100 KB) |
+  | --- | --- | --- |
+  | Checklist recognition | `100/200` (50%) / `500/1000` (50%) | `200/200` (100%) / `1000/1000` (100%) |
+  | Blocks created | `424` / `2,120` | `424` / `2,120` (`160` expense rows grouped) |
+  | Parse time (wall) | `6.15 ms` sync / `8.02 ms` sync | `6.64 ms` sync / `101.67 ms` async (`12` yielded slices) |
+  | Longest single task/chunk | `6.15 ms` (`36.9 ms` @ 6x) / `8.02 ms` (`48.1 ms` @ 6x) | `6.64 ms` / `1.67 ms` (`10.0 ms` @ 6x, `<= 16 ms`) |
+  | First visible batch | `24` blocks / `0.01 ms` | `24` blocks / `<= 3.65 ms` (`<= 50 ms`) |
+  | Main bundle (`index-*.js`) | `698,509` B | `698,537` B (`-4,434` B under `702,971` B cap) |
+- **Verification**:
+  - `editorStepP2.test.tsx` + `pastePipelinePart2c.test.tsx`: `17/17` passed
+  - Full serial perf suite (`vitest.perf.config.ts`): `4/4` files (`18/18` tests) passed
+  - `npx tsc --noEmit`: ok
+  - `npm run build` (`compile_applet`): ok; `dist/assets/index-SBe99P9p.js` = `698,537` B (`<= 702,971` B)
+  - Hygiene grep: clean (zero hits)
+- **NOT DONE**: Real Chromium/Playwright 6x CDP CPU-throttled run (browser binary unavailable in container).
+- **Files touched**:
+  - `src/lib/pastePipeline.ts`
+  - `src/lib/inlineRichText.ts`
+  - `src/components/BlockEditor.tsx`
+  - `src/components/DiagnosticsPanel.tsx`
+  - `src/components/SettingsView.tsx`
+  - `src/lib/__tests__/pastePipelinePart2c.test.tsx`
+  - `src/lib/__tests__/pastePipelinePart2c.perf.test.tsx`
+  - `docs/BUILD_LOG.md`

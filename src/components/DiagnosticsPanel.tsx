@@ -21,6 +21,7 @@ import {
   detectAppPlatform,
   exportAppLogsJson,
   getAppLogStats,
+  getIssueEvents,
   getIssueRingStats,
   getLogEntries,
   getLogModules,
@@ -43,6 +44,22 @@ import {
   type SelfTestReport,
 } from '../lib/selfTest';
 import type { IssueReportRange } from '../lib/issueReport';
+
+export const PERF_LITE_HINT_DISMISSED_KEY = 'jl_perf_lite_hint_dismissed';
+export const LONG_TASK_HINT_THRESHOLD = 5;
+
+export function countSessionLongTasks(): number {
+  let count = 0;
+  for (const ev of getIssueEvents()) {
+    if (
+      ev.kind === 'slow' &&
+      (ev.code === 'SLOW_LONGTASK' || (typeof ev.ms === 'number' && ev.ms > 50))
+    ) {
+      count += 1;
+    }
+  }
+  return count;
+}
 
 const MarkMomentModal = lazy(() =>
   import('./MarkMomentModal').then((m) => ({ default: m.MarkMomentModal }))
@@ -76,6 +93,7 @@ function formatTime(ms: number): string {
 export interface DiagnosticsPanelProps {
   isSyncLockFree?: () => boolean;
   onSelfTestCompleted?: (report: SelfTestReport) => void;
+  onEnablePerfLite?: () => void;
   issueEnv?: {
     notesCount?: number;
     journalCount?: number;
@@ -88,6 +106,7 @@ export interface DiagnosticsPanelProps {
 export function DiagnosticsPanel({
   isSyncLockFree,
   onSelfTestCompleted,
+  onEnablePerfLite,
   issueEnv,
 }: DiagnosticsPanelProps) {
   const [levelFilter, setLevelFilter] = useState<LogLevel | 'all'>('all');
@@ -109,6 +128,14 @@ export function DiagnosticsPanel({
   const [clearing, setClearing] = useState(false);
   const [safeMode, setSafeMode] = useState<boolean>(() => isSafeModeActive());
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const [longTaskCount, setLongTaskCount] = useState<number>(() => countSessionLongTasks());
+  const [perfHintDismissed, setPerfHintDismissed] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem(PERF_LITE_HINT_DISMISSED_KEY) === '1';
+    } catch {
+      return false;
+    }
+  });
 
   const platform = useMemo(() => detectAppPlatform(), []);
 
@@ -124,9 +151,13 @@ export function DiagnosticsPanel({
       setModules(getLogModules());
       setStats(getAppLogStats());
       setIssueStats(getIssueRingStats());
+      setLongTaskCount(countSessionLongTasks());
     };
     void loadAppLogsFromDb().then(syncLogs);
-    void loadIssueEventsFromDb().then(() => setIssueStats(getIssueRingStats()));
+    void loadIssueEventsFromDb().then(() => {
+      setIssueStats(getIssueRingStats());
+      setLongTaskCount(countSessionLongTasks());
+    });
     syncLogs();
     return subscribeAppLogs(syncLogs);
   }, [levelFilter, moduleFilter]);
@@ -251,8 +282,60 @@ export function DiagnosticsPanel({
     }
   };
 
+  const showLowEndHint =
+    !perfHintDismissed &&
+    !(issueEnv?.perfLite ?? false) &&
+    longTaskCount >= LONG_TASK_HINT_THRESHOLD;
+
   return (
     <div className="space-y-4 w-full min-w-0">
+      {showLowEndHint && (
+        <div
+          role="status"
+          data-testid="perf-lite-low-end-hint"
+          className="rounded-2xl border border-amber-200 dark:border-amber-800/70 bg-amber-50 dark:bg-amber-950/40 px-4 py-3 flex items-center justify-between gap-3 flex-wrap"
+        >
+          <p className="text-xs font-semibold text-amber-900 dark:text-amber-100">
+            App feels slow? Try Performance Lite
+          </p>
+          <div className="flex items-center gap-2">
+            {onEnablePerfLite && (
+              <button
+                type="button"
+                data-testid="perf-lite-hint-enable"
+                onClick={() => {
+                  onEnablePerfLite();
+                  setPerfHintDismissed(true);
+                  try {
+                    window.localStorage.setItem(PERF_LITE_HINT_DISMISSED_KEY, '1');
+                  } catch {
+                    // ignore
+                  }
+                }}
+                className="min-h-[36px] px-3 rounded-lg bg-amber-600 text-white text-xs font-bold hover:bg-amber-700"
+              >
+                Turn on
+              </button>
+            )}
+            <button
+              type="button"
+              data-testid="perf-lite-hint-dismiss"
+              onClick={() => {
+                setPerfHintDismissed(true);
+                try {
+                  window.localStorage.setItem(PERF_LITE_HINT_DISMISSED_KEY, '1');
+                } catch {
+                  // ignore
+                }
+              }}
+              className="min-h-[36px] px-2.5 rounded-lg border border-amber-300 dark:border-amber-700 text-amber-900 dark:text-amber-100 text-xs font-semibold"
+            >
+              Dismiss
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Copyable issue report (PART 1B / 1B2 Quick Copy) */}
       <div
         data-testid="diagnostics-issue-report-card"
