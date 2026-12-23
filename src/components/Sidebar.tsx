@@ -25,7 +25,7 @@ import {
 } from 'lucide-react';
 import { resolveNotebookColorPreset } from '../lib/notebookIcons';
 import { NotebookCoverArt } from '../lib/notebookCovers';
-import { stripInlineFormatting } from '../lib/inlineRichText';
+import { stripInlineFormatting } from '../lib/stripInlineFormatting';
 import type {
   ActiveNavSection,
   NotebookItem,

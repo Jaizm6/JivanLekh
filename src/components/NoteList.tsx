@@ -48,7 +48,7 @@ import {
   TagIconBadge,
 } from '../lib/notebookIcons';
 import { NotebookCoverArt } from '../lib/notebookCovers';
-import { stripInlineFormatting } from '../lib/inlineRichText';
+import { stripInlineFormatting } from '../lib/stripInlineFormatting';
 import {
   formatLocalIsoDate,
   getTagCountCaseInsensitive,

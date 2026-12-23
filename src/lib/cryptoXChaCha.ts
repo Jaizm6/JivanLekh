@@ -50,6 +50,7 @@ export function fromBase64Fast(b64: string): Uint8Array {
 // In-memory Master Workspace Key & memoization caches for sub-millisecond saves
 let cachedMasterKey: Uint8Array | null = null;
 let cachedMasterKeyB64: string | null = null;
+const MAX_CRYPTO_CACHE_ENTRIES = 500;
 const sealedNoteCache = new Map<
   string,
   { fingerprint: string; sealed: NoteItem }
@@ -58,6 +59,16 @@ const unsealedNoteCache = new Map<
   string,
   { ciphertext: string; unsealed: NoteItem }
 >();
+
+function setBoundedCache<V>(map: Map<string, V>, key: string, value: V): void {
+  if (map.has(key)) {
+    map.delete(key);
+  } else if (map.size >= MAX_CRYPTO_CACHE_ENTRIES) {
+    const oldestKey = map.keys().next().value;
+    if (oldestKey !== undefined) map.delete(oldestKey);
+  }
+  map.set(key, value);
+}
 
 function computePlainNoteFingerprint(note: NoteItem): string {
   return `${note.id}|${note.updatedAt}|${note.deletedAt ?? ''}|${note.title.length}|${note.content.length}|${note.tags.join(',')}|${note.attributes?.length ?? 0}|${note.revisions?.length ?? 0}|${note.pinned ? 1 : 0}|${note.favorite ? 1 : 0}|${note.color ?? ''}|${note.notebookId ?? ''}|${note.locked ? 1 : 0}`;
@@ -369,8 +380,8 @@ export function sealNoteForStorage(
     },
   };
 
-  sealedNoteCache.set(sanitizedNote.id, { fingerprint, sealed });
-  unsealedNoteCache.set(sanitizedNote.id, {
+  setBoundedCache(sealedNoteCache, sanitizedNote.id, { fingerprint, sealed });
+  setBoundedCache(unsealedNoteCache, sanitizedNote.id, {
     ciphertext: ciphertextB64,
     unsealed: {
       ...sanitizedNote,
@@ -431,8 +442,8 @@ export function unsealNoteFromStorage(
   };
 
   const fingerprint = computePlainNoteFingerprint(unsealed);
-  sealedNoteCache.set(storedNote.id, { fingerprint, sealed: storedNote });
-  unsealedNoteCache.set(storedNote.id, {
+  setBoundedCache(sealedNoteCache, storedNote.id, { fingerprint, sealed: storedNote });
+  setBoundedCache(unsealedNoteCache, storedNote.id, {
     ciphertext: env.ciphertext,
     unsealed,
   });

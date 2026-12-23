@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { subscribeSharedTicker } from '../../lib/sharedTicker';
 import {
   CARD_BORDER_WIDTH,
   CARD_HEIGHT,
@@ -28,11 +29,14 @@ import {
 export interface ClockCardProps {
   /** Optional controlled timestamp for deterministic tests; defaults to live device time. */
   now?: Date;
+  /** When false, ticks once per minute instead of once per second. */
+  showSeconds?: boolean;
   className?: string;
 }
 
 export const ClockCard = React.memo(function ClockCard({
   now,
+  showSeconds = true,
   className = '',
 }: ClockCardProps) {
   const [liveNow, setLiveNow] = useState<Date>(() => now ?? new Date());
@@ -40,55 +44,30 @@ export const ClockCard = React.memo(function ClockCard({
   useEffect(() => {
     if (now) return;
 
-    const refresh = () => {
-      setLiveNow(new Date());
+    const refresh = (next?: Date) => {
+      setLiveNow(next ?? new Date());
     };
 
     refresh();
 
-    const intervalId = window.setInterval(refresh, 1000);
+    // Shared ticker pauses automatically when document.visibilityState === 'hidden'
+    const unsubscribeTicker = subscribeSharedTicker(
+      showSeconds ? 'second' : 'minute',
+      refresh
+    );
 
-    let midnightTimeoutId: number | null = null;
-    const scheduleMidnightRefresh = () => {
-      const current = new Date();
-      const nextMidnight = new Date(
-        current.getFullYear(),
-        current.getMonth(),
-        current.getDate() + 1,
-        0,
-        0,
-        0,
-        15
-      );
-      const delayMs = Math.max(50, nextMidnight.getTime() - current.getTime());
-      midnightTimeoutId = window.setTimeout(() => {
-        refresh();
-        scheduleMidnightRefresh();
-      }, delayMs);
-    };
-    scheduleMidnightRefresh();
-
-    const handleVisibilityChange = () => {
+    const handleFocus = () => {
       if (document.visibilityState === 'visible') {
         refresh();
       }
     };
-    const handleFocus = () => {
-      refresh();
-    };
-
-    document.addEventListener('visibilitychange', handleVisibilityChange);
     window.addEventListener('focus', handleFocus);
 
     return () => {
-      window.clearInterval(intervalId);
-      if (midnightTimeoutId !== null) {
-        window.clearTimeout(midnightTimeoutId);
-      }
-      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      unsubscribeTicker();
       window.removeEventListener('focus', handleFocus);
     };
-  }, [now]);
+  }, [now, showSeconds]);
 
   const effectiveNow = now ?? liveNow;
   const display = useMemo(

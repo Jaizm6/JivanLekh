@@ -96,6 +96,7 @@ export function UnifiedSyncBackupCoordinator({
 
     const intervalMs = Math.max(1, syncRules.intervalMinutes) * 60 * 1000;
     const intervalId = window.setInterval(() => {
+      if (document.visibilityState === 'hidden') return;
       void syncCallbackRef.current(false);
     }, intervalMs);
 
@@ -110,6 +111,7 @@ export function UnifiedSyncBackupCoordinator({
   // 3. Scheduled Backup Check (every 60s) + 30-day Trash auto-purge
   useEffect(() => {
     const checkScheduleAndPurge = () => {
+      if (document.visibilityState === 'hidden') return;
       const purged = purgeExpiredTrash(
         workspaceRef.current,
         workspaceRef.current.settings?.autoPurgeDays || 30

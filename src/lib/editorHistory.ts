@@ -6,11 +6,32 @@ export const HISTORY_LARGE_NOTE_MAX_STEPS = 12;
 export const HISTORY_HUGE_NOTE_THRESHOLD_BYTES = 500 * 1024; // 500 KB
 export const HISTORY_HUGE_NOTE_MAX_STEPS = 6;
 
+/**
+ * Compact prefix/suffix diff patch between two note bodies (PART 2B).
+ * Editing 1 character inside a 100 KB note stores ~2 bytes instead of a full
+ * 200 KB snapshot, while reconstructing exact Markdown deterministically on
+ * undo/redo. Falls back to full string only if the patch itself is larger.
+ */
+export interface TextDiffPatch {
+  prefixLen: number;
+  removedLen: number;
+  insertedLen: number;
+  removed: string;
+  inserted: string;
+}
+
+export interface HistoryPatchStep {
+  patch: TextDiffPatch;
+  bytes: number;
+}
+
 export interface NoteHistoryEntry {
-  past: string[];
-  future: string[];
+  past: HistoryPatchStep[];
+  future: HistoryPatchStep[];
   lastTypingAt: number | null;
   activeSessionBaseline: string | null;
+  /** Remembered max body size seen so large-note step caps match original rules. */
+  maxBodyBytes: number;
   totalBytes: number;
 }
 
@@ -29,6 +50,57 @@ export interface RecordHistoryOptions {
 
 export function estimateStringBytes(str: string): number {
   return str.length * 2;
+}
+
+export function computeTextPatch(prev: string, next: string): TextDiffPatch {
+  const prevLen = prev.length;
+  const nextLen = next.length;
+  const minLen = prevLen < nextLen ? prevLen : nextLen;
+
+  let prefixLen = 0;
+  while (prefixLen < minLen && prev.charCodeAt(prefixLen) === next.charCodeAt(prefixLen)) {
+    prefixLen += 1;
+  }
+
+  let prevEnd = prevLen;
+  let nextEnd = nextLen;
+  while (
+    prevEnd > prefixLen &&
+    nextEnd > prefixLen &&
+    prev.charCodeAt(prevEnd - 1) === next.charCodeAt(nextEnd - 1)
+  ) {
+    prevEnd -= 1;
+    nextEnd -= 1;
+  }
+
+  return {
+    prefixLen,
+    removedLen: prevEnd - prefixLen,
+    insertedLen: nextEnd - prefixLen,
+    removed: prev.slice(prefixLen, prevEnd),
+    inserted: next.slice(prefixLen, nextEnd),
+  };
+}
+
+export function applyPatchForward(base: string, patch: TextDiffPatch): string {
+  return (
+    base.slice(0, patch.prefixLen) +
+    patch.inserted +
+    base.slice(patch.prefixLen + patch.removedLen)
+  );
+}
+
+export function applyPatchBackward(current: string, patch: TextDiffPatch): string {
+  return (
+    current.slice(0, patch.prefixLen) +
+    patch.removed +
+    current.slice(patch.prefixLen + patch.insertedLen)
+  );
+}
+
+function estimatePatchBytes(patch: TextDiffPatch): number {
+  // Small fixed overhead + only changed slice bytes (never full untouched body)
+  return 24 + (patch.removed.length + patch.inserted.length) * 2;
 }
 
 export function getMaxStepsForNoteSize(noteBytes: number): number {
@@ -59,6 +131,7 @@ function getOrCreateEntry(
       future: [],
       lastTypingAt: null,
       activeSessionBaseline: null,
+      maxBodyBytes: 0,
       totalBytes: 0,
     };
     store.byNoteId[noteId] = entry;
@@ -72,16 +145,14 @@ function dropOldestStepFromEntry(
 ): boolean {
   if (entry.past.length > 0) {
     const removed = entry.past.shift()!;
-    const bytes = estimateStringBytes(removed);
-    entry.totalBytes = Math.max(0, entry.totalBytes - bytes);
-    store.totalBytes = Math.max(0, store.totalBytes - bytes);
+    entry.totalBytes = Math.max(0, entry.totalBytes - removed.bytes);
+    store.totalBytes = Math.max(0, store.totalBytes - removed.bytes);
     return true;
   }
   if (entry.future.length > 0) {
     const removed = entry.future.pop()!;
-    const bytes = estimateStringBytes(removed);
-    entry.totalBytes = Math.max(0, entry.totalBytes - bytes);
-    store.totalBytes = Math.max(0, store.totalBytes - bytes);
+    entry.totalBytes = Math.max(0, entry.totalBytes - removed.bytes);
+    store.totalBytes = Math.max(0, store.totalBytes - removed.bytes);
     return true;
   }
   return false;
@@ -94,27 +165,21 @@ function enforceCaps(
 ): void {
   const entry = store.byNoteId[activeNoteId];
   if (entry) {
-    let maxBodyBytes = estimateStringBytes(referenceBody);
-    for (const s of entry.past) {
-      const b = estimateStringBytes(s);
-      if (b > maxBodyBytes) maxBodyBytes = b;
-    }
-    const maxSteps = getMaxStepsForNoteSize(maxBodyBytes);
+    const refBytes = estimateStringBytes(referenceBody);
+    if (refBytes > entry.maxBodyBytes) entry.maxBodyBytes = refBytes;
+    const maxSteps = getMaxStepsForNoteSize(entry.maxBodyBytes);
     while (entry.past.length > maxSteps) {
       const removed = entry.past.shift()!;
-      const bytes = estimateStringBytes(removed);
-      entry.totalBytes = Math.max(0, entry.totalBytes - bytes);
-      store.totalBytes = Math.max(0, store.totalBytes - bytes);
+      entry.totalBytes = Math.max(0, entry.totalBytes - removed.bytes);
+      store.totalBytes = Math.max(0, store.totalBytes - removed.bytes);
     }
     while (entry.future.length > maxSteps) {
       const removed = entry.future.pop()!;
-      const bytes = estimateStringBytes(removed);
-      entry.totalBytes = Math.max(0, entry.totalBytes - bytes);
-      store.totalBytes = Math.max(0, store.totalBytes - bytes);
+      entry.totalBytes = Math.max(0, entry.totalBytes - removed.bytes);
+      store.totalBytes = Math.max(0, store.totalBytes - removed.bytes);
     }
   }
 
-  // Enforce ~8 MB global cap across all notes, dropping oldest steps from other notes first
   while (store.totalBytes > HISTORY_MAX_BYTES) {
     let dropped = false;
     for (const [id, otherEntry] of Object.entries(store.byNoteId)) {
@@ -144,13 +209,37 @@ export function recordHistoryEdit(
   const now = opts.now ?? Date.now();
   const inputTs = opts.lastInputAt ?? now;
 
+  const prevBytes = estimateStringBytes(prevBody);
+  const nextBytes = estimateStringBytes(nextBody);
+  if (prevBytes > entry.maxBodyBytes) entry.maxBodyBytes = prevBytes;
+  if (nextBytes > entry.maxBodyBytes) entry.maxBodyBytes = nextBytes;
+
   if (opts.replaceLastHistoryStep) {
-    // Replace current post-paste state without adding a second paste step
     let clearedFutureBytes = 0;
-    for (const s of entry.future) clearedFutureBytes += estimateStringBytes(s);
+    for (const s of entry.future) clearedFutureBytes += s.bytes;
     entry.future = [];
     entry.totalBytes = Math.max(0, entry.totalBytes - clearedFutureBytes);
     store.totalBytes = Math.max(0, store.totalBytes - clearedFutureBytes);
+    if (entry.past.length > 0 && entry.activeSessionBaseline !== null) {
+      const prevStep = entry.past.pop()!;
+      entry.totalBytes = Math.max(0, entry.totalBytes - prevStep.bytes);
+      store.totalBytes = Math.max(0, store.totalBytes - prevStep.bytes);
+      const merged = computeTextPatch(entry.activeSessionBaseline, nextBody);
+      const mergedBytes = estimatePatchBytes(merged);
+      entry.past.push({ patch: merged, bytes: mergedBytes });
+      entry.totalBytes += mergedBytes;
+      store.totalBytes += mergedBytes;
+    } else if (entry.past.length > 0) {
+      const prevStep = entry.past.pop()!;
+      entry.totalBytes = Math.max(0, entry.totalBytes - prevStep.bytes);
+      store.totalBytes = Math.max(0, store.totalBytes - prevStep.bytes);
+      const origPrev = applyPatchBackward(prevBody, prevStep.patch);
+      const merged = computeTextPatch(origPrev, nextBody);
+      const mergedBytes = estimatePatchBytes(merged);
+      entry.past.push({ patch: merged, bytes: mergedBytes });
+      entry.totalBytes += mergedBytes;
+      store.totalBytes += mergedBytes;
+    }
     entry.lastTypingAt = null;
     entry.activeSessionBaseline = null;
     enforceCaps(store, noteId, nextBody);
@@ -160,17 +249,18 @@ export function recordHistoryEdit(
   // Clear redo stack on any new edit
   if (entry.future.length > 0) {
     let clearedBytes = 0;
-    for (const s of entry.future) clearedBytes += estimateStringBytes(s);
+    for (const s of entry.future) clearedBytes += s.bytes;
     entry.future = [];
     entry.totalBytes = Math.max(0, entry.totalBytes - clearedBytes);
     store.totalBytes = Math.max(0, store.totalBytes - clearedBytes);
   }
 
   if (opts.structural) {
-    const addedBytes = estimateStringBytes(prevBody);
-    entry.past.push(prevBody);
-    entry.totalBytes += addedBytes;
-    store.totalBytes += addedBytes;
+    const patch = computeTextPatch(prevBody, nextBody);
+    const bytes = estimatePatchBytes(patch);
+    entry.past.push({ patch, bytes });
+    entry.totalBytes += bytes;
+    store.totalBytes += bytes;
     entry.lastTypingAt = null;
     entry.activeSessionBaseline = null;
     enforceCaps(store, noteId, nextBody);
@@ -184,14 +274,29 @@ export function recordHistoryEdit(
     inputTs - entry.lastTypingAt < HISTORY_TYPING_IDLE_MS;
 
   if (withinTypingWindow) {
+    // Coalesce into the active typing step using compact diff patch against session baseline
+    const prevStep = entry.past.pop()!;
+    entry.totalBytes = Math.max(0, entry.totalBytes - prevStep.bytes);
+    store.totalBytes = Math.max(0, store.totalBytes - prevStep.bytes);
+    const baseline =
+      entry.activeSessionBaseline !== null
+        ? entry.activeSessionBaseline
+        : applyPatchBackward(prevBody, prevStep.patch);
+    const patch = computeTextPatch(baseline, nextBody);
+    const bytes = estimatePatchBytes(patch);
+    entry.past.push({ patch, bytes });
+    entry.totalBytes += bytes;
+    store.totalBytes += bytes;
     entry.lastTypingAt = inputTs;
+    enforceCaps(store, noteId, nextBody);
     return;
   }
 
-  const addedBytes = estimateStringBytes(prevBody);
-  entry.past.push(prevBody);
-  entry.totalBytes += addedBytes;
-  store.totalBytes += addedBytes;
+  const patch = computeTextPatch(prevBody, nextBody);
+  const bytes = estimatePatchBytes(patch);
+  entry.past.push({ patch, bytes });
+  entry.totalBytes += bytes;
+  store.totalBytes += bytes;
   entry.lastTypingAt = inputTs;
   entry.activeSessionBaseline = prevBody;
   enforceCaps(store, noteId, nextBody);
@@ -204,12 +309,9 @@ export function undoHistoryStep(
 ): string | null {
   const entry = store.byNoteId[noteId];
   if (!entry || entry.past.length === 0) return null;
-  const previous = entry.past.pop()!;
-  const removedBytes = estimateStringBytes(previous);
-  const addedBytes = estimateStringBytes(currentBody);
-  entry.future.unshift(currentBody);
-  entry.totalBytes = Math.max(0, entry.totalBytes - removedBytes) + addedBytes;
-  store.totalBytes = Math.max(0, store.totalBytes - removedBytes) + addedBytes;
+  const step = entry.past.pop()!;
+  const previous = applyPatchBackward(currentBody, step.patch);
+  entry.future.unshift(step);
   entry.lastTypingAt = null;
   entry.activeSessionBaseline = null;
   enforceCaps(store, noteId, previous);
@@ -223,12 +325,9 @@ export function redoHistoryStep(
 ): string | null {
   const entry = store.byNoteId[noteId];
   if (!entry || entry.future.length === 0) return null;
-  const nextVal = entry.future.shift()!;
-  const removedBytes = estimateStringBytes(nextVal);
-  const addedBytes = estimateStringBytes(currentBody);
-  entry.past.push(currentBody);
-  entry.totalBytes = Math.max(0, entry.totalBytes - removedBytes) + addedBytes;
-  store.totalBytes = Math.max(0, store.totalBytes - removedBytes) + addedBytes;
+  const step = entry.future.shift()!;
+  const nextVal = applyPatchForward(currentBody, step.patch);
+  entry.past.push(step);
   entry.lastTypingAt = null;
   entry.activeSessionBaseline = null;
   enforceCaps(store, noteId, nextVal);

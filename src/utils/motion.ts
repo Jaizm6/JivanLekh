@@ -757,11 +757,26 @@ export function getStaggerItemStyle(
   return { '--jl-stagger-delay': `${delay}ms` } as React.CSSProperties;
 }
 
+const MAX_IMAGE_CACHE_ENTRIES = 300;
 const decodedImageSrcCache = new Set<string>();
+
+function addDecodedImageCached(src: string): void {
+  if (decodedImageSrcCache.has(src)) {
+    // Refresh recency
+    decodedImageSrcCache.delete(src);
+    decodedImageSrcCache.add(src);
+    return;
+  }
+  if (decodedImageSrcCache.size >= MAX_IMAGE_CACHE_ENTRIES) {
+    const oldest = decodedImageSrcCache.values().next().value;
+    if (oldest !== undefined) decodedImageSrcCache.delete(oldest);
+  }
+  decodedImageSrcCache.add(src);
+}
 
 export function markImageCached(src?: string | null): void {
   if (!src) return;
-  decodedImageSrcCache.add(src);
+  addDecodedImageCached(src);
 }
 
 /**
@@ -771,7 +786,7 @@ export function isImageCachedSync(src?: string | null): boolean {
   if (!src) return false;
   if (decodedImageSrcCache.has(src)) return true;
   if (src.startsWith('data:')) {
-    decodedImageSrcCache.add(src);
+    addDecodedImageCached(src);
     return true;
   }
   return false;
@@ -787,13 +802,13 @@ export function preloadImageEagerSync(src?: string | null): boolean {
     img.decoding = 'async';
     img.src = src;
     if (img.complete && img.naturalWidth > 0) {
-      decodedImageSrcCache.add(src);
+      addDecodedImageCached(src);
       return true;
     }
     img.addEventListener(
       'load',
       () => {
-        decodedImageSrcCache.add(src);
+        addDecodedImageCached(src);
       },
       { once: true }
     );

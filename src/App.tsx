@@ -100,11 +100,6 @@ import {
   triggerSelfHeal,
 } from './lib/selfHeal';
 import {
-  recordSelfTestReport,
-  runSelfTest,
-  shouldRunAutoSelfTest,
-} from './lib/selfTest';
-import {
   clearStorageErrorEntry,
   setStorageErrorEntry,
   type StorageErrorMap,
@@ -159,12 +154,11 @@ import {
 import { AppLogoProvider, JivanlekhLogo } from './components/JivanlekhLogo';
 import { applyAppLogoFavicon } from './lib/appLogos';
 import { M3Shape } from './components/M3Shape';
-import {
-  chunkedImportRunner,
-  type ParsedImportedNote,
-  type ParsedNotesImportOptions,
-  type ParsedNotesImportResult,
-  type UndoImportBatchResult,
+import type {
+  ParsedImportedNote,
+  ParsedNotesImportOptions,
+  ParsedNotesImportResult,
+  UndoImportBatchResult,
 } from './lib/notesImporter';
 
 const NoteEditor = lazy(() =>
@@ -244,6 +238,7 @@ import {
 } from './lib/dateFormat';
 import { LazyPageSkeleton } from './components/ui/PageHeader';
 import { resolveShellPageHeaderTitle } from './lib/pageRegistry';
+import { scheduleIdlePrefetch } from './lib/idlePrefetch';
 
 function hasRealNoteChange(base: NoteItem, patch: Partial<NoteItem>): boolean {
   for (const key of Object.keys(patch) as (keyof NoteItem)[]) {
@@ -1179,6 +1174,7 @@ function AppWorkspace({
     });
 
     const watchdogId = window.setInterval(() => {
+      if (document.visibilityState === 'hidden') return;
       const now = Date.now();
       if (
         syncLockRef.current &&
@@ -1196,26 +1192,39 @@ function AppWorkspace({
       }
     }, 30_000);
 
-    let selfTestTimer: number | null = null;
-    if (shouldRunAutoSelfTest(APP_VERSION).shouldRun) {
-      selfTestTimer = window.setTimeout(() => {
-        void runSelfTest({
-          isSyncLockFree: () => !syncLockRef.current,
-        }).then((report) => {
-          recordSelfTestReport(report, APP_VERSION);
-          if (!report.passed) {
-            setSelfTestProblemBanner(true);
-          }
-        });
-      }, 2_500);
-    }
+    const selfTestTimer = window.setTimeout(() => {
+      if (document.visibilityState === 'hidden') return;
+      void import('./lib/selfTest').then(
+        ({ recordSelfTestReport, runSelfTest, shouldRunAutoSelfTest }) => {
+          if (!shouldRunAutoSelfTest(APP_VERSION).shouldRun) return;
+          void runSelfTest({
+            isSyncLockFree: () => !syncLockRef.current,
+          }).then((report) => {
+            recordSelfTestReport(report, APP_VERSION);
+            if (!report.passed) {
+              setSelfTestProblemBanner(true);
+            }
+          });
+        }
+      );
+    }, 2_500);
+
+    const cancelPrefetch = scheduleIdlePrefetch([
+      { id: 'route:editor', run: () => import('./components/NoteEditor') },
+      { id: 'route:journal', run: () => import('./components/JournalView') },
+      { id: 'route:reminders', run: () => import('./components/RemindersView') },
+      { id: 'route:settings', run: () => import('./components/SettingsView') },
+      { id: 'route:sync', run: () => import('./components/SyncBackupPanel') },
+      { id: 'route:bin', run: () => import('./components/TrashBinView') },
+      { id: 'route:taxonomy', run: () => import('./components/NotebooksTagsManagerView') },
+      { id: 'route:graph', run: () => import('./components/KnowledgeGraphView') },
+    ]);
 
     return () => {
       unsubSafeMode();
       window.clearInterval(watchdogId);
-      if (selfTestTimer !== null) {
-        window.clearTimeout(selfTestTimer);
-      }
+      window.clearTimeout(selfTestTimer);
+      cancelPrefetch();
     };
   }, []);
 
@@ -4104,6 +4113,7 @@ function AppWorkspace({
       }
     };
 
+    const { chunkedImportRunner } = await import('./lib/notesImporter');
     const chunkResult = await chunkedImportRunner(
       importedNotes,
       (chunk, startIndex) => {

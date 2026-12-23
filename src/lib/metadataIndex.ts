@@ -39,8 +39,14 @@ export interface NoteMetadataRecord {
   workspaceId: string | null;
   pinned: boolean;
   favorite: boolean;
+  /** Alias for favorite so list/search consumers can read starred directly. */
+  starred: boolean;
   locked: boolean;
   unreadable: boolean;
+  /** Bounded plain-text snippet (strictly empty when vaulted/locked/unreadable). */
+  snippet: string;
+  /** Approximate UTF-8 byte length of the note body (0 when vaulted/unreadable). */
+  size: number;
   color: NoteColorId | null;
   createdAt: string;
   updatedAt: string;
@@ -184,8 +190,21 @@ export function extractNoteMetadata(note: NoteItem): NoteMetadataRecord {
     workspaceId: note.workspaceId ?? null,
     pinned: Boolean(note.pinned),
     favorite: Boolean(note.favorite),
+    starred: Boolean(note.favorite),
     locked,
     unreadable,
+    snippet:
+      locked || unreadable || kind === 'journal'
+        ? ''
+        : typeof note.content === 'string' && note.content.length > 0
+          ? note.content.slice(0, 180).replace(/\s+/g, ' ').trim().slice(0, 120)
+          : '',
+    size:
+      locked || unreadable
+        ? 0
+        : typeof note.content === 'string'
+          ? note.content.length
+          : 0,
     color: note.color ?? null,
     createdAt: note.createdAt,
     updatedAt: note.updatedAt,
@@ -293,6 +312,137 @@ export function getCachedMetadataIndex(notes: readonly NoteItem[]): MetadataInde
   const built = buildMetadataIndex(notes);
   INDEX_CACHE.set(notes, { tzSignature, index: built });
   return built;
+}
+
+export const METADATA_INDEX_BATCH_SIZE = 6;
+
+export interface BatchIndexOptions {
+  batchSize?: number;
+  /** Return true to pause indexing while the user opens or navigates to a note. */
+  shouldPause?: () => boolean;
+  /** Optional AbortSignal to cancel background indexing cleanly. */
+  signal?: AbortSignal;
+  /** Optional progress callback invoked after each batch. */
+  onProgress?: (indexedCount: number, totalCount: number) => void;
+  /** Optional yield implementation (defaults to macrotask yield). */
+  yieldFn?: () => Promise<void>;
+}
+
+/**
+ * Builds the MetadataIndex in small yielding batches (~6 notes by default) so the
+ * main thread never stalls on large workspaces. Pauses whenever `shouldPause()`
+ * returns true and exits cleanly when `signal` aborts.
+ */
+export async function buildMetadataIndexInBatches(
+  notes: readonly NoteItem[],
+  opts: BatchIndexOptions = {}
+): Promise<MetadataIndex | null> {
+  const batchSize = Math.max(1, opts.batchSize ?? METADATA_INDEX_BATCH_SIZE);
+  const yieldFn =
+    opts.yieldFn ??
+    (() => new Promise<void>((resolve) => { setTimeout(resolve, 0); }));
+
+  const byId = new Map<string, NoteMetadataRecord>();
+  const journalRecords: NoteMetadataRecord[] = [];
+  const journalByDateKey = new Map<string, string[]>();
+  const journalTagCounts = new Map<string, number>();
+  const journalTagDisplay = new Map<string, string>();
+  const calendarDotsByDate = new Map<string, CalendarDotBucket>();
+
+  let i = 0;
+  while (i < notes.length) {
+    if (opts.signal?.aborted) return null;
+    if (opts.shouldPause?.()) {
+      await yieldFn();
+      continue;
+    }
+
+    const end = Math.min(notes.length, i + batchSize);
+    for (; i < end; i++) {
+      const note = notes[i];
+      const rec = extractNoteMetadata(note);
+      byId.set(rec.id, rec);
+      if (rec.deletedAt) continue;
+
+      const dotKey =
+        rec.kind === 'journal'
+          ? rec.dateKey
+          : resolveNoteDateKey({
+              dateKey: note.dateKey,
+              dayDate: note.dayDate,
+              createdAt: note.updatedAt || note.createdAt,
+              updatedAt: note.updatedAt,
+            });
+      const dot = calendarDotsByDate.get(dotKey);
+      if (dot) {
+        dot.notesCount += 1;
+        if (rec.kind === 'journal') dot.journalCount += 1;
+      } else {
+        calendarDotsByDate.set(dotKey, {
+          notesCount: 1,
+          journalCount: rec.kind === 'journal' ? 1 : 0,
+        });
+      }
+
+      if (rec.kind === 'journal') {
+        journalRecords.push(rec);
+        for (let t = 0; t < rec.tags.length; t++) {
+          const display = rec.tags[t].trim().replace(/^#+/, '');
+          const key = display.toLowerCase();
+          if (!key) continue;
+          if (!journalTagDisplay.has(key)) journalTagDisplay.set(key, display);
+          journalTagCounts.set(key, (journalTagCounts.get(key) ?? 0) + 1);
+        }
+      }
+    }
+
+    opts.onProgress?.(i, notes.length);
+    if (i < notes.length) {
+      await yieldFn();
+    }
+  }
+
+  if (opts.signal?.aborted) return null;
+  journalRecords.sort(compareJournalMetaDesc);
+  const journalIds: string[] = new Array(journalRecords.length);
+  const journalByMonthDay = new Map<string, string[]>();
+  const journalDateKeysDesc: string[] = [];
+  let prevDay = '';
+
+  for (let j = 0; j < journalRecords.length; j++) {
+    const rec = journalRecords[j];
+    journalIds[j] = rec.id;
+    let bucket = journalByDateKey.get(rec.dateKey);
+    if (!bucket) {
+      bucket = [];
+      journalByDateKey.set(rec.dateKey, bucket);
+    }
+    bucket.push(rec.id);
+    const mdKey = rec.dateKey.slice(5, 10);
+    if (mdKey.length === 5) {
+      let mdBucket = journalByMonthDay.get(mdKey);
+      if (!mdBucket) {
+        mdBucket = [];
+        journalByMonthDay.set(mdKey, mdBucket);
+      }
+      mdBucket.push(rec.id);
+    }
+    if (rec.dateKey !== prevDay) {
+      journalDateKeysDesc.push(rec.dateKey);
+      prevDay = rec.dateKey;
+    }
+  }
+
+  return {
+    byId,
+    journalIds,
+    journalByDateKey,
+    journalByMonthDay,
+    journalDateKeysDesc,
+    journalTagCounts,
+    journalTagDisplay,
+    calendarDotsByDate,
+  };
 }
 
 /**

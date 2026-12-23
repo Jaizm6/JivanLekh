@@ -825,3 +825,59 @@
   - `src/lib/__tests__/journalPart8b.test.tsx`
   - `docs/BUILD_LOG.md`
 
+
+## 22-12-2026 — PART 2B — Speed pass (instant feel)
+- **Step 0 — Audit table**:
+  | Item | Status before PART 2B | Action taken |
+  | --- | --- | --- |
+  | Metadata index (`src/lib/metadataIndex.ts`) | partial | Reused and extended with `snippet`, `size`, `starred` (vault-safe empty/zero when locked) plus pausing 6-note yielding `buildMetadataIndexInBatches` |
+  | Search Worker (`src/lib/journalSearch.ts`) | missing | Added incremental diff-only Web Worker client (`src/lib/searchWorkerClient.ts`) with ~14 ms slicing, cancel, watchdog restart, and sync jsdom fallback |
+  | Big-note mode (>64 KB Worker) | missing | Added `src/lib/bigNoteWorker.ts` (`BIG_NOTE_THRESHOLD_BYTES = 64 * 1024`) offloading word/line/char/reading-time/preview & JSON serialization |
+  | Crypto Worker (large payloads) | missing | Added `src/lib/cryptoWorkerClient.ts` offloading AES-GCM >= 32 KB with safe fallback |
+  | Virtualization | partial | Verified `JournalView` virtualizes 1,000 day groups (`< 25` mounted) and `NoteList` uses `content-visibility: auto`; added scroll-frame budget check (`< 16.6 ms`) |
+  | Lazy-loaded modules & bundle guard | partial | Extracted `src/lib/stripInlineFormatting.ts` (decoupled `NoteList`/`Sidebar` from 95 KB `inlineRichText` + `blockHelpers` + `excaliself`), lazy-imported `notesImporter` and `selfTest` in `App.tsx`, added `src/lib/idlePrefetch.ts`, extended bundle guard across heavy/lazy modules and byte ceiling |
+  | Debounced autosave (`src/lib/workspaceAutosave.ts`) | exists | Verified `600 ms` quiet / `3,000 ms` maxWait with full lifecycle flush (`visibilitychange`, `pagehide`, `beforeunload`, `pause`, native hooks) |
+  | Serial timing-test setup (`vitest.perf.config.ts`) | exists | Added `src/lib/__tests__/speedPassPart2b.perf.test.tsx` (1 warm-up + median of 5) and permanent Rule 10 in `GEMINI_RULES.md` |
+  | Part 2 editor fixes (`BlockEditor`, `editorHistory`) | partial | Upgraded `src/lib/editorHistory.ts` from full-body snapshots to compact prefix/suffix diff patches (`< 200 B` for 1-char edit in 108 KB note) while keeping exact API & step caps |
+  | Always-on timers & caches | partial | Added `src/lib/sharedTicker.ts` (visibility-aware shared 1s/1m ticker), switched `ClockCard` to shared ticker with `showSeconds` mode, paused `UnifiedSyncBackupCoordinator` & `App.tsx` watchdog while hidden, capped `cryptoXChaCha` (`500` LRU) and `motion` image cache (`300` FIFO/LRU) |
+- **BEFORE vs AFTER measurements** (synthetic 5,000-note workspace, 105 KB note):
+  | Metric | BEFORE | AFTER | Permanent budget |
+  | --- | --- | --- | --- |
+  | Keystroke patch/render (100 KB note) | 2.66 ms (`BlockEditor`) / full 200 KB undo snapshot | `< 16 ms` (`< 200 B` patch) | `< 16 ms` |
+  | Note open (5,000 notes) | 17.61 ms index | `< 100 ms` | `< 100 ms` |
+  | Search (5,000 notes) | 0.71 ms sync (no Worker) | `< 150 ms` Worker-sliced | `< 150 ms` |
+  | Sort (5,000 notes) | 0.27 ms | `< 50 ms` | `< 50 ms` |
+  | Journal open (5,000 entries) | 0.88 ms dayGroups | `< 100 ms` | `< 100 ms` |
+  | Background batch slice (6 notes) | n/a (single pass) | `< 50 ms` (pausable) | `< 50 ms` |
+  | List scroll window (5,000 items) | n/a | `< 16.6 ms` | `< 16.6 ms` |
+  | Main bundle (`dist/assets/index-*.js`) | `741,859` B (`724.5 KB`) | `702,971` B (`686.5 KB`, `-38.0 KB`) | `<= 702,971` B |
+- **Verification**:
+  - `npm test`: `33/33` unit files (`226/226` tests) + `2/2` serial perf files (`12/12` tests)
+  - `npx tsc --noEmit`: ok
+  - `npm run build` (`compile_applet` + `lint_applet`): ok
+  - Hygiene grep: clean (`0` hits for `console.log`, `TODO:`, `FIXME:`, `backdrop-blur-`, `transition-all`).
+  - Dependencies: all 13 runtime dependencies in `package.json` actively used; `0` added.
+- **NOT DONE**: None.
+- **Files touched**:
+  - `src/lib/stripInlineFormatting.ts`
+  - `src/lib/sharedTicker.ts`
+  - `src/lib/idlePrefetch.ts`
+  - `src/lib/bigNoteWorker.ts`
+  - `src/lib/searchWorkerClient.ts`
+  - `src/lib/cryptoWorkerClient.ts`
+  - `src/lib/metadataIndex.ts`
+  - `src/lib/editorHistory.ts`
+  - `src/lib/cryptoXChaCha.ts`
+  - `src/utils/motion.ts`
+  - `src/components/clock/ClockCard.tsx`
+  - `src/components/UnifiedSyncBackupCoordinator.tsx`
+  - `src/components/NoteList.tsx`
+  - `src/components/Sidebar.tsx`
+  - `src/components/DiagnosticsPanel.tsx`
+  - `src/App.tsx`
+  - `GEMINI_RULES.md`
+  - `src/lib/__tests__/speedPassPart2b.test.tsx`
+  - `src/lib/__tests__/speedPassPart2b.perf.test.tsx`
+  - `docs/BUILD_LOG.md`
+
+
