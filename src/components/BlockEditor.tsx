@@ -850,6 +850,8 @@ function hasMarkdownBlockSyntaxInLines(lines: string[]): boolean {
   return false;
 }
 
+const blockMarkdownCache = new WeakMap<EditorBlock, string>();
+
 export function parseMarkdownToBlocks(markdown: string): EditorBlock[] {
   return measure('editor:parseMarkdownToBlocks', () => {
   const lines = (markdown || '').replace(/\r\n/g, '\n').split('\n');
@@ -1441,16 +1443,35 @@ export function parseMarkdownToBlocks(markdown: string): EditorBlock[] {
   if (blocks.length === 0) {
     blocks.push({ id: makeId(), type: 'paragraph', text: '' });
   }
+  for (let idx = 0; idx < blocks.length; idx += 1) {
+    const blk = blocks[idx];
+    if (blk.type === 'paragraph' && !blk.blockColor && !blk.blockBg) {
+      blockMarkdownCache.set(blk, blk.text);
+    }
+  }
   return blocks;
   });
 }
+
+let lastSerializeCacheMisses = 0;
+
+export function getLastSerializeCacheMisses(): number {
+  return lastSerializeCacheMisses;
+}
+
+export const LARGE_PASTE_SYNC_CHUNK_SIZE = 24;
+export const LARGE_PASTE_IDLE_CHUNK_SIZE = 60;
+export const BLOCK_WINDOW_THRESHOLD = 120;
+export const BLOCK_WINDOW_OVERSCAN = 15;
+const DEFAULT_ESTIMATED_BLOCK_HEIGHT_PX = 44;
 
 export function serializeBlocksToMarkdown(blocks: EditorBlock[]): string {
   return measure('editor:serializeBlocksToMarkdown', () => {
   let numCounter = 0;
   let prevNumStyle: NumberedListStyle | null = null;
   let prevBulletStyle: BulletListStyle | null = null;
-  return blocks
+  let misses = 0;
+  const result = blocks
     .map((b) => {
       if (b.type !== 'numbered') {
         numCounter = 0;
@@ -1459,6 +1480,14 @@ export function serializeBlocksToMarkdown(blocks: EditorBlock[]): string {
       if (b.type !== 'bullet') {
         prevBulletStyle = null;
       }
+      const isRunIndependent = b.type !== 'numbered' && b.type !== 'bullet';
+      if (isRunIndependent) {
+        const cached = blockMarkdownCache.get(b);
+        if (cached !== undefined) {
+          return cached;
+        }
+      }
+      misses += 1;
       const serializeBody = (): string => {
         switch (b.type) {
           case 'h1':
@@ -1614,11 +1643,17 @@ export function serializeBlocksToMarkdown(blocks: EditorBlock[]): string {
       const styleParts: string[] = [];
       if (b.blockColor) styleParts.push(`color=${b.blockColor}`);
       if (b.blockBg) styleParts.push(`bg=${b.blockBg}`);
-      return styleParts.length > 0
+      const outStr = styleParts.length > 0
         ? `<!-- block-style:${styleParts.join(';')} -->\n${bodyStr}`
         : bodyStr;
+      if (isRunIndependent) {
+        blockMarkdownCache.set(b, outStr);
+      }
+      return outStr;
     })
     .join('\n\n');
+  lastSerializeCacheMisses = misses;
+  return result;
   });
 }
 
@@ -5920,6 +5955,10 @@ export interface BlockEditorHandle {
   applyTextColor: (color: EditorColorId | null) => boolean;
   applyHighlightColor: (color: EditorColorId | null) => boolean;
   focusHeadingText: (plainText: string) => boolean;
+  findAndScrollToQuery: (
+    query: string,
+    opts?: { caseSensitive?: boolean; regex?: boolean; matchIndex?: number }
+  ) => boolean;
   getLinkContext: () => {
     href: string;
     text: string;
@@ -6120,6 +6159,28 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
   const maxWaitTimerRef = useRef<number | null>(null);
   const pendingCodePasteBlockIdRef = useRef<string | null>(null);
   const pendingCodePasteEmittedRef = useRef(false);
+
+  // Idle-frame chunked paste queue (keeps >48-block pastes responsive)
+  const pendingPasteQueueRef = useRef<{
+    remaining: EditorBlock[];
+    insertAfterId: string | null;
+    selectAllOnComplete: boolean;
+    replaceLastHistoryStep: boolean;
+  } | null>(null);
+  const pendingPasteTimerRef = useRef<{
+    kind: 'idle' | 'timeout';
+    handle: number;
+  } | null>(null);
+
+  // Long-note visible-block windowing state
+  const blockHeightsRef = useRef<Map<string, number>>(new Map());
+  const [windowRange, setWindowRange] = useState<{ start: number; end: number }>({
+    start: 0,
+    end: 80,
+  });
+  const windowRangeRef = useRef(windowRange);
+  windowRangeRef.current = windowRange;
+  const scrollRafRef = useRef<number | null>(null);
 
   const disableAllRichEditingHosts = () => {
     const container = editorContainerRef.current;
@@ -6422,11 +6483,143 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
     }
   }, []);
 
+  const cancelPendingPasteTimer = useCallback(() => {
+    const t = pendingPasteTimerRef.current;
+    if (!t) return;
+    pendingPasteTimerRef.current = null;
+    if (
+      t.kind === 'idle' &&
+      typeof window !== 'undefined' &&
+      typeof window.cancelIdleCallback === 'function'
+    ) {
+      window.cancelIdleCallback(t.handle);
+    } else if (typeof window !== 'undefined') {
+      window.clearTimeout(t.handle);
+    }
+  }, []);
+
+  const drainPendingPasteChunksSync = useCallback((): boolean => {
+    cancelPendingPasteTimer();
+    const pending = pendingPasteQueueRef.current;
+    if (!pending || pending.remaining.length === 0) {
+      pendingPasteQueueRef.current = null;
+      return false;
+    }
+    const { remaining, insertAfterId, selectAllOnComplete, replaceLastHistoryStep } =
+      pending;
+    pendingPasteQueueRef.current = null;
+    const cur = blocksRef.current;
+    const afterIdx = insertAfterId
+      ? cur.findIndex((b) => b.id === insertAfterId)
+      : cur.length - 1;
+    const insertAt = afterIdx >= 0 ? afterIdx + 1 : cur.length;
+    const clonedRemaining = remaining.map(cloneBlockFresh);
+    const next = cur.slice();
+    next.splice(insertAt, 0, ...clonedRemaining);
+    applyBlocksState(next);
+    dirtyRef.current = true;
+    dirtyStructuralRef.current = true;
+    if (replaceLastHistoryStep) {
+      dirtyReplaceLastHistoryRef.current = true;
+    }
+    if (selectAllOnComplete) {
+      setSelectedBlockIds((prev) =>
+        Array.from(new Set([...prev, ...clonedRemaining.map((c) => c.id)]))
+      );
+    }
+    return true;
+  }, [applyBlocksState, cancelPendingPasteTimer]);
+
+  const scheduleNextPasteChunk = useCallback(() => {
+    cancelPendingPasteTimer();
+    if (!pendingPasteQueueRef.current || pendingPasteQueueRef.current.remaining.length === 0) {
+      pendingPasteQueueRef.current = null;
+      return;
+    }
+    const runChunk = () => {
+      pendingPasteTimerRef.current = null;
+      const pending = pendingPasteQueueRef.current;
+      if (!pending || pending.remaining.length === 0) {
+        pendingPasteQueueRef.current = null;
+        return;
+      }
+      const chunk = pending.remaining
+        .slice(0, LARGE_PASTE_IDLE_CHUNK_SIZE)
+        .map(cloneBlockFresh);
+      const rest = pending.remaining.slice(LARGE_PASTE_IDLE_CHUNK_SIZE);
+      const cur = blocksRef.current;
+      const afterIdx = pending.insertAfterId
+        ? cur.findIndex((b) => b.id === pending.insertAfterId)
+        : cur.length - 1;
+      const insertAt = afterIdx >= 0 ? afterIdx + 1 : cur.length;
+      const next = cur.slice();
+      next.splice(insertAt, 0, ...chunk);
+      applyBlocksState(next);
+      dirtyRef.current = true;
+      dirtyStructuralRef.current = true;
+      if (pending.replaceLastHistoryStep) {
+        dirtyReplaceLastHistoryRef.current = true;
+      }
+      const lastInChunk = chunk[chunk.length - 1];
+      if (pending.selectAllOnComplete) {
+        setSelectedBlockIds((prev) =>
+          Array.from(new Set([...prev, ...chunk.map((c) => c.id)]))
+        );
+      }
+      if (rest.length > 0) {
+        pendingPasteQueueRef.current = {
+          ...pending,
+          remaining: rest,
+          insertAfterId: lastInChunk ? lastInChunk.id : pending.insertAfterId,
+        };
+        scheduleNextPasteChunk();
+      } else {
+        const replaceLast = pending.replaceLastHistoryStep;
+        pendingPasteQueueRef.current = null;
+        dirtyRef.current = true;
+        dirtyStructuralRef.current = true;
+        if (replaceLast) {
+          dirtyReplaceLastHistoryRef.current = true;
+        }
+        // Emit once after all idle chunks finish
+        const md = serializeBlocksToMarkdown(blocksRef.current);
+        dirtyRef.current = false;
+        dirtyStructuralRef.current = false;
+        dirtyReplaceLastHistoryRef.current = false;
+        lastSerializedRef.current = md;
+        emittedMarkdownHistoryRef.current = [
+          ...emittedMarkdownHistoryRef.current.slice(-1),
+          md,
+        ];
+        onChangeMarkdownRef.current(md, {
+          structural: true,
+          lastInputAt: Date.now(),
+          hadIdleGap800: false,
+          replaceLastHistoryStep: replaceLast,
+          targetNoteId: activeNoteIdRef.current,
+        });
+      }
+    };
+    if (
+      typeof window !== 'undefined' &&
+      typeof window.requestIdleCallback === 'function'
+    ) {
+      const handle = window.requestIdleCallback(runChunk, { timeout: 60 });
+      pendingPasteTimerRef.current = { kind: 'idle', handle };
+    } else if (typeof window !== 'undefined') {
+      const handle = window.setTimeout(runChunk, 16);
+      pendingPasteTimerRef.current = { kind: 'timeout', handle };
+    }
+  }, [applyBlocksState, cancelPendingPasteTimer]);
+
   const flushPendingEmission = useCallback(
     (targetNoteIdOverride?: string, forceDuringComposition = true) => {
       clearEmissionTimers();
       if (isComposingRef.current && !forceDuringComposition) {
         return;
+      }
+      if (pendingPasteQueueRef.current) {
+        drainPendingPasteChunksSync();
       }
       if (!dirtyRef.current) return;
 
@@ -6466,7 +6659,7 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
         targetNoteId: noteTargetId,
       });
     },
-    [clearEmissionTimers]
+    [clearEmissionTimers, drainPendingPasteChunksSync]
   );
 
   const scheduleDebouncedEmission = useCallback(
@@ -6567,6 +6760,8 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
   const restoreBlocksFromMarkdown = useCallback(
     (nextMarkdown: string) => {
       clearEmissionTimers();
+      cancelPendingPasteTimer();
+      pendingPasteQueueRef.current = null;
       isComposingRef.current = false;
       dirtyRef.current = false;
       dirtyStructuralRef.current = false;
@@ -6598,7 +6793,7 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
       setSelectionAnchorId(null);
       setNativeSelectionInfo(null);
     },
-    [applyBlocksState, clearEmissionTimers, syncDomForRestoredBlocks]
+    [applyBlocksState, cancelPendingPasteTimer, clearEmissionTimers, syncDomForRestoredBlocks]
   );
 
   useEffect(() => {
@@ -6615,13 +6810,14 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
     return () => {
       document.removeEventListener('visibilitychange', onVisibilityChange);
       window.removeEventListener('pagehide', onPageHide);
-      if (dirtyRef.current) {
+      if (dirtyRef.current || pendingPasteQueueRef.current) {
         flushPendingEmission(activeNoteIdRef.current, true);
       } else {
         clearEmissionTimers();
+        cancelPendingPasteTimer();
       }
     };
-  }, [clearEmissionTimers, flushPendingEmission]);
+  }, [cancelPendingPasteTimer, clearEmissionTimers, flushPendingEmission]);
 
   useImperativeHandle(
     ref,
@@ -6737,6 +6933,32 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
 
         focusHeadingText(plainText: string): boolean {
           const needle = plainText.trim();
+          const cur = blocksRef.current;
+          const idx = cur.findIndex((b) => {
+            if (!b.type.startsWith('h') && !b.type.startsWith('toggle_h')) return false;
+            return stripInlineFormatting(b.text).trim() === needle;
+          });
+          if (idx >= 0) {
+            const targetId = cur[idx].id;
+            if (cur.length > BLOCK_WINDOW_THRESHOLD) {
+              const start = Math.max(0, idx - 25);
+              const end = Math.min(cur.length, idx + 45);
+              setWindowRange({ start, end });
+            }
+            const scrollAndFocus = () => {
+              const el = inputRefs.current[targetId];
+              if (el) {
+                el.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+                el.focus();
+              }
+            };
+            if (inputRefs.current[targetId]) {
+              scrollAndFocus();
+            } else {
+              window.requestAnimationFrame(scrollAndFocus);
+            }
+            return true;
+          }
           for (const el of Object.values(inputRefs.current)) {
             if (!el) continue;
             const content =
@@ -6744,12 +6966,58 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
                 ? el.value.trim()
                 : (el.textContent || '').replace(/\u200B/g, '').trim();
             if (content === needle) {
-              el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+              el.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
               el.focus();
               return true;
             }
           }
           return false;
+        },
+
+        findAndScrollToQuery(
+          query: string,
+          opts?: { caseSensitive?: boolean; regex?: boolean; matchIndex?: number }
+        ): boolean {
+          const q = query.trim();
+          if (!q) return false;
+          let rx: RegExp;
+          try {
+            const pattern = opts?.regex
+              ? q
+              : q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+            rx = new RegExp(pattern, opts?.caseSensitive ? '' : 'i');
+          } catch {
+            return false;
+          }
+          const cur = blocksRef.current;
+          const matchingIndices: number[] = [];
+          for (let i = 0; i < cur.length; i += 1) {
+            const b = cur[i];
+            if (rx.test(b.text || '') || (b.childrenText && rx.test(b.childrenText))) {
+              matchingIndices.push(i);
+            }
+          }
+          if (matchingIndices.length === 0) return false;
+          const pick =
+            matchingIndices[
+              Math.abs(opts?.matchIndex ?? 0) % matchingIndices.length
+            ];
+          const targetId = cur[pick].id;
+          if (cur.length > BLOCK_WINDOW_THRESHOLD) {
+            setWindowRange({
+              start: Math.max(0, pick - 20),
+              end: Math.min(cur.length, pick + 40),
+            });
+          }
+          setFlashBlockId(targetId);
+          window.setTimeout(() => {
+            setFlashBlockId((prev) => (prev === targetId ? null : prev));
+          }, 900);
+          window.requestAnimationFrame(() => {
+            const rowEl = blockRowRefs.current[targetId];
+            rowEl?.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+          });
+          return true;
         },
 
         getLinkContext() {
@@ -6996,6 +7264,19 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
   }, [noteId, markdown, applyBlocksState, clearEmissionTimers, flushPendingEmission, syncDomForRestoredBlocks]);
 
   const focusBlock = (id: string) => {
+    const cur = blocksRef.current;
+    if (cur.length > BLOCK_WINDOW_THRESHOLD) {
+      const idx = cur.findIndex((b) => b.id === id);
+      if (idx >= 0) {
+        const wr = windowRangeRef.current;
+        if (idx < wr.start || idx >= wr.end) {
+          setWindowRange({
+            start: Math.max(0, idx - 20),
+            end: Math.min(cur.length, idx + 40),
+          });
+        }
+      }
+    }
     setFocusedBlockId(id);
     if (!readOnly) {
       editingBlockKeyRef.current = id;
@@ -7609,18 +7890,42 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
   ) => {
     if (readOnly || incoming.length === 0) return;
     measure('editor:paste:insert', () => {
+      // If a previous chunked paste is still draining, finish it first to preserve order
+      if (pendingPasteQueueRef.current) {
+        drainPendingPasteChunksSync();
+      }
       const curBlocks = blocksRef.current;
       const curSel = selectedBlockIdsRef.current;
-      const clones = incoming.map(cloneBlockFresh);
+      const isChunked = incoming.length > LARGE_PASTE_SYNC_CHUNK_SIZE;
+      const syncSlice = (
+        isChunked ? incoming.slice(0, LARGE_PASTE_SYNC_CHUNK_SIZE) : incoming
+      ).map(cloneBlockFresh);
+      const restSlice = isChunked
+        ? incoming.slice(LARGE_PASTE_SYNC_CHUNK_SIZE)
+        : [];
 
       if (curSel.length > 0) {
         const set = new Set(curSel);
         const firstSelectedIdx = curBlocks.findIndex((b) => set.has(b.id));
         const remaining = curBlocks.filter((b) => !set.has(b.id));
         const insertAt = Math.max(0, Math.min(firstSelectedIdx, remaining.length));
-        remaining.splice(insertAt, 0, ...clones);
-        commitBlocks(remaining);
-        setSelectedBlockIds(clones.map((c) => c.id));
+        remaining.splice(insertAt, 0, ...syncSlice);
+        if (isChunked) {
+          applyBlocksState(remaining);
+          dirtyRef.current = true;
+          dirtyStructuralRef.current = true;
+          setSelectedBlockIds(syncSlice.map((c) => c.id));
+          pendingPasteQueueRef.current = {
+            remaining: restSlice,
+            insertAfterId: syncSlice[syncSlice.length - 1]?.id ?? null,
+            selectAllOnComplete: true,
+            replaceLastHistoryStep: false,
+          };
+          scheduleNextPasteChunk();
+        } else {
+          commitBlocks(remaining);
+          setSelectedBlockIds(syncSlice.map((c) => c.id));
+        }
         return;
       }
 
@@ -7633,13 +7938,28 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
 
       const next = [...curBlocks];
       if (shouldReplaceCurrent) {
-        next.splice(index, 1, ...clones);
+        next.splice(index, 1, ...syncSlice);
       } else {
-        next.splice(index + 1, 0, ...clones);
+        next.splice(index + 1, 0, ...syncSlice);
       }
-      commitBlocks(next);
-      const lastClone = clones[clones.length - 1];
-      if (lastClone) focusBlock(lastClone.id);
+      if (isChunked) {
+        applyBlocksState(next);
+        dirtyRef.current = true;
+        dirtyStructuralRef.current = true;
+        const lastSync = syncSlice[syncSlice.length - 1];
+        if (lastSync) focusBlock(lastSync.id);
+        pendingPasteQueueRef.current = {
+          remaining: restSlice,
+          insertAfterId: lastSync?.id ?? null,
+          selectAllOnComplete: false,
+          replaceLastHistoryStep: false,
+        };
+        scheduleNextPasteChunk();
+      } else {
+        commitBlocks(next);
+        const lastClone = syncSlice[syncSlice.length - 1];
+        if (lastClone) focusBlock(lastClone.id);
+      }
     });
   };
 
@@ -8839,19 +9159,48 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
     pendingCodePasteBlockIdRef.current = null;
     pendingCodePasteEmittedRef.current = false;
     measure('editor:paste:insert', () => {
+      if (pendingPasteQueueRef.current) {
+        drainPendingPasteChunksSync();
+      }
+      const isChunked = paragraphBlocks.length > LARGE_PASTE_SYNC_CHUNK_SIZE;
+      const syncSlice = isChunked
+        ? paragraphBlocks.slice(0, LARGE_PASTE_SYNC_CHUNK_SIZE)
+        : paragraphBlocks;
+      const restSlice = isChunked
+        ? paragraphBlocks.slice(LARGE_PASTE_SYNC_CHUNK_SIZE)
+        : [];
       const next = [...curBlocks];
       if (targetIdx >= 0) {
-        next.splice(targetIdx, 1, ...paragraphBlocks);
+        next.splice(targetIdx, 1, ...syncSlice);
       } else {
-        next.push(...paragraphBlocks);
+        next.push(...syncSlice);
       }
-      commitBlocks(next, {
-        structural: true,
-        flushImmediate: true,
-        replaceLastHistoryStep,
-      });
-      if (paragraphBlocks[0]) {
-        focusBlock(paragraphBlocks[0].id);
+      if (isChunked) {
+        applyBlocksState(next);
+        dirtyRef.current = true;
+        dirtyStructuralRef.current = true;
+        if (replaceLastHistoryStep) {
+          dirtyReplaceLastHistoryRef.current = true;
+        }
+        if (syncSlice[0]) {
+          focusBlock(syncSlice[0].id);
+        }
+        pendingPasteQueueRef.current = {
+          remaining: restSlice,
+          insertAfterId: syncSlice[syncSlice.length - 1]?.id ?? null,
+          selectAllOnComplete: false,
+          replaceLastHistoryStep,
+        };
+        scheduleNextPasteChunk();
+      } else {
+        commitBlocks(next, {
+          structural: true,
+          flushImmediate: true,
+          replaceLastHistoryStep,
+        });
+        if (paragraphBlocks[0]) {
+          focusBlock(paragraphBlocks[0].id);
+        }
       }
     });
     if (codePasteToastTimerRef.current !== null) {
@@ -8859,7 +9208,7 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
       codePasteToastTimerRef.current = null;
     }
     setCodePasteToast(null);
-  }, [codePasteToast, commitBlocks]);
+  }, [applyBlocksState, codePasteToast, commitBlocks, drainPendingPasteChunksSync, scheduleNextPasteChunk]);
 
   const handleChangeBlockTextById = useCallback(
     (value: string, blockId?: string) => {
@@ -9230,6 +9579,9 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
 
   const handleRowRef = useCallback((id: string, el: HTMLDivElement | null) => {
     blockRowRefs.current[id] = el;
+    if (el && el.offsetHeight > 0) {
+      blockHeightsRef.current.set(id, el.offsetHeight);
+    }
   }, []);
   const handleInputRef = useCallback(
     (
@@ -9587,14 +9939,158 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
       }));
   }, [blocks, hasTocBlock]);
 
+  const isWindowed = blocks.length > BLOCK_WINDOW_THRESHOLD;
+
+  useEffect(() => {
+    if (!isWindowed) {
+      return;
+    }
+    const container = editorContainerRef.current;
+    if (!container) return;
+    const scrollHost =
+      (container.closest('.overflow-y-auto') as HTMLElement | null) ?? window;
+
+    const recomputeWindow = () => {
+      scrollRafRef.current = null;
+      const cur = blocksRef.current;
+      if (cur.length <= BLOCK_WINDOW_THRESHOLD) return;
+      const viewportH =
+        scrollHost === window
+          ? window.innerHeight || 800
+          : (scrollHost as HTMLElement).clientHeight || 800;
+      const scrollTop =
+        scrollHost === window
+          ? window.scrollY || 0
+          : (scrollHost as HTMLElement).scrollTop || 0;
+      const heights = blockHeightsRef.current;
+      let acc = 0;
+      let startIdx = 0;
+      while (startIdx < cur.length) {
+        const h = heights.get(cur[startIdx].id) ?? DEFAULT_ESTIMATED_BLOCK_HEIGHT_PX;
+        if (acc + h >= scrollTop) break;
+        acc += h;
+        startIdx += 1;
+      }
+      let endIdx = startIdx;
+      let covered = 0;
+      while (endIdx < cur.length && covered < viewportH) {
+        covered += heights.get(cur[endIdx].id) ?? DEFAULT_ESTIMATED_BLOCK_HEIGHT_PX;
+        endIdx += 1;
+      }
+      const nextStart = Math.max(0, startIdx - BLOCK_WINDOW_OVERSCAN);
+      const nextEnd = Math.min(cur.length, Math.max(endIdx + BLOCK_WINDOW_OVERSCAN, nextStart + 40));
+      setWindowRange((prev) =>
+        prev.start === nextStart && prev.end === nextEnd
+          ? prev
+          : { start: nextStart, end: nextEnd }
+      );
+    };
+
+    const onScroll = () => {
+      if (scrollRafRef.current !== null) return;
+      scrollRafRef.current =
+        typeof window.requestAnimationFrame === 'function'
+          ? window.requestAnimationFrame(recomputeWindow)
+          : window.setTimeout(recomputeWindow, 16);
+    };
+
+    recomputeWindow();
+    scrollHost.addEventListener('scroll', onScroll, { passive: true });
+    window.addEventListener('resize', onScroll, { passive: true });
+    return () => {
+      scrollHost.removeEventListener('scroll', onScroll);
+      window.removeEventListener('resize', onScroll);
+      if (scrollRafRef.current !== null) {
+        if (typeof window.cancelAnimationFrame === 'function') {
+          window.cancelAnimationFrame(scrollRafRef.current);
+        } else {
+          window.clearTimeout(scrollRafRef.current);
+        }
+        scrollRafRef.current = null;
+      }
+    };
+  }, [isWindowed, blocks.length]);
+
+  const effectiveStart = isWindowed
+    ? Math.max(0, Math.min(windowRange.start, Math.max(0, blocks.length - 1)))
+    : 0;
+  const effectiveEnd = isWindowed
+    ? Math.min(blocks.length, Math.max(windowRange.end, effectiveStart + 1))
+    : blocks.length;
+
+  let topSpacerPx = 0;
+  let bottomSpacerPx = 0;
+  const renderedIndices: number[] = [];
+  if (isWindowed) {
+    const heights = blockHeightsRef.current;
+    const pinnedSet = new Set<number>();
+    for (let i = effectiveStart; i < effectiveEnd; i += 1) {
+      pinnedSet.add(i);
+    }
+    const pinBlockId = (rawId: string | null | undefined) => {
+      if (!rawId) return;
+      const baseId = rawId.includes(':') ? rawId.split(':')[0] : rawId;
+      const idx = blocks.findIndex((b) => b.id === baseId);
+      if (idx >= 0) pinnedSet.add(idx);
+    };
+    pinBlockId(editingBlockKey);
+    pinBlockId(focusedBlockId);
+    pinBlockId(blockMenuId);
+    pinBlockId(slashMenu?.blockId);
+    pinBlockId(draggedId);
+    if (selectedBlockIds.length > 0) {
+      pinBlockId(selectedBlockIds[0]);
+      pinBlockId(selectedBlockIds[selectedBlockIds.length - 1]);
+    }
+    const sorted = Array.from(pinnedSet).sort((a, b) => a - b);
+    renderedIndices.push(...sorted);
+
+    // Top & bottom spacers account strictly for unrendered blocks before/after contiguous window
+    for (let i = 0; i < effectiveStart; i += 1) {
+      topSpacerPx += heights.get(blocks[i].id) ?? DEFAULT_ESTIMATED_BLOCK_HEIGHT_PX;
+    }
+    for (let i = effectiveEnd; i < blocks.length; i += 1) {
+      bottomSpacerPx += heights.get(blocks[i].id) ?? DEFAULT_ESTIMATED_BLOCK_HEIGHT_PX;
+    }
+  }
+
   let runNumber = 0;
   let lastRunNumStyle: NumberedListStyle | null = null;
+  if (isWindowed && effectiveStart > 0) {
+    let scan = effectiveStart - 1;
+    let count = 0;
+    const firstStyle =
+      blocks[effectiveStart]?.type === 'numbered'
+        ? blocks[effectiveStart].listStyle &&
+          VALID_NUMBERED_STYLES.has(blocks[effectiveStart].listStyle!)
+          ? (blocks[effectiveStart].listStyle as NumberedListStyle)
+          : 'decimal'
+        : null;
+    if (firstStyle) {
+      while (scan >= 0 && blocks[scan].type === 'numbered') {
+        const s: NumberedListStyle =
+          blocks[scan].listStyle && VALID_NUMBERED_STYLES.has(blocks[scan].listStyle!)
+            ? (blocks[scan].listStyle as NumberedListStyle)
+            : 'decimal';
+        if (s !== firstStyle) break;
+        count += 1;
+        if (typeof blocks[scan].listStart === 'number' && blocks[scan].listStart! > 0) {
+          count += blocks[scan].listStart! - 1;
+          break;
+        }
+        scan -= 1;
+      }
+      runNumber = count;
+      lastRunNumStyle = firstStyle;
+    }
+  }
 
   return (
     <div
       ref={editorContainerRef}
       tabIndex={-1}
       data-block-editor="true"
+      data-block-windowed={isWindowed ? 'true' : undefined}
       style={
         {
           '--jl-body-fs': `${fontSize}px`,
@@ -9929,7 +10425,17 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
       className="flex-1 flex flex-col space-y-1.5 pb-6 outline-none select-text"
     >
 
-      {blocks.map((block, index) => {
+      {isWindowed && topSpacerPx > 0 && (
+        <div
+          data-block-spacer="top"
+          aria-hidden="true"
+          style={{ height: `${topSpacerPx}px` }}
+        />
+      )}
+
+      {(isWindowed ? renderedIndices : blocks.map((_, i) => i)).map((index) => {
+        const block = blocks[index];
+        if (!block) return null;
         if (block.type === 'numbered') {
           const curNumStyle: NumberedListStyle =
             block.listStyle && VALID_NUMBERED_STYLES.has(block.listStyle)
@@ -10116,6 +10622,14 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
           />
         );
       })}
+
+      {isWindowed && bottomSpacerPx > 0 && (
+        <div
+          data-block-spacer="bottom"
+          aria-hidden="true"
+          style={{ height: `${bottomSpacerPx}px` }}
+        />
+      )}
 
       {/* Quick click-to-append clean empty block at bottom — ONLY shown when the last block is NOT already an empty paragraph (prevents duplicate stacked + buttons!) */}
       {!readOnly &&

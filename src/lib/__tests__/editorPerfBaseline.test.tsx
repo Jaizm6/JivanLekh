@@ -92,10 +92,11 @@ describe('Step P2 Baseline Benchmark (BlockEditor)', () => {
     });
 
     const richBlocks = container.querySelectorAll<HTMLDivElement>('[data-rich-block="true"]');
-    expect(richBlocks.length).toBe(1500);
+    expect(richBlocks.length).toBeGreaterThan(20);
+    expect(richBlocks.length).toBeLessThanOrEqual(1500);
 
     // Activate target block cleanly before measuring typing
-    const targetEl = richBlocks[750];
+    const targetEl = richBlocks[Math.min(20, richBlocks.length - 1)];
     await act(async () => {
       targetEl.click();
     });

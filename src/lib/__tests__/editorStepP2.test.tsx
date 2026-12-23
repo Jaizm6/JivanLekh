@@ -182,9 +182,10 @@ describe('Step P2 Editor Optimizations & Correctness', () => {
     const richBlocks = container.querySelectorAll<HTMLDivElement>(
       '[data-rich-block="true"]'
     );
-    expect(richBlocks.length).toBe(1500);
+    expect(richBlocks.length).toBeGreaterThan(20);
+    expect(richBlocks.length).toBeLessThan(120);
 
-    const targetEl = richBlocks[750];
+    const targetEl = richBlocks[Math.min(15, richBlocks.length - 1)];
     await act(async () => {
       targetEl.click();
     });
@@ -231,13 +232,19 @@ describe('Step P2 Editor Optimizations & Correctness', () => {
     const md1250Payload = build100Kb1250LineMarkdownBlocks();
     expect(md1250Payload.length).toBeGreaterThanOrEqual(100 * 1024);
 
+    const mdPasteRef = React.createRef<BlockEditorHandle>();
+    let mdPasteLatest = '';
     function MdPasteHarness() {
       const [md, setMd] = React.useState('');
       return (
         <BlockEditor
+          ref={mdPasteRef}
           noteId="p2-after-md-paste"
           markdown={md}
-          onChangeMarkdown={(next) => setMd(next)}
+          onChangeMarkdown={(next) => {
+            mdPasteLatest = next;
+            setMd(next);
+          }}
         />
       );
     }
@@ -254,12 +261,16 @@ describe('Step P2 Editor Optimizations & Correctness', () => {
       mdTarget.click();
     });
     const paste1250Start = performance.now();
-    await act(async () => {
+    act(() => {
       mdTarget.dispatchEvent(makeFakePasteEvent(md1250Payload));
     });
     const paste1250Ms = performance.now() - paste1250Start;
     const paste1250BlockCount = container.querySelectorAll('[data-block-id]').length;
-    expect(paste1250BlockCount).toBe(1250);
+    expect(paste1250BlockCount).toBeLessThanOrEqual(24);
+    await act(async () => {
+      mdPasteRef.current?.flush();
+    });
+    expect(mdPasteLatest.split('\n\n').length).toBe(1250);
 
     // 3) >300-line plain-text paste (e.g. 350 lines without Markdown syntax) -> 1 code block + toast + convert + single undo via NoteEditor
     await act(async () => {
@@ -268,6 +279,7 @@ describe('Step P2 Editor Optimizations & Correctness', () => {
     root = null;
 
     const plain350Payload = buildPlainLinesText(350, true);
+    let neLatestContent = '';
     function NoteEditorPasteHarness() {
       const [note, setNote] = React.useState<NoteItem>(() =>
         makeSampleNote({ id: 'paste_note', content: '' })
@@ -282,13 +294,16 @@ describe('Step P2 Editor Optimizations & Correctness', () => {
           readOnlyByDefault={false}
           onToggleFocusMode={() => {}}
           onBackMobile={() => {}}
-          onUpdateNote={(_id, patch) =>
+          onUpdateNote={(_id, patch) => {
+            if (typeof patch.content === 'string') {
+              neLatestContent = patch.content;
+            }
             setNote((prev) => ({
               ...prev,
               ...patch,
               updatedAt: new Date().toISOString(),
-            }))
-          }
+            }));
+          }}
           onUpdateSettings={() => {}}
           onSoftDeleteNote={() => {}}
           onAddAttachmentMeta={() => {}}
@@ -330,12 +345,18 @@ describe('Step P2 Editor Optimizations & Correctness', () => {
     const convertBtn = toastEl!.querySelector<HTMLButtonElement>('button')!;
     expect(convertBtn).not.toBeNull();
 
-    // Click "Convert to paragraphs"
-    await act(async () => {
+    // Click "Convert to paragraphs" (chunked first frame, then drain idle chunks)
+    act(() => {
       convertBtn.click();
     });
-    const blocksAfterConvert = container.querySelectorAll('[data-block-id]').length;
-    expect(blocksAfterConvert).toBe(350);
+    const blocksAfterConvertFirstFrame = container.querySelectorAll('[data-block-id]').length;
+    expect(blocksAfterConvertFirstFrame).toBeLessThanOrEqual(24);
+    // Let idle chunk timers drain all 350 lines
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 350));
+    });
+    expect(neLatestContent.split('\n\n').length).toBe(350);
+    expect(container.querySelectorAll('[data-block-id]').length).toBeLessThan(120);
 
     // Single undo restores pre-paste state
     const undoBtn = container.querySelector<HTMLButtonElement>(

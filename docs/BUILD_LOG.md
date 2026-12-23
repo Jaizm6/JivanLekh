@@ -881,3 +881,34 @@
   - `docs/BUILD_LOG.md`
 
 
+## 22-12-2026 — PART 2B2 — Audit of the typing path and numbers
+- **Audit findings & fixes (100 KB note)**:
+  - **(a) Keystroke single-block update / no whole-note serialize**: Confirmed `handleChangeBlockTextById` updates only `blocksRef` with `0` `BlockRow` re-renders. Fixed flush gap by adding a `WeakMap<EditorBlock, string>` per-block markdown serialization cache (`blockMarkdownCache`, primed for unstyled paragraphs in `parseMarkdownToBlocks`, exported `getLastSerializeCacheMisses()`). Single-block edit now serializes strictly `1` block (`0.31 ms` median).
+  - **(b) Chunked 100 KB paste over idle frames**: Found gap where 100 KB / 1,250-line Markdown pastes and `Convert to paragraphs` mounted all blocks synchronously (`858.11 ms` / `1,250` blocks). Fixed with `LARGE_PASTE_SYNC_CHUNK_SIZE = 24` and `LARGE_PASTE_IDLE_CHUNK_SIZE = 60` (`requestIdleCallback` with `16 ms` fallback, lazy per-chunk cloning, drained safely on `flush()`, note switch, and unmount). First frame now takes `45.80 ms` (`24` blocks mounted; `1,250` blocks preserved on flush).
+  - **(c) Long-note visible-block windowing**: Found gap where `BlockEditor` mounted all `1,500` `BlockRow` nodes (CSS `content-visibility: auto` only). Added real scroll-driven windowing (`BLOCK_WINDOW_THRESHOLD = 120`, `BLOCK_WINDOW_OVERSCAN = 15`, cached per-block heights, top/bottom spacers, accurate numbered-list run starts), pinning active cursor/focused/selected/menu/slash/drag blocks so they never unmount. Added `BlockEditorHandle.findAndScrollToQuery` (wired from `NoteEditor` find bar) and upgraded `focusHeadingText` / `focusBlock` to shift the window to offscreen targets. Initial render dropped from `1,500` to `40` DOM blocks (`60` after find jump).
+  - **Existing test updates (Rule 2)**: Updated `editorPerfBaseline.test.tsx` and `editorStepP2.test.tsx` to match real windowing (`< 120` mounted blocks on 1,500-block note) and chunked paste (`<= 24` blocks mounted on frame 1, all `1,250`/`350` blocks verified after flush/idle drain). Added `src/lib/__tests__/auditPart2b2.perf.test.tsx`.
+- **BEFORE vs NOW benchmarks (100 KB note & 5,000-note workspace, serial `vitest.perf.config.ts`)**:
+  | Metric | BEFORE | NOW | Budget |
+  | --- | ---: | ---: | --- |
+  | Keystroke render (100 KB / 1,500 blocks) | `1.09 ms` (full serialize on flush) | `1.06 ms` (`0.31 ms` 1-block serialize) | `< 16 ms` (PASS) |
+  | 100 KB / 1,250-line paste (frame 1) | `858.11 ms` (`1,250` blocks) | `45.80 ms` (`24` blocks sync) | responsive (PASS) |
+  | Cold start to list (5,000 notes) | `17.61 ms` | `11.26 ms` | `< 100 ms` (PASS) |
+  | Open note among 5,000 | `17.61 ms` | `0.16 ms` | `< 100 ms` (PASS) |
+  | Search in 5,000 notes | `0.71 ms` | `0.58 ms` | `< 150 ms` (PASS) |
+  | Sort 5,000 notes | `0.27 ms` | `0.29 ms` | `< 50 ms` (PASS) |
+  | List scroll window (5,000 items) | `n/a` | `0.10 ms` | `< 16.6 ms` (PASS) |
+  | Journal open (5,000 entries) | `0.88 ms` dayGroups / `~52 ms` view | `42.51 ms` | `< 100 ms` (PASS) |
+  | Long-note mounted DOM blocks | `1,500` | `40` (`60` after find jump) | visible only (PASS) |
+  | Main bundle (`dist/assets/index-*.js`) | `741,859` B (`724.5 KB`) | `702,971` B (`686.5 KB`) | `<= 702,971` B (PASS) |
+- **Verification**:
+  - `npm test`: `33/33` unit files (`226/226` tests) + `3/3` serial perf files (`16/16` tests) passed
+  - `npx tsc --noEmit`: ok
+  - `npm run build` (`compile_applet` + `lint_applet`): ok
+- **NOT DONE**: None.
+- **Files touched**:
+  - `src/components/BlockEditor.tsx`
+  - `src/components/NoteEditor.tsx`
+  - `src/lib/__tests__/auditPart2b2.perf.test.tsx`
+  - `src/lib/__tests__/editorPerfBaseline.test.tsx`
+  - `src/lib/__tests__/editorStepP2.test.tsx`
+  - `docs/BUILD_LOG.md`

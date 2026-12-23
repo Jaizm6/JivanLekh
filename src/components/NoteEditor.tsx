@@ -910,6 +910,15 @@ export const NoteEditor = React.memo(function NoteEditor({
     }
   }, [deferredBody, findQuery, findCaseSensitive, findRegex]);
 
+  useEffect(() => {
+    if (editorMode !== 'blocks' || !showFindBar || !findQuery.trim()) return;
+    blockEditorRef.current?.findAndScrollToQuery(findQuery, {
+      caseSensitive: findCaseSensitive,
+      regex: findRegex,
+      matchIndex: 0,
+    });
+  }, [editorMode, showFindBar, findQuery, findCaseSensitive, findRegex]);
+
   const plainBody = useMemo(
     () =>
       stripInlineFormatting(
