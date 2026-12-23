@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import {
   Check,
   CheckCircle2,
   Copy,
   Download,
+  Flag,
   Play,
   ShieldAlert,
   Trash2,
@@ -16,12 +17,15 @@ import {
 } from '../lib/dateFormat';
 import {
   clearAppLogs,
+  clearIssueEvents,
   detectAppPlatform,
   exportAppLogsJson,
   getAppLogStats,
+  getIssueRingStats,
   getLogEntries,
   getLogModules,
   loadAppLogsFromDb,
+  loadIssueEventsFromDb,
   subscribeAppLogs,
   type AppLogEntry,
   type LogLevel,
@@ -38,6 +42,11 @@ import {
   runSelfTest,
   type SelfTestReport,
 } from '../lib/selfTest';
+import type { IssueReportRange } from '../lib/issueReport';
+
+const MarkMomentModal = lazy(() =>
+  import('./MarkMomentModal').then((m) => ({ default: m.MarkMomentModal }))
+);
 
 const LEVEL_OPTIONS: Array<LogLevel | 'all'> = [
   'all',
@@ -67,11 +76,19 @@ function formatTime(ms: number): string {
 export interface DiagnosticsPanelProps {
   isSyncLockFree?: () => boolean;
   onSelfTestCompleted?: (report: SelfTestReport) => void;
+  issueEnv?: {
+    notesCount?: number;
+    journalCount?: number;
+    perfLite?: boolean;
+    syncState?: string;
+    backupState?: string;
+  };
 }
 
 export function DiagnosticsPanel({
   isSyncLockFree,
   onSelfTestCompleted,
+  issueEnv,
 }: DiagnosticsPanelProps) {
   const [levelFilter, setLevelFilter] = useState<LogLevel | 'all'>('all');
   const [moduleFilter, setModuleFilter] = useState<string>('all');
@@ -80,6 +97,10 @@ export function DiagnosticsPanel({
   );
   const [modules, setModules] = useState<string[]>(() => getLogModules());
   const [stats, setStats] = useState(() => getAppLogStats());
+  const [issueStats, setIssueStats] = useState(() => getIssueRingStats());
+  const [reportRange, setReportRange] = useState<IssueReportRange>('5m');
+  const [copiedIssueReport, setCopiedIssueReport] = useState(false);
+  const [markModalOpen, setMarkModalOpen] = useState(false);
   const [selfTestReport, setSelfTestReport] = useState<SelfTestReport | null>(
     () => getLastSelfTestReport()
   );
@@ -102,8 +123,10 @@ export function DiagnosticsPanel({
       );
       setModules(getLogModules());
       setStats(getAppLogStats());
+      setIssueStats(getIssueRingStats());
     };
     void loadAppLogsFromDb().then(syncLogs);
+    void loadIssueEventsFromDb().then(() => setIssueStats(getIssueRingStats()));
     syncLogs();
     return subscribeAppLogs(syncLogs);
   }, [levelFilter, moduleFilter]);
@@ -177,14 +200,47 @@ export function DiagnosticsPanel({
     }
   };
 
+  const handleCopyIssueReport = async () => {
+    try {
+      const { buildIssueReport, collectRuntimeStorageInfo } = await import(
+        '../lib/issueReport'
+      );
+      const storageInfo = await collectRuntimeStorageInfo();
+      const reportText = buildIssueReport({
+        range: reportRange,
+        env: {
+          appVersion: APP_VERSION,
+          perfLite: issueEnv?.perfLite ?? false,
+          notesCount: issueEnv?.notesCount ?? 0,
+          journalCount: issueEnv?.journalCount ?? 0,
+          syncState: issueEnv?.syncState ?? 'none',
+          backupState: issueEnv?.backupState ?? 'none',
+          storageUsedBytes: storageInfo.storageUsedBytes,
+          storageQuotaBytes: storageInfo.storageQuotaBytes,
+        },
+      });
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(reportText);
+        setCopiedIssueReport(true);
+        setStatusMessage(`Compact report copied (${formatBytes(new TextEncoder().encode(reportText).length)}).`);
+        window.setTimeout(() => setCopiedIssueReport(false), 1800);
+      } else {
+        setStatusMessage('Clipboard unavailable. Use Export log file instead.');
+      }
+    } catch {
+      setStatusMessage('Could not copy report.');
+    }
+  };
+
   const handleClearLogs = async () => {
     if (clearing) return;
     setClearing(true);
     try {
-      await clearAppLogs();
+      await Promise.all([clearAppLogs(), clearIssueEvents()]);
       setEntries([]);
       setModules([]);
       setStats(getAppLogStats());
+      setIssueStats(getIssueRingStats());
       setStatusMessage('Logs cleared.');
     } catch (err) {
       setStatusMessage(
@@ -240,6 +296,81 @@ export function DiagnosticsPanel({
           </button>
         </div>
       )}
+
+      {/* Copyable issue report (PART 1B) */}
+      <div
+        data-testid="diagnostics-issue-report-card"
+        className="rounded-[22px] border border-slate-200/85 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 space-y-3"
+      >
+        <div className="flex items-center justify-between gap-2">
+          <p className="text-[13px] font-semibold text-slate-900 dark:text-slate-100">
+            Copyable issue report
+          </p>
+          <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400 tabular-nums">
+            {issueStats.count}/{issueStats.maxEvents} events
+          </span>
+        </div>
+        <div
+          role="radiogroup"
+          aria-label="Report range"
+          className="grid grid-cols-3 gap-1.5"
+        >
+          {(
+            [
+              { id: '5m', label: 'Last 5 min' },
+              { id: 'last30', label: 'Last 30' },
+              { id: 'all', label: 'Everything' },
+            ] as const
+          ).map((opt) => {
+            const active = reportRange === opt.id;
+            return (
+              <button
+                key={opt.id}
+                type="button"
+                role="radio"
+                aria-checked={active}
+                onClick={() => setReportRange(opt.id)}
+                className={`min-h-[44px] px-2 rounded-xl text-[11px] font-semibold border transition-colors ${
+                  active
+                    ? 'border-emerald-600 bg-emerald-50 text-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-200'
+                    : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+                }`}
+              >
+                {opt.label}
+              </button>
+            );
+          })}
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+          <button
+            type="button"
+            data-testid="diagnostics-copy-report-btn"
+            onClick={() => void handleCopyIssueReport()}
+            className="min-h-[44px] px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold inline-flex items-center justify-center gap-2"
+          >
+            {copiedIssueReport ? (
+              <>
+                <Check className="w-4 h-4 shrink-0" />
+                Copied report
+              </>
+            ) : (
+              <>
+                <Copy className="w-4 h-4 shrink-0" />
+                Copy report
+              </>
+            )}
+          </button>
+          <button
+            type="button"
+            data-testid="diagnostics-mark-moment-btn"
+            onClick={() => setMarkModalOpen(true)}
+            className="min-h-[44px] px-4 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-800 dark:text-slate-100 text-xs font-semibold inline-flex items-center justify-center gap-2"
+          >
+            <Flag className="w-4 h-4 shrink-0" />
+            Mark this moment
+          </button>
+        </div>
+      </div>
 
       {/* Actions */}
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
@@ -461,6 +592,19 @@ export function DiagnosticsPanel({
           ))}
         </div>
       </div>
+
+      {markModalOpen && (
+        <Suspense fallback={null}>
+          <MarkMomentModal
+            open={markModalOpen}
+            onClose={() => setMarkModalOpen(false)}
+            onSaved={(msg) => {
+              setIssueStats(getIssueRingStats());
+              setStatusMessage(msg);
+            }}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

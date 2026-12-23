@@ -27,11 +27,60 @@ export interface AppLogStats {
 
 export const APP_LOG_DB_NAME = 'jivanlekh_applog_db_v1';
 export const APP_LOG_STORE_NAME = 'entries';
+export const ISSUE_RING_STORE_NAME = 'issue_events';
 export const APP_LOG_MAX_BYTES = 3 * 1024 * 1024; // 3 MB
 export const APP_LOG_MAX_ENTRIES = 5_000;
+export const ISSUE_RING_MAX_EVENTS = 500;
+export const ISSUE_RING_MAX_BYTES = 200 * 1024; // 200 KB
 const APP_LOG_MAX_MESSAGE_LENGTH = 240;
 const APP_LOG_FLUSH_DELAY_MS = 200;
 const APP_LOG_MAX_BATCH_SIZE = 100;
+
+export type IssueEventKind =
+  | 'error'
+  | 'warn'
+  | 'slow'
+  | 'breadcrumb'
+  | 'anomaly'
+  | 'paste'
+  | 'mark';
+
+export interface IssueEventContext {
+  page?: string;
+  viewMode?: string;
+  skin?: string;
+  mode?: string;
+}
+
+export interface IssuePasteMeta {
+  formats: string[];
+  sizeKb: number;
+  lineCounts: Record<string, number>;
+  blocksCreated: number;
+  parseMs: number;
+  renderMs: number;
+}
+
+export interface IssueEvent {
+  id: number;
+  ts: number;
+  kind: IssueEventKind;
+  code: string;
+  msg: string;
+  ms?: number;
+  budgetMs?: number;
+  fields?: AppLogNumericFields;
+  paste?: IssuePasteMeta;
+  ctx?: IssueEventContext;
+  attached?: IssueEvent[];
+}
+
+export interface IssueRingStats {
+  count: number;
+  bytes: number;
+  maxEvents: number;
+  maxBytes: number;
+}
 
 const LEVEL_RANK: Record<LogLevel, number> = {
   debug: 0,
@@ -53,7 +102,328 @@ let longTaskObserver: PerformanceObserver | null = null;
 const listeners = new Set<() => void>();
 const customSensitiveValues = new Set<string>();
 
+// Fast in-memory issue ring buffer (zero JSON.stringify / IDB / React state on hot path)
+let issueEvents: IssueEvent[] = [];
+let issueBytes = 0;
+let nextIssueId = 1;
+let issueDirty = false;
+let issueClearRequested = false;
+let issueDbLoaded = false;
+let issueIdleHandle: { kind: 'idle' | 'timeout'; handle: number } | null = null;
+let currentIssueContext: IssueEventContext = {};
+let latestMarkedMoment: IssueEvent | null = null;
+
 const encoder = new TextEncoder();
+
+function estimateIssueEventBytes(ev: IssueEvent): number {
+  let bytes = 96 + ev.code.length + ev.msg.length * 2;
+  if (ev.fields) bytes += 64;
+  if (ev.paste) bytes += 160;
+  if (ev.ctx) bytes += 64;
+  if (ev.attached) {
+    for (let i = 0; i < ev.attached.length; i += 1) {
+      bytes += 96 + ev.attached[i].code.length + ev.attached[i].msg.length * 2;
+    }
+  }
+  return bytes;
+}
+
+function enforceIssueLimits(): void {
+  while (
+    issueEvents.length > ISSUE_RING_MAX_EVENTS ||
+    issueBytes > ISSUE_RING_MAX_BYTES
+  ) {
+    const oldest = issueEvents.shift();
+    if (!oldest) break;
+    issueBytes = Math.max(0, issueBytes - estimateIssueEventBytes(oldest));
+  }
+}
+
+function scheduleIssueIdlePersist(): void {
+  if (issueIdleHandle !== null || typeof window === 'undefined') return;
+  const run = () => {
+    issueIdleHandle = null;
+    if (issueDirty || issueClearRequested) {
+      void flushIssueEvents();
+    }
+  };
+  if (typeof window.requestIdleCallback === 'function') {
+    issueIdleHandle = {
+      kind: 'idle',
+      handle: window.requestIdleCallback(run, { timeout: 2500 }),
+    };
+  } else {
+    issueIdleHandle = {
+      kind: 'timeout',
+      handle: window.setTimeout(run, 1500),
+    };
+  }
+}
+
+export function setIssueContext(ctx: IssueEventContext): void {
+  try {
+    currentIssueContext = { ...currentIssueContext, ...ctx };
+  } catch {
+    // Logging never throws
+  }
+}
+
+export function recordIssueEvent(
+  kind: IssueEventKind,
+  code: string,
+  msg: string,
+  opts?: {
+    ms?: number;
+    budgetMs?: number;
+    fields?: Record<string, unknown>;
+    paste?: IssuePasteMeta;
+    attachLastMs?: number;
+    skipRedact?: boolean;
+  }
+): IssueEvent | null {
+  try {
+    const ts = Date.now();
+    const safeMsg = opts?.skipRedact
+      ? msg.slice(0, 180)
+      : redactLogText(msg).slice(0, 180);
+    const safeCode = sanitizeIdentifier(code, kind.toUpperCase(), 60);
+    const safeFields = sanitizeNumericFields(opts?.fields);
+    const attached =
+      opts?.attachLastMs && opts.attachLastMs > 0
+        ? issueEvents
+            .filter((e) => e.ts >= ts - opts.attachLastMs!)
+            .slice(-60)
+            .map((e) => ({
+              id: e.id,
+              ts: e.ts,
+              kind: e.kind,
+              code: e.code,
+              msg: e.msg,
+              ...(e.ms !== undefined ? { ms: e.ms } : {}),
+              ...(e.budgetMs !== undefined ? { budgetMs: e.budgetMs } : {}),
+            }))
+        : undefined;
+    const ev: IssueEvent = {
+      id: nextIssueId++,
+      ts,
+      kind,
+      code: safeCode,
+      msg: safeMsg,
+      ...(typeof opts?.ms === 'number' && Number.isFinite(opts.ms)
+        ? { ms: Math.round(opts.ms * 100) / 100 }
+        : {}),
+      ...(typeof opts?.budgetMs === 'number' && Number.isFinite(opts.budgetMs)
+        ? { budgetMs: opts.budgetMs }
+        : {}),
+      ...(safeFields ? { fields: safeFields } : {}),
+      ...(opts?.paste ? { paste: opts.paste } : {}),
+      ...(currentIssueContext.page || currentIssueContext.skin
+        ? { ctx: { ...currentIssueContext } }
+        : {}),
+      ...(attached ? { attached } : {}),
+    };
+    issueEvents.push(ev);
+    issueBytes += estimateIssueEventBytes(ev);
+    enforceIssueLimits();
+    if (kind === 'mark') {
+      latestMarkedMoment = ev;
+    }
+    issueDirty = true;
+    scheduleIssueIdlePersist();
+    return ev;
+  } catch {
+    return null;
+  }
+}
+
+export function recordBreadcrumb(action: string, source?: string): void {
+  recordIssueEvent('breadcrumb', source ? `UI_${source}` : 'UI_ACTION', action, {
+    skipRedact: false,
+  });
+}
+
+export function recordSlowAction(
+  action: string,
+  durationMs: number,
+  budgetMs?: number
+): void {
+  if (!Number.isFinite(durationMs)) return;
+  recordIssueEvent('slow', `SLOW_${action.toUpperCase().replace(/[^A-Z0-9]+/g, '_')}`, action, {
+    ms: durationMs,
+    budgetMs,
+    skipRedact: true,
+  });
+}
+
+export function recordAnomaly(
+  code: string,
+  message: string,
+  fields?: Record<string, number>
+): void {
+  recordIssueEvent('anomaly', code, message, { fields });
+}
+
+export function recordPasteEvent(info: {
+  formats: string[];
+  sizeBytes: number;
+  lineCounts: Record<string, number>;
+  blocksCreated: number;
+  parseMs: number;
+  renderMs?: number;
+}): void {
+  const safeFormats = info.formats
+    .filter((f) => f === 'text/plain' || f === 'text/html' || f.startsWith('application/x-jivanlekh'))
+    .slice(0, 4);
+  const sizeKb = Math.round((info.sizeBytes / 1024) * 100) / 100;
+  recordIssueEvent(
+    'paste',
+    'PASTE_IN_NOTE',
+    `Paste ${sizeKb}KB (${safeFormats.join(',') || 'unknown'}) -> ${info.blocksCreated} blocks`,
+    {
+      ms: Math.round((info.parseMs + (info.renderMs ?? 0)) * 100) / 100,
+      paste: {
+        formats: safeFormats,
+        sizeKb,
+        lineCounts: info.lineCounts,
+        blocksCreated: info.blocksCreated,
+        parseMs: Math.round(info.parseMs * 100) / 100,
+        renderMs: Math.round((info.renderMs ?? 0) * 100) / 100,
+      },
+      skipRedact: true,
+    }
+  );
+}
+
+export function recordMarkedMoment(userNote: string): IssueEvent | null {
+  return recordIssueEvent(
+    'mark',
+    'MARKED_MOMENT',
+    userNote.trim() || 'User marked this moment',
+    { attachLastMs: 60_000 }
+  );
+}
+
+export function getIssueEvents(limit?: number): IssueEvent[] {
+  if (typeof limit === 'number' && limit > 0 && issueEvents.length > limit) {
+    return issueEvents.slice(issueEvents.length - limit);
+  }
+  return [...issueEvents];
+}
+
+export function getLatestMarkedMoment(): IssueEvent | null {
+  return latestMarkedMoment;
+}
+
+export function getIssueRingStats(): IssueRingStats {
+  return {
+    count: issueEvents.length,
+    bytes: issueBytes,
+    maxEvents: ISSUE_RING_MAX_EVENTS,
+    maxBytes: ISSUE_RING_MAX_BYTES,
+  };
+}
+
+export async function flushIssueEvents(): Promise<void> {
+  if (issueIdleHandle !== null) {
+    if (
+      issueIdleHandle.kind === 'idle' &&
+      typeof window !== 'undefined' &&
+      typeof window.cancelIdleCallback === 'function'
+    ) {
+      window.cancelIdleCallback(issueIdleHandle.handle);
+    } else if (typeof window !== 'undefined') {
+      window.clearTimeout(issueIdleHandle.handle);
+    }
+    issueIdleHandle = null;
+  }
+  if (!issueDirty && !issueClearRequested) return;
+  const doClear = issueClearRequested;
+  issueClearRequested = false;
+  issueDirty = false;
+  let db: IDBDatabase | null = null;
+  try {
+    db = await openAppLogDb();
+    if (!db.objectStoreNames.contains(ISSUE_RING_STORE_NAME)) return;
+    await new Promise<void>((resolve, reject) => {
+      const tx = db!.transaction(ISSUE_RING_STORE_NAME, 'readwrite');
+      const store = tx.objectStore(ISSUE_RING_STORE_NAME);
+      store.clear();
+      if (!doClear) {
+        const snapshot = issueEvents.slice(-ISSUE_RING_MAX_EVENTS);
+        for (let i = 0; i < snapshot.length; i += 1) {
+          store.put(snapshot[i]);
+        }
+      }
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error || new Error('Failed to persist issue events'));
+      tx.onabort = () => reject(tx.error || new Error('Issue event persist aborted'));
+    });
+  } catch {
+    // Keep ring buffer in memory
+  } finally {
+    try {
+      db?.close();
+    } catch {
+      // Ignore close error
+    }
+  }
+}
+
+export async function loadIssueEventsFromDb(): Promise<IssueEvent[]> {
+  if (issueDbLoaded) return getIssueEvents();
+  let db: IDBDatabase | null = null;
+  try {
+    db = await openAppLogDb();
+    if (!db.objectStoreNames.contains(ISSUE_RING_STORE_NAME)) {
+      issueDbLoaded = true;
+      return getIssueEvents();
+    }
+    const stored = await new Promise<IssueEvent[]>((resolve, reject) => {
+      const tx = db!.transaction(ISSUE_RING_STORE_NAME, 'readonly');
+      const req = tx.objectStore(ISSUE_RING_STORE_NAME).getAll();
+      req.onsuccess = () =>
+        resolve(Array.isArray(req.result) ? (req.result as IssueEvent[]) : []);
+      req.onerror = () => reject(req.error || new Error('Failed to load issue events'));
+    });
+    const byId = new Map<number, IssueEvent>();
+    let maxId = 0;
+    for (const item of stored) {
+      if (item && typeof item.id === 'number') {
+        byId.set(item.id, item);
+        if (item.id > maxId) maxId = item.id;
+      }
+    }
+    for (const item of issueEvents) {
+      byId.set(item.id, item);
+      if (item.id > maxId) maxId = item.id;
+    }
+    issueEvents = Array.from(byId.values()).sort((a, b) => a.id - b.id);
+    issueBytes = issueEvents.reduce((s, e) => s + estimateIssueEventBytes(e), 0);
+    enforceIssueLimits();
+    if (maxId >= nextIssueId) nextIssueId = maxId + 1;
+    const lastMark = [...issueEvents].reverse().find((e) => e.kind === 'mark') ?? null;
+    if (lastMark) latestMarkedMoment = lastMark;
+    issueDbLoaded = true;
+  } catch {
+    issueDbLoaded = true;
+  } finally {
+    try {
+      db?.close();
+    } catch {
+      // Ignore close error
+    }
+  }
+  return getIssueEvents();
+}
+
+export async function clearIssueEvents(): Promise<void> {
+  issueEvents = [];
+  issueBytes = 0;
+  latestMarkedMoment = null;
+  issueDirty = false;
+  issueClearRequested = true;
+  await flushIssueEvents();
+}
 
 function estimateEntryBytes(entry: AppLogEntry): number {
   return encoder.encode(JSON.stringify(entry)).length;
@@ -219,11 +589,14 @@ function openAppLogDb(): Promise<IDBDatabase> {
   }
   return new Promise<IDBDatabase>((resolve, reject) => {
     try {
-      const req = indexedDB.open(APP_LOG_DB_NAME, 1);
+      const req = indexedDB.open(APP_LOG_DB_NAME, 2);
       req.onupgradeneeded = () => {
         const db = req.result;
         if (!db.objectStoreNames.contains(APP_LOG_STORE_NAME)) {
           db.createObjectStore(APP_LOG_STORE_NAME, { keyPath: 'id' });
+        }
+        if (!db.objectStoreNames.contains(ISSUE_RING_STORE_NAME)) {
+          db.createObjectStore(ISSUE_RING_STORE_NAME, { keyPath: 'id' });
         }
       };
       req.onsuccess = () => resolve(req.result);
@@ -358,6 +731,12 @@ export function logEvent(
 
   scheduleBatchFlush();
   notifyListeners();
+  if (level === 'error' || level === 'warn') {
+    recordIssueEvent(level, entry.code, entry.message, {
+      fields: entry.fields,
+      skipRedact: true,
+    });
+  }
   return entry;
 }
 
@@ -606,15 +985,17 @@ export function installGlobalAppLogHooks(): () => void {
   const onVisibilityChange = () => {
     if (document.visibilityState === 'hidden') {
       void flushAppLog();
+      void flushIssueEvents();
     }
   };
   const onPageHide = () => {
     void flushAppLog();
+    void flushIssueEvents();
   };
   document.addEventListener('visibilitychange', onVisibilityChange);
   window.addEventListener('pagehide', onPageHide);
 
-  // Observe long tasks > 200 ms without needing jl_perf enabled
+  // Observe long tasks > 50 ms (fast ring buffer); > 200 ms also logged to appLog
   try {
     if (
       !longTaskObserver &&
@@ -625,6 +1006,9 @@ export function installGlobalAppLogHooks(): () => void {
       longTaskObserver = new PerformanceObserver((list) => {
         const entries = list.getEntries();
         for (const entry of entries) {
+          if (entry.duration > 50) {
+            recordSlowAction('longtask', Math.round(entry.duration), 50);
+          }
           if (entry.duration > 200) {
             appLog.warn('perf', 'LONG_TASK', 'Long task exceeded 200ms', {
               durationMs: Math.round(entry.duration),
@@ -671,6 +1055,26 @@ export async function resetAppLogForTests(): Promise<void> {
   nextEntryId = 1;
   customSensitiveValues.clear();
   listeners.clear();
+  if (issueIdleHandle !== null) {
+    if (
+      issueIdleHandle.kind === 'idle' &&
+      typeof window !== 'undefined' &&
+      typeof window.cancelIdleCallback === 'function'
+    ) {
+      window.cancelIdleCallback(issueIdleHandle.handle);
+    } else if (typeof window !== 'undefined') {
+      window.clearTimeout(issueIdleHandle.handle);
+    }
+    issueIdleHandle = null;
+  }
+  issueEvents = [];
+  issueBytes = 0;
+  nextIssueId = 1;
+  issueDirty = false;
+  issueClearRequested = false;
+  issueDbLoaded = false;
+  currentIssueContext = {};
+  latestMarkedMoment = null;
   if (flushInFlight) {
     await flushInFlight.catch(() => undefined);
   }

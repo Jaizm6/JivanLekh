@@ -912,3 +912,30 @@
   - `src/lib/__tests__/editorPerfBaseline.test.tsx`
   - `src/lib/__tests__/editorStepP2.test.tsx`
   - `docs/BUILD_LOG.md`
+
+## 22-12-2026 — PART 1B — Copyable issue report ("Copy report")
+- **What changed**:
+  - Extended `src/lib/appLog.ts` (no second logger; preserved all Part 1 APIs and caps) with a fast in-memory ring buffer (`500` events / `200 KB`, newest wins, zero `JSON.stringify`/IDB/React state on hot path, idle & `hidden`/`pagehide` flush to IDB `issue_events` v2 store). Captures errors/warnings, UI-thread long tasks `> 50 ms`, slow actions, breadcrumbs (page/viewMode/skin/mode), self-detected anomalies, paste metadata (formats, size KB, line counts by kind, blocks created, parse/render ms — zero text), and marked moments attaching the last `60 s` of events.
+  - Added lazy-loaded `src/lib/issueReport.ts` (`ISSUE_REPORT_HEADER_LINE`, `DD-MM-YYYY HH:MM` via `formatDateTime`, privacy redaction, default `'5m'` cap `<= 6 KB`, section order: header + env → Marked moment → Auto-detected issues → Slow actions top 10 → Timeline last 60) and lazy-loaded `src/components/MarkMomentModal.tsx`.
+  - Updated `src/components/DiagnosticsPanel.tsx` with the **Copyable issue report** card (`Last 5 min` / `Last 30` / `Everything`, `Copy report`, `Mark this moment`, shared `Clear`) and passed counts-only `issueEnv` from `src/components/SettingsView.tsx`.
+  - Wired `"Mark this moment"` and `"Report a problem"` into `NoteList` `⋮` menu (`src/components/NoteList.tsx` + `src/App.tsx`), context/navigation breadcrumbs in `src/App.tsx`, and paste/checklist/block-insert hooks in `src/components/BlockEditor.tsx` (inline line-count helper so `issueReport.ts` stays strictly lazy-loaded).
+  - Lazy-loaded `QuickLogSheet` in `src/App.tsx` so the main bundle stays well below the `702,971`-byte ceiling (`index-Bvy-x5i9.js` = `696,538` B, `-6,433` B under cap).
+  - Added `src/lib/__tests__/issueReportPart1b.test.tsx` (8 tests: 500-event cap, 200 KB byte cap, secret-string privacy scan, default `5m` `<= 6 KB` + section order + `DD-MM-YYYY`, 60s marked-moment attachment, `< 0.2 ms` logging overhead, lazy bundle guard, and `DiagnosticsPanel` UI smoke test).
+- **Verification**:
+  - `npm test`: `34/34` unit files (`234/234` tests) + `3/3` serial perf files (`16/16` tests) passed
+  - `npx tsc --noEmit`: ok
+  - `npm run build` (`compile_applet`): ok; `dist/assets/index-Bvy-x5i9.js` = `696,538` B (`<= 702,971` B)
+  - Hygiene grep (`console.log(`, `TODO:`, `FIXME:`, `backdrop-blur-`, `transition-all`): clean
+- **NOT DONE**: None.
+- **Files touched**:
+  - `src/lib/appLog.ts`
+  - `src/lib/issueReport.ts`
+  - `src/components/MarkMomentModal.tsx`
+  - `src/components/DiagnosticsPanel.tsx`
+  - `src/components/SettingsView.tsx`
+  - `src/components/NoteList.tsx`
+  - `src/components/BlockEditor.tsx`
+  - `src/App.tsx`
+  - `src/lib/__tests__/issueReportPart1b.test.tsx`
+  - `docs/BUILD_LOG.md`
+

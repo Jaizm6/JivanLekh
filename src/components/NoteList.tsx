@@ -258,6 +258,8 @@ interface Props {
   onSelectSyncBackup?: () => void;
   onSelectBin?: () => void;
   onSelectSettings?: () => void;
+  onOpenDiagnostics?: () => void;
+  onMarkMoment?: () => void;
 }
 
 function formatDateCompact(iso: string, style: ListDateStyle): string {
@@ -1634,6 +1636,8 @@ export const NoteList = React.memo(function NoteList({
   onOpenQuickLog,
   onOpenJournalForDate,
   metadataIndex: externalMetadataIndex,
+  onOpenDiagnostics,
+  onMarkMoment,
 }: Props) {
   const [internalIndicatorStyle, setInternalIndicatorStyle] =
     useState<NoteIndicatorStyleId>(DEFAULT_INDICATOR_STYLE);
@@ -2491,6 +2495,24 @@ export const NoteList = React.memo(function NoteList({
                 id: 'open_quick_log',
                 label: 'Quick Log',
                 onSelect: onOpenQuickLog,
+              },
+            ]
+          : []),
+        ...(onMarkMoment
+          ? [
+              {
+                id: 'mark_moment',
+                label: 'Mark this moment',
+                onSelect: onMarkMoment,
+              },
+            ]
+          : []),
+        ...(onOpenDiagnostics
+          ? [
+              {
+                id: 'report_problem',
+                label: 'Report a problem',
+                onSelect: onOpenDiagnostics,
               },
             ]
           : []),

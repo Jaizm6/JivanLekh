@@ -78,7 +78,7 @@ import {
 } from './lib/workspaceAutosave';
 import { recordPerfTiming } from './lib/perf';
 import { APP_VERSION } from './lib/appConfig';
-import { appLog } from './lib/appLog';
+import { appLog, recordBreadcrumb, setIssueContext } from './lib/appLog';
 import { clearNoteProgressCache } from './lib/expenseParser';
 import {
   computeCaseInsensitiveTagCounts,
@@ -210,7 +210,17 @@ const JournalView = lazy(() =>
     default: m.JournalView,
   }))
 );
-import { QuickLogSheet, type QuickLogSubmitPayload } from './components/QuickLogSheet';
+const MarkMomentModal = lazy(() =>
+  import('./components/MarkMomentModal').then((m) => ({
+    default: m.MarkMomentModal,
+  }))
+);
+const QuickLogSheet = lazy(() =>
+  import('./components/QuickLogSheet').then((m) => ({
+    default: m.QuickLogSheet,
+  }))
+);
+import type { QuickLogSubmitPayload } from './components/QuickLogSheet';
 import {
   computeLocalDateKey,
   createJournalNoteItem,
@@ -876,6 +886,7 @@ function AppWorkspace({
   >(null);
 
   const [quickLogOpen, setQuickLogOpen] = useState(false);
+  const [markMomentOpen, setMarkMomentOpen] = useState(false);
   const [journalInitialDateKey, setJournalInitialDateKey] = useState<string | null>(null);
   const dayNotesMigrationRanRef = useRef(false);
   const searchIndexRef = useRef(createIncrementalSearchIndex());
@@ -889,7 +900,8 @@ function AppWorkspace({
       themePickerOpen ||
       deleteWorkspaceTarget ||
       pendingDeleteNoteIds ||
-      quickLogOpen
+      quickLogOpen ||
+      markMomentOpen
   );
 
   useDrawerSwipe({
@@ -1337,6 +1349,19 @@ function AppWorkspace({
     applyThemePaletteToDocument(activePalette);
     applySkinToDocument(effectiveThemeConfig);
   }, [activePalette, effectiveThemeConfig]);
+
+  useEffect(() => {
+    setIssueContext({
+      page: activeSection,
+      viewMode: compactNoteList ? 'compact' : 'brief',
+      skin: effectiveThemeConfig.skinId,
+      mode: effectiveThemeConfig.mode,
+    });
+  }, [activeSection, compactNoteList, effectiveThemeConfig.skinId, effectiveThemeConfig.mode]);
+
+  useEffect(() => {
+    recordBreadcrumb(`open ${activeSection}`, 'nav');
+  }, [activeSection]);
 
   useEffect(() => {
     applyPerformanceModeToDocument(workspace.settings?.performanceMode ?? 'auto');
@@ -5340,6 +5365,15 @@ function AppWorkspace({
                   onSelectSettings={() =>
                     navigateTo({ activeSection: 'settings' })
                   }
+                  onOpenDiagnostics={() => {
+                    recordBreadcrumb('open Diagnostics', 'menu');
+                    setSettingsSubSection('about_diagnostics');
+                    navigateTo({ activeSection: 'settings' });
+                  }}
+                  onMarkMoment={() => {
+                    recordBreadcrumb('open Mark moment', 'menu');
+                    setMarkMomentOpen(true);
+                  }}
                 />
                 </Profiler>
               </div>
@@ -6508,11 +6542,23 @@ function AppWorkspace({
       })()}
 
       {/* Quick Log Bottom Sheet (never shown while app is locked) */}
-      <QuickLogSheet
-        open={quickLogOpen && !(appLocked && workspace.settings?.appLockEnabled)}
-        onClose={() => setQuickLogOpen(false)}
-        onSave={handleQuickLogSave}
-      />
+      {quickLogOpen && !(appLocked && workspace.settings?.appLockEnabled) && (
+        <Suspense fallback={null}>
+          <QuickLogSheet
+            open
+            onClose={() => setQuickLogOpen(false)}
+            onSave={handleQuickLogSave}
+          />
+        </Suspense>
+      )}
+      {markMomentOpen && (
+        <Suspense fallback={null}>
+          <MarkMomentModal
+            open={markMomentOpen}
+            onClose={() => setMarkMomentOpen(false)}
+          />
+        </Suspense>
+      )}
 
       {/* Local App Lock Screen Overlay */}
       {appLocked && workspace.settings?.appLockEnabled && (

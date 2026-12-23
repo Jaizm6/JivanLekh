@@ -113,7 +113,32 @@ import { BlockActionMenu } from './blocks/BlockActionMenu';
 import { BlockErrorBoundary } from './ErrorBoundary';
 import type { ExpenseChecklistRow } from '../lib/expenseParser';
 import { measure, notifyPerfRender } from '../lib/perf';
+import { recordAnomaly, recordBreadcrumb, recordPasteEvent } from '../lib/appLog';
 import { HEAVY_BLOCK_TYPES } from '../lib/selfHeal';
+
+function countPasteLinesMeta(plain: string): Record<string, number> {
+  let total = 0;
+  let blank = 0;
+  let checkbox = 0;
+  let bullet = 0;
+  let numbered = 0;
+  let heading = 0;
+  let codeFence = 0;
+  if (plain) {
+    const lines = plain.replace(/\r\n/g, '\n').split('\n');
+    total = lines.length;
+    for (let i = 0; i < lines.length; i++) {
+      const l = lines[i].trimStart();
+      if (!l) blank += 1;
+      else if (/^[-*+]\s+\[[ xX]\](\s|$)/.test(l)) checkbox += 1;
+      else if (/^[-*+]\s+/.test(l)) bullet += 1;
+      else if (/^\d+[.)]\s+/.test(l)) numbered += 1;
+      else if (/^#{1,6}\s+/.test(l)) heading += 1;
+      else if (/^```/.test(l)) codeFence += 1;
+    }
+  }
+  return { total, blank, checkbox, bullet, numbered, heading, codeFence };
+}
 
 function getBlockRawTextForFallback(
   b: Pick<EditorBlock, 'type' | 'text' | 'rows' | 'expenseRows' | 'strokes'>
@@ -2485,10 +2510,33 @@ const RichTextBlock = memo(function RichTextBlock({
           detection.hasMdBlock &&
           !detection.hasRichHtml
         ) {
+          const p0 = performance.now();
           const mdBlocks = measure('editor:paste:parse', () =>
             parseMarkdownToBlocks(plain)
           );
+          const parseMs = performance.now() - p0;
           if (mdBlocks.length > 0) {
+            const lc = countPasteLinesMeta(detection.normalizedPlain);
+            recordPasteEvent({
+              formats: html ? ['text/plain', 'text/html'] : ['text/plain'],
+              sizeBytes: plain.length + (html ? html.length : 0),
+              lineCounts: lc,
+              blocksCreated: mdBlocks.length,
+              parseMs,
+            });
+            if (lc.checkbox > 0) {
+              let todoCreated = 0;
+              for (const mb of mdBlocks) {
+                if (mb.type === 'todo') todoCreated += 1;
+              }
+              if (todoCreated < lc.checkbox) {
+                recordAnomaly(
+                  'PASTE_CHECKLIST_MISMATCH',
+                  `Expected ${lc.checkbox} todo blocks from paste, got ${todoCreated}`,
+                  { expected: lc.checkbox, actual: todoCreated }
+                );
+              }
+            }
             measure('editor:paste:insert', () => {
               onPasteStructuredBlocks(mdBlocks, blockId);
             });
@@ -2584,6 +2632,14 @@ const RichTextBlock = memo(function RichTextBlock({
 
         // Large plain text (> 300 lines, no Markdown block syntax) -> paste as ONE code block
         if (detection.isLargePlainNoMd && onPasteLargePlainTextAsCodeBlock) {
+          const lc = countPasteLinesMeta(detection.normalizedPlain);
+          recordPasteEvent({
+            formats: html ? ['text/plain', 'text/html'] : ['text/plain'],
+            sizeBytes: plain.length + (html ? html.length : 0),
+            lineCounts: lc,
+            blocksCreated: 1,
+            parseMs: 0,
+          });
           measure('editor:paste:insert', () => {
             onPasteLargePlainTextAsCodeBlock(detection.normalizedPlain, blockId);
           });
@@ -2594,13 +2650,23 @@ const RichTextBlock = memo(function RichTextBlock({
           onPasteStructuredBlocks &&
           (detection.hasMdBlock || detection.normalizedPlain.includes('\n'))
         ) {
+          const p0 = performance.now();
           const mdBlocks = measure('editor:paste:parse', () =>
             parseMarkdownToBlocks(plain)
           );
+          const parseMs = performance.now() - p0;
           if (
             mdBlocks.length > 1 ||
             (mdBlocks.length === 1 && mdBlocks[0].type !== 'paragraph')
           ) {
+            const lc = countPasteLinesMeta(detection.normalizedPlain);
+            recordPasteEvent({
+              formats: html ? ['text/plain', 'text/html'] : ['text/plain'],
+              sizeBytes: plain.length + (html ? html.length : 0),
+              lineCounts: lc,
+              blocksCreated: mdBlocks.length,
+              parseMs,
+            });
             measure('editor:paste:insert', () => {
               onPasteStructuredBlocks(mdBlocks, blockId);
             });
@@ -7669,8 +7735,10 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
     const targetSet = new Set(
       targetIdsOverride && targetIdsOverride.length > 0 ? targetIdsOverride : [id]
     );
+    let convertedCount = 0;
     const next = blocksRef.current.map((b) => {
       if (!targetSet.has(b.id)) return b;
+      convertedCount += 1;
       const cleanedText = stripSlash
         ? b.text
             .replace(/[\/\\][^\s<]*(<\/span>)?$/i, '$1')
@@ -7702,6 +7770,14 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
         blockBg: b.blockBg ?? null,
       };
     });
+    recordBreadcrumb(`convert to ${nextType}`, 'editor');
+    if (nextType === 'todo' && convertedCount < targetSet.size) {
+      recordAnomaly(
+        'CONVERT_CHECKLIST_MISMATCH',
+        `Expected ${targetSet.size} todo conversions, applied ${convertedCount}`,
+        { expected: targetSet.size, actual: convertedCount }
+      );
+    }
     commitBlocks(next);
     setSlashMenu(null);
     setBlockMenuId(null);
@@ -7741,6 +7817,7 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
     const next = [...blocksRef.current];
     next.splice(index + 1, 0, fresh);
     commitBlocks(next);
+    recordBreadcrumb(`insert block: ${type}`, 'editor');
     focusBlock(fresh.id);
     if (openSlash) {
       window.requestAnimationFrame(() => {
@@ -10308,10 +10385,20 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
         });
 
         if (plain && detection.hasMdBlock && !detection.hasRichHtml) {
+          const p0 = performance.now();
           const mdBlocks = measure('editor:paste:parse', () =>
             parseMarkdownToBlocks(plain)
           );
+          const parseMs = performance.now() - p0;
           if (mdBlocks.length > 0) {
+            const lc = countPasteLinesMeta(detection.normalizedPlain);
+            recordPasteEvent({
+              formats: html ? ['text/plain', 'text/html'] : ['text/plain'],
+              sizeBytes: plain.length + (html ? html.length : 0),
+              lineCounts: lc,
+              blocksCreated: mdBlocks.length,
+              parseMs,
+            });
             insertStructuredBlocksAfterIndex(firstIdx, mdBlocks, true);
             return;
           }

@@ -3366,19 +3366,50 @@ export function SettingsView({
               </div>
             )}
             {/* 10e. ABOUT -> DIAGNOSTICS */}
-            {activeSection === 'about_diagnostics' && (
-              <div className="space-y-4">
-                <button
-                  type="button"
-                  onClick={() => setActiveSection('about')}
-                  className="min-h-[44px] inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white"
-                >
-                  <ArrowLeft className="w-3.5 h-3.5" />
-                  Back to About
-                </button>
-                <DiagnosticsPanel isSyncLockFree={isSyncLockFree} />
-              </div>
-            )}
+            {activeSection === 'about_diagnostics' && (() => {
+              let notesCount = 0;
+              let journalCount = 0;
+              for (const n of workspace.notes) {
+                if (n.deletedAt) continue;
+                if (n.kind === 'journal') journalCount += 1;
+                else notesCount += 1;
+              }
+              const syncProv = syncRules.activeProvider;
+              const syncState =
+                syncProv === 'none'
+                  ? 'none'
+                  : `${syncProv}:${providers[syncProv]?.connected ? 'connected' : 'disconnected'}${
+                      providers[syncProv]?.lastSyncedAt ? ':synced' : ':never'
+                    }`;
+              const backupState =
+                backupRules.enabledDestinations.length > 0
+                  ? `${backupRules.enabledDestinations.join(',')}:${backupRules.schedule}`
+                  : 'none';
+              return (
+                <div className="space-y-4">
+                  <button
+                    type="button"
+                    onClick={() => setActiveSection('about')}
+                    className="min-h-[44px] inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white"
+                  >
+                    <ArrowLeft className="w-3.5 h-3.5" />
+                    Back to About
+                  </button>
+                  <DiagnosticsPanel
+                    isSyncLockFree={isSyncLockFree}
+                    issueEnv={{
+                      notesCount,
+                      journalCount,
+                      perfLite: shouldEnablePerfLite(
+                        settings.performanceMode ?? 'auto'
+                      ),
+                      syncState,
+                      backupState,
+                    }}
+                  />
+                </div>
+              );
+            })()}
           </div>
         )}
       </div>
