@@ -1,11 +1,13 @@
 import React, { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
+  Activity,
   ArrowDown,
   ArrowDownWideNarrow,
   ArrowUp,
   ArrowUpNarrowWide,
   Check,
+  Flag,
   MoreVertical,
   Plus,
   Search,
@@ -30,9 +32,59 @@ export interface PageHeaderMenuSection {
   id: string;
   label: string;
   layout?: 'list' | 'chips';
+  /** Render visually quiet at the bottom of the menu (e.g., support links). */
+  quiet?: boolean;
   headerAccessory?: React.ReactNode;
   items: PageHeaderMenuItem[];
   renderCustomContent?: (closeMenu: () => void) => React.ReactNode;
+}
+
+export interface PageHeaderSupportHandlers {
+  onMarkMoment?: () => void;
+  onReportProblem?: () => void;
+}
+
+let globalPageHeaderSupportHandlers: PageHeaderSupportHandlers = {};
+
+/** Registers app-wide handlers for the shared quiet Support items inside every PageHeader ⋮ menu. */
+export function registerPageHeaderSupportHandlers(
+  handlers: PageHeaderSupportHandlers
+): () => void {
+  globalPageHeaderSupportHandlers = handlers;
+  return () => {
+    if (globalPageHeaderSupportHandlers === handlers) {
+      globalPageHeaderSupportHandlers = {};
+    }
+  };
+}
+
+export const PAGE_HEADER_SUPPORT_SECTION_ID = 'jl_support_actions';
+
+/** Builds the shared quiet Support section appended to the bottom of every PageHeader ⋮ menu. */
+export function buildPageHeaderSupportMenuSection(): PageHeaderMenuSection {
+  return {
+    id: PAGE_HEADER_SUPPORT_SECTION_ID,
+    label: 'Support',
+    quiet: true,
+    items: [
+      {
+        id: 'mark_moment',
+        label: 'Mark this moment',
+        icon: <Flag className="w-3.5 h-3.5" />,
+        onSelect: () => {
+          globalPageHeaderSupportHandlers.onMarkMoment?.();
+        },
+      },
+      {
+        id: 'report_problem',
+        label: 'Report a problem',
+        icon: <Activity className="w-3.5 h-3.5" />,
+        onSelect: () => {
+          globalPageHeaderSupportHandlers.onReportProblem?.();
+        },
+      },
+    ],
+  };
 }
 
 export interface PageHeaderSortOption {
@@ -192,6 +244,11 @@ export function PageHeader({
   const sortMenuId = useId();
 
   const hasMenu = Boolean(menuSections && menuSections.length > 0);
+  const effectiveMenuSections = hasMenu
+    ? menuSections!.some((s) => s.id === PAGE_HEADER_SUPPORT_SECTION_ID)
+      ? menuSections!
+      : [...menuSections!, buildPageHeaderSupportMenuSection()]
+    : [];
   const hasSort = Boolean(sortControl && sortControl.options.length > 0);
   const hasSearch = Boolean(search);
   const hasPrimaryAction = Boolean(primaryAction);
@@ -499,7 +556,7 @@ export function PageHeader({
                 aria-label={menuAriaLabel}
                 className="absolute right-0 top-full mt-1.5 w-64 max-w-[calc(100vw-24px)] max-h-[72vh] overflow-y-auto overscroll-contain rounded-2xl border border-[var(--jl-outline-variant)] bg-[var(--jl-surface-card)] shadow-xl py-1.5 z-[90] m3-page-enter"
               >
-                {menuSections!.map((section, sectionIdx) => (
+                {effectiveMenuSections.map((section, sectionIdx) => (
                   <div
                     key={section.id}
                     role="group"
@@ -512,7 +569,11 @@ export function PageHeader({
                   >
                     <div className="px-3 py-1 flex items-center justify-between gap-2">
                       <span
-                        className="text-[10px] font-bold uppercase tracking-wider"
+                        className={
+                          section.quiet
+                            ? 'text-[10px] font-medium tracking-wide opacity-70'
+                            : 'text-[10px] font-bold uppercase tracking-wider'
+                        }
                         style={{ color: 'var(--jl-muted)' }}
                       >
                         {section.label}
@@ -587,12 +648,14 @@ export function PageHeader({
                                 setMenuOpen(false);
                               }
                             }}
-                            className={`w-full min-h-[40px] px-3 py-1.5 text-left text-xs flex items-center justify-between gap-2 transition-colors disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-[var(--jl-primary)] ${
-                              item.destructive
-                                ? 'text-[var(--jl-danger)] hover:bg-[var(--jl-surface-container)] font-semibold'
-                                : item.checked
-                                  ? 'jl-tonal-chip font-semibold'
-                                  : 'text-[var(--jl-on-surface)] hover:bg-[var(--jl-surface-container)]'
+                            className={`w-full px-3 py-1.5 text-left flex items-center justify-between gap-2 transition-colors disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-[var(--jl-primary)] ${
+                              section.quiet
+                                ? 'min-h-[36px] text-[11.5px] text-[var(--jl-muted)] hover:text-[var(--jl-on-surface)] hover:bg-[var(--jl-surface-container)]'
+                                : item.destructive
+                                  ? 'min-h-[40px] text-xs text-[var(--jl-danger)] hover:bg-[var(--jl-surface-container)] font-semibold'
+                                  : item.checked
+                                    ? 'min-h-[40px] text-xs jl-tonal-chip font-semibold'
+                                    : 'min-h-[40px] text-xs text-[var(--jl-on-surface)] hover:bg-[var(--jl-surface-container)]'
                             }`}
                           >
                             <span className="inline-flex items-center gap-2 min-w-0">
@@ -1028,7 +1091,7 @@ export function PageHeader({
                   aria-label={menuAriaLabel}
                   className="absolute right-0 top-full mt-1.5 w-64 max-w-[calc(100vw-24px)] max-h-[72vh] overflow-y-auto overscroll-contain rounded-2xl border border-[var(--jl-outline-variant)] bg-[var(--jl-surface-card)] shadow-xl py-1.5 z-[90] m3-page-enter"
                 >
-                  {menuSections!.map((section, sectionIdx) => (
+                  {effectiveMenuSections.map((section, sectionIdx) => (
                     <div
                       key={section.id}
                       role="group"
@@ -1041,7 +1104,11 @@ export function PageHeader({
                     >
                       <div className="px-3 py-1 flex items-center justify-between gap-2">
                         <span
-                          className="text-[10px] font-bold uppercase tracking-wider"
+                          className={
+                            section.quiet
+                              ? 'text-[10px] font-medium tracking-wide opacity-70'
+                              : 'text-[10px] font-bold uppercase tracking-wider'
+                          }
                           style={{ color: 'var(--jl-muted)' }}
                         >
                           {section.label}
@@ -1116,12 +1183,14 @@ export function PageHeader({
                                   setMenuOpen(false);
                                 }
                               }}
-                              className={`w-full min-h-[40px] px-3 py-1.5 text-left text-xs flex items-center justify-between gap-2 transition-colors disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-[var(--jl-primary)] ${
-                                item.destructive
-                                  ? 'text-[var(--jl-danger)] hover:bg-[var(--jl-surface-container)] font-semibold'
-                                  : item.checked
-                                    ? 'jl-tonal-chip font-semibold'
-                                    : 'text-[var(--jl-on-surface)] hover:bg-[var(--jl-surface-container)]'
+                              className={`w-full px-3 py-1.5 text-left flex items-center justify-between gap-2 transition-colors disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-[var(--jl-primary)] ${
+                                section.quiet
+                                  ? 'min-h-[36px] text-[11.5px] text-[var(--jl-muted)] hover:text-[var(--jl-on-surface)] hover:bg-[var(--jl-surface-container)]'
+                                  : item.destructive
+                                    ? 'min-h-[40px] text-xs text-[var(--jl-danger)] hover:bg-[var(--jl-surface-container)] font-semibold'
+                                    : item.checked
+                                      ? 'min-h-[40px] text-xs jl-tonal-chip font-semibold'
+                                      : 'min-h-[40px] text-xs text-[var(--jl-on-surface)] hover:bg-[var(--jl-surface-container)]'
                               }`}
                             >
                               <span className="inline-flex items-center gap-2 min-w-0">

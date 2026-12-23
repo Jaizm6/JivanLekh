@@ -24,7 +24,7 @@ export const CHANGELOG_RELEASES: ChangelogRelease[] = [
         heading: 'Free & Open Source Housekeeping',
         items: [
           'Made JivanLekh-Next completely free with no account, trial, or payment gates.',
-          'Removed the legacy Jivanlekh Cloud provider and added safe one-time migration to Google Drive.',
+          'Removed the legacy JivanLekh Cloud provider and added safe one-time migration to Google Drive.',
           'Released under the MIT License with self-hosted fonts, neutral provider icons, Privacy & Security disclosure, Open Source Notices, and Security Policy.',
         ],
       },

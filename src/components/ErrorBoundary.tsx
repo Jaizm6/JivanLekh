@@ -57,7 +57,7 @@ export class ErrorBoundary extends React.Component<Props, State> {
                 onClick={() => window.location.reload()}
                 className="min-h-[44px] px-4 py-2 rounded-lg bg-emerald-600 text-white text-sm font-semibold hover:bg-emerald-700 transition-colors"
               >
-                Reload Jivanlekh
+                Reload JivanLekh
               </button>
             </div>
           </div>

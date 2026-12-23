@@ -1,5 +1,6 @@
 import React, { useEffect, useId, useMemo, useState } from 'react';
 import {
+  Activity,
   AlertTriangle,
   ArrowLeft,
   Bell,
@@ -125,7 +126,34 @@ import {
   subscribePerfDiagnostics,
   type PerfDiagnosticsSnapshot,
 } from '../lib/perf';
+import { getIssueEvents, subscribeAppLogs } from '../lib/appLog';
 import { DiagnosticsPanel } from './DiagnosticsPanel';
+
+const RECENT_ISSUES_WINDOW_MS = 5 * 60 * 1000;
+
+/** Counts auto-detected errors, warnings, and anomalies inside the recent window. */
+export function countRecentAutoDetectedIssues(
+  windowMs = RECENT_ISSUES_WINDOW_MS,
+  nowMs = Date.now()
+): number {
+  const cutoff = nowMs - windowMs;
+  const events = getIssueEvents();
+  let count = 0;
+  for (let i = events.length - 1; i >= 0; i -= 1) {
+    const ev = events[i];
+    if (ev.ts < cutoff) break;
+    if (ev.kind === 'error' || ev.kind === 'warn' || ev.kind === 'anomaly') {
+      count += 1;
+    }
+  }
+  return count;
+}
+
+/** Formats the right-side status text for the Diagnostics Settings hub row. */
+export function formatRecentIssuesStatus(count: number): string {
+  if (count <= 0) return 'No issues';
+  return count === 1 ? '1 issue' : `${count} issues`;
+}
 
 export type SettingsSectionId =
   | 'appearance'
@@ -457,6 +485,17 @@ export function SettingsView({
     getPerfDiagnosticsSnapshot()
   );
   const [copiedPerf, setCopiedPerf] = useState(false);
+  const [diagnosticsOrigin, setDiagnosticsOrigin] = useState<'hub' | 'about'>('hub');
+  const [recentIssuesCount, setRecentIssuesCount] = useState<number>(() =>
+    countRecentAutoDetectedIssues()
+  );
+
+  useEffect(() => {
+    if (activeSection !== null) return;
+    const refresh = () => setRecentIssuesCount(countRecentAutoDetectedIssues());
+    refresh();
+    return subscribeAppLogs(refresh);
+  }, [activeSection]);
 
   useEffect(() => {
     if (activeSection !== 'about_perf' && activeSection !== 'about') return;
@@ -673,6 +712,16 @@ export function SettingsView({
       },
       // Group 3: Support & About
       {
+        id: 'about_diagnostics',
+        group: 'advanced',
+        title: 'Diagnostics & problem report',
+        rightValue: formatRecentIssuesStatus(recentIssuesCount),
+        keywords:
+          'diagnostics problem report copy report mark this moment log speed slow bug error crash support',
+        circleBg: recentIssuesCount > 0 ? 'bg-amber-500' : 'bg-indigo-500',
+        icon: Activity,
+      },
+      {
         id: 'help_legal',
         group: 'advanced',
         title: 'Help, shortcuts & legal',
@@ -685,7 +734,7 @@ export function SettingsView({
       {
         id: 'about',
         group: 'advanced',
-        title: 'About Jivanlekh',
+        title: 'About JivanLekh',
         rightValue: `v${APP_VERSION}`,
         keywords:
           'about version info free no account stats jivanlekh privacy security open source notices license',
@@ -706,6 +755,7 @@ export function SettingsView({
       lockedNotesCount,
       localStorageUsage.isWarning,
       localStorageUsage.percentUsed,
+      recentIssuesCount,
     ]
   );
 
@@ -1084,7 +1134,7 @@ export function SettingsView({
         ? 'granted'
         : await Notification.requestPermission();
     if (perm === 'granted') {
-      new Notification('Jivanlekh Reminders', {
+      new Notification('JivanLekh Reminders', {
         body: 'Reminder notifications are active.',
       });
       setNotifStatus('Test notification delivered.');
@@ -1101,7 +1151,10 @@ export function SettingsView({
           <button
             key={row.id}
             type="button"
-            onClick={() => setActiveSection(row.id)}
+            onClick={() => {
+              if (row.id === 'about_diagnostics') setDiagnosticsOrigin('hub');
+              setActiveSection(row.id);
+            }}
             className="w-full min-h-[56px] px-4 py-2.5 hover:bg-slate-50 dark:hover:bg-slate-800/60 active:bg-slate-100/80 dark:active:bg-slate-800 transition flex items-center justify-between gap-3 text-left group"
           >
             <div className="flex items-center gap-3 min-w-0 flex-1">
@@ -1175,13 +1228,16 @@ export function SettingsView({
           portalTarget={headerSlotEl}
           onBack={() =>
             setActiveSection(
-              activeSection === 'about_privacy' ||
-                activeSection === 'about_notices' ||
-                activeSection === 'about_changelog' ||
-                activeSection === 'about_perf' ||
-                activeSection === 'about_diagnostics'
-                ? 'about'
-                : null
+              activeSection === 'about_diagnostics'
+                ? diagnosticsOrigin === 'about'
+                  ? 'about'
+                  : null
+                : activeSection === 'about_privacy' ||
+                    activeSection === 'about_notices' ||
+                    activeSection === 'about_changelog' ||
+                    activeSection === 'about_perf'
+                  ? 'about'
+                  : null
             )
           }
           actions={
@@ -2022,7 +2078,7 @@ export function SettingsView({
                         type="text"
                         value={dictWord}
                         onChange={(e) => setDictWord(e.target.value)}
-                        placeholder="Add custom word (e.g. Jivanlekh)…"
+                        placeholder="Add custom word (e.g. JivanLekh)…"
                         className="flex-1 h-9 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs"
                       />
                       <button
@@ -2111,7 +2167,7 @@ export function SettingsView({
                 <SettingsCard caption="General & Trash">
                   <CardRow
                     title="Default Homepage"
-                    description="Section shown first when launching Jivanlekh."
+                    description="Section shown first when launching JivanLekh."
                     control={
                       <select
                         value={settings.defaultHomepage || 'all_notes'}
@@ -2609,7 +2665,7 @@ export function SettingsView({
 
                     <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
                       <p className="text-xs text-slate-500">
-                        Import multiple `.md` or `.txt` files directly as Jivanlekh notes.
+                        Import multiple `.md` or `.txt` files directly as JivanLekh notes.
                       </p>
                       <label
                         htmlFor={mdInputId}
@@ -2985,7 +3041,10 @@ export function SettingsView({
 
                   <button
                     type="button"
-                    onClick={() => setActiveSection('about_diagnostics')}
+                    onClick={() => {
+                      setDiagnosticsOrigin('about');
+                      setActiveSection('about_diagnostics');
+                    }}
                     className="w-full px-4 py-3.5 min-h-[56px] flex items-center justify-between gap-3 text-left hover:bg-slate-50/90 dark:hover:bg-slate-800/50 transition"
                   >
                     <div className="min-w-0 flex-1">
@@ -3389,11 +3448,17 @@ export function SettingsView({
                 <div className="space-y-4">
                   <button
                     type="button"
-                    onClick={() => setActiveSection('about')}
+                    onClick={() =>
+                      setActiveSection(
+                        diagnosticsOrigin === 'about' ? 'about' : null
+                      )
+                    }
                     className="min-h-[44px] inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white"
                   >
                     <ArrowLeft className="w-3.5 h-3.5" />
-                    Back to About
+                    {diagnosticsOrigin === 'about'
+                      ? 'Back to About'
+                      : 'Back to Settings'}
                   </button>
                   <DiagnosticsPanel
                     isSyncLockFree={isSyncLockFree}

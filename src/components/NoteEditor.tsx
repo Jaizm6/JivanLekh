@@ -6748,7 +6748,7 @@ export const NoteEditor = React.memo(function NoteEditor({
               </button>
             </div>
             <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
-              Jivanlekh never bundles a heavy internal PDF engine. Choose how to open this PDF externally:
+              JivanLekh never bundles a heavy internal PDF engine. Choose how to open this PDF externally:
             </p>
             <div className="space-y-1.5">
               {(

@@ -158,7 +158,7 @@ export function SyncBackupPanel({
       } else if (res.status === 'pull_failed') {
         setLegacyImportPhase('error');
         setLegacyErrorMessage(
-          res.notice || 'Could not import your previous Jivanlekh Cloud sync.'
+          res.notice || 'Could not import your previous JivanLekh Cloud sync.'
         );
       }
     } finally {
@@ -303,7 +303,7 @@ export function SyncBackupPanel({
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
         <div className="min-w-0">
           <p className="text-[13.5px] font-bold text-[var(--jl-heading)]">
-            Import notes from your previous Jivanlekh Cloud sync
+            Import notes from your previous JivanLekh Cloud sync
           </p>
           {legacyImportPhase === 'unreadable' && (
             <p

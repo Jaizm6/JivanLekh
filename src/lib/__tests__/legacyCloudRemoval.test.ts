@@ -738,7 +738,7 @@ describe('Step 6b: previous Jivanlekh Cloud manual import, terminal states, and 
     const card = container.querySelector('[data-testid="legacy-cloud-import-card"]');
     expect(card).not.toBeNull();
     expect(card!.textContent).toContain(
-      'Import notes from your previous Jivanlekh Cloud sync'
+      'Import notes from your previous JivanLekh Cloud sync'
     );
     // Password field is not shown until encrypted file is detected
     expect(card!.querySelector('input[type="password"]')).toBeNull();

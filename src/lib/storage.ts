@@ -368,8 +368,8 @@ export function createInitialWorkspaceData(): JivanlekhWorkspaceData {
     notes: [
       {
         id: 'note_welcome_jivanlekh',
-        title: 'Welcome to Jivanlekh',
-        content: `# Jivanlekh Workspace\n\nJivanlekh combines **local-first storage with optional encrypted sync** and **silent item-level auto-sync**.\n\n## Active Capabilities\n- [x] Silent item-level Last-Write-Wins (LWW) merge across PC & mobile (zero conflict popups)\n- [x] Multi-destination rotating backups with optional XChaCha20-Poly1305 encryption\n- [x] 30-day Trash / Bin recovery using \`deletedAt\` tombstones\n- [x] Direct Google Drive OAuth sync into your Google Drive app folder\n- [ ] Connect your primary auto-sync drive in **Sync & Backup**`,
+        title: 'Welcome to JivanLekh',
+        content: `# JivanLekh Workspace\n\nJivanLekh combines **local-first storage with optional encrypted sync** and **silent item-level auto-sync**.\n\n## Active Capabilities\n- [x] Silent item-level Last-Write-Wins (LWW) merge across PC & mobile (zero conflict popups)\n- [x] Multi-destination rotating backups with optional XChaCha20-Poly1305 encryption\n- [x] 30-day Trash / Bin recovery using \`deletedAt\` tombstones\n- [x] Direct Google Drive OAuth sync into your Google Drive app folder\n- [ ] Connect your primary auto-sync drive in **Sync & Backup**`,
         notebookId: 'nb_journal',
         tags: ['privacy', 'sync'],
         pinned: true,
@@ -424,7 +424,7 @@ export function createInitialWorkspaceData(): JivanlekhWorkspaceData {
         id: 'sc_welcome',
         targetType: 'note',
         targetId: 'note_welcome_jivanlekh',
-        label: 'Welcome to Jivanlekh',
+        label: 'Welcome to JivanLekh',
         createdAt: earlier,
         updatedAt: earlier,
         deletedAt: null,

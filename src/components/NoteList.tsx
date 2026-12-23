@@ -2498,24 +2498,6 @@ export const NoteList = React.memo(function NoteList({
               },
             ]
           : []),
-        ...(onMarkMoment
-          ? [
-              {
-                id: 'mark_moment',
-                label: 'Mark this moment',
-                onSelect: onMarkMoment,
-              },
-            ]
-          : []),
-        ...(onOpenDiagnostics
-          ? [
-              {
-                id: 'report_problem',
-                label: 'Report a problem',
-                onSelect: onOpenDiagnostics,
-              },
-            ]
-          : []),
       ],
     },
   ];

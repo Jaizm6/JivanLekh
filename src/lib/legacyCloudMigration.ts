@@ -281,7 +281,7 @@ async function executeLegacyCloudMigration(
       notice:
         mode === 'manual' && err instanceof Error && err.message
           ? err.message
-          : 'Connect Google Drive in Sync & Backup to import your previous Jivanlekh Cloud sync.',
+          : 'Connect Google Drive in Sync & Backup to import your previous JivanLekh Cloud sync.',
     };
   }
 
@@ -294,9 +294,9 @@ async function executeLegacyCloudMigration(
       status: 'pull_failed',
       notice:
         mode === 'startup'
-          ? 'Connect Google Drive in Sync & Backup to import your previous Jivanlekh Cloud sync.'
+          ? 'Connect Google Drive in Sync & Backup to import your previous JivanLekh Cloud sync.'
           : mode === 'manual'
-            ? 'Google Drive sign-in is required to import your previous Jivanlekh Cloud sync.'
+            ? 'Google Drive sign-in is required to import your previous JivanLekh Cloud sync.'
             : undefined,
     };
   }
@@ -328,7 +328,7 @@ async function executeLegacyCloudMigration(
         notice:
           mode === 'manual'
             ? "Couldn't read the old file"
-            : 'Previous Jivanlekh Cloud sync file is unreadable or encrypted with an unknown key and was left untouched.',
+            : 'Previous JivanLekh Cloud sync file is unreadable or encrypted with an unknown key and was left untouched.',
       };
     }
 
@@ -342,7 +342,7 @@ async function executeLegacyCloudMigration(
         notice:
           mode === 'manual'
             ? "Couldn't read the old file"
-            : 'Previous Jivanlekh Cloud sync file is unreadable or encrypted with an unknown key and was left untouched.',
+            : 'Previous JivanLekh Cloud sync file is unreadable or encrypted with an unknown key and was left untouched.',
       };
     }
 
@@ -355,7 +355,7 @@ async function executeLegacyCloudMigration(
       notice:
         mode === 'manual' && err instanceof Error && err.message
           ? err.message
-          : 'Could not pull your previous Jivanlekh Cloud sync file; it was left untouched.',
+          : 'Could not pull your previous JivanLekh Cloud sync file; it was left untouched.',
     };
   }
 
@@ -403,7 +403,7 @@ async function executeLegacyCloudMigration(
   setTerminalMigratedFlag('true');
   return {
     status: 'merged',
-    notice: 'Imported notes from your previous Jivanlekh Cloud sync.',
+    notice: 'Imported notes from your previous JivanLekh Cloud sync.',
   };
 }
 

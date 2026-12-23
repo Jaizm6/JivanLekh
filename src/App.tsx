@@ -246,7 +246,10 @@ import {
   setAppTimeFormat,
   type ListDateStyle,
 } from './lib/dateFormat';
-import { LazyPageSkeleton } from './components/ui/PageHeader';
+import {
+  LazyPageSkeleton,
+  registerPageHeaderSupportHandlers,
+} from './components/ui/PageHeader';
 import { resolveShellPageHeaderTitle } from './lib/pageRegistry';
 import { scheduleIdlePrefetch } from './lib/idlePrefetch';
 
@@ -1362,6 +1365,20 @@ function AppWorkspace({
   useEffect(() => {
     recordBreadcrumb(`open ${activeSection}`, 'nav');
   }, [activeSection]);
+
+  useEffect(() => {
+    return registerPageHeaderSupportHandlers({
+      onMarkMoment: () => {
+        recordBreadcrumb('open Mark moment', 'menu');
+        setMarkMomentOpen(true);
+      },
+      onReportProblem: () => {
+        recordBreadcrumb('open Diagnostics', 'menu');
+        setSettingsSubSection('about_diagnostics');
+        navigateTo({ activeSection: 'settings' });
+      },
+    });
+  }, [navigateTo]);
 
   useEffect(() => {
     applyPerformanceModeToDocument(workspace.settings?.performanceMode ?? 'auto');
@@ -6609,7 +6626,7 @@ function AppWorkspace({
             </div>
             <div className="space-y-1">
               <h2 className="text-base font-bold text-white">
-                Jivanlekh is Locked
+                JivanLekh is Locked
               </h2>
               <p className="text-xs text-slate-400">
                 Enter your App Lock PIN to unlock your workspace.

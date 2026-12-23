@@ -170,7 +170,7 @@ describe('Part 6 — Sync & Backup baseline control & handler inventory (pre-red
     expect(text).toContain('Local / Syncthing folder');
     expect(text).toContain('MEGA');
     expect(text).toContain('Coming soon');
-    expect(text).toContain('Import notes from your previous Jivanlekh Cloud sync');
+    expect(text).toContain('Import notes from your previous JivanLekh Cloud sync');
     expect(text).toContain('Backup failed because sign-in expired');
     expect(text).toContain('Backup storage is running low');
     expect(text).toContain('Daily Plan');

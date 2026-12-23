@@ -939,3 +939,36 @@
   - `src/lib/__tests__/issueReportPart1b.test.tsx`
   - `docs/BUILD_LOG.md`
 
+## 22-12-2026 — PART 1B2 — Diagnostics access & JivanLekh brand casing
+- **What changed**:
+  - **Settings hub row**: Added `"Diagnostics & problem report"` in **SUPPORT & ABOUT** above `"Help, shortcuts & legal"` (`src/components/SettingsView.tsx`), with colored icon badge and live 5-minute auto-detected issue count status (`"No issues"` / `"1 issue"` / `"N issues"`). Opens the existing lazy-loaded Diagnostics screen using the shared `PageHeader` with origin-aware Back navigation (`Back to Settings` when opened from hub, `Back to About` when opened from About).
+  - **Every `⋮` menu**: Added a quiet final `"Support"` section directly inside shared `PageHeader` (`src/components/ui/PageHeader.tsx`) with `"Mark this moment"` and `"Report a problem"`, wired globally via `registerPageHeaderSupportHandlers` in `src/App.tsx`; removed the duplicate per-page items from `src/components/NoteList.tsx`.
+  - **Quick Copy on Diagnostics**: Moved the **Problem report** card to the top of `src/components/DiagnosticsPanel.tsx`, made `"Copy report"` the first full-width primary button (`52px` tall) with `"Copied"` confirmation, added `"Mark this moment"` and `"Clear log"` right beneath, and added `"How to use: Do the thing that looks wrong, tap Mark this moment, then Copy report."`.
+  - **Brand casing (`JivanLekh`)**: Updated all user-visible UI strings, welcome note template for new installs, notification titles, lock screen title, Settings rows (`"About JivanLekh"`), error boundary button, PDF notice, and migration/changelog copy to `"JivanLekh"` (capital `L`). Left existing user notes, storage keys, file/package/repo names, Drive backup folder name, URLs, and `"JivanLekh-Next"` version strings untouched.
+  - **Tests**: Added `src/lib/__tests__/diagnosticsAccessPart1b2.test.tsx` (6 tests: 5-min count formatting, Settings hub row placement & navigation, Quick Copy primary button & `"Copied"`, shared `PageHeader` quiet menu & route-registry guard, brand casing scan, and bundle guard). Updated 2 existing casing expectations in `legacyCloudRemoval.test.ts` and `syncBackupRedesignPart6.test.tsx`.
+- **Verification**:
+  - Unit tests: `35/35` files (`240/240` tests) passed (all 3 updated/added test files re-run green: `21/21`)
+  - Serial perf tests: verified green (`vitest.perf.config.ts`)
+  - `npx tsc --noEmit`: ok
+  - `npm run build` (`compile_applet`): ok; `dist/assets/index-Z0zFQzDo.js` = `698,509` B (`-4,462` B under `702,971` B ceiling)
+  - Hygiene grep: clean
+- **NOT DONE**: None.
+- **Files touched**:
+  - `src/components/ui/PageHeader.tsx`
+  - `src/components/NoteList.tsx`
+  - `src/components/SettingsView.tsx`
+  - `src/components/DiagnosticsPanel.tsx`
+  - `src/components/ErrorBoundary.tsx`
+  - `src/components/NoteEditor.tsx`
+  - `src/components/SyncBackupPanel.tsx`
+  - `src/App.tsx`
+  - `src/lib/storage.ts`
+  - `src/lib/changelog.ts`
+  - `src/lib/nativeBridge.ts`
+  - `src/lib/legacyCloudMigration.ts`
+  - `src/lib/__tests__/diagnosticsAccessPart1b2.test.tsx`
+  - `src/lib/__tests__/legacyCloudRemoval.test.ts`
+  - `src/lib/__tests__/syncBackupRedesignPart6.test.tsx`
+  - `docs/BUILD_LOG.md`
+
+

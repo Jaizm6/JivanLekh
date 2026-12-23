@@ -48,7 +48,7 @@ export async function pinNoteToSystemNotification(note: {
 }): Promise<{ ok: boolean; channel: 'jivanos_native' | 'web_notification' | 'unsupported'; message: string }> {
   const cleanTitle = (note.title || 'Untitled Note').trim();
   const cleanBody =
-    note.plainPreview.trim().slice(0, 180) || 'Pinned from Jivanlekh';
+    note.plainPreview.trim().slice(0, 180) || 'Pinned from JivanLekh';
 
   // 1. Check JivanOS Native Android/PC Bridge first
   if (typeof window !== 'undefined' && window.JivanOSBridge?.pinNoteNotification) {
