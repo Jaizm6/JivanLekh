@@ -2,9 +2,11 @@ import {
   detectAppPlatform,
   getIssueEvents,
   getLatestMarkedMoment,
+  getRecentLayoutShiftScore,
   redactLogText,
   type IssueEvent,
 } from './appLog';
+import { getPasteStabilityMetrics } from './perf';
 import { formatDateTime, formatTime } from './dateFormat';
 
 export type IssueReportRange = '5m' | 'last30' | 'all';
@@ -112,7 +114,17 @@ function formatShortEventLine(ev: IssueEvent): string {
       .filter(([k, v]) => k !== 'total' && v > 0)
       .map(([k, v]) => `${k}:${v}`)
       .join(',');
-    return `${timeStr} [paste] ${ev.paste.sizeKb}KB (${ev.paste.formats.join('+') || 'none'}) lines=${lc.total ?? 0}${kinds ? `[${kinds}]` : ''} blocks=${ev.paste.blocksCreated} parse=${ev.paste.parseMs}ms render=${ev.paste.renderMs}ms`;
+    const p = ev.paste;
+    const extra = [
+      p.commits !== undefined ? `commits=${p.commits}` : '',
+      p.contentUpdates !== undefined ? `updates=${p.contentUpdates}` : '',
+      p.rootRenders !== undefined ? `renders=${p.rootRenders}` : '',
+      p.layoutShift !== undefined ? `cls=${p.layoutShift}` : '',
+      p.cancelled ? '[cancelled]' : '',
+    ]
+      .filter(Boolean)
+      .join(' ');
+    return `${timeStr} [paste] ${p.sizeKb}KB (${p.formats.join('+') || 'none'}) lines=${lc.total ?? 0}${kinds ? `[${kinds}]` : ''} blocks=${p.blocksCreated} parse=${p.parseMs}ms render=${p.renderMs}ms${extra ? ` ${extra}` : ''}`;
   }
   const ctxPart = ev.ctx?.page ? ` (${sanitizeSafeToken(ev.ctx.page, '', 24)})` : '';
   return `${timeStr} [${ev.kind}] ${ev.code}${msPart}${budgetPart}${ctxPart}: ${msgSafe}`;
@@ -183,6 +195,11 @@ export function buildIssueReport(opts: BuildIssueReportOptions): string {
     `counts: notes=${opts.env.notesCount ?? 0} journal=${opts.env.journalCount ?? 0}`,
     `sync: ${sanitizeSafeToken(opts.env.syncState, 'none', 48)}`,
     `backup: ${sanitizeSafeToken(opts.env.backupState, 'none', 48)}`,
+    (() => {
+      const stability = getPasteStabilityMetrics();
+      const cls = Math.max(stability.layoutShiftScore, getRecentLayoutShiftScore());
+      return `editor_stability: layout_shift=${cls} content_updates=${stability.editorContentUpdates} root_renders=${stability.editorRootRenders}`;
+    })(),
   ];
 
   // Marked moment goes FIRST right after header when present

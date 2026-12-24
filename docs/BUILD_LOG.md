@@ -1040,3 +1040,32 @@
   - `src/lib/__tests__/slowSpotsPart2d.test.tsx`
   - `src/lib/__tests__/slowSpotsPart2d.perf.test.tsx`
   - `docs/BUILD_LOG.md`
+
+## 24-12-2026 — PART 2C2 — Paste flicker
+- **Root causes (one line)**: Multi-batch 24-block DOM chunking (`scheduleNextPasteChunk`), repeated `windowRange`/`focusBlock`/`spacer` jumps forcing block unmount/remount per batch, CSS row `transition-opacity`, zero-min-hold floating toast, and unpaused secondary scans/indexing during paste.
+- **Measurement note**: Real Chromium / Playwright binary is unavailable in this container; metrics below are jsdom/Vitest proxy measurements under the 1/6 slow-CPU rule (`<= 8.3 ms` dev target / `<= 16.6 ms` hard limit); real-browser 6x-throttled confirmation comes from testing on the user's PC.
+- **What changed**:
+  - **Worker staging & single-step commit (`src/lib/pasteWorker.ts`, `src/lib/pasteWorkerClient.ts`, `src/components/BlockEditor.tsx`)**: Offloaded `> 20 KB` plain-text clipboard parsing to a lazy module Worker (`pasteWorker.ts`) with `cancelWorkerPaste`, staging parsed blocks in memory and committing them in ONE update (`GIGANTIC_PASTE_SINGLE_COMMIT_MAX_BLOCKS = 5000`). Anchored `windowRange` to `insertStartIdx` (preventing `focusBlock` from bouncing `windowRange` -> unmount -> `recomputeWindow` remount), preserved live typing during staging at the target block, and wired `Escape` cancellation cleanly without touching the document.
+  - **Pause secondary work & calm CSS (`src/App.tsx`, `src/components/NoteEditor.tsx`, `src/index.css`)**: Added `onBulkActivityChange` to pause `metadataIndex`, `searchIndex`, `autosave`, and `NoteEditor` large-note idle scans until paste/undo/redo/import completes, then flush once. Added `overflow-anchor` rules (`[data-block-editor="true"]`, `[data-block-spacer]`), `[data-editor-pasting="true"]` transition/animation suppression, calm sticky zero-layout-shift top progress line (`.jl-paste-progress-track` shown only `>= 300 ms` and held `>= 400 ms`), and `calmMutation` on undo/redo, bulk convert, and multi-block native/selection deletes (plus `importMarkdown` on `BlockEditorHandle`).
+  - **Stability & layout-shift reporting (`src/lib/perf.ts`, `src/lib/appLog.ts`, `src/lib/issueReport.ts`)**: Added `'layout-shift'` `PerformanceObserver` (`LAYOUT_SHIFT` anomaly `>= 0.02`), `editor_stability` (`layout_shift`, `content_updates`, `root_renders`) and per-paste `commits`/`updates`/`renders`/`cls`/`cancelled` metadata to `1B` problem reports and perf diagnostics, plus `appLogResetEpoch` deadlock protection in `resetAppLogForTests`.
+- **Proxy metrics (`pasteFlickerPart2c2.perf.test.tsx`, 102,418 B mixed paste)**: `commits=1` (`<= 1`), `updates=1` (`<= 2`), `rootRenders=2`, `cls=0` (`< 0.02`), `blankFrames=0`, `dispatchMs=6.77 ms` (`<= 16.6 ms`), `parseMs=111.14 ms`.
+- **Verification**:
+  - `npx vitest run`: `38/38` files (`263/263` tests) passed
+  - `npx vitest run --config vitest.perf.config.ts`: `6/6` files (`24/24` tests) passed
+  - `npx tsc --noEmit` & `npm run build`: ok; `dist/assets/index-UQHPVIpT.js` = `445,902` B (`<= 702,971` B ceiling); `pasteWorker` (`45.91 kB`) & `pasteWorkerClient` (`1.27 kB`) lazy-loaded
+  - Hygiene grep (`console.log(`, `TODO:`, `FIXME:`, `backdrop-blur-`, `transition-all`): clean
+- **NOT DONE**: Real Chromium/Playwright 6x CDP throttled trace (no Chromium binary in container; awaits user's PC confirmation).
+- **Files touched**:
+  - `src/lib/perf.ts`
+  - `src/lib/appLog.ts`
+  - `src/lib/issueReport.ts`
+  - `src/lib/pasteWorker.ts`
+  - `src/lib/pasteWorkerClient.ts`
+  - `src/index.css`
+  - `src/App.tsx`
+  - `src/components/NoteEditor.tsx`
+  - `src/components/BlockEditor.tsx`
+  - `src/lib/__tests__/pasteFlickerPart2c2.test.tsx`
+  - `src/lib/__tests__/pasteFlickerPart2c2.perf.test.tsx`
+  - `docs/BUILD_LOG.md`
+

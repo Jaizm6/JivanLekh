@@ -309,6 +309,7 @@ interface Props {
   isSyncing?: boolean;
   onOpenSyncBackup?: () => void;
   onUpdateNote: (id: string, patch: Partial<NoteItem>) => void;
+  onBulkActivityChange?: (active: boolean) => void;
   onUpdateSettings: (patch: Partial<WorkspaceSettings>) => void;
   onSoftDeleteNote: (id: string) => void;
   onAddAttachmentMeta: (noteId: string, file: File) => void;
@@ -558,6 +559,7 @@ export const NoteEditor = React.memo(function NoteEditor({
   isSyncing = false,
   onOpenSyncBackup,
   onUpdateNote,
+  onBulkActivityChange,
   onUpdateSettings,
   onSoftDeleteNote,
   onAddAttachmentMeta,
@@ -882,12 +884,28 @@ export const NoteEditor = React.memo(function NoteEditor({
   const LARGE_NOTE_SCAN_THRESHOLD = 16 * 1024;
   const [idleScanBody, setIdleScanBody] = useState<string>(activeBody);
   const idleScanNoteIdRef = useRef<string | null>(note?.id ?? null);
+  const bulkActivityActiveRef = useRef(false);
+  const [bulkPauseTick, setBulkPauseTick] = useState(0);
+
+  const handleEditorBulkActivityChange = useCallback(
+    (active: boolean) => {
+      bulkActivityActiveRef.current = active;
+      onBulkActivityChange?.(active);
+      if (!active) {
+        setBulkPauseTick((t) => t + 1);
+      }
+    },
+    [onBulkActivityChange]
+  );
 
   useEffect(() => {
     const nextId = note?.id ?? null;
     if (idleScanNoteIdRef.current !== nextId) {
       idleScanNoteIdRef.current = nextId;
       setIdleScanBody(activeBody);
+      return;
+    }
+    if (bulkActivityActiveRef.current) {
       return;
     }
     if (activeBody.length <= LARGE_NOTE_SCAN_THRESHOLD) {
@@ -900,7 +918,7 @@ export const NoteEditor = React.memo(function NoteEditor({
     return () => {
       window.clearTimeout(timer);
     };
-  }, [note?.id, activeBody]);
+  }, [note?.id, activeBody, bulkPauseTick]);
 
   const scanBody =
     deferredBody.length > LARGE_NOTE_SCAN_THRESHOLD &&
@@ -1295,12 +1313,17 @@ export const NoteEditor = React.memo(function NoteEditor({
       syncHistoryUi(curNote.id);
       return;
     }
-    commitBodyChange(previous, false);
-    syncHistoryUi(curNote.id);
-    if (editorModeRef.current === 'blocks') {
-      blockEditorRef.current?.restoreMarkdown(previous);
+    handleEditorBulkActivityChange(true);
+    try {
+      commitBodyChange(previous, false);
+      syncHistoryUi(curNote.id);
+      if (editorModeRef.current === 'blocks') {
+        blockEditorRef.current?.restoreMarkdown(previous);
+      }
+    } finally {
+      window.setTimeout(() => handleEditorBulkActivityChange(false), 0);
     }
-  }, [flushActiveEditor, commitBodyChange, syncHistoryUi]);
+  }, [flushActiveEditor, commitBodyChange, syncHistoryUi, handleEditorBulkActivityChange]);
 
   const handleRedo = useCallback(() => {
     const curNote = noteRef.current;
@@ -1319,12 +1342,17 @@ export const NoteEditor = React.memo(function NoteEditor({
       syncHistoryUi(curNote.id);
       return;
     }
-    commitBodyChange(nextVal, false);
-    syncHistoryUi(curNote.id);
-    if (editorModeRef.current === 'blocks') {
-      blockEditorRef.current?.restoreMarkdown(nextVal);
+    handleEditorBulkActivityChange(true);
+    try {
+      commitBodyChange(nextVal, false);
+      syncHistoryUi(curNote.id);
+      if (editorModeRef.current === 'blocks') {
+        blockEditorRef.current?.restoreMarkdown(nextVal);
+      }
+    } finally {
+      window.setTimeout(() => handleEditorBulkActivityChange(false), 0);
     }
-  }, [flushActiveEditor, commitBodyChange, syncHistoryUi]);
+  }, [flushActiveEditor, commitBodyChange, syncHistoryUi, handleEditorBulkActivityChange]);
 
   const isUnreadableNote = Boolean(note && note.unreadable);
   const isLockedHidden = Boolean(
@@ -6550,6 +6578,7 @@ export const NoteEditor = React.memo(function NoteEditor({
                   openLinkPopover(linkTriggerRef.current, info)
                 }
                 onChangeMarkdown={handleBlocksChangeMarkdown}
+                onBulkActivityChange={handleEditorBulkActivityChange}
                 insertBlockRequest={insertRequest}
                 onActiveFontSizeChange={handleActiveFontSizeChange}
                 onActiveColorsChange={handleActiveColorsChange}

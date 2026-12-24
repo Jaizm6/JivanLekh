@@ -59,6 +59,11 @@ export interface IssuePasteMeta {
   blocksCreated: number;
   parseMs: number;
   renderMs: number;
+  commits?: number;
+  contentUpdates?: number;
+  rootRenders?: number;
+  layoutShift?: number;
+  cancelled?: boolean;
 }
 
 export interface IssueEvent {
@@ -98,7 +103,14 @@ let flushTimer: ReturnType<typeof setTimeout> | null = null;
 let flushInFlight: Promise<void> | null = null;
 let clearRequested = false;
 let dbLoaded = false;
+let appLogResetEpoch = 0;
+const nativeSetTimeoutFn: ((cb: () => void, ms: number) => unknown) | null =
+  typeof globalThis !== 'undefined' && typeof globalThis.setTimeout === 'function'
+    ? globalThis.setTimeout.bind(globalThis)
+    : null;
 let longTaskObserver: PerformanceObserver | null = null;
+let clsObserver: PerformanceObserver | null = null;
+let recentClsScore = 0;
 const listeners = new Set<() => void>();
 const customSensitiveValues = new Set<string>();
 
@@ -345,6 +357,10 @@ export function recordAnomaly(
   recordIssueEvent('anomaly', code, message, { fields });
 }
 
+export function getRecentLayoutShiftScore(): number {
+  return Math.round(recentClsScore * 10000) / 10000;
+}
+
 export function recordPasteEvent(info: {
   formats: string[];
   sizeBytes: number;
@@ -352,6 +368,11 @@ export function recordPasteEvent(info: {
   blocksCreated: number;
   parseMs: number;
   renderMs?: number;
+  commits?: number;
+  contentUpdates?: number;
+  rootRenders?: number;
+  layoutShift?: number;
+  cancelled?: boolean;
 }): void {
   const safeFormats = info.formats
     .filter((f) => f === 'text/plain' || f === 'text/html' || f.startsWith('application/x-jivanlekh'))
@@ -370,6 +391,11 @@ export function recordPasteEvent(info: {
         blocksCreated: info.blocksCreated,
         parseMs: Math.round(info.parseMs * 100) / 100,
         renderMs: Math.round((info.renderMs ?? 0) * 100) / 100,
+        ...(info.commits !== undefined ? { commits: info.commits } : {}),
+        ...(info.contentUpdates !== undefined ? { contentUpdates: info.contentUpdates } : {}),
+        ...(info.rootRenders !== undefined ? { rootRenders: info.rootRenders } : {}),
+        ...(info.layoutShift !== undefined ? { layoutShift: Math.round(info.layoutShift * 10000) / 10000 } : {}),
+        ...(info.cancelled ? { cancelled: true } : {}),
       },
       skipRedact: true,
     }
@@ -698,11 +724,12 @@ function scheduleBatchFlush(): void {
   }, APP_LOG_FLUSH_DELAY_MS);
 }
 
-async function performBatchPersist(): Promise<void> {
+async function performBatchPersist(epoch: number): Promise<void> {
   if (
-    !clearRequested &&
-    pendingWriteQueue.length === 0 &&
-    pendingDeleteIds.length === 0
+    epoch !== appLogResetEpoch ||
+    (!clearRequested &&
+      pendingWriteQueue.length === 0 &&
+      pendingDeleteIds.length === 0)
   ) {
     return;
   }
@@ -710,10 +737,12 @@ async function performBatchPersist(): Promise<void> {
   let db: IDBDatabase | null = null;
   try {
     db = await openAppLogDb();
+    if (epoch !== appLogResetEpoch) return;
     while (
-      clearRequested ||
-      pendingWriteQueue.length > 0 ||
-      pendingDeleteIds.length > 0
+      epoch === appLogResetEpoch &&
+      (clearRequested ||
+        pendingWriteQueue.length > 0 ||
+        pendingDeleteIds.length > 0)
     ) {
       const shouldClear = clearRequested;
       clearRequested = false;
@@ -776,10 +805,14 @@ export function flushAppLog(): Promise<void> {
       }
     });
   }
-  flushInFlight = performBatchPersist().finally(() => {
-    flushInFlight = null;
+  const epoch = appLogResetEpoch;
+  const run = performBatchPersist(epoch).finally(() => {
+    if (flushInFlight === run) {
+      flushInFlight = null;
+    }
   });
-  return flushInFlight;
+  flushInFlight = run;
+  return run;
 }
 
 export function logEvent(
@@ -1139,6 +1172,31 @@ export function installGlobalAppLogHooks(): () => void {
     longTaskObserver = null;
   }
 
+  try {
+    if (
+      !clsObserver &&
+      typeof PerformanceObserver !== 'undefined' &&
+      (!Array.isArray(PerformanceObserver.supportedEntryTypes) ||
+        PerformanceObserver.supportedEntryTypes.includes('layout-shift'))
+    ) {
+      clsObserver = new PerformanceObserver((list) => {
+        for (const e of list.getEntries() as Array<PerformanceEntry & { hadRecentInput?: boolean; value?: number }>) {
+          if (!e.hadRecentInput && typeof e.value === 'number' && e.value > 0) {
+            recentClsScore += e.value;
+            if (e.value >= 0.02) {
+              recordAnomaly('LAYOUT_SHIFT', `Unexpected layout shift ${Math.round(e.value * 1000) / 1000}`, {
+                cls: Math.round(e.value * 10000) / 10000,
+              });
+            }
+          }
+        }
+      });
+      clsObserver.observe({ type: 'layout-shift', buffered: true });
+    }
+  } catch {
+    clsObserver = null;
+  }
+
   return () => {
     if (window.onerror === onErrorHandler) {
       window.onerror = prevOnError;
@@ -1154,10 +1212,19 @@ export function installGlobalAppLogHooks(): () => void {
       }
       longTaskObserver = null;
     }
+    if (clsObserver) {
+      try {
+        clsObserver.disconnect();
+      } catch {
+        // Ignore disconnect error
+      }
+      clsObserver = null;
+    }
   };
 }
 
 export async function resetAppLogForTests(): Promise<void> {
+  appLogResetEpoch += 1;
   if (flushTimer !== null) {
     clearTimeout(flushTimer);
     flushTimer = null;
@@ -1193,10 +1260,24 @@ export async function resetAppLogForTests(): Promise<void> {
   latestMarkedMoment = null;
   appStartLoggedInSession = false;
   activePerfContext = null;
+  recentClsScore = 0;
   if (typeof window !== 'undefined') {
     delete (window as Window & { __jlAppStartLogged?: boolean }).__jlAppStartLogged;
   }
   if (flushInFlight) {
-    await flushInFlight.catch(() => undefined);
+    const prev = flushInFlight;
+    if (nativeSetTimeoutFn) {
+      await Promise.race([
+        prev.catch(() => undefined),
+        new Promise<void>((resolve) => {
+          nativeSetTimeoutFn(resolve, 25);
+        }),
+      ]);
+    } else {
+      await prev.catch(() => undefined);
+    }
+    if (flushInFlight === prev) {
+      flushInFlight = null;
+    }
   }
 }

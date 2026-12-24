@@ -42,8 +42,46 @@ let nextEntryId = 1;
 const recentTimings: PerfTimingEntry[] = [];
 const longTasks: PerfLongTaskEntry[] = [];
 let longTaskObserver: PerformanceObserver | null = null;
+let layoutShiftObserver: PerformanceObserver | null = null;
+let layoutShiftScore = 0;
+let editorContentUpdates = 0;
+let editorRootRenders = 0;
 const listeners = new Set<() => void>();
 let perfRenderObserver: ((component: string, id?: string) => void) | null = null;
+
+export interface PasteStabilityMetrics {
+  layoutShiftScore: number;
+  editorContentUpdates: number;
+  editorRootRenders: number;
+}
+
+export function getPasteStabilityMetrics(): PasteStabilityMetrics {
+  return {
+    layoutShiftScore: Math.round(layoutShiftScore * 10000) / 10000,
+    editorContentUpdates,
+    editorRootRenders,
+  };
+}
+
+export function resetPasteStabilityMetrics(): void {
+  layoutShiftScore = 0;
+  editorContentUpdates = 0;
+  editorRootRenders = 0;
+}
+
+export function recordEditorContentUpdate(): void {
+  editorContentUpdates += 1;
+}
+
+export function recordEditorRootRender(): void {
+  editorRootRenders += 1;
+}
+
+export function recordLayoutShift(value: number): void {
+  if (typeof value === 'number' && Number.isFinite(value) && value > 0) {
+    layoutShiftScore += value;
+  }
+}
 
 export function setPerfRenderObserver(
   fn: ((component: string, id?: string) => void) | null
@@ -100,34 +138,61 @@ function stopLongTaskObserver(): void {
     }
     longTaskObserver = null;
   }
+  if (layoutShiftObserver) {
+    try {
+      layoutShiftObserver.disconnect();
+    } catch {
+      // Ignore disconnect errors
+    }
+    layoutShiftObserver = null;
+  }
 }
 
 function startLongTaskObserver(): void {
-  if (longTaskObserver || !isLongTaskObserverSupported()) return;
-  try {
-    const observer = new PerformanceObserver((list) => {
-      if (!isPerfEnabled()) return;
-      const entries = list.getEntries();
-      if (entries.length === 0) return;
-      const now = Date.now();
-      for (const entry of entries) {
-        longTasks.push({
-          id: nextEntryId++,
-          name: entry.name || 'longtask',
-          startTime: Math.round(entry.startTime * 100) / 100,
-          durationMs: Math.round(entry.duration * 100) / 100,
-          at: now,
+  if (!longTaskObserver && isLongTaskObserverSupported()) {
+    try {
+      const observer = new PerformanceObserver((list) => {
+        if (!isPerfEnabled()) return;
+        const entries = list.getEntries();
+        if (entries.length === 0) return;
+        const now = Date.now();
+        for (const entry of entries) {
+          longTasks.push({
+            id: nextEntryId++,
+            name: entry.name || 'longtask',
+            startTime: Math.round(entry.startTime * 100) / 100,
+            durationMs: Math.round(entry.duration * 100) / 100,
+            at: now,
+          });
+        }
+        if (longTasks.length > MAX_LONGTASK_ENTRIES) {
+          longTasks.splice(0, longTasks.length - MAX_LONGTASK_ENTRIES);
+        }
+        notifyListeners();
+      });
+      observer.observe({ entryTypes: ['longtask'] });
+      longTaskObserver = observer;
+    } catch {
+      longTaskObserver = null;
+    }
+  }
+  if (!layoutShiftObserver && typeof PerformanceObserver !== 'undefined') {
+    try {
+      const sup = PerformanceObserver.supportedEntryTypes;
+      if (!Array.isArray(sup) || sup.includes('layout-shift')) {
+        const obs = new PerformanceObserver((list) => {
+          for (const e of list.getEntries() as Array<PerformanceEntry & { hadRecentInput?: boolean; value?: number }>) {
+            if (!e.hadRecentInput && typeof e.value === 'number' && e.value > 0) {
+              layoutShiftScore += e.value;
+            }
+          }
         });
+        obs.observe({ type: 'layout-shift', buffered: true });
+        layoutShiftObserver = obs;
       }
-      if (longTasks.length > MAX_LONGTASK_ENTRIES) {
-        longTasks.splice(0, longTasks.length - MAX_LONGTASK_ENTRIES);
-      }
-      notifyListeners();
-    });
-    observer.observe({ entryTypes: ['longtask'] });
-    longTaskObserver = observer;
-  } catch {
-    longTaskObserver = null;
+    } catch {
+      layoutShiftObserver = null;
+    }
   }
 }
 
@@ -203,6 +268,7 @@ export async function measureAsync<T>(
 export function clearPerfDiagnostics(): void {
   recentTimings.length = 0;
   longTasks.length = 0;
+  resetPasteStabilityMetrics();
   notifyListeners();
 }
 
@@ -308,6 +374,13 @@ export function formatPerfDiagnosticsReport(): string {
       );
     }
   }
+
+  const stability = getPasteStabilityMetrics();
+  lines.push(
+    '',
+    '== Editor stability ==',
+    `layout_shift=${stability.layoutShiftScore} content_updates=${stability.editorContentUpdates} editor_root_renders=${stability.editorRootRenders}`
+  );
 
   return lines.join('\n');
 }

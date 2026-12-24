@@ -1130,6 +1130,15 @@ function AppWorkspace({
   const handleRegisterEditorFlush = useCallback((fn: (() => void) | null) => {
     editorFlushRef.current = fn;
   }, []);
+  const bulkEditActiveRef = useRef(false);
+  const [bulkEditPauseTick, setBulkEditPauseTick] = useState(0);
+  const handleBulkActivityChange = useCallback((active: boolean) => {
+    bulkEditActiveRef.current = active;
+    if (!active) {
+      setBulkEditPauseTick((t) => t + 1);
+      autosaveControllerRef.current?.schedule(workspaceRef.current);
+    }
+  }, []);
   const autosaveControllerRef = useRef<WorkspaceAutosaveController | null>(null);
   if (!autosaveControllerRef.current) {
     autosaveControllerRef.current = createWorkspaceAutosaveController({
@@ -2771,6 +2780,7 @@ function AppWorkspace({
 
   useEffect(() => {
     if (effectiveIndexedNotes === activeNotes) return;
+    if (bulkEditActiveRef.current) return;
     if (indexPauseTimerRef.current !== null) {
       window.clearTimeout(indexPauseTimerRef.current);
     }
@@ -2785,7 +2795,7 @@ function AppWorkspace({
         indexPauseTimerRef.current = null;
       }
     };
-  }, [activeNotes, effectiveIndexedNotes]);
+  }, [activeNotes, effectiveIndexedNotes, bulkEditPauseTick]);
 
   // Minimal in-memory metadata index (never reads journal bodies for dots or Journal list)
   const metadataIndex = useMemo(
@@ -3218,14 +3228,18 @@ function AppWorkspace({
       setDraftNote(null);
       const nextSync = applyPatchToWorkspace(workspaceRef.current, committedNote);
       workspaceRef.current = nextSync;
-      autosaveControllerRef.current?.schedule(nextSync);
+      if (!bulkEditActiveRef.current) {
+        autosaveControllerRef.current?.schedule(nextSync);
+      }
       setWorkspace((prev) => applyPatchToWorkspace(prev, committedNote));
       return;
     }
 
     const nextSync = applyPatchToWorkspace(workspaceRef.current);
     workspaceRef.current = nextSync;
-    autosaveControllerRef.current?.schedule(nextSync);
+    if (!bulkEditActiveRef.current) {
+      autosaveControllerRef.current?.schedule(nextSync);
+    }
     setWorkspace((prev) => applyPatchToWorkspace(prev));
   }, []);
 
@@ -5664,6 +5678,7 @@ function AppWorkspace({
                       setActiveSection('sync_backup');
                     }}
                     onUpdateNote={handleUpdateNote}
+                    onBulkActivityChange={handleBulkActivityChange}
                     onRegisterFlush={handleRegisterEditorFlush}
                     onUpdateSettings={(patch) => {
                       const activeDraft = draftNoteRef.current;

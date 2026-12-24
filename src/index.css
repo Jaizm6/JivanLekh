@@ -434,7 +434,46 @@ html[data-jl-theme]:not([data-jl-theme="light-default"]):not([data-jl-theme="dar
 
 .jl-block-cv {
   content-visibility: auto;
-  contain-intrinsic-size: auto 28px;
+  contain-intrinsic-size: auto 36px;
+}
+
+[data-block-editor="true"] {
+  overflow-anchor: auto;
+}
+
+[data-block-spacer] {
+  overflow-anchor: none;
+}
+
+[data-editor-pasting="true"],
+[data-editor-pasting="true"] *:not(.jl-paste-progress-track):not(.jl-paste-progress-fill) {
+  transition: none !important;
+  animation: none !important;
+}
+
+.jl-paste-progress-track {
+  position: sticky;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 2px;
+  margin-bottom: -2px;
+  z-index: 40;
+  pointer-events: none;
+  overflow: hidden;
+  background: rgba(148, 163, 184, 0.18);
+  opacity: 0;
+  transition: opacity 150ms ease;
+}
+
+.jl-paste-progress-track[data-visible="true"] {
+  opacity: 1;
+}
+
+.jl-paste-progress-fill {
+  height: 100%;
+  background: var(--jl-primary, #10b981);
+  transition: width 120ms ease-out;
 }
 
 .jl-block-gutter-base,
