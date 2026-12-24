@@ -113,7 +113,7 @@ import { BlockActionMenu } from './blocks/BlockActionMenu';
 import { BlockErrorBoundary } from './ErrorBoundary';
 import type { ExpenseChecklistRow } from '../lib/expenseParser';
 import { measure, notifyPerfRender } from '../lib/perf';
-import { recordAnomaly, recordBreadcrumb, recordPasteEvent } from '../lib/appLog';
+import { beginPerfContext, recordAnomaly, recordBreadcrumb, recordPasteEvent } from '../lib/appLog';
 import { HEAVY_BLOCK_TYPES } from '../lib/selfHeal';
 import {
   ASYNC_PASTE_THRESHOLD_BYTES,
@@ -1492,7 +1492,7 @@ export function getLastSerializeCacheMisses(): number {
 }
 
 export const LARGE_PASTE_SYNC_CHUNK_SIZE = 24;
-export const LARGE_PASTE_IDLE_CHUNK_SIZE = 60;
+export const LARGE_PASTE_IDLE_CHUNK_SIZE = 24;
 export const BLOCK_WINDOW_THRESHOLD = 120;
 export const BLOCK_WINDOW_OVERSCAN = 15;
 const DEFAULT_ESTIMATED_BLOCK_HEIGHT_PX = 44;
@@ -6645,23 +6645,34 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
         if (replaceLast) {
           dirtyReplaceLastHistoryRef.current = true;
         }
-        // Emit once after all idle chunks finish (ONE undo step for the entire paste)
-        const md = serializeBlocksToMarkdown(blocksRef.current);
-        dirtyRef.current = false;
-        dirtyStructuralRef.current = false;
-        dirtyReplaceLastHistoryRef.current = false;
-        lastSerializedRef.current = md;
-        emittedMarkdownHistoryRef.current = [
-          ...emittedMarkdownHistoryRef.current.slice(-1),
-          md,
-        ];
-        onChangeMarkdownRef.current(md, {
-          structural: true,
-          lastInputAt: Date.now(),
-          hadIdleGap800: false,
-          replaceLastHistoryStep: replaceLast,
-          targetNoteId: activeNoteIdRef.current,
-        });
+        // Emit on a separate turn after all idle chunks finish so serialize/render
+        // doesn't stack on top of the final chunk DOM commit (ONE undo step for paste)
+        beginPerfContext('paste', 'serialize', 1500);
+        const emitAfterChunk = () => {
+          if (!dirtyRef.current) return;
+          const md = serializeBlocksToMarkdown(blocksRef.current);
+          dirtyRef.current = false;
+          dirtyStructuralRef.current = false;
+          dirtyReplaceLastHistoryRef.current = false;
+          lastSerializedRef.current = md;
+          emittedMarkdownHistoryRef.current = [
+            ...emittedMarkdownHistoryRef.current.slice(-1),
+            md,
+          ];
+          beginPerfContext('paste', 'render', 1500);
+          onChangeMarkdownRef.current(md, {
+            structural: true,
+            lastInputAt: Date.now(),
+            hadIdleGap800: false,
+            replaceLastHistoryStep: replaceLast,
+            targetNoteId: activeNoteIdRef.current,
+          });
+        };
+        if (typeof window !== 'undefined' && typeof window.setTimeout === 'function') {
+          window.setTimeout(emitAfterChunk, 0);
+        } else {
+          emitAfterChunk();
+        }
       }
     };
     if (
@@ -6843,8 +6854,10 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
         dirtyReplaceLastHistoryRef.current = true;
       }
       if (opts?.flushImmediate !== false) {
+        beginPerfContext('typing', 'render', 1000);
         flushPendingEmission(undefined, true);
       } else {
+        beginPerfContext('typing', 'render', 1500);
         scheduleDebouncedEmission({
           structural: opts?.structural ?? true,
           replaceLastHistoryStep: opts?.replaceLastHistoryStep,
@@ -8146,6 +8159,7 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
     };
     const totalSize = (payload.plain?.length ?? 0) + (payload.html?.length ?? 0);
     const hasRichHtml = Boolean(payload.html) && htmlHasSemanticRichStructure(payload.html);
+    beginPerfContext('paste', 'parse', 2000);
 
     if (totalSize > ASYNC_PASTE_THRESHOLD_BYTES && payload.plain && !hasRichHtml) {
       if (asyncPasteCancelRef.current) {

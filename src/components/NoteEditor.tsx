@@ -879,13 +879,44 @@ export const NoteEditor = React.memo(function NoteEditor({
   }, [note, unlockedNoteIds]);
 
   const deferredBody = useDeferredValue(activeBody);
+  const LARGE_NOTE_SCAN_THRESHOLD = 16 * 1024;
+  const [idleScanBody, setIdleScanBody] = useState<string>(activeBody);
+  const idleScanNoteIdRef = useRef<string | null>(note?.id ?? null);
+
+  useEffect(() => {
+    const nextId = note?.id ?? null;
+    if (idleScanNoteIdRef.current !== nextId) {
+      idleScanNoteIdRef.current = nextId;
+      setIdleScanBody(activeBody);
+      return;
+    }
+    if (activeBody.length <= LARGE_NOTE_SCAN_THRESHOLD) {
+      setIdleScanBody(activeBody);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setIdleScanBody(activeBody);
+    }, 600);
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [note?.id, activeBody]);
+
+  const scanBody =
+    deferredBody.length > LARGE_NOTE_SCAN_THRESHOLD &&
+    idleScanNoteIdRef.current === (note?.id ?? null)
+      ? idleScanBody
+      : deferredBody;
 
   const noteRef = useRef(note);
   noteRef.current = note;
   const activeBodyRef = useRef(activeBody);
   activeBodyRef.current = activeBody;
 
-  const tocHeadings = useMemo(() => extractTocHeadings(deferredBody), [deferredBody]);
+  const tocHeadings = useMemo(
+    () => (showToc || scanBody.length <= LARGE_NOTE_SCAN_THRESHOLD ? extractTocHeadings(scanBody) : []),
+    [scanBody, showToc]
+  );
 
   const findRegexError = useMemo(() => {
     if (!findRegex || !findQuery.trim()) return null;
@@ -898,7 +929,7 @@ export const NoteEditor = React.memo(function NoteEditor({
   }, [findRegex, findQuery, findCaseSensitive]);
 
   const findMatchCount = useMemo(() => {
-    if (!findQuery.trim()) return 0;
+    if (!showFindBar || !findQuery.trim()) return 0;
     try {
       const flags = findCaseSensitive ? 'g' : 'gi';
       const pattern = findRegex ? findQuery : escapeRegExp(findQuery);
@@ -908,7 +939,7 @@ export const NoteEditor = React.memo(function NoteEditor({
     } catch {
       return 0;
     }
-  }, [deferredBody, findQuery, findCaseSensitive, findRegex]);
+  }, [deferredBody, showFindBar, findQuery, findCaseSensitive, findRegex]);
 
   useEffect(() => {
     if (editorMode !== 'blocks' || !showFindBar || !findQuery.trim()) return;
@@ -922,7 +953,7 @@ export const NoteEditor = React.memo(function NoteEditor({
   const plainBody = useMemo(
     () =>
       stripInlineFormatting(
-        deferredBody
+        scanBody
           .replace(/:::sketch\b[\s\S]*?:::/gi, ' ')
           .replace(/:::voice\b[\s\S]*?:::/gi, ' ')
           .replace(/:::video\b[\s\S]*?:::/gi, ' ')
@@ -938,13 +969,13 @@ export const NoteEditor = React.memo(function NoteEditor({
           .replace(/:::mermaid\b[\s\S]*?:::/gi, ' ')
           .replace(/:::pdf\b[\s\S]*?:::/gi, ' ')
       ),
-    [deferredBody]
+    [scanBody]
   );
 
   // Search- & Highlight-Aware Scrollbar Minimap ticks
   const minimapTicks = useMemo(() => {
-    if (!deferredBody) return [];
-    const lines = deferredBody.split('\n');
+    if (!scanBody) return [];
+    const lines = scanBody.split('\n');
     const total = Math.max(1, lines.length);
     const ticks: Array<{
       id: string;
@@ -952,7 +983,7 @@ export const NoteEditor = React.memo(function NoteEditor({
       kind: 'heading' | 'highlight' | 'search';
       label: string;
     }> = [];
-    const q = findQuery.trim();
+    const q = showFindBar ? findQuery.trim() : '';
     let searchRx: RegExp | null = null;
     if (q) {
       try {
@@ -990,7 +1021,7 @@ export const NoteEditor = React.memo(function NoteEditor({
       }
     });
     return ticks.slice(0, 80);
-  }, [deferredBody, findQuery, findCaseSensitive, findRegex]);
+  }, [scanBody, showFindBar, findQuery, findCaseSensitive, findRegex]);
 
   const allNotesRef = useRef(allNotes);
   allNotesRef.current = allNotes;
@@ -1138,7 +1169,9 @@ export const NoteEditor = React.memo(function NoteEditor({
       rawDirtyRef.current = false;
       rawHadIdleGap800Ref.current = false;
       rawDraftRef.current = nextContent;
-      setRawDraft(nextContent);
+      if (editorModeRef.current === 'markdown') {
+        setRawDraft(nextContent);
+      }
       commitBodyChangeForNote(curNote.id, nextContent, pushHistory, historyOpts);
     },
     [commitBodyChangeForNote]
@@ -1150,7 +1183,9 @@ export const NoteEditor = React.memo(function NoteEditor({
       if (!targetId) return;
       if (targetId === noteRef.current?.id) {
         rawDraftRef.current = next;
-        setRawDraft(next);
+        if (editorModeRef.current === 'markdown') {
+          setRawDraft(next);
+        }
       }
       commitBodyChangeForNote(targetId, next, true, {
         structural: meta?.structural,
@@ -1207,7 +1242,9 @@ export const NoteEditor = React.memo(function NoteEditor({
       lastKnownBodyByNoteIdRef.current[nextNoteId] = activeBody;
       if (!rawDirtyRef.current && rawDraftRef.current !== activeBody) {
         rawDraftRef.current = activeBody;
-        setRawDraft(activeBody);
+        if (editorModeRef.current === 'markdown') {
+          setRawDraft(activeBody);
+        }
       }
     }
     syncHistoryUi(nextNoteId);
@@ -1417,20 +1454,20 @@ export const NoteEditor = React.memo(function NoteEditor({
       .slice(0, 24);
   }, [allNotes, linkNoteSearch, note?.id]);
 
-  // Study Masking Tape: count existing highlights & key terms in note (deferred)
+  // Study Masking Tape: count existing highlights & key terms only when active
   const highlightCount = useMemo(() => {
-    if (!deferredBody) return 0;
-    const eqMatches = deferredBody.match(/==[^=\n]+==/g)?.length ?? 0;
-    const markMatches = deferredBody.match(/<mark\b[^>]*>[\s\S]*?<\/mark>/gi)?.length ?? 0;
+    if (!studyMaskActive || !scanBody) return 0;
+    const eqMatches = scanBody.match(/==[^=\n]+==/g)?.length ?? 0;
+    const markMatches = scanBody.match(/<mark\b[^>]*>[\s\S]*?<\/mark>/gi)?.length ?? 0;
     return eqMatches + markMatches;
-  }, [deferredBody]);
+  }, [studyMaskActive, scanBody]);
 
   const keyTermsCount = useMemo(() => {
-    if (!deferredBody) return 0;
-    const boldMatches = deferredBody.match(/\*\*[^*\n]+\*\*/g)?.length ?? 0;
-    const codeMatches = deferredBody.match(/`[^`\n]+`/g)?.length ?? 0;
+    if (!studyMaskActive || !scanBody) return 0;
+    const boldMatches = scanBody.match(/\*\*[^*\n]+\*\*/g)?.length ?? 0;
+    const codeMatches = scanBody.match(/`[^`\n]+`/g)?.length ?? 0;
     return highlightCount + boldMatches + codeMatches;
-  }, [deferredBody, highlightCount]);
+  }, [studyMaskActive, scanBody, highlightCount]);
 
   const refreshStudyDomCounts = useCallback(() => {
     const root = editorScrollRef.current;
@@ -1474,29 +1511,61 @@ export const NoteEditor = React.memo(function NoteEditor({
     }, 2400);
   }, []);
 
-  // Bidirectional Backlinks ("Referenced in") including note:// links, transclusions, and ~relations
+  // Bidirectional Backlinks ("Referenced in") cached so active-note edits don't rescan all notes
+  const backlinkCacheRef = useRef<{
+    noteId: string | null;
+    otherNotes: NoteItem[];
+    result: NoteItem[];
+  }>({ noteId: null, otherNotes: [], result: [] });
   const backlinkNotes = useMemo(() => {
     if (!note?.id) return [];
-    const targetToken = `note://${note.id}`;
-    return allNotes.filter(
-      (n) =>
+    const curId = note.id;
+    const prev = backlinkCacheRef.current;
+    if (prev.noteId === curId) {
+      let idx = 0;
+      let same = true;
+      for (let i = 0; i < allNotes.length; i += 1) {
+        const candidate = allNotes[i];
+        if (candidate.id === curId) continue;
+        if (prev.otherNotes[idx] !== candidate) {
+          same = false;
+          break;
+        }
+        idx += 1;
+      }
+      if (same && idx === prev.otherNotes.length) {
+        return prev.result;
+      }
+    }
+    const targetToken = `note://${curId}`;
+    const otherNotes: NoteItem[] = [];
+    const result: NoteItem[] = [];
+    for (let i = 0; i < allNotes.length; i += 1) {
+      const n = allNotes[i];
+      if (n.id === curId) continue;
+      otherNotes.push(n);
+      if (
         !n.deletedAt &&
-        n.id !== note.id &&
         ((n.content || '').includes(targetToken) ||
-          (n.content || '').includes(`"noteId":"${note.id}"`) ||
+          (n.content || '').includes(`"noteId":"${curId}"`) ||
           (n.attributes || []).some(
-            (a) => a.kind === 'relation' && a.value === note.id
+            (a) => a.kind === 'relation' && a.value === curId
           ))
-    );
+      ) {
+        result.push(n);
+      }
+    }
+    backlinkCacheRef.current = { noteId: curId, otherNotes, result };
+    return result;
   }, [allNotes, note?.id]);
 
   // Outgoing linked notes referenced by this note
   const outgoingLinkedNotes = useMemo(() => {
-    if (!deferredBody) return [];
+    if (!scanBody) return [];
     const ids = new Set<string>();
     const rx = /note:\/\/([a-zA-Z0-9_-]+)/g;
     let match: RegExpExecArray | null;
-    while ((match = rx.exec(deferredBody)) !== null) {
+    while ((match = rx.exec(scanBody)) !== null) {
       if (match[1] && match[1] !== note?.id) {
         ids.add(match[1]);
       }
@@ -1508,7 +1577,7 @@ export const NoteEditor = React.memo(function NoteEditor({
     }
     if (ids.size === 0) return [];
     return allNotes.filter((n) => !n.deletedAt && ids.has(n.id));
-  }, [deferredBody, allNotes, note?.id, note?.attributes]);
+  }, [scanBody, allNotes, note?.id, note?.attributes]);
 
   const handleOpenLinkedNoteInternal = useCallback(
     (rawTarget: string) => {
@@ -1671,13 +1740,13 @@ export const NoteEditor = React.memo(function NoteEditor({
     [plainBody]
   );
   const lineCount = useMemo(() => {
-    if (!deferredBody) return 0;
+    if (!scanBody) return 0;
     let count = 1;
-    for (let i = 0; i < deferredBody.length; i++) {
-      if (deferredBody.charCodeAt(i) === 10) count++;
+    for (let i = 0; i < scanBody.length; i++) {
+      if (scanBody.charCodeAt(i) === 10) count++;
     }
     return count;
-  }, [deferredBody]);
+  }, [scanBody]);
 
   if (!note) {
     return (

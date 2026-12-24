@@ -110,6 +110,14 @@ export function UnifiedSyncBackupCoordinator({
 
   // 3. Scheduled Backup Check (every 60s) + 30-day Trash auto-purge
   useEffect(() => {
+    let disposed = false;
+    let cleanupActivity: (() => void) | null = null;
+    void import('../lib/backupWorkerClient').then((mod) => {
+      if (disposed) return;
+      cleanupActivity = mod.installUserActivityTracker();
+      mod.checkAndLogAbandonedScheduledBackup();
+    });
+
     const checkScheduleAndPurge = () => {
       if (document.visibilityState === 'hidden') return;
       const purged = purgeExpiredTrash(
@@ -134,16 +142,26 @@ export function UnifiedSyncBackupCoordinator({
       ) {
         const dueMs = Date.parse(rules.nextScheduledBackupAt);
         if (Number.isFinite(dueMs) && Date.now() >= dueMs) {
-          void backupCallbackRef.current();
+          void Promise.all([
+            import('../lib/backupWorkerClient'),
+            import('../lib/tabGuard'),
+          ]).then(([backupMod, tabMod]) => {
+            if (disposed) return;
+            if (tabMod.isSecondaryTab()) return;
+            if (!backupMod.isUserIdleForBackup()) return;
+            void backupCallbackRef.current();
+          });
         }
       }
     };
 
-    const initialTimer = window.setTimeout(checkScheduleAndPurge, 1500);
+    const initialTimer = window.setTimeout(checkScheduleAndPurge, 5000);
     const timer = window.setInterval(checkScheduleAndPurge, 60 * 1000);
     return () => {
+      disposed = true;
       window.clearTimeout(initialTimer);
       window.clearInterval(timer);
+      cleanupActivity?.();
     };
   }, [onWorkspacePurged]);
 

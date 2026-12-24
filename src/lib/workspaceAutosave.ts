@@ -1,6 +1,10 @@
 import type { JivanlekhWorkspaceData } from '../types/jivanlekh';
 import type { StorageWriteResult } from './storageErrors';
-import { appLog } from './appLog';
+import { appLog, beginPerfContext } from './appLog';
+
+const isSecondaryTabActive = (): boolean =>
+  typeof globalThis !== 'undefined' &&
+  Boolean((globalThis as { __jlSecondaryTab?: boolean }).__jlSecondaryTab);
 
 export const AUTOSAVE_QUIET_MS = 600;
 export const AUTOSAVE_MAX_WAIT_MS = 3000;
@@ -36,6 +40,7 @@ export function createWorkspaceAutosaveController(
   let pendingData: JivanlekhWorkspaceData | null = null;
   let debounceTimer: ReturnType<typeof setTimeout> | null = null;
   let maxWaitTimer: ReturnType<typeof setTimeout> | null = null;
+  let idleHandle: number | null = null;
 
   const clearTimers = () => {
     if (debounceTimer !== null) {
@@ -46,6 +51,14 @@ export function createWorkspaceAutosaveController(
       clearTimeout(maxWaitTimer);
       maxWaitTimer = null;
     }
+    if (
+      idleHandle !== null &&
+      typeof window !== 'undefined' &&
+      typeof window.cancelIdleCallback === 'function'
+    ) {
+      window.cancelIdleCallback(idleHandle);
+      idleHandle = null;
+    }
   };
 
   const flush = (): StorageWriteResult | null => {
@@ -54,8 +67,12 @@ export function createWorkspaceAutosaveController(
     if (!pendingData) {
       return null;
     }
+    if (isSecondaryTabActive()) {
+      return null;
+    }
     const dataToSave = pendingData;
     pendingData = null;
+    beginPerfContext('autosave', 'storage', 1000);
     const t0 =
       typeof performance !== 'undefined' && typeof performance.now === 'function'
         ? performance.now()
@@ -81,13 +98,34 @@ export function createWorkspaceAutosaveController(
     return res;
   };
 
+  const scheduleIdleFlush = () => {
+    if (
+      typeof window !== 'undefined' &&
+      typeof window.requestIdleCallback === 'function'
+    ) {
+      idleHandle = window.requestIdleCallback(
+        () => {
+          idleHandle = null;
+          flush();
+        },
+        { timeout: 1200 }
+      );
+      return;
+    }
+    flush();
+  };
+
   const schedule = (data: JivanlekhWorkspaceData) => {
+    if (isSecondaryTabActive()) {
+      return;
+    }
     pendingData = data;
     if (debounceTimer !== null) {
       clearTimeout(debounceTimer);
     }
     debounceTimer = setTimeout(() => {
-      flush();
+      debounceTimer = null;
+      scheduleIdleFlush();
     }, debounceMs);
 
     if (maxWaitTimer === null) {

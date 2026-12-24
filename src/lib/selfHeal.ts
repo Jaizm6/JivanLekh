@@ -1,4 +1,4 @@
-import { appLog } from './appLog';
+import { appLog, logAppReload } from './appLog';
 
 export const SYNC_LOCK_STUCK_MS = 5 * 60 * 1000; // 5 minutes
 export const SCHEDULED_BACKUP_STUCK_MS = 10 * 60 * 1000; // 10 minutes
@@ -513,6 +513,7 @@ function registerBuiltInHealers(): void {
       }
 
       if (!alreadyReloaded) {
+        logAppReload('stale_sw_or_asset');
         if (registeredHandlers.reloadAppOnce) {
           registeredHandlers.reloadAppOnce();
         } else if (typeof window.location?.reload === 'function') {

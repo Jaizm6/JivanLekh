@@ -78,7 +78,7 @@ import {
 } from './lib/workspaceAutosave';
 import { recordPerfTiming } from './lib/perf';
 import { APP_VERSION } from './lib/appConfig';
-import { appLog, recordBreadcrumb, setIssueContext } from './lib/appLog';
+import { appLog, beginPerfContext, recordBreadcrumb, setIssueContext } from './lib/appLog';
 import { clearNoteProgressCache } from './lib/expenseParser';
 import {
   computeCaseInsensitiveTagCounts,
@@ -894,6 +894,33 @@ function AppWorkspace({
   const dayNotesMigrationRanRef = useRef(false);
   const searchIndexRef = useRef(createIncrementalSearchIndex());
   const prevNotesRef = useRef<NoteItem[]>([]);
+  const indexedNotesRef = useRef<NoteItem[]>([]);
+  const indexPauseTimerRef = useRef<number | null>(null);
+  const [indexRevision, setIndexRevision] = useState(0);
+  const [isSecondaryTabOpen, setIsSecondaryTabOpen] = useState(
+    () =>
+      typeof globalThis !== 'undefined' &&
+      Boolean((globalThis as { __jlSecondaryTab?: boolean }).__jlSecondaryTab)
+  );
+
+  useEffect(() => {
+    let cancelled = false;
+    let dispose: (() => void) | null = null;
+    void import('./lib/tabGuard').then(({ startTabGuard }) => {
+      if (cancelled) return;
+      const handle = startTabGuard((secondary) => {
+        setIsSecondaryTabOpen(secondary);
+        if (secondary) {
+          appLog.warn('app', 'TAB_GUARD_SECONDARY', 'JivanLekh is open in another tab');
+        }
+      });
+      dispose = handle.dispose;
+    });
+    return () => {
+      cancelled = true;
+      dispose?.();
+    };
+  }, []);
 
   const anyModalOpen = Boolean(
     syncRulesOpen ||
@@ -1972,11 +1999,51 @@ function AppWorkspace({
       return;
     }
 
+    if (
+      typeof globalThis !== 'undefined' &&
+      Boolean((globalThis as { __jlSecondaryTab?: boolean }).__jlSecondaryTab)
+    ) {
+      return;
+    }
     if (scheduledBackupLockRef.current) return;
     scheduledBackupLockRef.current = true;
-    scheduledBackupStartedAtRef.current = Date.now();
+    const backupStartMs = Date.now();
+    scheduledBackupStartedAtRef.current = backupStartMs;
+    beginPerfContext('backup', 'serialize', 5000);
     appLog.info('backup', 'BACKUP_SCHEDULED_START', 'Scheduled backup started');
     setScheduledBackupWaitingForPassword(false);
+    let backupSizeBytes = 0;
+    let outcomeLogged = false;
+    let backupWorkerMod: typeof import('./lib/backupWorkerClient') | null = null;
+    const logBackupOutcome = (
+      ok: boolean,
+      reason: string,
+      extra?: Record<string, number>
+    ) => {
+      if (outcomeLogged) return;
+      outcomeLogged = true;
+      if (backupWorkerMod) {
+        backupWorkerMod.logScheduledBackupOutcome(
+          ok,
+          reason,
+          backupStartMs,
+          backupSizeBytes,
+          rules.enabledDestinations.length,
+          extra
+        );
+      } else {
+        appLog[ok ? 'info' : 'error'](
+          'backup',
+          ok ? 'BACKUP_SCHEDULED_OK' : 'BACKUP_SCHEDULED_FAILED',
+          reason.slice(0, 200),
+          {
+            durationMs: Math.max(0, Date.now() - backupStartMs),
+            sizeBytes: backupSizeBytes,
+            ...(extra ?? {}),
+          }
+        );
+      }
+    };
 
     const isGoogleTokenError = (msg: string): boolean => {
       const low = msg.toLowerCase();
@@ -1992,6 +2059,8 @@ function AppWorkspace({
     };
 
     try {
+      backupWorkerMod = await import('./lib/backupWorkerClient');
+      backupWorkerMod.markScheduledBackupStarted(rules.enabledDestinations, backupStartMs);
       await awaitStartupSnapshotMigration();
       const netOk = await checkNetworkAllowed(rules.network);
       if (!netOk) {
@@ -2001,6 +2070,7 @@ function AppWorkspace({
             : 'Waiting for network';
         setScheduledBackupConditionStatus(msg);
         setStatusNote(msg);
+        logBackupOutcome(true, 'skipped:offline', { skipped: 1 });
         return;
       }
 
@@ -2008,6 +2078,7 @@ function AppWorkspace({
       if (!powerOk) {
         setScheduledBackupConditionStatus('Waiting for charger');
         setStatusNote('Waiting for charger');
+        logBackupOutcome(true, 'skipped:charger', { skipped: 1 });
         return;
       }
 
@@ -2037,6 +2108,7 @@ function AppWorkspace({
             prev.dailyTime
           ),
         }));
+        logBackupOutcome(true, 'skipped:unchanged', { skipped: 1 });
         return;
       }
 
@@ -2114,8 +2186,11 @@ function AppWorkspace({
               encryptionPassword: normalizedPass,
               encryptionRequired: rules.encryptionEnabled,
               providerState,
+              useWorker: true,
+              compact: true,
             }
           );
+          backupSizeBytes += res.record.sizeBytes || 0;
           anySucceeded = true;
           if (dest !== 'local_device') {
             setProviders((prev) => ({
@@ -2185,6 +2260,7 @@ function AppWorkspace({
           setStatusNote(
             firstWarning || 'Scheduled backup completed successfully.'
           );
+          logBackupOutcome(true, 'ok');
         } else {
           setScheduledBackupFailureBanner({
             kind: 'partial',
@@ -2196,6 +2272,11 @@ function AppWorkspace({
               `Scheduled backup partially failed: ${failures
                 .map((f) => `${f.name}: ${f.reason}`)
                 .join('; ')}`
+          );
+          logBackupOutcome(
+            true,
+            `partial:${failures.map((f) => f.reason).join('; ')}`.slice(0, 120),
+            { partial: 1, failedCount: failures.length }
           );
         }
       } else {
@@ -2225,14 +2306,23 @@ function AppWorkspace({
           setScheduledBackupFailureBanner(null);
         }
 
+        const failureReason =
+          failures.map((f) => `${f.name}: ${f.reason}`).join('; ') ||
+          'No destination succeeded';
         if (googleAuthNeededDests.length > 0 && nonGoogleAuthFailures.length === 0) {
           setStatusNote('Scheduled backup needs Google sign-in');
+          logBackupOutcome(false, 'google_auth_required', {
+            retryDelayMinutes: delayMinutes,
+            failedCount: failures.length,
+          });
         } else {
           setStatusNote(
-            `Scheduled backup failed (retrying in ${delayMinutes} min): ${failures
-              .map((f) => `${f.name}: ${f.reason}`)
-              .join('; ')}`
+            `Scheduled backup failed (retrying in ${delayMinutes} min): ${failureReason}`
           );
+          logBackupOutcome(false, failureReason, {
+            retryDelayMinutes: delayMinutes,
+            failedCount: failures.length,
+          });
         }
       }
     } catch (err) {
@@ -2257,7 +2347,7 @@ function AppWorkspace({
           },
         ],
       });
-      appLog.error('backup', 'BACKUP_SCHEDULED_FAIL', msg, {
+      logBackupOutcome(false, msg, {
         retryDelayMinutes: delayMinutes,
         failures: scheduledBackupFailuresRef.current,
       });
@@ -2265,6 +2355,9 @@ function AppWorkspace({
         `Scheduled backup failed (retrying in ${delayMinutes} min): ${msg}`
       );
     } finally {
+      if (!outcomeLogged) {
+        backupWorkerMod?.clearScheduledBackupInflight();
+      }
       scheduledBackupLockRef.current = false;
       scheduledBackupStartedAtRef.current = 0;
     }
@@ -2624,23 +2717,93 @@ function AppWorkspace({
     }
   }, [workspace.notes]);
 
+  // Pause metadata & search index updates (~600ms) while editing only the active note's body
+  const effectiveIndexedNotes = useMemo(() => {
+    const prev = indexedNotesRef.current;
+    if (
+      prev.length === 0 ||
+      prev.length !== activeNotes.length ||
+      !selectedNoteId
+    ) {
+      indexedNotesRef.current = activeNotes;
+      return activeNotes;
+    }
+    let onlyActiveBodyChanged = true;
+    let changedIdx = -1;
+    for (let i = 0; i < activeNotes.length; i += 1) {
+      if (prev[i] === activeNotes[i]) continue;
+      const a = prev[i];
+      const b = activeNotes[i];
+      if (
+        a.id !== b.id ||
+        b.id !== selectedNoteId ||
+        a.title !== b.title ||
+        a.kind !== b.kind ||
+        a.dateKey !== b.dateKey ||
+        a.locked !== b.locked ||
+        a.unreadable !== b.unreadable ||
+        a.pinned !== b.pinned ||
+        a.favorite !== b.favorite ||
+        a.notebookId !== b.notebookId ||
+        a.color !== b.color ||
+        a.entryType !== b.entryType ||
+        a.opsDevice !== b.opsDevice ||
+        a.opsStatus !== b.opsStatus ||
+        a.opsTicket !== b.opsTicket ||
+        a.deletedAt !== b.deletedAt ||
+        a.tags.join('\0') !== b.tags.join('\0')
+      ) {
+        onlyActiveBodyChanged = false;
+        break;
+      }
+      changedIdx = i;
+    }
+    if (!onlyActiveBodyChanged || changedIdx === -1) {
+      if (indexPauseTimerRef.current !== null) {
+        window.clearTimeout(indexPauseTimerRef.current);
+        indexPauseTimerRef.current = null;
+      }
+      indexedNotesRef.current = activeNotes;
+      return activeNotes;
+    }
+    return prev;
+  }, [activeNotes, selectedNoteId, indexRevision]);
+
+  useEffect(() => {
+    if (effectiveIndexedNotes === activeNotes) return;
+    if (indexPauseTimerRef.current !== null) {
+      window.clearTimeout(indexPauseTimerRef.current);
+    }
+    indexPauseTimerRef.current = window.setTimeout(() => {
+      indexPauseTimerRef.current = null;
+      indexedNotesRef.current = activeNotes;
+      setIndexRevision((r) => r + 1);
+    }, 600);
+    return () => {
+      if (indexPauseTimerRef.current !== null) {
+        window.clearTimeout(indexPauseTimerRef.current);
+        indexPauseTimerRef.current = null;
+      }
+    };
+  }, [activeNotes, effectiveIndexedNotes]);
+
   // Minimal in-memory metadata index (never reads journal bodies for dots or Journal list)
   const metadataIndex = useMemo(
-    () => getCachedMetadataIndex(activeNotes),
-    [activeNotes]
+    () => getCachedMetadataIndex(effectiveIndexedNotes),
+    [effectiveIndexedNotes]
   );
 
   // Incremental search index covering normal notes + journal entries
   useMemo(() => {
     const prev = prevNotesRef.current;
     const idx = searchIndexRef.current;
-    if (prev.length === 0 || Math.abs(activeNotes.length - prev.length) > 10) {
-      idx.rebuild(activeNotes);
+    if (prev.length === 0 || Math.abs(effectiveIndexedNotes.length - prev.length) > 10) {
+      idx.rebuild(effectiveIndexedNotes);
     } else {
       const prevMap = new Map(prev.map((n) => [n.id, n]));
       const nextIds = new Set<string>();
-      for (let i = 0; i < activeNotes.length; i++) {
-        const n = activeNotes[i];
+      for (let i = 0; i < effectiveIndexedNotes.length; i++) {
+        const n = effectiveIndexedNotes[i];
         nextIds.add(n.id);
         if (prevMap.get(n.id) !== n) {
           idx.upsert(n);
@@ -2652,9 +2815,9 @@ function AppWorkspace({
         }
       }
     }
-    prevNotesRef.current = activeNotes;
+    prevNotesRef.current = effectiveIndexedNotes;
     return idx;
-  }, [activeNotes]);
+  }, [effectiveIndexedNotes]);
   const deletedNotes = useMemo(
     () =>
       workspace.notes.filter(
@@ -4651,6 +4814,17 @@ function AppWorkspace({
               ? 'Signing in…'
               : 'Sign in & back up'}
           </button>
+        </div>
+      )}
+
+      {isSecondaryTabOpen && (
+        <div
+          role="status"
+          className="w-full shrink-0 z-[104] px-3 sm:px-4 py-2 border-b bg-slate-100 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100 flex items-center justify-between gap-2 text-xs sm:text-[13px]"
+        >
+          <span>
+            JivanLekh is open in another tab. Changes won&apos;t save here to keep your notes safe.
+          </span>
         </div>
       )}
 

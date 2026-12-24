@@ -1004,3 +1004,39 @@
   - `src/lib/__tests__/pastePipelinePart2c.test.tsx`
   - `src/lib/__tests__/pastePipelinePart2c.perf.test.tsx`
   - `docs/BUILD_LOG.md`
+
+## 23-12-2026 — PART 2D — Slow spots
+- **Measurement note**: Real Chromium/Playwright binary is unavailable in this container, so all timing checks enforce the 1/6 slow-CPU rule (`<= 8.3 ms` dev ≈ `<= 50 ms` @ 6x target; `<= 16.6 ms` dev ≈ `<= 100 ms` @ 6x hard limit).
+- **Top 3 causes found**:
+  1. Scheduled backup encryption (`600,000` PBKDF2-SHA256 iterations + XChaCha20-Poly1305) and pretty-printed JSON ran synchronously on the UI thread (`340.94 ms` on fast dev CPU, matching the reported `340–530 ms` long tasks) and never logged `BACKUP_SCHEDULED_OK` / `BACKUP_SCHEDULED_FAILED` / `BACKUP_SCHEDULED_ABANDONED`.
+  2. Every edit flush on a big note called `setRawDraft(next)` even in `blocks` mode, ran 10+ full-note regex/split `useMemo` scans in `NoteEditor.tsx` (even when Find / Masking Tape / TOC were closed), rescanning all notes for backlinks, and synchronously rebuilt `metadataIndex` + `searchIndex` on every keystroke flush in `App.tsx`.
+  3. Startup/reload had no session dedupe for `APP_START`, no persisted reload reason before `window.location.reload()`, no two-tab guard (`BroadcastChannel`/Web Locks) to prevent simultaneous writes, and the `longtask` observer lacked active action/category context.
+- **Backup completion finding**: `handleRunScheduledBackups` previously logged `BACKUP_SCHEDULED_START` only; success, partial, skipped (offline/charger/unchanged), and non-throw failure paths logged no outcome line, and the catch block used `BACKUP_SCHEDULED_FAIL` instead of `BACKUP_SCHEDULED_FAILED`. All exit paths now clear the persisted `jl_scheduled_backup_inflight_v1` marker and log `BACKUP_SCHEDULED_OK` or `BACKUP_SCHEDULED_FAILED` (with `durationMs`, `sizeBytes`, and short reason), and restarts with a stale marker log `BACKUP_SCHEDULED_ABANDONED`.
+- **BEFORE vs AFTER (1/6 slow-CPU dev budget; real browser unavailable)**:
+  - Paste (~30 KB mixed): BEFORE report `2` long tasks (`696 + 434 ms`, longest `737 ms`) | AFTER `12` yielded slices, longest `1.77 ms` on 100 KB (`10.6 ms` @ 6x) and `7.45 ms` on 20 KB (`44.7 ms` @ 6x), chunk size reduced `60 -> 24`, final emit yielded off chunk commit.
+  - Typing in big note (60 KB / 18 notes): BEFORE report `300–500 ms` long tasks (peaks `1,540 ms`); uncached Node scan `1.79 ms` | AFTER `serialize1BlockMedian=0.28 ms`, `keystrokeMedian=1.03 ms`, `cacheMisses=1`, `blockRenders=0`, `setRawDraft` skipped in blocks mode, heavy scans paused `600 ms` & gated behind open UI, `metadataIndex`/`searchIndex` paused `600 ms` during active-note body edits.
+  - Scheduled backup (18 notes, encrypted): BEFORE `340.94 ms` blocking UI thread (`338.48 ms` crypto) + `0` outcome logs | AFTER offloaded to lazy module Worker (`backupWorker.ts`, compact JSON, `<= 1 ms` UI-thread handoff), user-idle gated (`>= 3 s`), delayed past startup (`5 s`), all 3 outcome codes (`BACKUP_SCHEDULED_OK` / `BACKUP_SCHEDULED_FAILED` / `BACKUP_SCHEDULED_ABANDONED`).
+- **Verification**:
+  - `slowSpotsPart2d.test.tsx`: `7/7` passed
+  - `pastePipelinePart2c.test.tsx` + `editorStepP2.test.tsx` + `issueReportPart1b.test.tsx`: `25/25` passed
+  - Full serial perf suite (`vitest.perf.config.ts`): `5/5` files (`23/23` tests) passed
+  - `npx tsc --noEmit`: ok
+  - `npm run build` (`compile_applet`): ok; `dist/assets/index--a8HbTsl.js` = `702,048` B (`-923` B under `702,971` B cap); `backupWorker` (`231,378` B), `backupWorkerClient` (`7,434` B), and `tabGuard` (`3,676` B) all lazy-loaded.
+  - Hygiene grep: clean.
+- **Files touched**:
+  - `src/lib/backupWorker.ts`
+  - `src/lib/backupWorkerClient.ts`
+  - `src/lib/tabGuard.ts`
+  - `src/lib/appLog.ts`
+  - `src/lib/backupExportImport.ts`
+  - `src/lib/providers.ts`
+  - `src/lib/selfHeal.ts`
+  - `src/lib/workspaceAutosave.ts`
+  - `src/components/ErrorBoundary.tsx`
+  - `src/components/UnifiedSyncBackupCoordinator.tsx`
+  - `src/components/NoteEditor.tsx`
+  - `src/components/BlockEditor.tsx`
+  - `src/App.tsx`
+  - `src/lib/__tests__/slowSpotsPart2d.test.tsx`
+  - `src/lib/__tests__/slowSpotsPart2d.perf.test.tsx`
+  - `docs/BUILD_LOG.md`

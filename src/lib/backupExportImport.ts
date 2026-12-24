@@ -136,7 +136,8 @@ export function prepareWorkspaceForBackupOrExport(
 export function serializeWorkspaceBackupManifest(
   workspace: JivanlekhWorkspaceData,
   destinationId: BackupDestinationId | 'manual_export' = 'manual_export',
-  now: Date = new Date()
+  now: Date = new Date(),
+  compact = false
 ): { manifest: WorkspaceBackupManifest; plaintextJson: string; itemCount: number } {
   const cleanWorkspace = prepareWorkspaceForBackupOrExport(workspace);
   const manifest: WorkspaceBackupManifest = {
@@ -155,7 +156,9 @@ export function serializeWorkspaceBackupManifest(
     workspace: cleanWorkspace,
   };
 
-  const plaintextJson = JSON.stringify(manifest, null, 2);
+  const plaintextJson = compact
+    ? JSON.stringify(manifest)
+    : JSON.stringify(manifest, null, 2);
   const itemCount =
     cleanWorkspace.notes.length +
     cleanWorkspace.notebooks.length +

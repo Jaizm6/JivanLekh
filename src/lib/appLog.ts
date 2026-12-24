@@ -113,6 +113,84 @@ let issueIdleHandle: { kind: 'idle' | 'timeout'; handle: number } | null = null;
 let currentIssueContext: IssueEventContext = {};
 let latestMarkedMoment: IssueEvent | null = null;
 
+export type PerfAction =
+  | 'typing'
+  | 'paste'
+  | 'scroll'
+  | 'backup'
+  | 'open note'
+  | 'autosave';
+
+export type PerfCategory =
+  | 'render'
+  | 'parse'
+  | 'serialize'
+  | 'crypto'
+  | 'storage';
+
+const LAST_RELOAD_REASON_KEY = 'jl_last_reload_reason_v1';
+let appStartLoggedInSession = false;
+let activePerfContext: {
+  action: PerfAction;
+  category?: PerfCategory;
+  expiresAt: number;
+} | null = null;
+
+export function beginPerfContext(
+  action: PerfAction,
+  category?: PerfCategory,
+  ttlMs = 1500
+): void {
+  activePerfContext = {
+    action,
+    category,
+    expiresAt: Date.now() + Math.max(100, ttlMs),
+  };
+}
+
+export function clearPerfContext(): void {
+  activePerfContext = null;
+}
+
+export function getActivePerfContext(now = Date.now()): {
+  action?: PerfAction;
+  category?: PerfCategory;
+} {
+  if (activePerfContext && now <= activePerfContext.expiresAt) {
+    return {
+      action: activePerfContext.action,
+      category: activePerfContext.category,
+    };
+  }
+  return {};
+}
+
+function inferPerfActionFromBreadcrumb(raw: string): PerfAction | null {
+  const low = raw.toLowerCase();
+  if (low.includes('paste')) return 'paste';
+  if (low.includes('backup')) return 'backup';
+  if (low.includes('scroll')) return 'scroll';
+  if (low.includes('open note')) return 'open note';
+  if (low.includes('typing') || low.includes('convert to') || low.includes('insert block')) {
+    return 'typing';
+  }
+  return null;
+}
+
+export function logAppReload(reason: string): void {
+  const safeReason = sanitizeIdentifier(reason, 'unknown', 60);
+  try {
+    localStorage.setItem(
+      LAST_RELOAD_REASON_KEY,
+      JSON.stringify({ reason: safeReason, at: Date.now() })
+    );
+  } catch {
+    // Ignore storage unavailability during reload
+  }
+  appLog.warn('app', 'APP_RELOAD', `Reload reason: ${safeReason}`);
+  void flushAppLog();
+}
+
 const encoder = new TextEncoder();
 
 function estimateIssueEventBytes(ev: IssueEvent): number {
@@ -237,6 +315,10 @@ export function recordIssueEvent(
 }
 
 export function recordBreadcrumb(action: string, source?: string): void {
+  const inferred = inferPerfActionFromBreadcrumb(action);
+  if (inferred) {
+    beginPerfContext(inferred, undefined, 2000);
+  }
   recordIssueEvent('breadcrumb', source ? `UI_${source}` : 'UI_ACTION', action, {
     skipRedact: false,
   });
@@ -913,9 +995,36 @@ export function detectAppPlatform(): string {
 }
 
 export async function logAppStart(version: string): Promise<void> {
+  if (appStartLoggedInSession) {
+    return;
+  }
+  if (
+    typeof window !== 'undefined' &&
+    (window as Window & { __jlAppStartLogged?: boolean }).__jlAppStartLogged
+  ) {
+    appStartLoggedInSession = true;
+    return;
+  }
+  appStartLoggedInSession = true;
+  if (typeof window !== 'undefined') {
+    (window as Window & { __jlAppStartLogged?: boolean }).__jlAppStartLogged = true;
+  }
   await loadAppLogsFromDb();
   const platform = detectAppPlatform();
   const fields: Record<string, number> = {};
+  let prevReloadSuffix = '';
+  try {
+    const rawReload = localStorage.getItem(LAST_RELOAD_REASON_KEY);
+    if (rawReload) {
+      localStorage.removeItem(LAST_RELOAD_REASON_KEY);
+      const parsed = JSON.parse(rawReload) as { reason?: string };
+      if (parsed?.reason) {
+        prevReloadSuffix = ` (after reload: ${sanitizeIdentifier(parsed.reason, 'unknown', 48)})`;
+      }
+    }
+  } catch {
+    // Ignore reload marker read failures
+  }
   try {
     if (typeof navigator !== 'undefined' && navigator.storage?.estimate) {
       const est = await navigator.storage.estimate();
@@ -935,7 +1044,7 @@ export async function logAppStart(version: string): Promise<void> {
   appLog.info(
     'app',
     'APP_START',
-    `Started v${sanitizeIdentifier(version, '0.0.0', 24)} on ${platform}`,
+    `Started v${sanitizeIdentifier(version, '0.0.0', 24)} on ${platform}${prevReloadSuffix}`,
     fields
   );
 }
@@ -1005,15 +1114,22 @@ export function installGlobalAppLogHooks(): () => void {
     ) {
       longTaskObserver = new PerformanceObserver((list) => {
         const entries = list.getEntries();
+        const perfCtx = getActivePerfContext();
         for (const entry of entries) {
           if (entry.duration > 50) {
-            recordSlowAction('longtask', Math.round(entry.duration), 50);
-          }
-          if (entry.duration > 200) {
-            appLog.warn('perf', 'LONG_TASK', 'Long task exceeded 200ms', {
-              durationMs: Math.round(entry.duration),
-              startTimeMs: Math.round(entry.startTime),
-            });
+            const dur = Math.round(entry.duration);
+            const actionLabel = perfCtx.action || 'longtask';
+            const catSuffix = perfCtx.category ? ` [${perfCtx.category}]` : '';
+            recordSlowAction(`${actionLabel}${catSuffix}`, dur, 50);
+            appLog.warn(
+              'perf',
+              'LONG_TASK',
+              `Long task ${dur}ms action=${actionLabel}${perfCtx.category ? ` category=${perfCtx.category}` : ''}`,
+              {
+                durationMs: dur,
+                startTimeMs: Math.round(entry.startTime),
+              }
+            );
           }
         }
       });
@@ -1075,6 +1191,11 @@ export async function resetAppLogForTests(): Promise<void> {
   issueDbLoaded = false;
   currentIssueContext = {};
   latestMarkedMoment = null;
+  appStartLoggedInSession = false;
+  activePerfContext = null;
+  if (typeof window !== 'undefined') {
+    delete (window as Window & { __jlAppStartLogged?: boolean }).__jlAppStartLogged;
+  }
   if (flushInFlight) {
     await flushInFlight.catch(() => undefined);
   }

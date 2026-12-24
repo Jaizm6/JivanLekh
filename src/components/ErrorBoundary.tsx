@@ -1,5 +1,5 @@
 import React from 'react';
-import { appLog } from '../lib/appLog';
+import { appLog, logAppReload } from '../lib/appLog';
 import { recordStartupCrash, triggerSelfHeal } from '../lib/selfHeal';
 
 interface Props {
@@ -54,7 +54,10 @@ export class ErrorBoundary extends React.Component<Props, State> {
               </button>
               <button
                 type="button"
-                onClick={() => window.location.reload()}
+                onClick={() => {
+                  logAppReload('error_boundary_user_reload');
+                  window.location.reload();
+                }}
                 className="min-h-[44px] px-4 py-2 rounded-lg bg-emerald-600 text-white text-sm font-semibold hover:bg-emerald-700 transition-colors"
               >
                 Reload JivanLekh

@@ -1207,6 +1207,8 @@ export async function createBackupSnapshotForDestination(
     encryptionPassword?: string;
     encryptionRequired: boolean;
     providerState?: ProviderConnectionState;
+    useWorker?: boolean;
+    compact?: boolean;
   }
 ): Promise<BackupSnapshotResult> {
   if (isProviderComingSoon(destinationId)) {
@@ -1227,51 +1229,92 @@ export async function createBackupSnapshotForDestination(
 
   const now = new Date();
   const filename = formatBackupFilename(now);
-  const { plaintextJson, itemCount } = serializeWorkspaceBackupManifest(
-    data,
-    destinationId,
-    now
-  );
-  const contentHash = await computeWorkspaceHash(data);
 
   let record: BackupSnapshotRecord;
   let snapshotContent: SnapshotContentPayload;
   let uploadText: string;
 
-  if (shouldEncrypt && cleanPassword) {
-    const envelope = await encryptBackupPayload(
-      plaintextJson,
-      cleanPassword
-    );
-    uploadText = serializeEncryptedBackupFile(
-      envelope,
-      filename,
-      now.toISOString()
-    );
-    snapshotContent = { encryptedEnvelope: envelope };
-    record = {
-      id: `snap_${destinationId}_${now.getTime()}`,
+  if (options.useWorker) {
+    const { prepareBackupPayloadOffThread } = await import('./backupWorkerClient');
+    const prepared = await prepareBackupPayloadOffThread({
+      workspace: data,
       destinationId,
       filename,
-      createdAt: now.toISOString(),
-      contentHash,
-      encrypted: true,
-      itemCount,
-      sizeBytes: new Blob([uploadText]).size,
-    };
+      now,
+      shouldEncrypt: Boolean(shouldEncrypt && cleanPassword),
+      password: cleanPassword,
+      compact: options.compact ?? true,
+    });
+    uploadText = prepared.uploadText;
+    if (shouldEncrypt && cleanPassword && prepared.encryptedEnvelope) {
+      snapshotContent = { encryptedEnvelope: prepared.encryptedEnvelope };
+      record = {
+        id: `snap_${destinationId}_${now.getTime()}`,
+        destinationId,
+        filename,
+        createdAt: now.toISOString(),
+        contentHash: prepared.contentHash,
+        encrypted: true,
+        itemCount: prepared.itemCount,
+        sizeBytes: prepared.sizeBytes,
+      };
+    } else {
+      snapshotContent = { payloadJson: prepared.plaintextJson ?? prepared.uploadText };
+      record = {
+        id: `snap_${destinationId}_${now.getTime()}`,
+        destinationId,
+        filename,
+        createdAt: now.toISOString(),
+        contentHash: prepared.contentHash,
+        encrypted: false,
+        itemCount: prepared.itemCount,
+        sizeBytes: prepared.sizeBytes,
+      };
+    }
   } else {
-    uploadText = plaintextJson;
-    snapshotContent = { payloadJson: plaintextJson };
-    record = {
-      id: `snap_${destinationId}_${now.getTime()}`,
+    const { plaintextJson, itemCount } = serializeWorkspaceBackupManifest(
+      data,
       destinationId,
-      filename,
-      createdAt: now.toISOString(),
-      contentHash,
-      encrypted: false,
-      itemCount,
-      sizeBytes: new Blob([plaintextJson]).size,
-    };
+      now,
+      Boolean(options.compact)
+    );
+    const contentHash = await computeWorkspaceHash(data);
+
+    if (shouldEncrypt && cleanPassword) {
+      const envelope = await encryptBackupPayload(
+        plaintextJson,
+        cleanPassword
+      );
+      uploadText = serializeEncryptedBackupFile(
+        envelope,
+        filename,
+        now.toISOString()
+      );
+      snapshotContent = { encryptedEnvelope: envelope };
+      record = {
+        id: `snap_${destinationId}_${now.getTime()}`,
+        destinationId,
+        filename,
+        createdAt: now.toISOString(),
+        contentHash,
+        encrypted: true,
+        itemCount,
+        sizeBytes: new Blob([uploadText]).size,
+      };
+    } else {
+      uploadText = plaintextJson;
+      snapshotContent = { payloadJson: plaintextJson };
+      record = {
+        id: `snap_${destinationId}_${now.getTime()}`,
+        destinationId,
+        filename,
+        createdAt: now.toISOString(),
+        contentHash,
+        encrypted: false,
+        itemCount,
+        sizeBytes: new Blob([plaintextJson]).size,
+      };
+    }
   }
 
   // Push to real destination FIRST; any failure throws so nothing pretends to succeed
