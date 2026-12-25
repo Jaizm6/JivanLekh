@@ -903,6 +903,8 @@ function NoteRippleRow({
       {swipeTray && (
         <div
           ref={trayElRef}
+          data-no-drawer-swipe="true"
+          data-row-swipe-tray="true"
           style={{
             width: `${swipeWidthPx}px`,
             opacity: swipedOpen ? 1 : 0,

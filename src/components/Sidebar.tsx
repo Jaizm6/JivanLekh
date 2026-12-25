@@ -355,6 +355,7 @@ export function Sidebar({
         data-drawer-sidebar="true"
         data-open={isOpen ? 'true' : 'false'}
         aria-hidden={!isOpen}
+        tabIndex={-1}
         className="fixed inset-y-0 left-0 z-[80] w-[292px] sm:w-[308px] rounded-r-[28px] jl-sidebar-bg border-r flex flex-col select-none touch-pan-y overscroll-contain shadow-[10px_0_34px_-10px_rgba(15,23,42,0.22)] overflow-hidden jl-stitch-ui"
       >
         <div className="flex flex-col h-full min-h-0 p-2.5 sm:p-3 pt-[max(0.625rem,var(--jl-safe-top))] pb-[max(0.75rem,var(--jl-safe-bottom))] pl-[max(0.625rem,var(--jl-safe-left))] gap-2 overflow-hidden">

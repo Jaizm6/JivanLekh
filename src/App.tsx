@@ -946,10 +946,18 @@ function AppWorkspace({
       markMomentOpen
   );
 
+  const isTopLevelDrawerPage =
+    !mobileShowEditor &&
+    (activeSection === 'all_notes' ||
+      activeSection === 'favorites' ||
+      activeSection === 'journal' ||
+      activeSection === 'day_notes');
+
   useDrawerSwipe({
     isOpen: sidebarOpen,
     setIsOpen: setSidebarOpen,
     disabled: focusMode || appLocked || anyModalOpen,
+    allowThumbZone: isTopLevelDrawerPage,
   });
 
   // Keep refs fresh for async sync / backup handlers
@@ -4756,7 +4764,7 @@ function AppWorkspace({
 
   return (
     <AppLogoProvider logoId={workspace.settings?.appLogoId}>
-    <div className="h-dvh w-full overflow-hidden flex flex-col bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100">
+    <div className="h-dvh w-full overflow-hidden flex flex-col touch-pan-y bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100">
       <Suspense fallback={null}>
         <UnifiedSyncBackupCoordinator
           workspace={workspace}

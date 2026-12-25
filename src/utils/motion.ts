@@ -428,6 +428,8 @@ export interface GestureSheetConfig {
   openSign?: 1 | -1;
   openDurationMs?: number;
   closeDurationMs?: number;
+  /** Travel fraction required to snap open/closed on slow release (defaults to GESTURE_DISTANCE_THRESHOLD = 0.38) */
+  distanceThreshold?: number;
   /** Edge-anchored panels clamp strictly to [0, 1] with no overshoot; floating toasts can optionally specify false */
   edgeAnchored?: boolean;
   onRenderFrame?: (progress: number, state: GestureSheetState) => void;
@@ -468,6 +470,10 @@ export function createGestureSheetController(
   const openDurationMs = config.openDurationMs ?? MOTION_DURATIONS.sheetOpen;
   const closeDurationMs = config.closeDurationMs ?? MOTION_DURATIONS.sheetClose;
   const edgeAnchored = config.edgeAnchored !== false;
+  const distanceThreshold =
+    typeof config.distanceThreshold === 'number' && Number.isFinite(config.distanceThreshold)
+      ? clampUnit(config.distanceThreshold)
+      : GESTURE_DISTANCE_THRESHOLD;
   const nowFn =
     config.now ??
     (() =>
@@ -676,10 +682,10 @@ export function createGestureSheetController(
       if (Math.abs(velTowardOpen) > GESTURE_VELOCITY_THRESHOLD_PX_MS) {
         shouldOpen = velTowardOpen > 0;
       } else if (!dragStartedOpen) {
-        shouldOpen = progress > GESTURE_DISTANCE_THRESHOLD;
+        shouldOpen = progress > distanceThreshold;
       } else {
         const closedFraction = 1 - progress;
-        shouldOpen = closedFraction <= GESTURE_DISTANCE_THRESHOLD;
+        shouldOpen = closedFraction <= distanceThreshold;
       }
 
       animateTo(shouldOpen, true);
