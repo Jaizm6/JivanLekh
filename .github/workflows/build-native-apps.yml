@@ -17,7 +17,7 @@ permissions:
 
 jobs:
   # ============================================================================
-  # 1. ANDROID NATIVE APP (Debug APK on branches; Signed APK + AAB on v* tags)
+  # 1. ANDROID NATIVE APP (Signed APK + AAB on main/master & v* tags; Debug APK fallback)
   # ============================================================================
   build-android:
     name: Build Android (APK / AAB)
@@ -140,8 +140,30 @@ jobs:
             done
           fi
 
-      - name: Build Android Debug APK (non-tag branches)
-        if: "!startsWith(github.ref, 'refs/tags/v')"
+      - name: Check Android Signing Secrets Availability
+        id: check_signing
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          MISSING=""
+          [ -z "$ANDROID_KEYSTORE_BASE64" ] && MISSING="$MISSING ANDROID_KEYSTORE_BASE64"
+          [ -z "$ANDROID_KEYSTORE_PASSWORD" ] && MISSING="$MISSING ANDROID_KEYSTORE_PASSWORD"
+          [ -z "$ANDROID_KEY_ALIAS" ] && MISSING="$MISSING ANDROID_KEY_ALIAS"
+          [ -z "$ANDROID_KEY_PASSWORD" ] && MISSING="$MISSING ANDROID_KEY_PASSWORD"
+          if [ -z "$MISSING" ]; then
+            echo "has_signing=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_signing=false" >> "$GITHUB_OUTPUT"
+            if [[ "${GITHUB_REF}" == "refs/heads/main" || "${GITHUB_REF}" == "refs/heads/master" ]]; then
+              echo "::warning::Android signing secrets missing ($MISSING); building Debug APK artifact only. Add these secrets in GitHub Settings → Secrets to publish signed Android releases on every push."
+            fi
+          fi
+
+      - name: Build Android Debug APK (fallback when unsigned)
+        if: "!startsWith(github.ref, 'refs/tags/v') && !((github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master') && steps.check_signing.outputs.has_signing == 'true')"
         working-directory: android
         run: |
           chmod +x gradlew
@@ -150,7 +172,7 @@ jobs:
           cp app/build/outputs/apk/debug/app-debug.apk "../release-android-debug/JivanLekh-Android-Debug-v${APP_VERSION}.apk"
 
       - name: Upload Android Debug APK Artifact (7-day retention)
-        if: "!startsWith(github.ref, 'refs/tags/v')"
+        if: "!startsWith(github.ref, 'refs/tags/v') && !((github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master') && steps.check_signing.outputs.has_signing == 'true')"
         uses: actions/upload-artifact@v4
         with:
           name: JivanLekh-Android-Debug
@@ -176,8 +198,8 @@ jobs:
             exit 1
           fi
 
-      - name: Build & Sign Android Release APK + AAB (v* tags)
-        if: "startsWith(github.ref, 'refs/tags/v')"
+      - name: Build & Sign Android Release APK + AAB (main/master & v* tags)
+        if: "startsWith(github.ref, 'refs/tags/v') || ((github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master') && steps.check_signing.outputs.has_signing == 'true')"
         working-directory: android
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -241,8 +263,8 @@ jobs:
         run: |
           rm -f "${RUNNER_TEMP}/release-keystore.jks" "${RUNNER_TEMP}/app-release-aligned.apk" android/release-keystore.jks
 
-      - name: Upload Signed Android Release Artifacts (v* tags)
-        if: "startsWith(github.ref, 'refs/tags/v')"
+      - name: Upload Signed Android Release Artifacts (main/master & v* tags)
+        if: "startsWith(github.ref, 'refs/tags/v') || ((github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master') && steps.check_signing.outputs.has_signing == 'true')"
         uses: actions/upload-artifact@v4
         with:
           name: JivanLekh-Android-Apps
@@ -320,12 +342,12 @@ jobs:
           if-no-files-found: error
 
   # ============================================================================
-  # 3. PUBLISH SIGNED RELEASE ASSETS TO GITHUB RELEASES (v* TAGS ONLY)
+  # 3. PUBLISH SIGNED RELEASE ASSETS TO GITHUB RELEASES (main/master & v* TAGS)
   # ============================================================================
   publish-release:
     name: Publish Installers to GitHub Releases
     needs: [build-android, build-desktop]
-    if: "startsWith(github.ref, 'refs/tags/v') && (needs.build-android.result == 'success' || needs.build-desktop.result == 'success')"
+    if: "(startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master') && (needs.build-android.result == 'success' || needs.build-desktop.result == 'success')"
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -335,6 +357,7 @@ jobs:
 
       - name: Download Signed Android Release Artifact
         if: needs.build-android.result == 'success'
+        continue-on-error: ${{ !startsWith(github.ref, 'refs/tags/v') }}
         uses: actions/download-artifact@v4
         with:
           name: JivanLekh-Android-Apps
@@ -361,12 +384,20 @@ jobs:
           mkdir -p compiled-artifacts
           rm -f compiled-artifacts/*Debug*.apk compiled-artifacts/*debug*.apk
           ls -lh compiled-artifacts/
+          if [ -z "$(ls -A compiled-artifacts/)" ]; then
+            echo "::error::No release installer artifacts found to publish." >&2
+            exit 1
+          fi
 
       - name: Determine Release Tag & Changelog Notes
         id: release_meta
         run: |
           APP_VERSION=$(node -p "require('./package.json').version")
-          TAG_NAME="${GITHUB_REF#refs/tags/}"
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            TAG_NAME="${GITHUB_REF#refs/tags/}"
+          else
+            TAG_NAME="v${APP_VERSION}"
+          fi
           REL_TITLE="JivanLekh ${TAG_NAME}"
           echo "app_version=${APP_VERSION}" >> "$GITHUB_OUTPUT"
           echo "tag_name=${TAG_NAME}" >> "$GITHUB_OUTPUT"
@@ -399,6 +430,7 @@ jobs:
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
         with:
           tag_name: ${{ steps.release_meta.outputs.tag_name }}
+          target_commitish: ${{ github.sha }}
           name: ${{ steps.release_meta.outputs.release_title }}
           make_latest: true
           prerelease: false

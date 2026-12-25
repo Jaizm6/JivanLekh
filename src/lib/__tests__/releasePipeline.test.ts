@@ -64,6 +64,18 @@ describe('Part 3: Release pipeline hardening & static security checks', () => {
     expect(wf).toContain('release/*.deb');
   });
 
+  it('pushes to main/master automatically build and publish named JivanLekh releases directly under GitHub Releases', () => {
+    const wf = readRoot('.github/workflows/build-native-apps.yml');
+    expect(wf).toContain("github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master'");
+    expect(wf).toContain('steps.check_signing.outputs.has_signing == \'true\'');
+    expect(wf).toContain('TAG_NAME="v${APP_VERSION}"');
+    expect(wf).toContain('REL_TITLE="JivanLekh ${TAG_NAME}"');
+    expect(wf).toContain('target_commitish: ${{ github.sha }}');
+    expect(wf).toContain('make_latest: true');
+    expect(wf).toContain('prerelease: false');
+    expect(wf).toContain('No release installer artifacts found to publish.');
+  });
+
   it('Capacitor packages are exact-pinned 7.x devDependencies', () => {
     const pkg = JSON.parse(readRoot('package.json')) as {
       dependencies?: Record<string, string>;

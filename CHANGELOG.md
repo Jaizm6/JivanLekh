@@ -2,6 +2,17 @@
 
 All notable changes to **JivanLekh-Next** are documented in this file.
 
+## [3.4.12] - 25-12-2026
+
+### Automatic Native Builds & Direct Releases
+- Configured GitHub Actions to build and publish signed **Android (`.apk` / `.aab`)**, **Windows (`Setup` & `Portable` `.exe`)**, and **Linux (`AppImage` & `.deb`)** installers directly under **GitHub Releases** as **Latest** (`JivanLekh v3.4.12`) on every push to `main`/`master` as well as on `v*` tags.
+- Kept strict signing checks and read-only default permissions; Debug APKs are never attached to GitHub Releases.
+
+### Fixes & UX Improvements
+- Fixed Android and PWA system bar / safe-area insets so the page header sits cleanly below the status bar and stays fully tappable.
+- Improved side drawer swipe gestures (left 30% thumb start zone on top-level pages, 10 px axis lock, vertical scroll preservation, table/code/canvas exclusions, and Android Back button close-first behavior).
+- Fixed duplicate `distanceThreshold` declaration in `src/utils/motion.ts` and synced `package-lock.json` for clean `npm ci` builds.
+
 ## [3.4.11] - 2026-12-14
 
 ### Native & Release Preparation

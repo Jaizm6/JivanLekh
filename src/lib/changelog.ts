@@ -9,6 +9,27 @@ export interface ChangelogRelease {
 
 export const CHANGELOG_RELEASES: ChangelogRelease[] = [
   {
+    version: '3.4.12',
+    date: '25-12-2026',
+    sections: [
+      {
+        heading: 'Automatic Native Builds & Direct Releases',
+        items: [
+          'Every push to main/master (as well as v* tags) now automatically builds and publishes Android (.apk / .aab), Windows (.exe installer & portable), and Linux (AppImage & .deb) directly under GitHub Releases as Latest.',
+          'Release titles are clearly named (JivanLekh v3.4.12), with strict signing checks and no Debug APKs attached.',
+        ],
+      },
+      {
+        heading: 'Fixes & UX Improvements',
+        items: [
+          'Fixed Android and PWA system bar / safe-area insets so the header sits cleanly below the status bar.',
+          'Improved side drawer swipe gestures with a left 30% thumb zone, vertical scroll preservation, and Android Back button support.',
+          'Fixed the build parse error in motion utilities and synced package-lock.json for clean CI installs.',
+        ],
+      },
+    ],
+  },
+  {
     version: '3.4.11',
     date: '2026-12-14',
     sections: [
