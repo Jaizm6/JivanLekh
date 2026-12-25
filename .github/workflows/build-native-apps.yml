@@ -75,6 +75,9 @@ jobs:
           fi
           npx --no-install cap sync android
 
+      - name: Patch Android System Bars & Edge-to-Edge
+        run: node scripts/patch-android.mjs android
+
       - name: Configure Android Deep Link Intent Filter (jivanlekh://)
         run: |
           node -e '

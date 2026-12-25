@@ -593,7 +593,7 @@ export function JournalView({
         onClick={onOpenQuickLog}
         data-testid="journal-fab-quick-log"
         aria-label="Quick Log"
-        className="fixed bottom-5 right-5 z-30 min-h-[48px] px-4 rounded-full bg-[var(--jl-primary)] text-[var(--jl-on-primary)] shadow-lg inline-flex items-center gap-1.5 text-xs font-bold active:scale-[0.96] transition-transform focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--jl-primary)]"
+        className="fixed bottom-[calc(1.25rem+var(--jl-safe-bottom))] right-[calc(1.25rem+var(--jl-safe-right))] z-30 min-h-[48px] px-4 rounded-full bg-[var(--jl-primary)] text-[var(--jl-on-primary)] shadow-lg inline-flex items-center gap-1.5 text-xs font-bold active:scale-[0.96] transition-transform focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--jl-primary)]"
       >
         <Zap className="w-4 h-4" aria-hidden="true" />
         <span>Quick Log</span>

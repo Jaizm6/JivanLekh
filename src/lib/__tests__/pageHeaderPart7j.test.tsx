@@ -82,7 +82,7 @@ describe('PART 7J — Route-registry PageHeader enforcement', () => {
     // Verify App.tsx uses LazyPageSkeleton with shared shell slot for lazy routes
     const appSrc = fs.readFileSync(path.join(ROOT_DIR, 'src/App.tsx'), 'utf8');
     expect(appSrc).toContain('data-testid="shell-page-header-slot"');
-    expect(appSrc).toContain('pt-[env(safe-area-inset-top)]');
+    expect(appSrc).toContain('pt-[var(--jl-safe-top)]');
     expect(appSrc).toContain('<LazyPageSkeleton');
     expect(appSrc).toContain('resolveShellPageHeaderTitle');
   });

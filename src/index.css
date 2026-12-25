@@ -32,6 +32,12 @@
   --jl-border: var(--jl-outline-variant);
   --jl-hover: var(--jl-surface-container-high);
 
+  /* Canonical safe-area insets (single source of truth; combines env() and any injected CSS vars) */
+  --jl-safe-top: max(env(safe-area-inset-top, 0px), var(--safe-area-inset-top, 0px));
+  --jl-safe-bottom: max(env(safe-area-inset-bottom, 0px), var(--safe-area-inset-bottom, 0px));
+  --jl-safe-left: max(env(safe-area-inset-left, 0px), var(--safe-area-inset-left, 0px));
+  --jl-safe-right: max(env(safe-area-inset-right, 0px), var(--safe-area-inset-right, 0px));
+
   /* Shared zero-dependency motion durations & easings (compositor-only: transform & opacity) */
   --jl-dur-micro: 140ms;
   --jl-dur-press: 160ms;

@@ -357,7 +357,7 @@ export function Sidebar({
         aria-hidden={!isOpen}
         className="fixed inset-y-0 left-0 z-[80] w-[292px] sm:w-[308px] rounded-r-[28px] jl-sidebar-bg border-r flex flex-col select-none touch-pan-y overscroll-contain shadow-[10px_0_34px_-10px_rgba(15,23,42,0.22)] overflow-hidden jl-stitch-ui"
       >
-        <div className="flex flex-col h-full min-h-0 p-2.5 sm:p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] gap-2 overflow-hidden">
+        <div className="flex flex-col h-full min-h-0 p-2.5 sm:p-3 pt-[max(0.625rem,var(--jl-safe-top))] pb-[max(0.75rem,var(--jl-safe-bottom))] pl-[max(0.625rem,var(--jl-safe-left))] gap-2 overflow-hidden">
           {/* 1. M3 EXPRESSIVE TOP HEADER CARD: Current Brand Emblem + Pill Reminders & Close */}
           <div className="flex items-center justify-between gap-1.5 px-2.5 py-2 rounded-[24px] jl-panel-card border shadow-xs shrink-0 jl-stitch-ui">
             <button

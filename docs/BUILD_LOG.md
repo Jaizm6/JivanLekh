@@ -1098,3 +1098,28 @@
   - `src/lib/__tests__/noteGoldenMasterL1.test.tsx`, `src/lib/__tests__/jivanosTaskLinksL2.test.tsx`
 
 
+
+
+## 25-12-2026 — PART 3B — Android and PWA system bars and safe areas
+- **Root cause (verified against `@capacitor/android@7.6.11` source and `android-template.tar.gz`)**:
+  - Capacitor's Android template sets `targetSdkVersion = 35` (Android 15+), which enforces edge-to-edge rendering unconditionally.
+  - In `CapConfig.java` (`@capacitor/android@7.6.11`), `android.adjustMarginsForEdgeToEdge` defaults to `"disable"`, and `capacitor.config.json` did not configure it.
+  - Inside Android WebView, `env(safe-area-inset-top)` evaluates to `0px`, so `pt-[env(safe-area-inset-top)]` provided zero clearance, allowing the shell header to render beneath the status bar/notification icons and blocking top header taps.
+  - `index.html` also lacked `viewport-fit=cover` and carried a hardcoded `#ea580c` `theme-color` meta tag (also hardcoded in `public/manifest.webmanifest`).
+- **Single chosen approach (zero conflicting inset mechanisms, zero new dependencies)**:
+  - Enabled Capacitor's built-in `"android": { "adjustMarginsForEdgeToEdge": "auto" }` in `capacitor.config.json` so `CapacitorWebView.edgeToEdgeHandler()` applies `WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout()` as WebView margins and consumes them (preventing double-padding).
+  - Added idempotent `scripts/patch-android.mjs` (wired into `.github/workflows/build-native-apps.yml` after `cap sync android`) to configure Warm Cream light/dark defaults in `values/styles.xml`, `values-night/styles.xml`, `values-v23`/`values-night-v23`, and `values-v27`/`values-night-v27` (stripping any `windowOptOutEdgeToEdgeEnforcement`), and to add a minimal validated `@JavascriptInterface` (`JivanLekhSystemBars.setStyle(headerHex, isDark, navHex)`) in `MainActivity.java` using `WindowCompat.getInsetsController` for matching status/nav bar colors and icon contrast (with an Android 15+ bottom navigation bar scrim that returns `insets` unmodified).
+  - Defined `--jl-safe-top`, `--jl-safe-bottom`, `--jl-safe-left`, `--jl-safe-right` once in `src/index.css` using `max(env(safe-area-inset-*, 0px), var(--safe-area-inset-*, 0px))` and replaced all direct `env(safe-area-inset-*)` references across `App.tsx`, `NoteList.tsx`, `Sidebar.tsx`, `SwipeableSheet.tsx`, `QuickLogSheet.tsx`, `JournalView.tsx`, `FloatingPopupNote.tsx`, `BlockEditor.tsx`, and `NoteEditor.tsx`.
+  - Switched the shell `<header>` background in `src/App.tsx` to `bg-[var(--jl-surface-container)]` so it always matches the active skin's status bar color, added `src/lib/systemBars.ts`, hooked `applySkinToDocument()` to update `<meta name="theme-color">`, `apple-mobile-web-app-status-bar-style`, and `window.JivanLekhSystemBars?.setStyle(...)`, and added `watchSystemThemeChanges()` on OS `prefers-color-scheme` changes.
+  - Updated `index.html` (`viewport-fit=cover`, default `#EDE8D2`) and `public/manifest.webmanifest` (kept `"display": "standalone"`, aligned `theme_color` `#EDE8D2` and `background_color` `#F6F4E5`).
+- **Tests**:
+  - Updated `src/lib/__tests__/pageHeaderPart7j.test.tsx` to assert `pt-[var(--jl-safe-top)]`.
+  - Added `src/lib/__tests__/systemBarsPart3b.test.tsx` covering CSS vars helper & stray `env()` check, Capacitor/HTML/manifest config, idempotent `scripts/patch-android.mjs` patching on a sample Android template, skin/mode/OS-theme bar syncing, and `0px`/`48px` top-inset layout clearance with `>= 44px` hit areas.
+- **NOT DONE**: Real Android device verification (status/nav bar overlap, tap reachability, cutout/landscape handling, and soft keyboard behavior); on-device confirmation comes from the user after rebuilding and reinstalling the APK/AAB.
+- **Files touched**:
+  - `capacitor.config.json`, `scripts/patch-android.mjs`, `.github/workflows/build-native-apps.yml`
+  - `index.html`, `public/manifest.webmanifest`, `src/index.css`
+  - `src/lib/systemBars.ts`, `src/lib/themeSkins.ts`
+  - `src/App.tsx`, `src/components/NoteList.tsx`, `src/components/Sidebar.tsx`, `src/components/ui/SwipeableSheet.tsx`, `src/components/QuickLogSheet.tsx`, `src/components/JournalView.tsx`, `src/components/FloatingPopupNote.tsx`, `src/components/BlockEditor.tsx`, `src/components/NoteEditor.tsx`
+  - `src/lib/__tests__/pageHeaderPart7j.test.tsx`, `src/lib/__tests__/systemBarsPart3b.test.tsx`
+  - `docs/BUILD_LOG.md`

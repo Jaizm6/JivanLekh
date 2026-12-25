@@ -222,7 +222,7 @@ export const SwipeableSheet: React.FC<SwipeableSheetProps> = ({
 
   return (
     <div
-      className={`fixed inset-0 ${zIndexClass} ${alignClass}`}
+      className={`fixed inset-0 pt-[var(--jl-safe-top)] pl-[var(--jl-safe-left)] pr-[var(--jl-safe-right)] ${zIndexClass} ${alignClass}`}
       data-swipeable-sheet-root="true"
     >
       <div
@@ -247,7 +247,7 @@ export const SwipeableSheet: React.FC<SwipeableSheetProps> = ({
         onPointerMove={handlePointerMove}
         onPointerUp={(e) => finishDrag(e, false)}
         onPointerCancel={(e) => finishDrag(e, true)}
-        className={`relative z-10 touch-pan-y ${sheetClassName}`}
+        className={`relative z-10 touch-pan-y pb-[var(--jl-safe-bottom)] ${sheetClassName}`}
       >
         <div
           data-sheet-drag-handle="true"

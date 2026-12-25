@@ -239,6 +239,7 @@ import {
   resolveEffectiveThemeConfig,
   resolveSkinFromLegacyPresetId,
 } from './lib/themeSkins';
+import { watchSystemThemeChanges } from './lib/systemBars';
 import { applyPerformanceModeToDocument } from './utils/motion';
 import {
   formatDate,
@@ -1521,6 +1522,9 @@ function AppWorkspace({
   useEffect(() => {
     applyThemePaletteToDocument(activePalette);
     applySkinToDocument(effectiveThemeConfig);
+    return watchSystemThemeChanges(() => {
+      applySkinToDocument(effectiveThemeConfig);
+    });
   }, [activePalette, effectiveThemeConfig]);
 
   useEffect(() => {
@@ -5063,7 +5067,7 @@ function AppWorkspace({
 
       {/* Unified Compact Top Navbar (mobile & desktop; hidden in Focus Mode) */}
       {!focusMode && (
-        <header className="sticky top-0 z-40 w-full max-w-full pt-[env(safe-area-inset-top)] border-b border-slate-200/75 dark:border-zinc-800/85 jl-border bg-[#eef3fb] dark:bg-[#0b0e14] jl-surface-secondary transition-colors shrink-0">
+        <header className="sticky top-0 z-40 w-full max-w-full pt-[var(--jl-safe-top)] pl-[var(--jl-safe-left)] pr-[var(--jl-safe-right)] border-b border-slate-200/75 dark:border-zinc-800/85 jl-border bg-[var(--jl-surface-container)] transition-colors shrink-0">
           <div
             data-testid="app-shell-header-bar"
             className={`min-h-12 h-12 flex items-center justify-between min-w-0 ${
@@ -6858,7 +6862,7 @@ function AppWorkspace({
 
         return (
           <div
-            className="fixed inset-0 z-[100] bg-slate-950/60 jl-backdrop-enter flex items-center justify-center p-4"
+            className="fixed inset-0 z-[100] bg-slate-950/60 jl-backdrop-enter flex items-center justify-center p-4 pt-[max(1rem,var(--jl-safe-top))] pb-[max(1rem,var(--jl-safe-bottom))] pl-[max(1rem,var(--jl-safe-left))] pr-[max(1rem,var(--jl-safe-right))]"
             onClick={() => setPendingDeleteNoteIds(null)}
           >
             <div
@@ -6940,7 +6944,7 @@ function AppWorkspace({
         <div
           role="status"
           aria-live="polite"
-          className="fixed bottom-4 left-1/2 -translate-x-1/2 z-[120] max-w-sm rounded-xl bg-slate-900 dark:bg-slate-800 text-white px-4 py-2.5 text-xs font-medium shadow-lg border border-slate-700/70 flex items-center gap-3"
+          className="fixed bottom-[max(1rem,var(--jl-safe-bottom))] left-1/2 -translate-x-1/2 z-[120] max-w-sm rounded-xl bg-slate-900 dark:bg-slate-800 text-white px-4 py-2.5 text-xs font-medium shadow-lg border border-slate-700/70 flex items-center gap-3"
         >
           <span>{shellToastMsg}</span>
           <button
@@ -6955,7 +6959,7 @@ function AppWorkspace({
 
       {/* Local App Lock Screen Overlay */}
       {appLocked && workspace.settings?.appLockEnabled && (
-        <div className="fixed inset-0 z-50 bg-slate-950/92 flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-slate-950/92 flex items-center justify-center p-4 pt-[max(1rem,var(--jl-safe-top))] pb-[max(1rem,var(--jl-safe-bottom))] pl-[max(1rem,var(--jl-safe-left))] pr-[max(1rem,var(--jl-safe-right))]">
           <form
             onSubmit={async (e) => {
               e.preventDefault();

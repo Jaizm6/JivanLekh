@@ -108,7 +108,7 @@ export function QuickLogSheet({ open, onClose, onSave }: QuickLogSheetProps) {
   return (
     <div
       data-testid="quick-log-overlay"
-      className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 p-2 sm:p-4"
+      className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 p-2 sm:p-4 pt-[max(0.5rem,var(--jl-safe-top))] pb-[max(0.5rem,var(--jl-safe-bottom))] pl-[max(0.5rem,var(--jl-safe-left))] pr-[max(0.5rem,var(--jl-safe-right))]"
       onPointerDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}

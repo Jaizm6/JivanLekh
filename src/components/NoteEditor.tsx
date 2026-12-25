@@ -3761,7 +3761,11 @@ export const NoteEditor = React.memo(function NoteEditor({
           desktopHeaderPortalEl
         )
       ) : (
-        <div className="px-3 sm:px-5 py-1.5 border-b border-slate-200 dark:border-slate-800 jl-border flex items-center justify-between gap-1.5 flex-nowrap">
+        <div
+          className={`px-3 sm:px-5 py-1.5 pl-[max(0.75rem,var(--jl-safe-left))] pr-[max(0.75rem,var(--jl-safe-right))] ${
+            focusMode ? 'pt-[max(0.375rem,var(--jl-safe-top))]' : ''
+          } border-b border-slate-200 dark:border-slate-800 jl-border flex items-center justify-between gap-1.5 flex-nowrap`}
+        >
           {editorActionBarContent}
         </div>
       )}
@@ -3774,7 +3778,7 @@ export const NoteEditor = React.memo(function NoteEditor({
         >
           <div
             ref={toolbarScrollRef}
-            className="px-3 sm:px-5 py-1 flex items-center justify-between gap-2 overflow-x-auto overscroll-x-contain"
+            className="px-3 sm:px-5 py-1 pl-[max(0.75rem,var(--jl-safe-left))] pr-[max(0.75rem,var(--jl-safe-right))] flex items-center justify-between gap-2 overflow-x-auto overscroll-x-contain"
           >
             <div className="flex items-center gap-0.5 shrink-0">
               {/* SS1 Fix: Compact Icon-Only "+" Insert Block Button (no wide "+ Insert ▾" box) */}

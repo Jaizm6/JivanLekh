@@ -1,3 +1,5 @@
+import { resolveSystemBarColors, syncSystemBarsForTheme } from './systemBars';
+
 export type SkinId =
   | 'warm-cream'
   | 'emerald-classic'
@@ -588,6 +590,8 @@ export function applySkinToDocument(config: {
   root.style.setProperty('--jl-fg-muted', tokens.muted);
   root.style.setProperty('--jl-border', tokens.outlineVariant);
   root.style.setProperty('--jl-hover', tokens.surfaceContainerHigh);
+
+  syncSystemBarsForTheme(resolveSystemBarColors(tokens, config.mode));
 }
 
 export interface ExportedSkinConfig {

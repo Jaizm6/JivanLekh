@@ -3724,7 +3724,7 @@ export const NoteList = React.memo(function NoteList({
           <nav
             ref={dockRef}
             aria-label="Bottom navigation"
-            className="shrink-0 border-t border-[var(--jl-outline-variant)] bg-[var(--jl-surface-card)] px-1.5 py-1 pb-[max(0.25rem,env(safe-area-inset-bottom))] select-none z-30"
+            className="shrink-0 border-t border-[var(--jl-outline-variant)] bg-[var(--jl-surface-card)] py-1 pl-[max(0.375rem,var(--jl-safe-left))] pr-[max(0.375rem,var(--jl-safe-right))] pb-[max(0.25rem,var(--jl-safe-bottom))] select-none z-30"
           >
             <div className="relative grid grid-cols-6 items-center gap-1">
               {tabs.map((tab) => {

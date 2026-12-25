@@ -11668,7 +11668,7 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
       {codePasteToast && !readOnly && (
         <div
           data-code-paste-toast="true"
-          className="fixed bottom-4 left-1/2 -translate-x-1/2 z-50 px-3 py-1.5 rounded-xl bg-slate-900/95 dark:bg-slate-100/95 text-white dark:text-slate-900 shadow-lg border border-slate-700/60 dark:border-slate-300 flex items-center gap-2 text-xs font-medium max-w-[92vw]"
+          className="fixed bottom-[max(1rem,var(--jl-safe-bottom))] left-1/2 -translate-x-1/2 z-50 px-3 py-1.5 rounded-xl bg-slate-900/95 dark:bg-slate-100/95 text-white dark:text-slate-900 shadow-lg border border-slate-700/60 dark:border-slate-300 flex items-center gap-2 text-xs font-medium max-w-[92vw]"
         >
           <span>Pasted as code block</span>
           <span aria-hidden="true" className="opacity-50">
