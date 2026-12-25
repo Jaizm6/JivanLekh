@@ -12,6 +12,7 @@ import type { NoteItem } from '../types/jivanlekh';
 import { formatDate } from './dateFormat';
 import { resolveNoteDateKey } from './journalModel';
 import { createIncrementalSearchIndex } from './journalSearch';
+import { stripLinkMarkers } from './linkMarker';
 
 export interface SearchWorkerDocPayload {
   id: string;
@@ -37,7 +38,7 @@ export function toSearchWorkerDoc(note: NoteItem): SearchWorkerDocPayload {
     id: note.id,
     kind,
     titleLower: (note.title || '').toLowerCase(),
-    bodyLower: locked ? '' : (note.content || '').toLowerCase(),
+    bodyLower: locked ? '' : stripLinkMarkers(note.content || '').toLowerCase(),
     tagsLower: Array.isArray(note.tags) ? note.tags.join(' ').toLowerCase() : '',
     dateLower: `${dateKey} ${displayDate}`.toLowerCase(),
     entryTypeLower: kind === 'journal' ? (note.entryType ?? 'journal') : '',

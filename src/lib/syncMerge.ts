@@ -2,9 +2,33 @@ import type {
   JivanlekhWorkspaceData,
   NoteItem,
   SyncConflictRecord,
+  TaskLinkV1,
 } from '../types/jivanlekh';
 import { stripUnreadableNoteFields } from './cryptoXChaCha';
 import { preserveLocalDeviceSettings } from './cryptoBackup';
+
+export function mergeTaskLinks(
+  localLinks?: Record<string, TaskLinkV1>,
+  remoteLinks?: Record<string, TaskLinkV1>
+): Record<string, TaskLinkV1> | undefined {
+  if (!localLinks && !remoteLinks) return undefined;
+  const merged: Record<string, TaskLinkV1> = {};
+  if (localLinks) {
+    for (const [key, val] of Object.entries(localLinks)) {
+      if (val) merged[key] = val;
+    }
+  }
+  if (remoteLinks) {
+    for (const [key, val] of Object.entries(remoteLinks)) {
+      if (!val) continue;
+      const existing = merged[key];
+      if (!existing || parseIsoMs(val.updatedAt) > parseIsoMs(existing.updatedAt)) {
+        merged[key] = val;
+      }
+    }
+  }
+  return Object.keys(merged).length > 0 ? merged : undefined;
+}
 
 const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
 const CONCURRENT_CONFLICT_WINDOW_MS = 60 * 1000;
@@ -220,12 +244,26 @@ export function mergeJivanlekhData(
           reason: 'Concurrent edit on separate devices preserved silently.',
         });
       }
-      mergedNotesMap.set(winner.id, stripUnreadableNoteFields(winner));
+      const mergedTaskLinks = mergeTaskLinks(cleanLocal.taskLinks, remoteNote.taskLinks);
+      const winningNote: NoteItem = {
+        ...winner,
+        ...(mergedTaskLinks ? { taskLinks: mergedTaskLinks } : {}),
+      };
+      mergedNotesMap.set(winner.id, stripUnreadableNoteFields(winningNote));
       continue;
     }
 
+    const mergedTaskLinks = mergeTaskLinks(cleanLocal.taskLinks, remoteNote.taskLinks);
     if (remoteTs > localTs) {
-      mergedNotesMap.set(remoteNote.id, remoteNote);
+      mergedNotesMap.set(remoteNote.id, {
+        ...remoteNote,
+        ...(mergedTaskLinks ? { taskLinks: mergedTaskLinks } : {}),
+      });
+    } else if (mergedTaskLinks) {
+      mergedNotesMap.set(cleanLocal.id, {
+        ...cleanLocal,
+        taskLinks: mergedTaskLinks,
+      });
     }
   }
 
@@ -414,10 +452,13 @@ export function mergeBackupIntoWorkspace(
       continue;
     }
 
+    const mergedTaskLinks = mergeTaskLinks(localNote.taskLinks, backupNote.taskLinks);
+
     // 1. Soft-deleted locally + active in backup => RESTORE the deleted note
     if (localDeleted && !backupDeleted) {
       mergedNotesMap.set(backupNote.id, {
         ...backupNote,
+        ...(mergedTaskLinks ? { taskLinks: mergedTaskLinks } : {}),
         deletedAt: null,
         updatedAt: nowIso,
       });
@@ -431,7 +472,15 @@ export function mergeBackupIntoWorkspace(
 
     // 3. Both active (or both deleted) => keep newer version
     if (effectiveTimestamp(backupNote) > effectiveTimestamp(localNote)) {
-      mergedNotesMap.set(backupNote.id, backupNote);
+      mergedNotesMap.set(backupNote.id, {
+        ...backupNote,
+        ...(mergedTaskLinks ? { taskLinks: mergedTaskLinks } : {}),
+      });
+    } else if (mergedTaskLinks) {
+      mergedNotesMap.set(localNote.id, {
+        ...stripUnreadableNoteFields(localNote),
+        taskLinks: mergedTaskLinks,
+      });
     }
   }
 

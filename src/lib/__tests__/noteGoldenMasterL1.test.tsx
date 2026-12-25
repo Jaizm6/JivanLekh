@@ -16,6 +16,10 @@ import {
   loadWorkspaceData,
   saveWorkspaceData,
 } from '../storage';
+import { buildNotePreviewSnippet } from '../../components/NoteList';
+import { buildMetadataIndex, extractNoteMetadata } from '../metadataIndex';
+import { toSearchWorkerDoc } from '../searchWorkerClient';
+import { mergeJivanlekhData } from '../syncMerge';
 import type { NoteItem } from '../../types/jivanlekh';
 
 describe('HOTFIX L1 — Golden-master tests for existing note lifecycle and BlockEditor rendering', () => {
@@ -179,5 +183,53 @@ describe('HOTFIX L1 — Golden-master tests for existing note lifecycle and Bloc
       await vi.runAllTimersAsync();
     });
     expect(emissions[emissions.length - 1]).toContain('Typed golden line');
+  });
+
+  it('keeps previews, metadata index, search payloads, and sync merge unchanged for notes without markers', () => {
+    const plainNote: NoteItem = {
+      id: 'note_plain_golden',
+      title: 'Weekly Review',
+      content: '# Priorities\n- [ ] Pay utility bill\n- Finalize budget sheet',
+      notebookId: 'nb_1',
+      tags: ['finance', 'weekly'],
+      pinned: true,
+      favorite: false,
+      color: null,
+      createdAt: '2026-12-24T09:00:00.000Z',
+      updatedAt: '2026-12-24T10:00:00.000Z',
+      deletedAt: null,
+    };
+
+    expect(buildNotePreviewSnippet(plainNote.content)).toBe(
+      'Priorities - Pay utility bill - Finalize budget sheet'
+    );
+
+    const meta = extractNoteMetadata(plainNote);
+    expect(meta.headline).toBe('Weekly Review');
+    expect(meta.snippet).toBe('# Priorities - [ ] Pay utility bill - Finalize budget sheet');
+    expect(meta.size).toBe(plainNote.content.length);
+
+    const idx = buildMetadataIndex([plainNote]);
+    expect(idx.byId.get(plainNote.id)?.headline).toBe('Weekly Review');
+
+    const searchDoc = toSearchWorkerDoc(plainNote);
+    expect(searchDoc.titleLower).toBe('weekly review');
+    expect(searchDoc.bodyLower).toContain('pay utility bill');
+
+    const wsLocal = createInitialWorkspaceData();
+    wsLocal.notes = [plainNote];
+    const wsRemote = createInitialWorkspaceData();
+    wsRemote.notes = [
+      {
+        ...plainNote,
+        content: '# Priorities\n- [x] Pay utility bill\n- Finalize budget sheet',
+        updatedAt: '2026-12-24T10:25:00.000Z',
+      },
+    ];
+
+    const merged = mergeJivanlekhData(wsLocal, wsRemote);
+    const mergedPlain = merged.notes.find((n) => n.id === plainNote.id);
+    expect(mergedPlain?.content).toContain('- [x] Pay utility bill');
+    expect(mergedPlain?.taskLinks).toBeUndefined();
   });
 });

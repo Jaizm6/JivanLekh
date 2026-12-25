@@ -21,6 +21,7 @@ import {
   resolveNoteTimeHHmm,
 } from './journalModel';
 import { normalizeTagKey } from './taxonomyUtils';
+import { stripLinkMarkers } from './linkMarker';
 
 export interface NoteMetadataRecord {
   id: string;
@@ -160,11 +161,11 @@ export function extractNoteMetadata(note: NoteItem): NoteMetadataRecord {
     title: note.title || '',
     headline:
       locked
-        ? note.title?.trim() || 'Vaulted journal entry'
+        ? stripLinkMarkers(note.title?.trim() || '') || 'Vaulted journal entry'
         : unreadable
-          ? note.title?.trim() || 'Unreadable Encrypted Entry'
+          ? stripLinkMarkers(note.title?.trim() || '') || 'Unreadable Encrypted Entry'
           : note.title?.trim()
-            ? note.title.trim()
+            ? stripLinkMarkers(note.title.trim())
             : kind === 'journal'
               ? deriveEntryHeadline('', note.content, false, false)
               : 'Untitled Note',
@@ -197,13 +198,16 @@ export function extractNoteMetadata(note: NoteItem): NoteMetadataRecord {
       locked || unreadable || kind === 'journal'
         ? ''
         : typeof note.content === 'string' && note.content.length > 0
-          ? note.content.slice(0, 180).replace(/\s+/g, ' ').trim().slice(0, 120)
+          ? stripLinkMarkers(note.content.slice(0, 220))
+              .replace(/\s+/g, ' ')
+              .trim()
+              .slice(0, 120)
           : '',
     size:
       locked || unreadable
         ? 0
         : typeof note.content === 'string'
-          ? note.content.length
+          ? stripLinkMarkers(note.content).length
           : 0,
     color: note.color ?? null,
     createdAt: note.createdAt,

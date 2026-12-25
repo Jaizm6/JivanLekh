@@ -6,12 +6,15 @@ import {
   Check,
   ChevronRight,
   Copy,
+  ExternalLink,
   Link2,
   Palette,
   Plus,
   RefreshCw,
   Search,
+  Send,
   Trash2,
+  Unlink,
 } from 'lucide-react';
 import type { EditorColorId } from '../../lib/editorColors';
 
@@ -56,6 +59,11 @@ export interface BlockActionMenuProps {
   canMoveDown: boolean;
   turnIntoOptions: BlockTurnIntoOption[];
   linkCopied?: boolean;
+  canSendToJivanos?: boolean;
+  hasTaskLink?: boolean;
+  onSendToJivanos?: () => void;
+  onOpenInJivanos?: () => void;
+  onRemoveTaskLink?: () => void;
   onTurnInto: (nextType: string) => void;
   onSetBlockColor: (color: EditorColorId | null, mode: 'text' | 'bg' | 'default') => void;
   onCopyLinkToBlock: () => void;
@@ -88,6 +96,11 @@ export function BlockActionMenu({
   canMoveDown,
   turnIntoOptions,
   linkCopied = false,
+  canSendToJivanos = false,
+  hasTaskLink = false,
+  onSendToJivanos,
+  onOpenInJivanos,
+  onRemoveTaskLink,
   onTurnInto,
   onSetBlockColor,
   onCopyLinkToBlock,
@@ -119,6 +132,33 @@ export function BlockActionMenu({
 
   const visibleMainActions = useMemo(() => {
     const items = [
+      ...(canSendToJivanos
+        ? [
+            {
+              id: 'sendJivanos',
+              label: hasTaskLink ? 'Resend / update in JivanOS' : 'Send to JivanOS',
+              keywords: 'send jivanos task event reminder calendar link',
+            },
+          ]
+        : []),
+      ...(canSendToJivanos && hasTaskLink && onOpenInJivanos
+        ? [
+            {
+              id: 'openJivanos',
+              label: 'Open in JivanOS',
+              keywords: 'open jivanos task event',
+            },
+          ]
+        : []),
+      ...(canSendToJivanos && hasTaskLink && onRemoveTaskLink
+        ? [
+            {
+              id: 'removeTaskLink',
+              label: 'Remove JivanOS link',
+              keywords: 'remove unlink jivanos task',
+            },
+          ]
+        : []),
       { id: 'turnInto', label: 'Turn into', keywords: 'turn into convert change type' },
       { id: 'color', label: 'Color', keywords: 'color colour background highlight text' },
       { id: 'copyLink', label: 'Copy link to block', keywords: 'copy link anchor url block' },
@@ -134,7 +174,7 @@ export function BlockActionMenu({
         .filter((i) => i.label.toLowerCase().includes(q) || i.keywords.includes(q))
         .map((i) => i.id)
     );
-  }, [q]);
+  }, [q, canSendToJivanos, hasTaskLink, onOpenInJivanos, onRemoveTaskLink]);
 
   const filteredTurnInto = useMemo(() => {
     const tq = turnQuery.trim().toLowerCase();
@@ -332,6 +372,50 @@ export function BlockActionMenu({
                 <span>Color</span>
               </span>
               <ChevronRight className="w-3 h-3 text-slate-400 shrink-0" />
+            </button>
+          )}
+
+          {visibleMainActions.has('sendJivanos') && onSendToJivanos && (
+            <button
+              type="button"
+              onMouseEnter={() => setActiveSubmenu(null)}
+              onClick={onSendToJivanos}
+              className="w-full px-1.5 py-[3px] rounded-md text-[11.5px] leading-snug flex items-center justify-between gap-1 text-sky-700 dark:text-sky-300 hover:bg-sky-50 dark:hover:bg-sky-950/40 transition-colors"
+            >
+              <span className="inline-flex items-center gap-1.5 min-w-0">
+                <Send className="w-3 h-3 shrink-0" />
+                <span className="truncate">
+                  {hasTaskLink ? 'Resend / update in JivanOS' : 'Send to JivanOS'}
+                </span>
+              </span>
+            </button>
+          )}
+
+          {visibleMainActions.has('openJivanos') && onOpenInJivanos && (
+            <button
+              type="button"
+              onMouseEnter={() => setActiveSubmenu(null)}
+              onClick={onOpenInJivanos}
+              className="w-full px-1.5 py-[3px] rounded-md text-[11.5px] leading-snug flex items-center justify-between gap-1 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-zinc-800 transition-colors"
+            >
+              <span className="inline-flex items-center gap-1.5 min-w-0">
+                <ExternalLink className="w-3 h-3 text-slate-500 dark:text-slate-400 shrink-0" />
+                <span className="truncate">Open in JivanOS</span>
+              </span>
+            </button>
+          )}
+
+          {visibleMainActions.has('removeTaskLink') && onRemoveTaskLink && (
+            <button
+              type="button"
+              onMouseEnter={() => setActiveSubmenu(null)}
+              onClick={onRemoveTaskLink}
+              className="w-full px-1.5 py-[3px] rounded-md text-[11.5px] leading-snug flex items-center justify-between gap-1 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/35 transition-colors"
+            >
+              <span className="inline-flex items-center gap-1.5 min-w-0">
+                <Unlink className="w-3 h-3 shrink-0" />
+                <span className="truncate">Remove JivanOS link</span>
+              </span>
             </button>
           )}
 

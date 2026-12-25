@@ -116,13 +116,9 @@ import {
 } from './lib/syncMerge';
 import {
   capturePendingJivanlekhCloudMigrationSync,
-  dismissLegacyCloudMigration,
   hasPendingLegacyCloudMigration,
   isLegacyJivanlekhCloudMigrated,
-  migrateLegacyJivanlekhCloudAtStartup,
-  retryLegacyCloudMigrationOnGoogleSignIn,
-  runManualLegacyCloudImport,
-} from './lib/legacyCloudMigration';
+} from './lib/legacyCloudCapture';
 import {
   MIN_SYNC_PASSPHRASE_LENGTH,
   SYNC_DECRYPT_MISMATCH_MESSAGE,
@@ -144,7 +140,6 @@ import {
   verifyAppLockPin,
 } from './lib/cryptoBackup';
 import { useDrawerSwipe } from './hooks/useDrawerSwipe';
-import { UnifiedSyncBackupCoordinator } from './components/UnifiedSyncBackupCoordinator';
 import { NOTE_COLORS, Sidebar } from './components/Sidebar';
 import {
   NoteList,
@@ -160,6 +155,13 @@ import type {
   ParsedNotesImportResult,
   UndoImportBatchResult,
 } from './lib/notesImporter';
+import { stripLinkMarkers } from './lib/linkMarker';
+
+const UnifiedSyncBackupCoordinator = lazy(() =>
+  import('./components/UnifiedSyncBackupCoordinator').then((m) => ({
+    default: m.UnifiedSyncBackupCoordinator,
+  }))
+);
 
 const NoteEditor = lazy(() =>
   import('./components/NoteEditor').then((m) => ({ default: m.NoteEditor }))
@@ -225,7 +227,6 @@ import {
   computeLocalDateKey,
   createJournalNoteItem,
 } from './lib/journalModel';
-import { migrateDayNotesToJournal } from './lib/journalMigration';
 import { getCachedMetadataIndex } from './lib/metadataIndex';
 import { createIncrementalSearchIndex } from './lib/journalSearch';
 import {
@@ -618,6 +619,8 @@ function AppWorkspace({
           initialWorkspace.settings?.appLockPin)
     )
   );
+  const appLockedRef = useRef(appLocked);
+  appLockedRef.current = appLocked;
   const [unlockPinDraft, setUnlockPinDraft] = useState('');
   const [unlockPinError, setUnlockPinError] = useState<string | null>(null);
   const [unlockVerifying, setUnlockVerifying] = useState(false);
@@ -754,6 +757,10 @@ function AppWorkspace({
     void migrationPromise
       .then(async () => {
         if (!mounted) return;
+        const { migrateLegacyJivanlekhCloudAtStartup } = await import(
+          './lib/legacyCloudMigration'
+        );
+        if (!mounted) return;
         const legacyRes = await migrateLegacyJivanlekhCloudAtStartup({
           getCurrentWorkspace: () => workspaceRef.current,
           applyMergedWorkspace: (merged) => {
@@ -803,28 +810,32 @@ function AppWorkspace({
       return;
     }
     let cancelled = false;
-    void retryLegacyCloudMigrationOnGoogleSignIn({
-      getCurrentWorkspace: () => workspaceRef.current,
-      applyMergedWorkspace: (merged) => {
-        setWorkspace(recheckUnreadableNotesInMemory(merged));
-      },
-      syncPassphrase: syncRuntimePasswordRef.current,
-      getAccessToken: () => gdriveAccessToken,
-      onSyncRulesUpdated: (rules) => {
-        syncRulesRef.current = rules;
-        setSyncRules(rules);
-      },
-      onBackupRulesUpdated: (rules) => {
-        backupRulesRef.current = rules;
-        setBackupRules(rules);
-      },
-      onProvidersUpdated: (nextProviders) => {
-        providersRef.current = nextProviders;
-        setProviders(nextProviders);
-      },
-    })
+    void import('./lib/legacyCloudMigration')
+      .then(({ retryLegacyCloudMigrationOnGoogleSignIn }) => {
+        if (cancelled) return null;
+        return retryLegacyCloudMigrationOnGoogleSignIn({
+          getCurrentWorkspace: () => workspaceRef.current,
+          applyMergedWorkspace: (merged) => {
+            setWorkspace(recheckUnreadableNotesInMemory(merged));
+          },
+          syncPassphrase: syncRuntimePasswordRef.current,
+          getAccessToken: () => gdriveAccessToken,
+          onSyncRulesUpdated: (rules) => {
+            syncRulesRef.current = rules;
+            setSyncRules(rules);
+          },
+          onBackupRulesUpdated: (rules) => {
+            backupRulesRef.current = rules;
+            setBackupRules(rules);
+          },
+          onProvidersUpdated: (nextProviders) => {
+            providersRef.current = nextProviders;
+            setProviders(nextProviders);
+          },
+        });
+      })
       .then((res) => {
-        if (!cancelled && res.notice) {
+        if (!cancelled && res?.notice) {
           setStatusNote(res.notice);
         }
       })
@@ -997,6 +1008,129 @@ function AppWorkspace({
     setDraftNote(null);
     setSelectedNoteId((cur) => (cur === activeDraft.id ? null : cur));
   }, []);
+
+  const [pendingFocusBlockLink, setPendingFocusBlockLink] = useState<{
+    noteId: string;
+    linkId?: string;
+    nonce: number;
+  } | null>(null);
+  const pendingIncomingNoteTargetRef = useRef<{
+    noteId: string;
+    linkId?: string;
+  } | null>(null);
+  const incomingFocusNonceRef = useRef(1);
+  const lastHandledIncomingKeyRef = useRef<{ key: string; ts: number }>({
+    key: '',
+    ts: 0,
+  });
+  const [shellToastMsg, setShellToastMsg] = useState<string | null>(null);
+  const shellToastTimerRef = useRef<number | null>(null);
+  const showShellToast = useCallback((msg: string) => {
+    setShellToastMsg(msg);
+    if (shellToastTimerRef.current !== null) {
+      window.clearTimeout(shellToastTimerRef.current);
+    }
+    shellToastTimerRef.current = window.setTimeout(() => {
+      shellToastTimerRef.current = null;
+      setShellToastMsg((cur) => (cur === msg ? null : cur));
+    }, 3000);
+  }, []);
+
+  const openNoteTarget = useCallback(
+    (target: { noteId: string; linkId?: string }) => {
+      const dedupeKey = `${target.noteId}|${target.linkId ?? ''}`;
+      const now = Date.now();
+      if (
+        lastHandledIncomingKeyRef.current.key === dedupeKey &&
+        now - lastHandledIncomingKeyRef.current.ts < 800
+      ) {
+        return;
+      }
+      lastHandledIncomingKeyRef.current = { key: dedupeKey, ts: now };
+
+      const currentWs = workspaceRef.current;
+      if (appLockedRef.current && currentWs.settings?.appLockEnabled) {
+        pendingIncomingNoteTargetRef.current = target;
+        return;
+      }
+
+      const found = currentWs.notes.find((n) => n.id === target.noteId);
+      if (!found) {
+        showShellToast('Note not found.');
+        return;
+      }
+      if (found.deletedAt) {
+        setActiveSection('bin');
+        setSidebarOpen(false);
+        setMobileShowEditor(false);
+        showShellToast('This note is in Trash/Bin. Restore it to view or edit.');
+        return;
+      }
+
+      discardDraftIfActive();
+      const targetWsId = found.workspaceId || DEFAULT_WORKSPACE_ID;
+      const activeWsList = (currentWs.workspaces ?? []).filter((w) => !w.deletedAt);
+      const currentWsId =
+        currentWs.settings?.activeWorkspaceId &&
+        activeWsList.some((w) => w.id === currentWs.settings.activeWorkspaceId)
+          ? currentWs.settings.activeWorkspaceId
+          : (activeWsList[0]?.id ?? DEFAULT_WORKSPACE_ID);
+      if (targetWsId !== currentWsId && activeWsList.some((w) => w.id === targetWsId)) {
+        const nowIso = new Date().toISOString();
+        setWorkspace((prev) => ({
+          ...prev,
+          settings: {
+            ...prev.settings,
+            activeWorkspaceId: targetWsId,
+            updatedAt: nowIso,
+          },
+        }));
+      }
+
+      setActiveSection('all_notes');
+      setSelectedNotebookId(null);
+      setSelectedTagName(null);
+      setSelectedColor(null);
+      setSettingsSubSection(null);
+      setSidebarOpen(false);
+      setSelectedNoteId(found.id);
+      setOpenTabNoteIds((prev) =>
+        prev.includes(found.id) ? prev : [...prev.slice(-11), found.id]
+      );
+      setMobileShowEditor(true);
+
+      if (target.linkId) {
+        incomingFocusNonceRef.current += 1;
+        setPendingFocusBlockLink({
+          noteId: found.id,
+          linkId: target.linkId,
+          nonce: incomingFocusNonceRef.current,
+        });
+      } else {
+        setPendingFocusBlockLink(null);
+      }
+    },
+    [discardDraftIfActive, showShellToast]
+  );
+
+  useEffect(() => {
+    let cancelled = false;
+    let cleanup: (() => void) | null = null;
+    void import('./lib/incomingDeepLink')
+      .then(({ registerIncomingDeepLinks }) => {
+        if (cancelled) return;
+        cleanup = registerIncomingDeepLinks((target) => {
+          openNoteTarget(target);
+        });
+      })
+      .catch(() => {
+        // Ignore deep-link bridge registration failure
+      });
+    return () => {
+      cancelled = true;
+      cleanup?.();
+    };
+  }, [openNoteTarget]);
 
   const navigateTo = useCallback(
     (next: Partial<NavSnapshot> & { activeSection: ActiveNavSection }) => {
@@ -2713,17 +2847,28 @@ function AppWorkspace({
   useEffect(() => {
     if (dayNotesMigrationRanRef.current) return;
     dayNotesMigrationRanRef.current = true;
-    const res = migrateDayNotesToJournal(workspace.notes);
-    if (
-      res.verified &&
-      (res.status === 'migrated' || res.status === 'resumed_and_migrated') &&
-      res.migratedCount > 0
-    ) {
-      setWorkspace((prev) => ({
-        ...prev,
-        notes: res.notes,
-      }));
-    }
+    let cancelled = false;
+    void import('./lib/journalMigration')
+      .then(({ migrateDayNotesToJournal }) => {
+        if (cancelled) return;
+        const res = migrateDayNotesToJournal(workspaceRef.current.notes);
+        if (
+          res.verified &&
+          (res.status === 'migrated' || res.status === 'resumed_and_migrated') &&
+          res.migratedCount > 0
+        ) {
+          setWorkspace((prev) => ({
+            ...prev,
+            notes: res.notes,
+          }));
+        }
+      })
+      .catch(() => {
+        // Non-fatal: migration can retry next launch
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [workspace.notes]);
 
   // Pause metadata & search index updates (~600ms) while editing only the active note's body
@@ -3302,10 +3447,12 @@ function AppWorkspace({
         : activeNotes.find((n) => n.id === noteId);
     if (!source || source.unreadable) return;
     const nowIso = new Date().toISOString();
+    const { taskLinks: _ignoredTaskLinks, ...sourceRest } = source;
     const copyNote: NoteItem = {
-      ...source,
+      ...sourceRest,
       id: `note_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
       title: source.title ? `${source.title} (Copy)` : 'Untitled Note (Copy)',
+      content: stripLinkMarkers(source.content || ''),
       locked: false,
       encryptedContent: null,
       revisions: [],
@@ -3330,17 +3477,21 @@ function AppWorkspace({
     );
     if (sources.length === 0) return;
     const nowIso = new Date().toISOString();
-    const copies: NoteItem[] = sources.map((source, idx) => ({
-      ...source,
-      id: `note_${Date.now()}_${idx}_${Math.random().toString(36).slice(2, 6)}`,
-      title: source.title ? `${source.title} (Copy)` : 'Untitled Note (Copy)',
-      locked: false,
-      encryptedContent: null,
-      revisions: [],
-      createdAt: nowIso,
-      updatedAt: nowIso,
-      deletedAt: null,
-    }));
+    const copies: NoteItem[] = sources.map((source, idx) => {
+      const { taskLinks: _ignoredTaskLinks, ...sourceRest } = source;
+      return {
+        ...sourceRest,
+        id: `note_${Date.now()}_${idx}_${Math.random().toString(36).slice(2, 6)}`,
+        title: source.title ? `${source.title} (Copy)` : 'Untitled Note (Copy)',
+        content: stripLinkMarkers(source.content || ''),
+        locked: false,
+        encryptedContent: null,
+        revisions: [],
+        createdAt: nowIso,
+        updatedAt: nowIso,
+        deletedAt: null,
+      };
+    });
     setWorkspace((prev) => ({
       ...prev,
       notes: [...copies, ...prev.notes],
@@ -4602,15 +4753,17 @@ function AppWorkspace({
   return (
     <AppLogoProvider logoId={workspace.settings?.appLogoId}>
     <div className="h-dvh w-full overflow-hidden flex flex-col bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100">
-      <UnifiedSyncBackupCoordinator
-        workspace={workspace}
-        syncRules={syncRules}
-        backupRules={backupRules}
-        providers={providers}
-        onTriggerSyncNow={handleTriggerSyncNow}
-        onRunScheduledBackups={handleRunScheduledBackups}
-        onWorkspacePurged={(next) => setWorkspace(next)}
-      />
+      <Suspense fallback={null}>
+        <UnifiedSyncBackupCoordinator
+          workspace={workspace}
+          syncRules={syncRules}
+          backupRules={backupRules}
+          providers={providers}
+          onTriggerSyncNow={handleTriggerSyncNow}
+          onRunScheduledBackups={handleRunScheduledBackups}
+          onWorkspacePurged={(next) => setWorkspace(next)}
+        />
+      </Suspense>
 
       {Object.keys(storageSaveErrors).length > 0 && (() => {
         const activeEntries = Object.entries(storageSaveErrors);
@@ -5118,6 +5271,9 @@ function AppWorkspace({
                 setMobileShowEditor(true);
               }}
               onImportLegacyCloudSync={async (passphrase) => {
+                const { runManualLegacyCloudImport } = await import(
+                  './lib/legacyCloudMigration'
+                );
                 const res = await runManualLegacyCloudImport({
                   getCurrentWorkspace: () => workspaceRef.current,
                   applyMergedWorkspace: (merged) => {
@@ -5160,7 +5316,11 @@ function AppWorkspace({
                 return res;
               }}
               onDismissLegacyCloudSync={() => {
-                dismissLegacyCloudMigration();
+                void import('./lib/legacyCloudMigration').then(
+                  ({ dismissLegacyCloudMigration }) => {
+                    dismissLegacyCloudMigration();
+                  }
+                );
                 setStatusNote((prev) =>
                   prev && /jivanlekh cloud/i.test(prev) ? null : prev
                 );
@@ -5710,6 +5870,16 @@ function AppWorkspace({
                     onRemoveAttachmentMeta={handleRemoveAttachmentMeta}
                     desktopHeaderPortalEl={
                       isNotesView && !focusMode ? editorHeaderSlotEl : null
+                    }
+                    jivanosOrigin={workspace.settings?.jivanosOrigin}
+                    onSaveJivanosOrigin={(origin) =>
+                      handleUpdateSettings({
+                        jivanosOrigin: origin.trim() || undefined,
+                      })
+                    }
+                    pendingFocusBlockLink={pendingFocusBlockLink}
+                    onConsumePendingFocusBlockLink={() =>
+                      setPendingFocusBlockLink(null)
                     }
                   />
                 </Suspense>
@@ -6766,6 +6936,23 @@ function AppWorkspace({
         </Suspense>
       )}
 
+      {shellToastMsg && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed bottom-4 left-1/2 -translate-x-1/2 z-[120] max-w-sm rounded-xl bg-slate-900 dark:bg-slate-800 text-white px-4 py-2.5 text-xs font-medium shadow-lg border border-slate-700/70 flex items-center gap-3"
+        >
+          <span>{shellToastMsg}</span>
+          <button
+            type="button"
+            onClick={() => setShellToastMsg(null)}
+            className="text-slate-300 hover:text-white text-xs font-semibold"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+
       {/* Local App Lock Screen Overlay */}
       {appLocked && workspace.settings?.appLockEnabled && (
         <div className="fixed inset-0 z-50 bg-slate-950/92 flex items-center justify-center p-4">
@@ -6795,9 +6982,15 @@ function AppWorkspace({
                   }
                 }
                 if (matched) {
+                  appLockedRef.current = false;
                   setAppLocked(false);
                   setUnlockPinDraft('');
                   setUnlockPinError(null);
+                  const queued = pendingIncomingNoteTargetRef.current;
+                  if (queued) {
+                    pendingIncomingNoteTargetRef.current = null;
+                    window.setTimeout(() => openNoteTarget(queued), 0);
+                  }
                 } else {
                   setUnlockPinError('Incorrect App Lock PIN.');
                 }

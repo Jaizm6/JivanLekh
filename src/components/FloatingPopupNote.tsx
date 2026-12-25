@@ -16,6 +16,7 @@ import {
 import { formatDate } from '../lib/dateFormat';
 import type { NoteItem } from '../types/jivanlekh';
 import { stripInlineFormatting } from '../lib/inlineRichText';
+import { stripLinkMarkers } from '../lib/linkMarker';
 import {
   clearStorageFailure,
   reportStorageFailure,
@@ -92,7 +93,7 @@ export function exportNoteAsShareCardPng(options: {
   const padIn = 40;
   const contentWidth = width - (padOut + padIn) * 2;
 
-  const cleanLines = plainContent
+  const cleanLines = stripLinkMarkers(plainContent)
     .replace(/\r\n/g, '\n')
     .split('\n')
     .map((l) => l.trim())
@@ -283,7 +284,7 @@ export function FloatingPopupNote({
         if (!q) return true;
         return (
           (n.title || 'Untitled').toLowerCase().includes(q) ||
-          stripInlineFormatting(n.content || '').toLowerCase().includes(q)
+          stripLinkMarkers(stripInlineFormatting(n.content || '')).toLowerCase().includes(q)
         );
       })
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
@@ -298,11 +299,13 @@ export function FloatingPopupNote({
 
   const activeRefPlain = useMemo(() => {
     if (!activeRefNote) return '';
-    return stripInlineFormatting(
-      (activeRefNote.content || '')
-        .replace(/:::sketch\b[\s\S]*?:::/gi, '[Vector Sketch]')
-        .replace(/:::voice\b[\s\S]*?:::/gi, '[Voice Memo]')
-        .replace(/:::video\b[\s\S]*?:::/gi, '[Embedded Video]')
+    return stripLinkMarkers(
+      stripInlineFormatting(
+        (activeRefNote.content || '')
+          .replace(/:::sketch\b[\s\S]*?:::/gi, '[Vector Sketch]')
+          .replace(/:::voice\b[\s\S]*?:::/gi, '[Voice Memo]')
+          .replace(/:::video\b[\s\S]*?:::/gi, '[Embedded Video]')
+      )
     )
       .replace(/<!--[\s\S]*?-->/g, '')
       .trim();

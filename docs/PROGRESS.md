@@ -1,18 +1,21 @@
-# HOTFIX L1 Progress — JivanLekh Task Links
+# HOTFIX L2 Progress — JivanLekh Task Links (Transport C)
 
-## STEP 0 — DISCOVER
-1. **Note storage & IDs**: Notes are stored in local IndexedDB/localStorage workspace snapshots (`src/lib/storage.ts`, `NoteItem` in `src/types/jivanlekh.ts`) with a stable string `note.id` (`note_<id>`) and optional `deletedAt` tombstones; optional cloud sync mirrors `NoteItem` under `/users/{userId}/notes/{noteId}` (`firebase-blueprint.json` / `firestore.rules`).
-2. **Block storage & IDs**: Block content is stored inside `note.content` as Markdown and parsed into `EditorBlock[]` by `parseMarkdownToBlocks()` / `serializeBlocksToMarkdown()` (`src/components/BlockEditor.tsx`); currently `EditorBlock.id` (`makeId()`, `b_...`) is ephemeral in memory per parse and is not persisted across reloads or moves (needs an additive persisted ID / anchor mechanism once `INTEGRATIONS.md` confirms `subRefId` / `taskRef` rules).
-3. **Existing checkbox / todo syntax**: Notes support Markdown task lists (`- [ ] ...`, `- [x] ...`, `1. [ ] ...`, `☐/☑`), expense checklists (`:::expense`), and indented child items stored as leading indentation on serialized Markdown lines (`BlockEditor.tsx` & `src/lib/pastePipeline.ts`).
-4. **Transport (N+18) — BLOCKED**: `docs/INTEGRATIONS.md` from the JivanOS repo (created in HOTFIX N+18) is not present in this repository and the JivanOS repository is unreachable in this isolated container (`/app/applet`). Exact transport choice (A same storage, B shared backend, or C URL handoff), intake schema & validation contract fixtures, N+13 deep link URL format, status sync subscription channel, and `updateFromExternal` / `unlink` contracts cannot be verified.
-5. **Dev rules fallback**: This repo has no `docs/DEV_RULES.md` (and JivanOS `docs/DEV_RULES.md` is unreachable), so changes follow `GEMINI_RULES.md` (dates `DD-MM-YYYY`, `vitest` + `jsdom` + `fake-indexeddb`, `tsc --noEmit`, `npm run build`, bundle ceiling `702,971` B, zero silent catches, mobile-first `>= 44 px` touch targets).
+## Status (25-12-2026)
+- **Contract Saved**: Saved verbatim JivanOS external intake v1 contract in `docs/INTEGRATIONS_JIVANOS.md`.
+- **Completed**:
+  - Added stable block markers (`<!--jl:lk_[a-z0-9]{10}-->`) in `src/lib/linkMarker.ts` and `NoteItem.taskLinks` + `WorkspaceSettings.jivanosOrigin` in `src/types/jivanlekh.ts` (zero-dependency helpers kept out of the main bundle hot path).
+  - Updated `BlockEditor.tsx` to preserve/deduplicate `linkId` across text edits, checkbox toggles, reorders, turn-into, and undo/redo; drop `linkId` on block split/clone/duplicate/paste/non-linkable blocks; render isolated memoized `JivanosTaskChip` (`"In JivanOS · Sent · DD-MM-YYYY"`); and support `/jivanos` slash command and `BlockActionMenu` actions.
+  - Added lazy-loaded Transport C handoff module (`src/lib/jivanosLink.ts`) and bottom sheet (`src/components/JivanosSendSheet.tsx`) supporting Task & Event payloads, UTF-8 `base64url`, `4096`-character query limit warnings + `"Remove notes"` / `"Trim checklist"` recovery, inline origin configuration, `"Open in JivanOS"` (`?open=source:...`), and explicit local-only unlink confirmation.
+  - Added `Settings → General & Behaviour → JivanOS Integration` (`SettingsView.tsx`) with strict `https://` / `http://localhost[:port]` origin validation, Save, Clear, and Test link.
+  - Stripped `<!--jl:lk_...-->` markers across all non-editor readers, previews, metadata index, search, BigNote stats, paste pipeline, Share PNG, Trash/Bin view, and Markdown/MDZ exports while keeping raw JSON & encrypted backups lossless.
+  - Wired sync merge (`mergeTaskLinks` per `linkId`, newer `updatedAt` wins, `jivanosOrigin` synced) in `src/lib/syncMerge.ts`.
+  - Added deep-link return handling (`?note=<id>&block=<linkId>` and `jivanlekh://open?note=<id>&block=<linkId>`) in `src/lib/incomingDeepLink.ts` + `src/App.tsx` (URL param cleanup via `history.replaceState`, 800 ms dedupe, App Lock queuing, Trash/Bin toast, missing note toast, cross-workspace switch).
+  - Configured native protocol handling in Electron (`electron/main.cjs`, `electron/preload.cjs`, `electron/deepLinkHelpers.cjs`, `electron-builder.yml`) and Capacitor/Android (`@capacitor/app` listener + AndroidManifest intent filter step in `.github/workflows/build-native-apps.yml`).
+  - Left existing `ReminderItem`, `RemindersView`, and JivanLekh notification scheduling completely untouched.
+- **Note on Raw Markdown Mode**:
+  - Toggling into Raw Markdown mode intentionally displays `<!--jl:lk_xxxxxxxxxx-->` trailing comments inline so markers remain lossless, standard, editable Markdown without separate hidden files.
 
-## Status (24-12-2026)
-- Completed **STEP 0 (Discovery)** and **PROCESS (a) Golden-master tests** (`src/lib/__tests__/noteGoldenMasterL1.test.tsx`) covering note create, edit, move across notebooks, soft-delete/restore, and `BlockEditor` checkbox/paragraph parsing, editing, block move/reorder, delete, and rendering.
-- **STOPPED before implementing unverified JivanOS integration contracts** to avoid inventing incompatible payload schemas, URL formats, or storage transports without JivanOS `docs/INTEGRATIONS.md`.
-
-## Device-Only Unverified Items (Pending N+18 / N+13 Verification on Real Device)
-- Create a task from a real note on the phone (`Send to JivanOS as task` sheet -> JivanOS intake -> linked chip renders in note).
-- Tap the task link chip in JivanLekh to open JivanOS at the exact task and navigate back to the exact note and block.
-- Notification tap in JivanOS -> task -> source note chip -> exact highlighted block in JivanLekh round trip (cold start, background, foreground).
-- Installed PWA vs mobile/desktop browser deep-link handling parity.
+## Device-Only Unverified Items (Manual Verification Required on Target Hardware)
+- **Live browser / PWA round trip with JivanOS**: Send a task/event from a real note to the deployed/local JivanOS app, save it in JivanOS, tap the source chip back in JivanOS, and verify JivanLekh opens to the exact note and scrolls/highlights the linked block (also verify while App Lock is enabled).
+- **Android APK/AAB deep link (`jivanlekh://open`)**: Build via CI workflow, install on an Android device alongside JivanOS, and test tapping `"Back to note"` from JivanOS on cold start, background resume, and foreground.
+- **Electron desktop shells (Windows / Linux / macOS)**: Build desktop installers and verify `jivanlekh://` OS protocol registration (single-instance `second-instance` on Windows/Linux and `open-url` on macOS) plus `shell.openExternal` handoff to JivanOS.

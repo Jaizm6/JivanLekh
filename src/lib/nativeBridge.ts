@@ -21,6 +21,9 @@ export interface JivanOSNativeBridge {
     mimeType?: string;
     mode?: string;
   }) => Promise<boolean> | boolean;
+  openExternalUrl?: (url: string) => Promise<boolean> | boolean;
+  consumeIncomingLink?: () => Promise<string | null>;
+  onIncomingLink?: (cb: (url: string) => void) => () => void;
   getPlatformInfo?: () => Promise<{
     shell: string;
     platform: string;

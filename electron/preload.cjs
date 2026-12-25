@@ -9,6 +9,16 @@ contextBridge.exposeInMainWorld('JivanOSBridge', {
   pinNoteNotification: (payload) => ipcRenderer.invoke('jivanos:pin-note', payload),
   unpinNoteNotification: (noteId) => ipcRenderer.invoke('jivanos:unpin-note', noteId),
   openExternalPdf: (payload) => ipcRenderer.invoke('jivanos:open-external-pdf', payload),
+  openExternalUrl: (url) => ipcRenderer.invoke('jivanos:open-external-url', url),
+  consumeIncomingLink: () => ipcRenderer.invoke('jivanos:consume-incoming-link'),
+  onIncomingLink: (callback) => {
+    if (typeof callback !== 'function') return () => {};
+    const handler = (_event, url) => callback(url);
+    ipcRenderer.on('jivanos:incoming-link', handler);
+    return () => {
+      ipcRenderer.removeListener('jivanos:incoming-link', handler);
+    };
+  },
   getPlatformInfo: () => ipcRenderer.invoke('jivanos:get-platform-info'),
   startGoogleOAuth: (payload) => ipcRenderer.invoke('jivanos:google-oauth', payload),
   onBeforeQuit: (callback) => {

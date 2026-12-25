@@ -7,6 +7,7 @@
  */
 
 export const BIG_NOTE_THRESHOLD_BYTES = 64 * 1024; // 64 KB
+import { stripLinkMarkers } from './linkMarker';
 
 export interface BigNoteAnalysis {
   byteLength: number;
@@ -46,14 +47,15 @@ export function isBigNoteContent(text: string): boolean {
 }
 
 export function analyzeNoteTextSync(text: string): BigNoteAnalysis {
-  const byteLength = estimateUtf8Bytes(text);
-  const charCount = text.length;
+  const cleanText = stripLinkMarkers(text);
+  const byteLength = estimateUtf8Bytes(cleanText);
+  const charCount = cleanText.length;
   let lineCount = charCount > 0 ? 1 : 0;
   let wordCount = 0;
   let inWord = false;
 
   for (let i = 0; i < charCount; i++) {
-    const ch = text.charCodeAt(i);
+    const ch = cleanText.charCodeAt(i);
     if (ch === 10) lineCount += 1;
     const isSpace = ch === 32 || ch === 9 || ch === 10 || ch === 13;
     if (isSpace) {
@@ -65,7 +67,7 @@ export function analyzeNoteTextSync(text: string): BigNoteAnalysis {
   }
 
   const readingMinutes = wordCount > 0 ? Math.max(1, Math.ceil(wordCount / 220)) : 0;
-  const preview = text
+  const preview = cleanText
     .slice(0, 320)
     .replace(/\s+/g, ' ')
     .trim()
@@ -86,7 +88,8 @@ const BIG_NOTE_WORKER_SOURCE = `
 self.onmessage = function(ev) {
   var msg = ev.data || {};
   var id = msg.id;
-  var text = typeof msg.text === 'string' ? msg.text : '';
+  var rawText = typeof msg.text === 'string' ? msg.text : '';
+  var text = rawText.indexOf('<!--jl:') !== -1 ? rawText.replace(/[ \\t]*<!--jl:lk_[a-z0-9]{10}-->/g, '') : rawText;
   if (msg.type === 'analyze') {
     var charCount = text.length;
     var byteLength = 0;

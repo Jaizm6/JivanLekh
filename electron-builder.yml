@@ -12,6 +12,10 @@ files:
   - "!node_modules/**/*"
 extraMetadata:
   main: electron/main.cjs
+protocols:
+  - name: JivanLekh
+    schemes:
+      - jivanlekh
 
 win:
   icon: public/assets/aistudio/JivanLekh-Orange-Cream_27525b69.png

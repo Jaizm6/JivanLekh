@@ -1069,3 +1069,32 @@
   - `src/lib/__tests__/pasteFlickerPart2c2.perf.test.tsx`
   - `docs/BUILD_LOG.md`
 
+## 25-12-2026 — HOTFIX L2 — Send a note line to JivanOS as a linked task (Transport C)
+- **What changed**:
+  - Saved verbatim Transport C contract in `docs/INTEGRATIONS_JIVANOS.md` and added `TaskLinkV1`, `NoteItem.taskLinks`, and `WorkspaceSettings.jivanosOrigin` in `src/types/jivanlekh.ts` (zero task/reminder/notification engine added; existing `ReminderItem`/`RemindersView`/notification code left untouched).
+  - Created `src/lib/linkMarker.ts` (10-char `lk_[a-z0-9]{10}` IDs, trailing HTML comment marker parsing/serialization, incoming URL parser) and lazy `src/lib/jivanosLink.ts` (`buildPayload`, UTF-8 `encodeBase64Url`/`decodeBase64Url`, `encodeHandoffUrl` with `4096`-char limit check, allow-listed `returnUrl` with `jivanlekh://open` fallback, `buildOpenInJivanosUrl`, strict `https://`/`http://localhost` validation, external URL opening via `JivanOSBridge.openExternalUrl` or safe anchor).
+  - Added `JivanosTaskChip.tsx` (`"In JivanOS · Sent [· DD-MM-YYYY]"`), `JivanosSendSheet.tsx` (Task/Event switch, `DateInputDDMMYYYY`, indented sub-checklist preview max 50 items, overflow warning + `"Remove notes"` / `"Trim checklist"`, inline origin save, `"Open in JivanOS"`, explicit local-only remove confirmation), `/jivanos` slash command & `BlockActionMenu` entries, and Settings `JivanOS Integration` card (`SettingsView.tsx`).
+  - Wired `BlockEditor.tsx` (`linkId` preservation/deduplication, clearing on split/clone/paste/non-linkable blocks, memoized `BlockRow` isolation, `scrollAndHighlightBlockByLinkId`) and `NoteEditor.tsx` (create/resend/open/remove flows, `pendingFocusBlockLink`, Share PNG/copy/export marker stripping).
+  - Stripped `<!--jl:lk_...-->` markers across non-editor paths (`stripInlineFormatting.ts`, `pastePipeline.ts`, `metadataIndex.ts`, `journalModel.ts`, `searchWorkerClient.ts`, `journalSearch.ts`, `bigNoteWorker.ts`, `NoteList.tsx`, `TrashBinView.tsx`, `FloatingPopupNote.tsx`, `backupExportImport.ts` Markdown/MDZ exports) while keeping JSON & encrypted backups lossless and wiring `mergeTaskLinks` in `syncMerge.ts`.
+  - Added lazy-loaded `src/lib/incomingDeepLink.ts` + `App.tsx` deep-link queue/dedupe/Bin/App Lock/duplicate-note handling (plus `legacyCloudCapture.ts` & lazy `UnifiedSyncBackupCoordinator` / `journalMigration` to stay under the main-bundle guard) and native scheme wiring across Electron (`electron/main.cjs`, `preload.cjs`, `deepLinkHelpers.cjs`, `electron-builder.yml`) and Capacitor/Android (`@capacitor/app@7.1.2`, `.github/workflows/build-native-apps.yml`).
+- **Verification**:
+  - `npm test` (`vitest.config.ts`): `40/40` files (`281/281` tests) passed, including `noteGoldenMasterL1.test.tsx` (`3/3`) and `jivanosTaskLinksL2.test.tsx` (`15/15`)
+  - `npm run test:perf` (`vitest.perf.config.ts`): `6/6` files (`24/24` tests) passed
+  - `npm run lint` (`tsc --noEmit`): ok (`0` errors)
+  - `npm run build` (`vite build`): ok (`dist/assets/index-pX_YjwVx.js` = `443,000` B minified; unminified dev `compile_applet` build = `695,820` B `<= 702,971` B ceiling)
+  - `npm audit --omit=dev`: `0` vulnerabilities
+  - Hygiene grep (`window.alert`/`window.open`, `backdrop-blur`, `console.log(`, `TODO`/`FIXME` on L2 files): clean
+- **NOT DONE**: Real-device Android APK, Windows/Linux/macOS Electron protocol registration, and live cross-app JivanOS Transport C round-trip tests (device-only; listed in `docs/PROGRESS.md`).
+- **Files touched**:
+  - `docs/INTEGRATIONS_JIVANOS.md`
+  - `docs/PROGRESS.md`
+  - `docs/BUILD_LOG.md`
+  - `package.json`, `package-lock.json`, `THIRD_PARTY_NOTICES.md`, `src/lib/thirdPartyNotices.ts`
+  - `src/types/jivanlekh.ts`, `src/index.css`
+  - `src/lib/linkMarker.ts`, `src/lib/jivanosLink.ts`, `src/lib/incomingDeepLink.ts`, `src/lib/legacyCloudCapture.ts`, `src/lib/legacyCloudMigration.ts`, `src/lib/nativeBridge.ts`
+  - `src/components/blocks/JivanosTaskChip.tsx`, `src/components/blocks/BlockActionMenu.tsx`, `src/components/JivanosSendSheet.tsx`, `src/components/BlockEditor.tsx`, `src/components/NoteEditor.tsx`, `src/components/SettingsView.tsx`, `src/components/NoteList.tsx`, `src/components/FloatingPopupNote.tsx`, `src/components/TrashBinView.tsx`, `src/App.tsx`
+  - `src/lib/stripInlineFormatting.ts`, `src/lib/inlineRichText.ts`, `src/lib/pastePipeline.ts`, `src/lib/journalModel.ts`, `src/lib/metadataIndex.ts`, `src/lib/searchWorkerClient.ts`, `src/lib/journalSearch.ts`, `src/lib/bigNoteWorker.ts`, `src/lib/backupExportImport.ts`, `src/lib/syncMerge.ts`
+  - `electron/deepLinkHelpers.cjs`, `electron/main.cjs`, `electron/preload.cjs`, `electron-builder.yml`, `.github/workflows/build-native-apps.yml`
+  - `src/lib/__tests__/noteGoldenMasterL1.test.tsx`, `src/lib/__tests__/jivanosTaskLinksL2.test.tsx`
+
+

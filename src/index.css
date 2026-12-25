@@ -719,12 +719,15 @@ html[data-jl-theme]:not([data-jl-theme="light-default"]):not([data-jl-theme="dar
 .dark [data-block-bg="red"] { background-color: rgba(224, 62, 62, 0.2); }
 
 @keyframes jl-block-flash {
-  0% { opacity: 0.45; transform: scale(0.99); }
-  100% { opacity: 1; transform: scale(1); }
+  0% { opacity: 0.45; transform: scale(0.99); background-color: rgba(14, 165, 233, 0.16); }
+  55% { opacity: 1; transform: scale(1); background-color: rgba(14, 165, 233, 0.14); }
+  100% { opacity: 1; transform: scale(1); background-color: rgba(14, 165, 233, 0.04); }
 }
 
 .jl-block-anchor-flash {
-  animation: jl-block-flash 260ms var(--jl-ease-edge-clamped);
+  animation: jl-block-flash 1500ms var(--jl-ease-edge-clamped) forwards;
+  outline: 2px solid rgba(14, 165, 233, 0.55);
+  outline-offset: 2px;
 }
 
 /* Material 3 Smooth Touch/Click Expanding Ripple Glow for Note List Rows */
@@ -1694,7 +1697,8 @@ html[data-perf="lite"] [data-jl-completion-burst="true"] {
   }
 
   .jl-indeterminate-bar,
-  .jl-float-gentle {
+  .jl-float-gentle,
+  .jl-block-anchor-flash {
     animation: none !important;
   }
 

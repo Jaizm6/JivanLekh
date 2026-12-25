@@ -13,6 +13,14 @@ export interface ThirdPartyNoticeEntry {
 
 export const THIRD_PARTY_NOTICES: ThirdPartyNoticeEntry[] = [
   {
+    "name": "@capacitor/app",
+    "version": "7.1.2",
+    "license": "MIT",
+    "copyright": "Copyright 2020-present Ionic",
+    "repository": "https://github.com/ionic-team/capacitor-plugins",
+    "direct": true
+  },
+  {
     "name": "@fontsource/caveat",
     "version": "5.3.1",
     "license": "OFL-1.1",

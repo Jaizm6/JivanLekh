@@ -9,6 +9,7 @@ import {
   parseSafeFontSize,
   sanitizeHref,
 } from './inlineRichText';
+import { stripLinkMarkers } from './linkMarker';
 
 export const ASYNC_PASTE_THRESHOLD_BYTES = 20 * 1024;
 export const PASTE_PARSE_SLICE_MAX_LINES = 180;
@@ -704,6 +705,27 @@ function stepPlainParser(state: PlainParserState): void {
   state.i += 1;
 }
 
+function stripLinkMarkersFromPasteBlocks(blocks: PasteBlock[]): void {
+  for (let i = 0; i < blocks.length; i++) {
+    const b = blocks[i];
+    if (b.text && b.text.includes('<!--jl:')) {
+      b.text = stripLinkMarkers(b.text);
+    }
+    if (b.expenseRows) {
+      for (let r = 0; r < b.expenseRows.length; r++) {
+        if (b.expenseRows[r].text && b.expenseRows[r].text.includes('<!--jl:')) {
+          b.expenseRows[r] = { ...b.expenseRows[r], text: stripLinkMarkers(b.expenseRows[r].text) };
+        }
+      }
+    }
+    if (b.rows) {
+      b.rows = b.rows.map((row) =>
+        row.map((cell) => (cell && cell.includes('<!--jl:') ? stripLinkMarkers(cell) : cell))
+      );
+    }
+  }
+}
+
 function finalizePlainResult(
   state: PlainParserState,
   formats: string[],
@@ -713,6 +735,7 @@ function finalizePlainResult(
   chunks: number
 ): PasteParseResult {
   flushPendingExpense(state);
+  stripLinkMarkersFromPasteBlocks(state.blocks);
   return {
     blocks: state.blocks,
     source: state.blocks.length > 0 ? 'plain' : 'empty',
@@ -1362,6 +1385,7 @@ export function parseHtmlToPasteBlocks(
   }
   flushInline();
   flushExpense();
+  stripLinkMarkersFromPasteBlocks(blocks);
 
   const parseMs = performance.now() - t0;
   lineCounts.total = blocks.length;

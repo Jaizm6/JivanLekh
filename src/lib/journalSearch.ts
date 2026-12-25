@@ -10,6 +10,7 @@
 import type { NoteItem } from '../types/jivanlekh';
 import { formatDate } from './dateFormat';
 import { resolveNoteDateKey } from './journalModel';
+import { stripLinkMarkers } from './linkMarker';
 
 interface IndexedDoc {
   id: string;
@@ -44,7 +45,7 @@ function toIndexedDoc(note: NoteItem): IndexedDoc {
     id: note.id,
     kind,
     titleLower: (note.title || '').toLowerCase(),
-    bodyLower: locked ? '' : (note.content || '').toLowerCase(),
+    bodyLower: locked ? '' : stripLinkMarkers(note.content || '').toLowerCase(),
     tagsLower: Array.isArray(note.tags) ? note.tags.join(' ').toLowerCase() : '',
     dateLower: `${dateKey} ${displayDate}`.toLowerCase(),
     entryTypeLower: kind === 'journal' ? (note.entryType ?? 'journal') : '',

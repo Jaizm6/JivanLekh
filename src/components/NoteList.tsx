@@ -49,6 +49,7 @@ import {
 } from '../lib/notebookIcons';
 import { NotebookCoverArt } from '../lib/notebookCovers';
 import { stripInlineFormatting } from '../lib/stripInlineFormatting';
+import { stripLinkMarkers } from '../lib/linkMarker';
 import {
   formatLocalIsoDate,
   getTagCountCaseInsensitive,
@@ -129,8 +130,9 @@ export function buildNotePreviewSnippet(content: string): string {
     cleanedFences.indexOf('$') !== -1;
 
   const baseText = needsRichStrip
-    ? stripInlineFormatting(cleanedFences)
+    ? stripLinkMarkers(stripInlineFormatting(cleanedFences))
         .replace(/<!--[\s\S]*?-->/g, ' ')
+        .replace(/[ \t]*<!--jl:lk_[a-z0-9]*$/g, '')
         .replace(/:::[\w-]+[^\n]*|:::|```[\w-]*|\$\$/g, ' ')
     : hasFence
       ? cleanedFences.replace(/:::[\w-]+[^\n]*|:::/g, ' ')
@@ -1929,7 +1931,7 @@ export const NoteList = React.memo(function NoteList({
       if (q) {
         const hitTitle = (n.title || '').toLowerCase().includes(q);
         const hitBody =
-          !n.locked && !n.unreadable && (n.content || '').toLowerCase().includes(q);
+          !n.locked && !n.unreadable && stripLinkMarkers(n.content || '').toLowerCase().includes(q);
         const hitTag = n.tags.some((t) => t.toLowerCase().includes(q));
         const hitJournalMeta =
           n.kind === 'journal' &&

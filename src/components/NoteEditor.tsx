@@ -97,6 +97,7 @@ import type {
   NoteItem,
   NotePaperStyle,
   TagItem,
+  TaskLinkV1,
   WorkspaceSettings,
 } from '../types/jivanlekh';
 import type { ShareCardThemeId } from './FloatingPopupNote';
@@ -129,6 +130,15 @@ const FloatingPopupNote = lazy(() =>
 const BlockEditor = lazy(() =>
   import('./BlockEditor').then((m) => ({ default: m.BlockEditor }))
 );
+const JivanosSendSheet = lazy(() =>
+  import('./JivanosSendSheet').then((m) => ({ default: m.JivanosSendSheet }))
+);
+import type { JivanosSendSheetTarget } from './JivanosSendSheet';
+import {
+  generateLinkId,
+  isValidLinkId,
+  stripLinkMarkers,
+} from '../lib/linkMarker';
 import { resolveTagColorPreset, TagIconBadge } from '../lib/notebookIcons';
 import { NotebookCoverArt } from '../lib/notebookCovers';
 import { NOTE_COLORS } from './Sidebar';
@@ -316,6 +326,14 @@ interface Props {
   onRemoveAttachmentMeta: (attId: string) => void;
   onRegisterFlush?: (flushFn: (() => void) | null) => void;
   desktopHeaderPortalEl?: HTMLElement | null;
+  jivanosOrigin?: string;
+  onSaveJivanosOrigin?: (origin: string) => void;
+  pendingFocusBlockLink?: {
+    noteId: string;
+    linkId?: string;
+    nonce: number;
+  } | null;
+  onConsumePendingFocusBlockLink?: () => void;
 }
 
 interface TocHeading {
@@ -566,6 +584,10 @@ export const NoteEditor = React.memo(function NoteEditor({
   onRemoveAttachmentMeta,
   onRegisterFlush,
   desktopHeaderPortalEl = null,
+  jivanosOrigin,
+  onSaveJivanosOrigin,
+  pendingFocusBlockLink = null,
+  onConsumePendingFocusBlockLink,
 }: Props) {
   const [isDesktopViewport, setIsDesktopViewport] = useState(() =>
     typeof window !== 'undefined'
@@ -632,6 +654,9 @@ export const NoteEditor = React.memo(function NoteEditor({
   } | null>(null);
   const [sessionFilesRef] = useState(() => new Map<string, File>());
   const [headerToastMsg, setHeaderToastMsg] = useState<string | null>(null);
+  const [jivanosSendTarget, setJivanosSendTarget] =
+    useState<JivanosSendSheetTarget | null>(null);
+  const lastHandledFocusNonceRef = useRef<number | null>(null);
   const [shareCardTheme, setShareCardTheme] =
     useState<ShareCardThemeId>('warm_paper');
   const [activeToolbarMenu, setActiveToolbarMenu] = useState<{
@@ -970,22 +995,24 @@ export const NoteEditor = React.memo(function NoteEditor({
 
   const plainBody = useMemo(
     () =>
-      stripInlineFormatting(
-        scanBody
-          .replace(/:::sketch\b[\s\S]*?:::/gi, ' ')
-          .replace(/:::voice\b[\s\S]*?:::/gi, ' ')
-          .replace(/:::video\b[\s\S]*?:::/gi, ' ')
-          .replace(/:::mindmap\b[\s\S]*?:::/gi, ' ')
-          .replace(/:::chart\b[\s\S]*?:::/gi, ' ')
-          .replace(/:::include\b[\s\S]*?:::/gi, ' ')
-          .replace(/:::tabs\b[\s\S]*?:::/gi, ' ')
-          .replace(/:::canvas\b[\s\S]*?:::/gi, ' ')
-          .replace(/:::network\b[\s\S]*?:::/gi, ' ')
-          .replace(/:::toc\b[\s\S]*?:::/gi, ' ')
-          .replace(/:::bookmark\b[\s\S]*?:::/gi, ' ')
-          .replace(/:::embed\b[\s\S]*?:::/gi, ' ')
-          .replace(/:::mermaid\b[\s\S]*?:::/gi, ' ')
-          .replace(/:::pdf\b[\s\S]*?:::/gi, ' ')
+      stripLinkMarkers(
+        stripInlineFormatting(
+          scanBody
+            .replace(/:::sketch\b[\s\S]*?:::/gi, ' ')
+            .replace(/:::voice\b[\s\S]*?:::/gi, ' ')
+            .replace(/:::video\b[\s\S]*?:::/gi, ' ')
+            .replace(/:::mindmap\b[\s\S]*?:::/gi, ' ')
+            .replace(/:::chart\b[\s\S]*?:::/gi, ' ')
+            .replace(/:::include\b[\s\S]*?:::/gi, ' ')
+            .replace(/:::tabs\b[\s\S]*?:::/gi, ' ')
+            .replace(/:::canvas\b[\s\S]*?:::/gi, ' ')
+            .replace(/:::network\b[\s\S]*?:::/gi, ' ')
+            .replace(/:::toc\b[\s\S]*?:::/gi, ' ')
+            .replace(/:::bookmark\b[\s\S]*?:::/gi, ' ')
+            .replace(/:::embed\b[\s\S]*?:::/gi, ' ')
+            .replace(/:::mermaid\b[\s\S]*?:::/gi, ' ')
+            .replace(/:::pdf\b[\s\S]*?:::/gi, ' ')
+        )
       ),
     [scanBody]
   );
@@ -1365,6 +1392,152 @@ export const NoteEditor = React.memo(function NoteEditor({
         ? !editUnlockedIds[note.id]
         : Boolean(manualReadOnlyIds[note.id]))
     : true;
+  const canSendToJivanos = Boolean(note && !isLockedHidden && !note.deletedAt);
+
+  useEffect(() => {
+    if (
+      !pendingFocusBlockLink ||
+      !note ||
+      pendingFocusBlockLink.noteId !== note.id
+    ) {
+      return;
+    }
+    if (isLockedHidden) {
+      setLockPromptMode((cur) => cur ?? 'unlock');
+      return;
+    }
+    if (pendingFocusBlockLink.linkId && editorMode !== 'blocks') {
+      setEditorMode('blocks');
+      return;
+    }
+    if (lastHandledFocusNonceRef.current === pendingFocusBlockLink.nonce) {
+      return;
+    }
+    let cancelled = false;
+    const tryFocus = (attempt: number) => {
+      if (cancelled) return;
+      const handle = blockEditorRef.current;
+      if (!handle && attempt < 24) {
+        window.requestAnimationFrame(() => tryFocus(attempt + 1));
+        return;
+      }
+      lastHandledFocusNonceRef.current = pendingFocusBlockLink.nonce;
+      if (pendingFocusBlockLink.linkId) {
+        const found =
+          handle?.scrollAndHighlightBlockByLinkId(
+            pendingFocusBlockLink.linkId
+          ) ?? false;
+        if (!found) {
+          showBriefToast('Task block not found; opened note');
+        }
+      }
+      onConsumePendingFocusBlockLink?.();
+    };
+    const raf = window.requestAnimationFrame(() => tryFocus(0));
+    return () => {
+      cancelled = true;
+      window.cancelAnimationFrame(raf);
+    };
+  }, [
+    pendingFocusBlockLink,
+    note?.id,
+    isLockedHidden,
+    editorMode,
+    onConsumePendingFocusBlockLink,
+  ]);
+
+  const handleRequestSendToJivanos = useCallback(
+    (blockId: string) => {
+      if (!note) return;
+      if (isLockedHidden) {
+        showBriefToast('Unlock this note before sending to JivanOS');
+        return;
+      }
+      if (note.deletedAt) {
+        showBriefToast('Restore this note from Bin before sending to JivanOS');
+        return;
+      }
+      const info = blockEditorRef.current?.getBlockTargetInfo(blockId);
+      if (!info) {
+        showBriefToast('This block cannot be linked to JivanOS');
+        return;
+      }
+      const linkId =
+        info.linkId && isValidLinkId(info.linkId)
+          ? info.linkId
+          : generateLinkId();
+      const existingTaskLink = note.taskLinks?.[linkId];
+      setJivanosSendTarget({
+        noteId: note.id,
+        noteTitle: note.title || 'Untitled Note',
+        blockId: info.blockId,
+        blockIndex: info.blockIndex,
+        linkId,
+        initialTitle: info.text,
+        initialChecklist: info.checklist,
+        existingTaskLink,
+      });
+    },
+    [note, isLockedHidden]
+  );
+
+  const handleCommitTaskLink = useCallback(
+    (params: { blockId: string; linkId: string; taskLink: TaskLinkV1 }) => {
+      if (!note) return;
+      blockEditorRef.current?.setBlockLinkId(params.blockId, params.linkId);
+      onUpdateNote(note.id, {
+        taskLinks: {
+          ...(note.taskLinks || {}),
+          [params.linkId]: params.taskLink,
+        },
+      });
+    },
+    [note, onUpdateNote]
+  );
+
+  const handleRemoveTaskLink = useCallback(
+    (blockId: string, linkId: string) => {
+      if (!note) return;
+      blockEditorRef.current?.setBlockLinkId(blockId, undefined);
+      const nextLinks = { ...(note.taskLinks || {}) };
+      delete nextLinks[linkId];
+      onUpdateNote(note.id, {
+        taskLinks: Object.keys(nextLinks).length > 0 ? nextLinks : undefined,
+      });
+    },
+    [note, onUpdateNote]
+  );
+
+  const handleOpenInJivanosFromBlock = useCallback(
+    async (linkId: string) => {
+      if (!note) return;
+      const existing = note.taskLinks?.[linkId];
+      if (!existing) {
+        showBriefToast('Link metadata not found in this note');
+        return;
+      }
+      const {
+        validateJivanosOrigin,
+        buildOpenInJivanosUrl,
+        openExternalHandoffUrl,
+      } = await import('../lib/jivanosLink');
+      const originCheck = validateJivanosOrigin(jivanosOrigin);
+      if (!originCheck.ok) {
+        showBriefToast(originCheck.message);
+        return;
+      }
+      const urlRes = buildOpenInJivanosUrl(
+        originCheck.origin,
+        existing.idempotencyKey
+      );
+      if (!urlRes.ok) {
+        showBriefToast(urlRes.message);
+        return;
+      }
+      await openExternalHandoffUrl(urlRes.url);
+    },
+    [note, jivanosOrigin]
+  );
 
   const openLinkPopover = useCallback(
     (
@@ -2421,7 +2594,7 @@ export const NoteEditor = React.memo(function NoteEditor({
   };
 
   const handleExportMarkdown = () => {
-    const liveBody = getLiveBody();
+    const liveBody = stripLinkMarkers(getLiveBody());
     const md = `# ${note.title || 'Untitled Note'}\n\n${liveBody}`;
     const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' });
     const url = URL.createObjectURL(blob);
@@ -2435,7 +2608,7 @@ export const NoteEditor = React.memo(function NoteEditor({
   };
 
   const handleExportHtml = () => {
-    const liveBody = getLiveBody();
+    const liveBody = stripLinkMarkers(getLiveBody());
     const esc = (s: string) =>
       s
         .replace(/&/g, '&amp;')
@@ -2911,7 +3084,7 @@ export const NoteEditor = React.memo(function NoteEditor({
                       type="button"
                       onClick={() => {
                         void navigator.clipboard?.writeText?.(
-                          `${note.title ? `# ${note.title}\n\n` : ''}${activeBody}`
+                          `${note.title ? `# ${note.title}\n\n` : ''}${stripLinkMarkers(activeBody)}`
                         );
                         setShowMoreMenu(false);
                         showBriefToast('Copied note text to clipboard');
@@ -6552,6 +6725,11 @@ export const NoteEditor = React.memo(function NoteEditor({
                 markdown={activeBody}
                 readOnly={isReadOnly}
                 safeMode={safeMode}
+                noteTaskLinks={note.taskLinks}
+                canSendToJivanos={canSendToJivanos}
+                onRequestSendToJivanos={handleRequestSendToJivanos}
+                onOpenInJivanos={handleOpenInJivanosFromBlock}
+                onRemoveTaskLink={handleRemoveTaskLink}
                 onRequestUnlockEdit={
                   isLockedHidden
                     ? undefined
@@ -6976,6 +7154,23 @@ export const NoteEditor = React.memo(function NoteEditor({
           <span className="sm:hidden">Type / for blocks</span>
         </div>
       </div>
+
+      {jivanosSendTarget && (
+        <Suspense fallback={null}>
+          <JivanosSendSheet
+            open={Boolean(jivanosSendTarget)}
+            target={jivanosSendTarget}
+            jivanosOrigin={jivanosOrigin}
+            onSaveJivanosOrigin={(origin) => onSaveJivanosOrigin?.(origin)}
+            onCommitTaskLink={handleCommitTaskLink}
+            onRemoveTaskLink={({ blockId, linkId }) => {
+              handleRemoveTaskLink(blockId, linkId);
+            }}
+            onClose={() => setJivanosSendTarget(null)}
+            onToast={(msg) => showBriefToast(msg)}
+          />
+        </Suspense>
+      )}
     </div>
   );
 });

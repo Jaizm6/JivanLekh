@@ -3,6 +3,7 @@ import { Bell, BookOpen, FileText, RotateCcw, Trash2 } from 'lucide-react';
 import type { NotebookItem, NoteItem, ReminderItem } from '../types/jivanlekh';
 import { getRemainingTrashDays } from '../lib/syncMerge';
 import { formatDate } from '../lib/dateFormat';
+import { stripLinkMarkers } from '../lib/linkMarker';
 import { PageHeader } from './ui/PageHeader';
 
 interface Props {
@@ -174,7 +175,7 @@ export function TrashBinView({
 
             {deletedNotes.map((note) => {
               const daysLeft = getRemainingTrashDays(note.deletedAt);
-              const preview = note.content.replace(/\s+/g, ' ').trim();
+              const preview = stripLinkMarkers(note.content).replace(/\s+/g, ' ').trim();
               return (
                 <div
                   key={note.id}

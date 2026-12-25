@@ -11,6 +11,7 @@ import {
   formatWeekdayLong,
   toValidDate,
 } from './dateFormat';
+import { stripLinkMarkers } from './linkMarker';
 
 export const JOURNAL_ENTRY_TYPES: readonly JournalEntryType[] = [
   'journal',
@@ -238,7 +239,10 @@ export function deriveEntryHeadline(
   const slice = text.length > 300 ? text.slice(0, 300) : text;
   const lines = slice.split(/\r?\n/);
   for (let i = 0; i < lines.length; i++) {
-    const ln = lines[i].replace(/^#+\s*/, '').replace(/^[-*]\s+(\[[ xX]\]\s+)?/, '').trim();
+    const ln = stripLinkMarkers(lines[i])
+      .replace(/^#+\s*/, '')
+      .replace(/^[-*]\s+(\[[ xX]\]\s+)?/, '')
+      .trim();
     if (ln) return ln.length > 90 ? `${ln.slice(0, 90)}…` : ln;
   }
   return 'Untitled entry';

@@ -74,6 +74,19 @@ export type NoteKind = 'note' | 'journal';
 export type JournalEntryType = 'journal' | 'quick' | 'ops';
 export type OpsStatus = 'Done' | 'Failed' | 'Rolled back' | 'Info';
 
+export interface TaskLinkV1 {
+  v: 1;
+  idempotencyKey: string;
+  title: string;
+  kind: 'task' | 'event';
+  dueDate?: string; // YYYY-MM-DD
+  dueTime?: string; // HH:mm
+  start?: string; // HH:mm
+  end?: string; // HH:mm
+  sentAt: string; // ISO
+  updatedAt: string; // ISO
+}
+
 export interface NoteItem {
   id: string;
   title: string;
@@ -81,6 +94,7 @@ export interface NoteItem {
   notebookId: string | null;
   clonedNotebookIds?: string[];
   attributes?: NoteAttribute[];
+  taskLinks?: Record<string, TaskLinkV1>;
   vimMode?: boolean;
   dayDate?: string | null;
   /** Note kind: normal note (default) or journal entry. */
@@ -240,6 +254,7 @@ export interface WorkspaceSettings {
   maxRevisionHistory?: number;
   pdfOpenMode?: 'ask' | 'system_default' | 'android_intent' | 'google_viewer';
   savedSearches?: SavedSearchItem[];
+  jivanosOrigin?: string;
   autoPurgeDays: number;
   updatedAt: string;
 }

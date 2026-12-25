@@ -75,6 +75,43 @@ jobs:
           fi
           npx --no-install cap sync android
 
+      - name: Configure Android Deep Link Intent Filter (jivanlekh://)
+        run: |
+          node -e '
+            const fs = require("fs");
+            const manifestPath = "android/app/src/main/AndroidManifest.xml";
+            if (!fs.existsSync(manifestPath)) {
+              console.error("AndroidManifest.xml not found at " + manifestPath);
+              process.exit(1);
+            }
+            let xml = fs.readFileSync(manifestPath, "utf8");
+            if (!xml.includes("android:scheme=\"jivanlekh\"")) {
+              const intentBlock = [
+                "            <intent-filter>",
+                "                <action android:name=\"android.intent.action.VIEW\" />",
+                "                <category android:name=\"android.intent.category.DEFAULT\" />",
+                "                <category android:name=\"android.intent.category.BROWSABLE\" />",
+                "                <data android:scheme=\"jivanlekh\" />",
+                "            </intent-filter>"
+              ].join("\n");
+              const updated = xml.replace(
+                /(<activity\b[^>]*android:name="[^"]*MainActivity"[^>]*>)/,
+                "$1\n" + intentBlock
+              );
+              if (updated === xml) {
+                console.error("Could not locate MainActivity element in AndroidManifest.xml");
+                process.exit(1);
+              }
+              xml = updated;
+              fs.writeFileSync(manifestPath, xml, "utf8");
+            }
+            const verified = fs.readFileSync(manifestPath, "utf8");
+            if (!verified.includes("android:scheme=\"jivanlekh\"")) {
+              console.error("Deep link scheme jivanlekh missing after AndroidManifest.xml update");
+              process.exit(1);
+            }
+          '
+
       - name: Stamp Android App Version from package.json
         run: |
           APP_VERSION=$(node -p "require('./package.json').version")

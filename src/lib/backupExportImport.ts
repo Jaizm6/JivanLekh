@@ -17,6 +17,7 @@ import {
   unsealNoteFromStorage,
 } from './cryptoXChaCha';
 import { formatDate, formatFilenameDateStamp } from './dateFormat';
+import { stripLinkMarkers } from './linkMarker';
 
 // ============================================================================
 // 1. CANONICAL SCHEMAS & TYPES
@@ -329,9 +330,11 @@ export function exportNotesAsMarkdownBundleFile(notes: NoteItem[]): string {
     .map((n) => {
       try {
         const unsealed = n.encryptedPayload ? unsealNoteFromStorage(n) : n;
-        return `# ${unsealed.title || 'Untitled Note'}\n\n${unsealed.content}`;
+        const cleanTitle = stripLinkMarkers(unsealed.title || '') || 'Untitled Note';
+        return `# ${cleanTitle}\n\n${stripLinkMarkers(unsealed.content)}`;
       } catch {
-        return `# ${n.title || 'Unreadable Note'}\n\n[Encrypted note could not be decrypted]`;
+        const cleanTitle = stripLinkMarkers(n.title || '') || 'Unreadable Note';
+        return `# ${cleanTitle}\n\n[Encrypted note could not be decrypted]`;
       }
     })
     .join('\n\n---\n\n');
@@ -358,7 +361,9 @@ function formatNoteWithFrontmatter(
   tagNames: string[]
 ): string {
   const lines: string[] = ['---'];
-  lines.push(`title: ${JSON.stringify(note.title || 'Untitled Note')}`);
+  lines.push(
+    `title: ${JSON.stringify(stripLinkMarkers(note.title || '') || 'Untitled Note')}`
+  );
   lines.push(`notebook: ${JSON.stringify(notebookName)}`);
   if (tagNames.length > 0) {
     lines.push(`tags: [${tagNames.map((t) => JSON.stringify(t)).join(', ')}]`);
@@ -372,7 +377,7 @@ function formatNoteWithFrontmatter(
   lines.push(`updated: ${JSON.stringify(note.updatedAt)}`);
   lines.push('---', '');
 
-  const body = note.content || '';
+  const body = stripLinkMarkers(note.content || '');
   return `${lines.join('\n')}${body}`;
 }
 

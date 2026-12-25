@@ -7,11 +7,40 @@ const path = require('path');
 const fs = require('fs');
 const http = require('http');
 const crypto = require('crypto');
+const {
+  extractDeepLinkFromArgv,
+  isAllowedExternalHandoffUrl,
+} = require('./deepLinkHelpers.cjs');
 
 let mainWindow = null;
 let tray = null;
 const activePinnedNotifications = new Map();
 let cancelActiveOAuth = null;
+let pendingIncomingUrl = extractDeepLinkFromArgv(process.argv);
+
+if (process.defaultApp && process.argv.length >= 2) {
+  app.setAsDefaultProtocolClient('jivanlekh', process.execPath, [
+    path.resolve(process.argv[1]),
+  ]);
+} else {
+  app.setAsDefaultProtocolClient('jivanlekh');
+}
+
+function dispatchIncomingDeepLink(rawUrl) {
+  const safeUrl = extractDeepLinkFromArgv([rawUrl]);
+  if (!safeUrl) return false;
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    mainWindow.show();
+    mainWindow.focus();
+    if (!mainWindow.webContents.isLoadingMainFrame()) {
+      mainWindow.webContents.send('jivanos:incoming-link', safeUrl);
+      return true;
+    }
+  }
+  pendingIncomingUrl = safeUrl;
+  return true;
+}
 
 function getIconPath() {
   const candidates = [
@@ -251,6 +280,22 @@ ipcMain.handle('jivanos:get-platform-info', () => {
     arch: process.arch,
     version: app.getVersion(),
   };
+});
+
+ipcMain.handle('jivanos:consume-incoming-link', () => {
+  const next = pendingIncomingUrl;
+  pendingIncomingUrl = null;
+  return next;
+});
+
+ipcMain.handle('jivanos:open-external-url', async (_event, rawUrl) => {
+  try {
+    if (!isAllowedExternalHandoffUrl(rawUrl)) return false;
+    await shell.openExternal(String(rawUrl).trim());
+    return true;
+  } catch {
+    return false;
+  }
 });
 
 function listenLoopbackOnPreferredPort(server, ports) {
@@ -517,16 +562,37 @@ ipcMain.handle('jivanos:google-oauth', async (_event, payload) => {
   });
 });
 
-app.whenReady().then(() => {
-  createMainWindow();
-  setupSystemTray();
-
-  app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) {
-      createMainWindow();
+const gotSingleInstanceLock = app.requestSingleInstanceLock();
+if (!gotSingleInstanceLock) {
+  app.quit();
+} else {
+  app.on('second-instance', (_event, commandLine) => {
+    const incoming = extractDeepLinkFromArgv(commandLine);
+    if (incoming) {
+      dispatchIncomingDeepLink(incoming);
+    } else if (mainWindow && !mainWindow.isDestroyed()) {
+      if (mainWindow.isMinimized()) mainWindow.restore();
+      mainWindow.show();
+      mainWindow.focus();
     }
   });
-});
+
+  app.on('open-url', (event, url) => {
+    event.preventDefault();
+    dispatchIncomingDeepLink(url);
+  });
+
+  app.whenReady().then(() => {
+    createMainWindow();
+    setupSystemTray();
+
+    app.on('activate', () => {
+      if (BrowserWindow.getAllWindows().length === 0) {
+        createMainWindow();
+      }
+    });
+  });
+}
 
 app.on('before-quit', () => {
   if (mainWindow && !mainWindow.isDestroyed()) {

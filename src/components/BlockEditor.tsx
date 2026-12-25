@@ -52,6 +52,7 @@ import {
   Table2,
   Trash2,
   Type,
+  Send,
   Unlink,
   Video,
   X,
@@ -110,7 +111,16 @@ export {
 import type { SketchStroke } from './blocks/SketchpadBlock';
 import type { TableColAlign, TableSheetMeta } from './blocks/TableSheetBlock';
 import { BlockActionMenu } from './blocks/BlockActionMenu';
+import { JivanosTaskChip } from './blocks/JivanosTaskChip';
 import { BlockErrorBoundary } from './ErrorBoundary';
+import type { TaskLinkV1 } from '../types/jivanlekh';
+import {
+  ALLOWED_LINK_BLOCK_TYPES,
+  attachLinkMarker,
+  extractTrailingLinkMarker,
+  isValidLinkId,
+  stripLinkMarkers,
+} from '../lib/linkMarker';
 import type { ExpenseChecklistRow } from '../lib/expenseParser';
 import {
   getPasteStabilityMetrics,
@@ -449,10 +459,12 @@ export interface EditorBlock {
   columnCount?: 2 | 3 | 4 | 5;
   columnTexts?: string[];
   columnWidths?: number[];
+  linkId?: string;
 }
 
 interface SlashCommandItem {
   type: BlockType;
+  action?: 'send_to_jivanos';
   canvasVisualMode?: 'spatial' | 'excaliself';
   studioStarter?: UnifiedStudioStarter;
   studioGroup?: 'draw' | 'diagram';
@@ -816,6 +828,16 @@ const SLASH_COMMANDS: SlashCommandItem[] = [
     color: '#e11d48',
     icon: FileText,
   },
+  {
+    type: 'todo',
+    action: 'send_to_jivanos',
+    label: 'Send to JivanOS',
+    description: 'Create or update a linked task in JivanOS',
+    keywords: ['jivanos', 'send', 'task', 'schedule', 'calendar', 'event', 'remind'],
+    section: 'Embeds & External',
+    color: '#0284c7',
+    icon: Send,
+  },
 ];
 
 function makeId(): string {
@@ -906,10 +928,28 @@ export function parseMarkdownToBlocks(markdown: string): EditorBlock[] {
   let pendingNumberedStyle: NumberedListStyle | undefined;
   let pendingBlockColor: EditorColorId | undefined;
   let pendingBlockBg: EditorColorId | undefined;
+  const seenLinkIds = new Set<string>();
 
   const pushBlock = (blk: EditorBlock) => {
+    let processedBlk = blk;
+    if (ALLOWED_LINK_BLOCK_TYPES.has(blk.type)) {
+      const extracted = extractTrailingLinkMarker(blk.text);
+      const cleanedText = stripLinkMarkers(extracted.text);
+      let finalLinkId = extracted.linkId;
+      if (finalLinkId && seenLinkIds.has(finalLinkId)) {
+        finalLinkId = undefined;
+      }
+      if (finalLinkId) {
+        seenLinkIds.add(finalLinkId);
+      }
+      processedBlk = {
+        ...blk,
+        text: cleanedText,
+        ...(finalLinkId ? { linkId: finalLinkId } : {}),
+      };
+    }
     const withStyle: EditorBlock = {
-      ...blk,
+      ...processedBlk,
       ...(pendingBlockColor ? { blockColor: pendingBlockColor } : {}),
       ...(pendingBlockBg ? { blockBg: pendingBlockBg } : {}),
     };
@@ -1504,7 +1544,7 @@ export function parseMarkdownToBlocks(markdown: string): EditorBlock[] {
   }
   for (let idx = 0; idx < blocks.length; idx += 1) {
     const blk = blocks[idx];
-    if (blk.type === 'paragraph' && !blk.blockColor && !blk.blockBg) {
+    if (blk.type === 'paragraph' && !blk.blockColor && !blk.blockBg && !blk.linkId) {
       blockMarkdownCache.set(blk, blk.text);
     }
   }
@@ -1702,7 +1742,19 @@ export function serializeBlocksToMarkdown(blocks: EditorBlock[]): string {
         }
       };
 
-      const bodyStr = serializeBody();
+      let bodyStr = serializeBody();
+      if (b.linkId && isValidLinkId(b.linkId) && ALLOWED_LINK_BLOCK_TYPES.has(b.type)) {
+        if (bodyStr.startsWith('<!-- list-style:')) {
+          const nlIdx = bodyStr.indexOf('\n');
+          if (nlIdx >= 0) {
+            bodyStr = `${bodyStr.slice(0, nlIdx + 1)}${attachLinkMarker(bodyStr.slice(nlIdx + 1), b.linkId)}`;
+          } else {
+            bodyStr = attachLinkMarker(bodyStr, b.linkId);
+          }
+        } else {
+          bodyStr = attachLinkMarker(bodyStr, b.linkId);
+        }
+      }
       const styleParts: string[] = [];
       if (b.blockColor) styleParts.push(`color=${b.blockColor}`);
       if (b.blockBg) styleParts.push(`bg=${b.blockBg}`);
@@ -4866,6 +4918,11 @@ interface BlockRowProps {
   onSelectTocHeading: (headingText: string) => void;
   onOpenLinkedNote?: (noteId: string) => void;
   onRequestUnlockEdit?: () => void;
+  taskLink?: TaskLinkV1;
+  canSendToJivanos?: boolean;
+  onSendToJivanos: (id: string) => void;
+  onOpenInJivanos: (linkId: string) => void;
+  onRemoveTaskLink: (id: string, linkId: string) => void;
 }
 
 const BlockRow = memo(function BlockRow({
@@ -4950,6 +5007,11 @@ const BlockRow = memo(function BlockRow({
   onSelectTocHeading,
   onOpenLinkedNote,
   onRequestUnlockEdit,
+  taskLink,
+  canSendToJivanos = false,
+  onSendToJivanos,
+  onOpenInJivanos,
+  onRemoveTaskLink,
 }: BlockRowProps) {
   notifyPerfRender('BlockRow', block.id);
 
@@ -5185,8 +5247,21 @@ const BlockRow = memo(function BlockRow({
               canMoveUp={!isFirstBlock}
               canMoveDown={!isLastBlock}
               linkCopied={isLinkCopied}
+              canSendToJivanos={canSendToJivanos}
+              hasTaskLink={Boolean(taskLink && block.linkId)}
+              onSendToJivanos={() => onSendToJivanos(block.id)}
+              onOpenInJivanos={
+                block.linkId && taskLink
+                  ? () => onOpenInJivanos(block.linkId!)
+                  : undefined
+              }
+              onRemoveTaskLink={
+                block.linkId && taskLink
+                  ? () => onRemoveTaskLink(block.id, block.linkId!)
+                  : undefined
+              }
               turnIntoOptions={SLASH_COMMANDS.filter(
-                (c) => c.type !== 'divider'
+                (c) => c.type !== 'divider' && !c.action
               ).map((c) => ({
                 type:
                   c.type === 'canvas'
@@ -5759,6 +5834,7 @@ const BlockRow = memo(function BlockRow({
             </Suspense>
           </BlockErrorBoundary>
         ) : (
+          <>
           <div
             className={`flex items-start ${getIndentPaddingClass(block.indent)} ${
               block.type === 'bullet'
@@ -5881,6 +5957,16 @@ const BlockRow = memo(function BlockRow({
               }`}
             />
           </div>
+          {taskLink && block.linkId && isValidLinkId(block.linkId) && (
+            <div className={`mt-1 ${getIndentPaddingClass(block.indent)}`}>
+              <JivanosTaskChip
+                linkId={block.linkId}
+                taskLink={taskLink}
+                onActivate={() => onSendToJivanos(block.id)}
+              />
+            </div>
+          )}
+        </>
         )}
 
         {/* Floating Sectioned "/" Slash Command Palette (Smart Up/Down Placement + Compact 2-Column Grid) */}
@@ -5919,7 +6005,7 @@ const BlockRow = memo(function BlockRow({
                     cmd.section !== filteredSlashCommands[cmdIdx - 1]?.section;
                   return (
                     <Fragment
-                      key={`${cmd.type}_${cmd.studioStarter || cmd.canvasVisualMode || ''}`}
+                      key={`${cmd.action || ''}_${cmd.type}_${cmd.studioStarter || cmd.canvasVisualMode || ''}`}
                     >
                       {showSection && (
                         <div className="col-span-2 px-1.5 pt-1.5 pb-0.5 text-[9.5px] font-bold uppercase tracking-wider text-slate-400">
@@ -6027,6 +6113,16 @@ export interface BlockEditorHandle {
   importMarkdown?: (markdownText: string) => void;
   flush: () => void;
   restoreMarkdown: (nextMarkdown: string) => void;
+  scrollAndHighlightBlockByLinkId: (linkId: string) => boolean;
+  setBlockLinkId: (blockId: string, linkId: string | undefined) => boolean;
+  getBlockTargetInfo: (blockId: string) => {
+    blockId: string;
+    blockIndex: number;
+    type: BlockType;
+    text: string;
+    linkId?: string;
+    checklist: string[];
+  } | null;
 }
 
 export interface LinkableNoteSummary {
@@ -6045,6 +6141,11 @@ interface Props {
   readOnly?: boolean;
   safeMode?: boolean;
   onRequestUnlockEdit?: () => void;
+  noteTaskLinks?: Record<string, TaskLinkV1>;
+  canSendToJivanos?: boolean;
+  onRequestSendToJivanos?: (blockId: string) => void;
+  onOpenInJivanos?: (linkId: string) => void;
+  onRemoveTaskLink?: (blockId: string, linkId: string) => void;
   fontSize?: number;
   lineHeight?: number;
   textAlign?: 'left' | 'center' | 'right';
@@ -6081,6 +6182,11 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
       readOnly: readOnlyProp = false,
       safeMode = false,
       onRequestUnlockEdit,
+      noteTaskLinks,
+      canSendToJivanos = true,
+      onRequestSendToJivanos,
+      onOpenInJivanos,
+      onRemoveTaskLink,
       fontSize = 15,
       lineHeight = 1.6,
       textAlign = 'left',
@@ -6098,6 +6204,14 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
   ) {
   recordEditorRootRender();
   const readOnly = readOnlyProp || safeMode;
+  const canSendToJivanosRef = useRef(canSendToJivanos);
+  canSendToJivanosRef.current = canSendToJivanos;
+  const onRequestSendToJivanosRef = useRef(onRequestSendToJivanos);
+  onRequestSendToJivanosRef.current = onRequestSendToJivanos;
+  const onOpenInJivanosRef = useRef(onOpenInJivanos);
+  onOpenInJivanosRef.current = onOpenInJivanos;
+  const onRemoveTaskLinkRef = useRef(onRemoveTaskLink);
+  onRemoveTaskLinkRef.current = onRemoveTaskLink;
   const otherNotesForBlocks = useMemo(
     () =>
       allNotes
@@ -6806,10 +6920,11 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
 
   const pasteBlocksToEditorBlocksHelper = useCallback((pasted: PasteBlock[]): EditorBlock[] =>
     pasted.map((pb) => {
+      const cleanText = stripLinkMarkers(pb.text);
       const created: EditorBlock = {
         id: makeId(),
         type: pb.type as BlockType,
-        text: pb.text,
+        text: cleanText,
       };
       if (pb.type === 'todo' && typeof pb.checked === 'boolean') {
         created.checked = pb.checked;
@@ -6821,7 +6936,7 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
         created.rows = pb.rows;
       }
       if (pb.type === 'code') {
-        created.language = normalizeCodeLanguage(pb.language || detectCodeLanguage(pb.text || ''));
+        created.language = normalizeCodeLanguage(pb.language || detectCodeLanguage(cleanText || ''));
       }
       if (pb.type === 'numbered' && typeof pb.listStart === 'number' && pb.listStart > 1) {
         created.listStart = pb.listStart;
@@ -6835,7 +6950,7 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
       if (pb.type === 'expense') {
         created.expenseCurrency = pb.expenseCurrency || '₹';
         created.expenseRows = pb.expenseRows
-          ? pb.expenseRows.map((r) => ({ ...r, id: makeId() }))
+          ? pb.expenseRows.map((r) => ({ ...r, text: stripLinkMarkers(r.text), id: makeId() }))
           : [];
       }
       return created;
@@ -7566,6 +7681,75 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
           const targetId = focusedBlockIdRef.current ?? cur[cur.length - 1]?.id;
           handlePasteExternalPayload({ plain: markdownText, html: '' }, targetId);
         },
+
+        scrollAndHighlightBlockByLinkId(linkId: string): boolean {
+          if (!isValidLinkId(linkId)) return false;
+          const cur = blocksRef.current;
+          const idx = cur.findIndex((b) => b.linkId === linkId);
+          if (idx < 0) return false;
+          const targetId = cur[idx].id;
+          if (cur.length > BLOCK_WINDOW_THRESHOLD) {
+            setWindowRange({
+              start: Math.max(0, idx - 20),
+              end: Math.min(cur.length, idx + 40),
+            });
+          }
+          setFlashBlockId(targetId);
+          window.setTimeout(() => {
+            setFlashBlockId((prev) => (prev === targetId ? null : prev));
+          }, 1500);
+          window.requestAnimationFrame(() => {
+            const rowEl = blockRowRefs.current[targetId];
+            rowEl?.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+          });
+          return true;
+        },
+
+        setBlockLinkId(blockId: string, linkId: string | undefined): boolean {
+          if (readOnlyRef.current) return false;
+          const cur = blocksRef.current;
+          const target = cur.find((b) => b.id === blockId);
+          if (!target) return false;
+          const next = cur.map((b) => {
+            if (b.id !== blockId) return b;
+            const copy = { ...b };
+            if (linkId && isValidLinkId(linkId)) {
+              copy.linkId = linkId;
+            } else {
+              delete copy.linkId;
+            }
+            return copy;
+          });
+          commitBlocks(next, { structural: true, flushImmediate: true });
+          return true;
+        },
+
+        getBlockTargetInfo(blockId: string) {
+          const cur = blocksRef.current;
+          const idx = cur.findIndex((b) => b.id === blockId);
+          if (idx < 0) return null;
+          const b = cur[idx];
+          if (!ALLOWED_LINK_BLOCK_TYPES.has(b.type)) return null;
+          const baseIndent = b.indent ?? 0;
+          const checklist: string[] = [];
+          for (let j = idx + 1; j < cur.length; j += 1) {
+            const child = cur[j];
+            if (child.type !== 'todo' || (child.indent ?? 0) <= baseIndent) break;
+            const cleaned = stripInlineFormatting(stripLinkMarkers(child.text)).trim();
+            if (cleaned) {
+              checklist.push(cleaned);
+              if (checklist.length >= 50) break;
+            }
+          }
+          return {
+            blockId: b.id,
+            blockIndex: idx,
+            type: b.type,
+            text: stripInlineFormatting(stripLinkMarkers(b.text)),
+            linkId: b.linkId,
+            checklist,
+          };
+        },
       };
     },
     [
@@ -7578,6 +7762,7 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
       openInlineMathPopoverForEl,
       flushPendingEmission,
       restoreBlocksFromMarkdown,
+      commitBlocks,
     ]
   );
 
@@ -8107,6 +8292,9 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
         id: b.id,
         blockColor: b.blockColor ?? null,
         blockBg: b.blockBg ?? null,
+        ...(b.linkId && ALLOWED_LINK_BLOCK_TYPES.has(nextType)
+          ? { linkId: b.linkId }
+          : {}),
       };
     });
     recordBreadcrumb(`convert to ${nextType}`, 'editor');
@@ -8230,9 +8418,12 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
   const cloneBlockFresh = (src: EditorBlock): EditorBlock => ({
     ...src,
     id: makeId(),
+    linkId: undefined,
+    text: stripLinkMarkers(src.text),
+    childrenText: src.childrenText ? stripLinkMarkers(src.childrenText) : undefined,
     rows: src.rows ? src.rows.map((r) => [...r]) : undefined,
     expenseRows: src.expenseRows
-      ? src.expenseRows.map((r) => ({ ...r, id: makeId() }))
+      ? src.expenseRows.map((r) => ({ ...r, text: stripLinkMarkers(r.text), id: makeId() }))
       : undefined,
     strokes: src.strokes
       ? sanitizeSketchStrokes(src.strokes).map((s) => ({
@@ -8240,7 +8431,7 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
           points: s.points.map((pt) => ({ ...pt })),
         }))
       : undefined,
-    columnTexts: src.columnTexts ? [...src.columnTexts] : undefined,
+    columnTexts: src.columnTexts ? src.columnTexts.map(stripLinkMarkers) : undefined,
     columnWidths: src.columnWidths ? [...src.columnWidths] : undefined,
   });
 
@@ -9672,15 +9863,18 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
   const filteredSlashCommands = useMemo(() => {
     const sm = slashMenu;
     if (!sm) return EMPTY_SLASH_COMMANDS;
+    const baseList = canSendToJivanos
+      ? SLASH_COMMANDS
+      : SLASH_COMMANDS.filter((cmd) => cmd.action !== 'send_to_jivanos');
     const q = sm.query.trim().toLowerCase();
-    if (!q) return SLASH_COMMANDS;
-    return SLASH_COMMANDS.filter(
+    if (!q) return baseList;
+    return baseList.filter(
       (cmd) =>
         cmd.label.toLowerCase().includes(q) ||
         cmd.description.toLowerCase().includes(q) ||
         cmd.keywords.some((k) => k.includes(q))
     );
-  }, [slashMenu]);
+  }, [slashMenu, canSendToJivanos]);
 
   const handleLargePlainTextPaste = useCallback(
     (rawText: string, targetBlockId?: string) => {
@@ -10073,7 +10267,9 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
       if (e.key === 'Enter') {
         e.preventDefault();
         const chosen = filteredSlashCommands[curSlash.activeIndex];
-        if (chosen) {
+        if (chosen?.action === 'send_to_jivanos') {
+          triggerSendToJivanosFromSlash(block.id);
+        } else if (chosen) {
           const resolved = resolveSlashCommandSelection(chosen, curSlash.query);
           convertBlockType(
             block.id,
@@ -10141,6 +10337,22 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
     }
   };
 
+  const triggerSendToJivanosFromSlash = (id: string) => {
+    const cur = blocksRef.current;
+    const next = cur.map((b) => {
+      if (b.id !== id) return b;
+      const cleaned = b.text
+        .replace(/[\/\\][^\s<]*(<\/span>)?$/i, '$1')
+        .replace(/<span style="font-size:\d+px"><\/span>$/i, '')
+        .trimEnd();
+      return cleaned === b.text ? b : { ...b, text: cleaned };
+    });
+    commitBlocks(next, { structural: true, flushImmediate: true });
+    setSlashMenu(null);
+    setBlockMenuId(null);
+    onRequestSendToJivanosRef.current?.(id);
+  };
+
   // Stable ref-backed handlers passed to memoized BlockRow so typing never changes row callbacks
   const rowHandlersRef = useRef({
     handleBlockMouseDownCapture,
@@ -10149,6 +10361,7 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
     openSlashMenuForBlock,
     focusBlock,
     convertBlockType,
+    triggerSendToJivanosFromSlash,
     setBlocksColorOrBg,
     handleCopyLinkToBlock,
     duplicateBlock,
@@ -10170,6 +10383,7 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
     openSlashMenuForBlock,
     focusBlock,
     convertBlockType,
+    triggerSendToJivanosFromSlash,
     setBlocksColorOrBg,
     handleCopyLinkToBlock,
     duplicateBlock,
@@ -10499,6 +10713,10 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
   }, []);
   const handleSelectSlashCommandCb = useCallback(
     (id: string, cmd: SlashCommandItem, query: string) => {
+      if (cmd.action === 'send_to_jivanos') {
+        rowHandlersRef.current.triggerSendToJivanosFromSlash(id);
+        return;
+      }
       const resolved = rowHandlersRef.current.resolveSlashCommandSelection(
         cmd,
         query
@@ -10514,6 +10732,19 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
     },
     []
   );
+  const handleSendToJivanosByIdCb = useCallback((id: string) => {
+    setBlockMenuId(null);
+    setSlashMenu(null);
+    onRequestSendToJivanosRef.current?.(id);
+  }, []);
+  const handleOpenInJivanosByLinkIdCb = useCallback((linkId: string) => {
+    setBlockMenuId(null);
+    onOpenInJivanosRef.current?.(linkId);
+  }, []);
+  const handleRemoveTaskLinkByIdCb = useCallback((id: string, linkId: string) => {
+    setBlockMenuId(null);
+    onRemoveTaskLinkRef.current?.(id, linkId);
+  }, []);
   const handleSelectTocHeadingCb = useCallback((headingText: string) => {
     const targetBlk = blocksRef.current.find(
       (b) => stripInlineFormatting(b.text).trim() === headingText.trim()
@@ -11246,6 +11477,19 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
             onSelectTocHeading={handleSelectTocHeadingCb}
             onOpenLinkedNote={onOpenLinkedNote}
             onRequestUnlockEdit={onRequestUnlockEdit}
+            taskLink={
+              block.linkId && noteTaskLinks && ALLOWED_LINK_BLOCK_TYPES.has(block.type)
+                ? noteTaskLinks[block.linkId]
+                : undefined
+            }
+            canSendToJivanos={
+              !readOnly &&
+              canSendToJivanos &&
+              ALLOWED_LINK_BLOCK_TYPES.has(block.type)
+            }
+            onSendToJivanos={handleSendToJivanosByIdCb}
+            onOpenInJivanos={handleOpenInJivanosByLinkIdCb}
+            onRemoveTaskLink={handleRemoveTaskLinkByIdCb}
           />
         );
       })}

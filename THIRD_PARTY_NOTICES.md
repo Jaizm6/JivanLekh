@@ -6,10 +6,11 @@ This document lists the third-party production dependencies bundled with **Jivan
 - **Compound-license notice (`pako`):** `pako` is licensed under `(MIT AND Zlib)`. Both the MIT and Zlib license notices and disclaimers apply and are included below.
 - **Self-hosted fonts (`@fontsource/*`):** Bundled under the **SIL Open Font License 1.1 (OFL-1.1)**; font copyright notices and license texts are retained below.
 
-Total third-party production packages: **31**
+Total third-party production packages: **32**
 
 | Package | Version | Direct | License | Copyright Holder |
 | --- | --- | --- | --- | --- |
+| `@capacitor/app` | 7.1.2 | Yes | MIT | Copyright 2020-present Ionic |
 | `@fontsource/caveat` | 5.3.1 | Yes | OFL-1.1 | Copyright 2014 The Caveat Project Authors (https://github.com/googlefonts/caveat); copyright statement(s).; Copyright Holder. This restriction only applies to the primary font name as |
 | `@fontsource/dm-sans` | 5.3.1 | Yes | OFL-1.1 | Copyright 2014 The DM Sans Project Authors (https://github.com/googlefonts/dm-fonts) DMSans-Italic[opsz,wght].ttf: Copyright 2014 The DM Sans Project Authors (https://github.com/googlefonts/dm-fonts); copyright statement(s).; Copyright Holder. This restriction only applies to the primary font name as |
 | `@fontsource/jetbrains-mono` | 5.3.1 | Yes | OFL-1.1 | Copyright 2020 The JetBrains Mono Project Authors (https://github.com/JetBrains/JetBrainsMono) JetBrainsMono-Italic[wght].ttf: Copyright 2020 The JetBrains Mono Project Authors (https://github.com/JetBrains/JetBrainsMono); copyright statement(s).; Copyright Holder. This restriction only applies to the primary font name as |
@@ -45,6 +46,32 @@ Total third-party production packages: **31**
 ---
 
 ## Full License Texts
+
+### @capacitor/app@7.1.2 (MIT)
+
+```text
+The MIT License (MIT)
+
+Copyright 2020-present Ionic
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
+IN THE SOFTWARE.
+```
 
 ### @fontsource/caveat@5.3.1 (OFL-1.1)
 

@@ -29,6 +29,7 @@ export function stripInlineFormatting(input: string): string {
   if (!INLINE_STRIP_FAST_RE.test(input)) return input;
   return input
     .replace(/\u200B/g, '')
+    .replace(/[ \t]*<!--jl:lk_[a-z0-9]{10}-->/g, '')
     .replace(/<span\b[^>]*data-inline-math="([^"]*)"[^>]*>[\s\S]*?<\/span>/gi, '$1')
     .replace(/<\/?(?:span|u|strong|b|em|i|s|del|mark|code|a|sup|sub)(?:\s[^>]*)?>/gi, '')
     .replace(/(^|[^\\$])\$(?!\s)((?:[^$\n\\]|\\.)+?)(?<!\s)\$(?!\d)/g, (m, lead, expr) =>
