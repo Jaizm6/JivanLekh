@@ -14,6 +14,7 @@ import {
   ChevronDown,
   ChevronUp,
   Circle,
+  Clipboard,
   Copy,
   Diamond,
   Download,
@@ -52,6 +53,8 @@ import {
   Play,
   Plus,
   Redo2,
+  RotateCw,
+  Ruler,
   Search,
   Shield,
   SlidersHorizontal,
@@ -126,13 +129,24 @@ import {
   drawPacketTracerLinkDecorations,
   drawPaperPattern,
   drawStickyElement,
+  get3DShapeSvgData,
   getCloudSvgPath,
   getCylinderSvgPaths,
   getDocumentSvgPath,
   getFontCss,
+  getGraphAxesSvgPaths,
   getPolygonPointsForShape,
+  getWavyLineSvgPath,
   resolveDisplayColor,
+  rotatePointAround,
 } from './renderers';
+import {
+  RULER_PRESETS,
+  snapPointToRuler,
+  type RulerToolKind,
+} from './rulerMath';
+import { RulerOverlaySvg, RulerVisualIcon } from './RulerOverlaySvg';
+import { recognizeDrawnShape } from './shapeRecognition';
 import {
   BrushStrokeVisualSvg,
   PaintToolIcon,
@@ -236,6 +250,11 @@ const BINDABLE_TYPES = new Set([
   'cloud',
   'document_box',
   'callout_bubble',
+  'graph_axes',
+  'cube_3d',
+  'sphere_3d',
+  'cone_3d',
+  'pyramid_3d',
   'sticky',
   'card',
   'note_card',
@@ -314,9 +333,15 @@ const SHAPE_TOOLS = new Set<ExcaliTool>([
   'curve',
   's_curve',
   'step_line',
+  'wavy_line',
   'arrow',
   'double_arrow',
   'line',
+  'graph_axes',
+  'cube_3d',
+  'sphere_3d',
+  'cone_3d',
+  'pyramid_3d',
   'text',
   'frame',
   'image',
@@ -341,6 +366,7 @@ function isConnectorOrPathType(t: ExcaliElement['type']): boolean {
     t === 'curve' ||
     t === 's_curve' ||
     t === 'step_line' ||
+    t === 'wavy_line' ||
     t === 'freedraw'
   );
 }
@@ -492,8 +518,22 @@ function isPointInPolygon(px: number, py: number, poly: ExcaliPoint[]): boolean 
   return inside;
 }
 
-function hitTestElement(el: ExcaliElement, wx: number, wy: number, pad = 10): boolean {
+function hitTestElement(el: ExcaliElement, rawWx: number, rawWy: number, pad = 10): boolean {
   if (el.brushKind === 'eraser_paint') return false;
+  let wx = rawWx;
+  let wy = rawWy;
+  if (el.angle) {
+    const eb = getElementBounds(el);
+    const rotated = rotatePointAround(
+      rawWx,
+      rawWy,
+      (eb.minX + eb.maxX) / 2,
+      (eb.minY + eb.maxY) / 2,
+      -el.angle
+    );
+    wx = rotated.x;
+    wy = rotated.y;
+  }
   if (isConnectorOrPathType(el.type)) {
     const pts = el.points || [
       { x: 0, y: 0 },
@@ -968,13 +1008,23 @@ export function ExcalidrawCanvas({
   const [boardSearch, setBoardSearch] = useState('');
   const [noteSearch, setNoteSearch] = useState('');
 
-  // Eraser dedicated controls (MS Paint partial eraser vs Whole Item, PX size, Clear All)
+  // Eraser dedicated controls (MS Paint partial eraser vs Whole Item, pressure size, PX size, Clear All)
   const [eraseMode, setEraseMode] = useState<'paint' | 'object'>('paint');
   const [eraserSize, setEraserSize] = useState(24);
   const [eraserSizeDraft, setEraserSizeDraft] = useState('24');
+  const [eraserPressure, setEraserPressure] = useState(true);
   const [eraserHoverPt, setEraserHoverPt] = useState<ExcaliPoint | null>(null);
+  const [eraserHoverPressure, setEraserHoverPressure] = useState<number | null>(null);
   const [confirmClearAll, setConfirmClearAll] = useState(false);
   const [isActivelyDrawing, setIsActivelyDrawing] = useState(false);
+
+  // INK-3: Draw-and-hold shape recognition, shared SVG ruler, clipboard
+  const [shapeRecognition, setShapeRecognition] = useState(true);
+  const [rulerMode, setRulerMode] = useState<RulerToolKind>('off');
+  const [rulerPos, setRulerPos] = useState<{ x: number; y: number } | null>(null);
+  const [rulerAngle, setRulerAngle] = useState(0);
+  const [rulerRadius, setRulerRadius] = useState(130);
+  const [clipboardElements, setClipboardElements] = useState<ExcaliElement[]>([]);
 
   // Brush / stroke width smooth numeric draft & unified 2-box color target (stroke vs background/fill)
   const [strokeWidthDraft, setStrokeWidthDraft] = useState('2');
@@ -1061,13 +1111,25 @@ export function ExcalidrawCanvas({
   const minimapCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const minimapDraggingRef = useRef<boolean>(false);
   const longPressTimerRef = useRef<number | null>(null);
+  const shapeHoldTimerRef = useRef<number | null>(null);
   const clearLongPressTimer = useCallback(() => {
     if (longPressTimerRef.current !== null) {
       window.clearTimeout(longPressTimerRef.current);
       longPressTimerRef.current = null;
     }
   }, []);
-  useEffect(() => () => clearLongPressTimer(), [clearLongPressTimer]);
+  const clearShapeHoldTimer = useCallback(() => {
+    if (shapeHoldTimerRef.current !== null) {
+      window.clearTimeout(shapeHoldTimerRef.current);
+      shapeHoldTimerRef.current = null;
+    }
+  }, []);
+  useEffect(() => {
+    return () => {
+      clearLongPressTimer();
+      clearShapeHoldTimer();
+    };
+  }, [clearLongPressTimer, clearShapeHoldTimer]);
 
   const sceneRef = useRef(scene);
   sceneRef.current = scene;
@@ -1421,6 +1483,13 @@ export function ExcalidrawCanvas({
       const stroke = resolveDisplayColor(el.strokeColor, isDarkBoard);
       const opts = buildRoughOptions(el, isDarkBoard);
       const b = getElementBounds(el);
+      if (el.angle && el.brushKind !== 'eraser_paint') {
+        const rcx = (b.minX + b.maxX) / 2;
+        const rcy = (b.minY + b.maxY) / 2;
+        ctx.translate(rcx, rcy);
+        ctx.rotate(el.angle);
+        ctx.translate(-rcx, -rcy);
+      }
 
       if (el.type === 'frame') {
         ctx.save();
@@ -1570,6 +1639,70 @@ export function ExcalidrawCanvas({
             stroke
           );
         }
+      } else if (el.type === 'graph_axes') {
+        const { mainPath, arrowHeadsPath, ticksPath } = getGraphAxesSvgPaths(b);
+        const axesOpts: RoughOptions = { ...opts, fill: undefined };
+        rc.path(mainPath, axesOpts);
+        rc.path(arrowHeadsPath, axesOpts);
+        if (ticksPath) {
+          rc.path(ticksPath, {
+            ...axesOpts,
+            strokeWidth: Math.max(1, el.strokeWidth * 0.8),
+          });
+        }
+        if (el.text && editingTextId !== el.id) {
+          drawMultilineText(
+            ctx,
+            el.text,
+            b.maxX - Math.max(24, b.w * 0.25),
+            b.minY + Math.max(16, b.h * 0.14),
+            Math.max(24, b.w * 0.42),
+            el.fontSize || 13,
+            el.fontFamily || 'sans',
+            'center',
+            stroke
+          );
+        }
+      } else if (
+        el.type === 'cube_3d' ||
+        el.type === 'sphere_3d' ||
+        el.type === 'cone_3d' ||
+        el.type === 'pyramid_3d'
+      ) {
+        const { solidPaths, dashedPaths, fillPath } = get3DShapeSvgData(el.type, b);
+        if (opts.fill) {
+          rc.path(fillPath, { ...opts, stroke: 'none' });
+        }
+        const edgeOpts: RoughOptions = { ...opts, fill: undefined };
+        for (const sp of solidPaths) {
+          rc.path(sp, edgeOpts);
+        }
+        const backStroke =
+          el.strokeColor === 'transparent'
+            ? isDarkBoard
+              ? '#cbd5e1'
+              : '#475569'
+            : stroke;
+        for (const dp of dashedPaths) {
+          rc.path(dp, {
+            ...edgeOpts,
+            stroke: backStroke,
+            strokeLineDash: [6, 5],
+          });
+        }
+        if (el.text && editingTextId !== el.id) {
+          drawMultilineText(
+            ctx,
+            el.text,
+            (b.minX + b.maxX) / 2,
+            (b.minY + b.maxY) / 2,
+            Math.max(20, b.w * 0.65),
+            el.fontSize || 15,
+            el.fontFamily || 'hand',
+            el.textAlign || 'center',
+            stroke
+          );
+        }
       } else if (el.type === 'ellipse') {
         rc.ellipse((b.minX + b.maxX) / 2, (b.minY + b.maxY) / 2, b.w, b.h, opts);
         if (el.text && editingTextId !== el.id) {
@@ -1590,7 +1723,8 @@ export function ExcalidrawCanvas({
         el.type === 'line' ||
         el.type === 'curve' ||
         el.type === 's_curve' ||
-        el.type === 'step_line'
+        el.type === 'step_line' ||
+        el.type === 'wavy_line'
       ) {
         const pts =
           el.points && el.points.length >= 2
@@ -1608,7 +1742,10 @@ export function ExcalidrawCanvas({
             ? { ...opts, stroke: '#ef4444', strokeLineDash: [6, 5], fill: undefined }
             : { ...opts, fill: undefined };
 
-        if (el.type === 's_curve' && absPts.length >= 2) {
+        if (el.type === 'wavy_line' && absPts.length >= 2) {
+          const waveAmp = Math.max(5, Math.min(12, el.strokeWidth * 1.8 + 4));
+          rc.path(getWavyLineSvgPath(pStart, pEnd, waveAmp, 22), linkOpts);
+        } else if (el.type === 's_curve' && absPts.length >= 2) {
           const mx = (pStart[0] + pEnd[0]) / 2;
           rc.path(
             `M ${pStart[0]} ${pStart[1]} C ${mx} ${pStart[1]}, ${mx} ${pEnd[1]}, ${pEnd[0]} ${pEnd[1]}`,
@@ -1902,7 +2039,7 @@ export function ExcalidrawCanvas({
       }
     }
 
-    // Selection bounding box & 8 resize handles: ONLY shown when using a Selection tool (never after drawing!)
+    // Selection bounding box, 8 resize handles & rotate knob: ONLY shown when using a Selection tool (never after drawing!)
     if (selectedIds.length > 0 && SELECT_TOOLS.has(tool) && !effectiveReadOnly) {
       const selectedEls = visibleEls.filter(
         (e) => selectedIds.includes(e.id) && e.brushKind !== 'eraser_paint'
@@ -1910,6 +2047,13 @@ export function ExcalidrawCanvas({
       for (const sel of selectedEls) {
         const b = getElementBounds(sel);
         ctx.save();
+        if (sel.angle) {
+          const rcx = (b.minX + b.maxX) / 2;
+          const rcy = (b.minY + b.maxY) / 2;
+          ctx.translate(rcx, rcy);
+          ctx.rotate(sel.angle);
+          ctx.translate(-rcx, -rcy);
+        }
         ctx.strokeStyle = selectedEls.length > 1 ? 'rgba(99,102,241,0.5)' : '#6366f1';
         ctx.lineWidth = (selectedEls.length > 1 ? 1 : 1.5) / zoom;
         ctx.setLineDash([4 / zoom, 3 / zoom]);
@@ -1924,7 +2068,16 @@ export function ExcalidrawCanvas({
           : getUnionBounds(unlockedSelected);
 
       if (handleBox) {
+        const singleAngle =
+          unlockedSelected.length === 1 ? unlockedSelected[0].angle || 0 : 0;
+        const hCx = (handleBox.minX + handleBox.maxX) / 2;
+        const hCy = (handleBox.minY + handleBox.maxY) / 2;
         ctx.save();
+        if (singleAngle) {
+          ctx.translate(hCx, hCy);
+          ctx.rotate(singleAngle);
+          ctx.translate(-hCx, -hCy);
+        }
         if (unlockedSelected.length > 1) {
           ctx.strokeStyle = '#4f46e5';
           ctx.lineWidth = 1.6 / zoom;
@@ -1948,6 +2101,16 @@ export function ExcalidrawCanvas({
           ctx.fill();
           ctx.stroke();
         }
+        // Top-center rotation handle stem + circular knob
+        const rotHandleY = handleBox.minY - 26 / zoom;
+        ctx.beginPath();
+        ctx.moveTo(hCx, handleBox.minY - 4 / zoom);
+        ctx.lineTo(hCx, rotHandleY);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(hCx, rotHandleY, 6 / zoom, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
         ctx.restore();
       }
     }
@@ -2020,10 +2183,12 @@ export function ExcalidrawCanvas({
       }
     }
 
-    // Eraser circular size guide cursor on hover/drag
+    // Eraser circular size guide cursor on hover/drag (scales with pressure when active)
     if (tool === 'eraser' && eraserHoverPt && !effectiveReadOnly) {
       ctx.save();
-      const rad = Math.max(4, eraserSize / (2 * zoom));
+      const pressScale =
+        eraserPressure && eraserHoverPressure !== null ? 0.45 + eraserHoverPressure * 0.9 : 1;
+      const rad = Math.max(4, (eraserSize * pressScale) / (2 * zoom));
       ctx.strokeStyle = '#ef4444';
       ctx.fillStyle = eraseMode === 'paint' ? 'rgba(255, 255, 255, 0.25)' : 'rgba(239, 68, 68, 0.08)';
       ctx.lineWidth = 1.4 / zoom;
@@ -2060,6 +2225,8 @@ export function ExcalidrawCanvas({
     cableSourceId,
     activeCableKind,
     eraserHoverPt,
+    eraserHoverPressure,
+    eraserPressure,
     eraserSize,
     eraseMode,
     perfLite,
@@ -2166,7 +2333,12 @@ export function ExcalidrawCanvas({
   const interactionRef = useRef<
     | null
     | { mode: 'pan'; startX: number; startY: number; origVpX: number; origVpY: number }
-    | { mode: 'draw'; startWorld: ExcaliPoint; element: ExcaliElement }
+    | {
+        mode: 'draw';
+        startWorld: ExcaliPoint;
+        element: ExcaliElement;
+        rawFreehandSnapshot?: ExcaliElement;
+      }
     | {
         mode: 'move';
         startWorld: ExcaliPoint;
@@ -2183,12 +2355,69 @@ export function ExcalidrawCanvas({
         origBounds: BoundsBox;
         origElements: Map<string, ExcaliElement>;
       }
+    | {
+        mode: 'rotate';
+        center: ExcaliPoint;
+        startAngle: number;
+        origElements: Map<string, ExcaliElement>;
+      }
     | { mode: 'marquee'; startWorld: ExcaliPoint }
     | { mode: 'lasso'; points: ExcaliPoint[] }
     | { mode: 'erase'; erasedIds: Set<string>; origElements: ExcaliElement[] }
     | { mode: 'paint_erase'; element: ExcaliElement }
     | { mode: 'laser' }
   >(null);
+
+  const trySnapCurrentStrokeToShape = useCallback(() => {
+    const inter = interactionRef.current;
+    if (
+      !inter ||
+      inter.mode !== 'draw' ||
+      inter.rawFreehandSnapshot ||
+      inter.element.type !== 'freedraw' ||
+      !inter.element.points ||
+      inter.element.points.length < 5
+    ) {
+      return;
+    }
+    const rawEl = inter.element;
+    const absPts = rawEl.points!.map((p) => ({
+      x: rawEl.x + p.x,
+      y: rawEl.y + p.y,
+    }));
+    const recognized = recognizeDrawnShape(absPts, rawEl);
+    if (!recognized) return;
+    const rb = getElementBounds(rawEl);
+    const normalizedRaw: ExcaliElement = {
+      ...rawEl,
+      x: rb.minX,
+      y: rb.minY,
+      width: rb.w,
+      height: rb.h,
+      points: rawEl.points!.map((p) =>
+        sanitizeExcaliPoint({
+          x: rawEl.x + p.x - rb.minX,
+          y: rawEl.y + p.y - rb.minY,
+          ...(typeof p.p === 'number' ? { p: p.p } : {}),
+          ...(typeof p.t === 'number' ? { t: p.t } : {}),
+        })
+      ),
+    };
+    inter.rawFreehandSnapshot = normalizedRaw;
+    inter.element = recognized.element;
+    setDraftElement(recognized.element);
+    showToast(`Snapped to ${recognized.label} · Undo keeps stroke`);
+  }, [showToast]);
+
+  const activateRulerMode = useCallback(
+    (nextMode: RulerToolKind) => {
+      setRulerMode(nextMode);
+      if (nextMode !== 'off' && !rulerPos) {
+        setRulerPos(getViewportCenterWorld());
+      }
+    },
+    [rulerPos, getViewportCenterWorld]
+  );
 
   const commitTextEdit = useCallback(() => {
     if (!editingTextId) return;
@@ -2423,6 +2652,11 @@ export function ExcalidrawCanvas({
     if (activeTool === 'eraser') {
       setSelectedIds([]);
       setEraserHoverPt(pt);
+      const hasErasePress =
+        e.pointerType === 'pen' || (e.pressure > 0 && Math.abs(e.pressure - 0.5) > 0.01);
+      const erasePress = hasErasePress ? Math.max(0.05, Math.min(1, e.pressure)) : undefined;
+      setEraserHoverPressure(eraserPressure && erasePress !== undefined ? erasePress : null);
+
       if (eraseMode === 'paint') {
         const maxUnlockedLayer = visibleEls.reduce<number>(
           (mx, el) => (el.locked ? mx : Math.max(mx, el.layerId ?? 2)),
@@ -2444,7 +2678,11 @@ export function ExcalidrawCanvas({
           roughness: 0,
           opacity: 100,
           seed: makeSeed(),
-          points: [{ x: 0, y: 0 }],
+          points: [
+            eraserPressure && erasePress !== undefined
+              ? sanitizeExcaliPoint({ x: 0, y: 0, p: erasePress })
+              : { x: 0, y: 0 },
+          ],
           brushKind: 'eraser_paint',
           layerId: eraseLayer,
         };
@@ -2455,7 +2693,8 @@ export function ExcalidrawCanvas({
       }
 
       const origSnapshot = scene.elements;
-      const erasePad = Math.max(8, eraserSize / (2 * scene.viewport.zoom));
+      const pressMult = eraserPressure && erasePress !== undefined ? 0.45 + erasePress * 0.9 : 1;
+      const erasePad = Math.max(4, (eraserSize * pressMult) / (2 * scene.viewport.zoom));
       const hits = [...visibleEls]
         .reverse()
         .filter((el) => !el.locked && hitTestElement(el, pt.x, pt.y, erasePad));
@@ -2694,10 +2933,40 @@ export function ExcalidrawCanvas({
           : getUnionBounds(unlockedSelected);
 
       if (activeBox && unlockedSelected.length > 0 && !frontElementBlocksHandle) {
-        const handles = getResizeHandles(activeBox);
+        const singleAngle =
+          unlockedSelected.length === 1 ? unlockedSelected[0].angle || 0 : 0;
+        const hCx = (activeBox.minX + activeBox.maxX) / 2;
+        const hCy = (activeBox.minY + activeBox.maxY) / 2;
         const hitTol =
           (e.pointerType === 'touch' || e.pointerType === 'pen' ? 28 : 15) /
           scene.viewport.zoom;
+        const rotHandlePt = rotatePointAround(
+          hCx,
+          activeBox.minY - 26 / scene.viewport.zoom,
+          hCx,
+          hCy,
+          singleAngle
+        );
+        if (Math.hypot(pt.x - rotHandlePt.x, pt.y - rotHandlePt.y) <= hitTol) {
+          const origMap = new Map<string, ExcaliElement>();
+          unlockedSelected.forEach((el) =>
+            origMap.set(el.id, {
+              ...el,
+              points: el.points ? el.points.map((p) => ({ ...p })) : undefined,
+            })
+          );
+          interactionRef.current = {
+            mode: 'rotate',
+            center: { x: hCx, y: hCy },
+            startAngle: Math.atan2(pt.y - hCy, pt.x - hCx),
+            origElements: origMap,
+          };
+          return;
+        }
+        const handles = getResizeHandles(activeBox).map((h) => {
+          const rotated = rotatePointAround(h.x, h.y, hCx, hCy, singleAngle);
+          return { id: h.id, x: rotated.x, y: rotated.y };
+        });
         const hitHandle = handles.find((h) => Math.hypot(pt.x - h.x, pt.y - h.y) <= hitTol);
         if (hitHandle) {
           const origMap = new Map<string, ExcaliElement>();
@@ -2821,8 +3090,26 @@ export function ExcalidrawCanvas({
       ? toolToBrushKind(activeTool)
       : undefined;
 
-    const sx = isBrush ? pt.x : snapCoord(pt.x);
-    const sy = isBrush ? pt.y : snapCoord(pt.y);
+    const rCenter = rulerPos ?? getViewportCenterWorld();
+    const rulerSnappedPt =
+      rulerMode !== 'off' &&
+      (isBrush ||
+        activeTool === 'line' ||
+        activeTool === 'arrow' ||
+        activeTool === 'double_arrow' ||
+        activeTool === 'wavy_line')
+        ? snapPointToRuler(pt, {
+            mode: rulerMode,
+            cx: rCenter.x,
+            cy: rCenter.y,
+            angle: rulerAngle,
+            radius: rulerRadius,
+            round: false,
+          })
+        : pt;
+
+    const sx = isBrush ? rulerSnappedPt.x : snapCoord(rulerSnappedPt.x);
+    const sy = isBrush ? rulerSnappedPt.y : snapCoord(rulerSnappedPt.y);
     const isArrowTool = activeTool === 'arrow' || activeTool === 'double_arrow';
     let startBindingId: string | undefined;
     if (isArrowTool) {
@@ -2886,6 +3173,7 @@ export function ExcalidrawCanvas({
         activeTool === 'curve' ||
         activeTool === 's_curve' ||
         activeTool === 'step_line' ||
+        activeTool === 'wavy_line' ||
         isBrush
           ? [
               isBrush && (e.pointerType === 'pen' || (e.pressure > 0 && Math.abs(e.pressure - 0.5) > 0.01))
@@ -2910,6 +3198,10 @@ export function ExcalidrawCanvas({
     setDraftElement(created);
     setIsActivelyDrawing(true);
     interactionRef.current = { mode: 'draw', startWorld: { x: sx, y: sy }, element: created };
+    if (isBrush && shapeRecognition && activeTool !== 'tape') {
+      clearShapeHoldTimer();
+      shapeHoldTimerRef.current = window.setTimeout(trySnapCurrentStrokeToShape, 520);
+    }
   };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
@@ -2927,8 +3219,14 @@ export function ExcalidrawCanvas({
     const pt = screenToWorld(e.clientX, e.clientY);
     if (tool === 'eraser' && !effectiveReadOnly) {
       setEraserHoverPt(pt);
+      const hasErasePress =
+        e.pointerType === 'pen' || (e.pressure > 0 && Math.abs(e.pressure - 0.5) > 0.01);
+      setEraserHoverPressure(
+        eraserPressure && hasErasePress ? Math.max(0.05, Math.min(1, e.pressure)) : null
+      );
     } else if (eraserHoverPt) {
       setEraserHoverPt(null);
+      setEraserHoverPressure(null);
     }
 
     const inter = interactionRef.current;
@@ -2956,9 +3254,15 @@ export function ExcalidrawCanvas({
       const relX = pt.x - el.x;
       const relY = pt.y - el.y;
       if (Math.hypot(relX - last.x, relY - last.y) >= 1.8) {
+        const hasPress =
+          e.pointerType === 'pen' || (e.pressure > 0 && Math.abs(e.pressure - 0.5) > 0.01);
+        const ptNext =
+          eraserPressure && hasPress
+            ? sanitizeExcaliPoint({ x: relX, y: relY, p: Math.max(0.05, Math.min(1, e.pressure)) })
+            : { x: relX, y: relY };
         const updated: ExcaliElement = {
           ...el,
-          points: [...prevPts, { x: relX, y: relY }],
+          points: [...prevPts, ptNext],
         };
         inter.element = updated;
         setDraftElement(updated);
@@ -2967,7 +3271,11 @@ export function ExcalidrawCanvas({
     }
 
     if (inter.mode === 'erase') {
-      const erasePad = Math.max(8, eraserSize / (2 * sceneRef.current.viewport.zoom));
+      const hasPress =
+        e.pointerType === 'pen' || (e.pressure > 0 && Math.abs(e.pressure - 0.5) > 0.01);
+      const pressMult =
+        eraserPressure && hasPress ? 0.45 + Math.max(0.05, Math.min(1, e.pressure)) * 0.9 : 1;
+      const erasePad = Math.max(4, (eraserSize * pressMult) / (2 * sceneRef.current.viewport.zoom));
       const hits = [...sceneRef.current.elements]
         .reverse()
         .filter(
@@ -3139,8 +3447,41 @@ export function ExcalidrawCanvas({
       return;
     }
 
+    if (inter.mode === 'rotate') {
+      const curAngle = Math.atan2(pt.y - inter.center.y, pt.x - inter.center.x);
+      let deltaAngle = curAngle - inter.startAngle;
+      if (e.shiftKey) {
+        const step = Math.PI / 12;
+        deltaAngle = Math.round(deltaAngle / step) * step;
+      }
+      const next = sceneRef.current.elements.map((el) => {
+        const orig = inter.origElements.get(el.id);
+        if (!orig) return el;
+        const origAngle = orig.angle ?? 0;
+        if (inter.origElements.size === 1) {
+          return { ...el, angle: origAngle + deltaAngle };
+        }
+        const ob = getElementBounds(orig);
+        const ocx = (ob.minX + ob.maxX) / 2;
+        const ocy = (ob.minY + ob.maxY) / 2;
+        const rotC = rotatePointAround(ocx, ocy, inter.center.x, inter.center.y, deltaAngle);
+        return {
+          ...el,
+          x: orig.x + (rotC.x - ocx),
+          y: orig.y + (rotC.y - ocy),
+          angle: origAngle + deltaAngle,
+        };
+      });
+      onChangeSceneRef.current({ ...sceneRef.current, elements: syncBoundArrows(next) });
+      return;
+    }
+
     if (inter.mode === 'draw') {
       const el = inter.element;
+      if (inter.rawFreehandSnapshot) {
+        // Already snapped on hold; keep snapped shape stable until pointer up
+        return;
+      }
       if (el.type === 'freedraw') {
         const nativeEvt = e.nativeEvent as PointerEvent & {
           getCoalescedEvents?: () => PointerEvent[];
@@ -3155,9 +3496,21 @@ export function ExcalidrawCanvas({
         let last = prevPts[prevPts.length - 1];
         const weight = stabilizer === 'weighted' ? 0.42 : stabilizer === 'basic' ? 0.68 : 1;
         const t0 = strokeStartTimeRef.current || 0;
+        const rCenter = rulerPos ?? getViewportCenterWorld();
 
         for (const sample of samples) {
-          const sp = screenToWorld(sample.clientX, sample.clientY);
+          const rawSp = screenToWorld(sample.clientX, sample.clientY);
+          const sp =
+            rulerMode !== 'off'
+              ? snapPointToRuler(rawSp, {
+                  mode: rulerMode,
+                  cx: rCenter.x,
+                  cy: rCenter.y,
+                  angle: rulerAngle,
+                  radius: rulerRadius,
+                  round: false,
+                })
+              : rawSp;
           const rawRelX = sp.x - el.x;
           const rawRelY = sp.y - el.y;
           const relX = last.x + (rawRelX - last.x) * weight;
@@ -3181,16 +3534,33 @@ export function ExcalidrawCanvas({
           const updated: ExcaliElement = { ...el, points: nextPts };
           inter.element = updated;
           setDraftElement(updated);
+          if (shapeRecognition && el.brushKind !== 'tape' && el.brushKind !== 'eraser_paint') {
+            clearShapeHoldTimer();
+            shapeHoldTimerRef.current = window.setTimeout(trySnapCurrentStrokeToShape, 520);
+          }
         }
       } else if (
         el.type === 'arrow' ||
         el.type === 'line' ||
         el.type === 'curve' ||
         el.type === 's_curve' ||
-        el.type === 'step_line'
+        el.type === 'step_line' ||
+        el.type === 'wavy_line'
       ) {
-        let ex = snapCoord(pt.x);
-        let ey = snapCoord(pt.y);
+        const rCenter = rulerPos ?? getViewportCenterWorld();
+        const rPt =
+          rulerMode !== 'off'
+            ? snapPointToRuler(pt, {
+                mode: rulerMode,
+                cx: rCenter.x,
+                cy: rCenter.y,
+                angle: rulerAngle,
+                radius: rulerRadius,
+                round: false,
+              })
+            : pt;
+        let ex = rulerMode !== 'off' ? rPt.x : snapCoord(pt.x);
+        let ey = rulerMode !== 'off' ? rPt.y : snapCoord(pt.y);
         if (e.shiftKey) {
           const angle =
             Math.round(Math.atan2(ey - el.y, ex - el.x) / (Math.PI / 4)) * (Math.PI / 4);
@@ -3198,7 +3568,7 @@ export function ExcalidrawCanvas({
           ex = el.x + Math.cos(angle) * dist;
           ey = el.y + Math.sin(angle) * dist;
           smartAlignRef.current = null;
-        } else if (!e.altKey) {
+        } else if (!e.altKey && rulerMode === 'off') {
           const others = sceneRef.current.elements
             .filter(
               (o) => !hiddenLayersSet.has(o.layerId ?? 2) && o.brushKind !== 'eraser_paint'
@@ -3282,6 +3652,8 @@ export function ExcalidrawCanvas({
 
   const handlePointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
     clearLongPressTimer();
+    clearShapeHoldTimer();
+    setEraserHoverPressure(null);
     smartAlignRef.current = null;
     if (e.pointerType === 'pen' && activePenPointerIdRef.current === e.pointerId) {
       activePenPointerIdRef.current = null;
@@ -3320,10 +3692,13 @@ export function ExcalidrawCanvas({
           y: b.minY,
           width: b.w,
           height: b.h,
-          points: el.points.map((p) => ({
-            x: el.x + p.x - b.minX,
-            y: el.y + p.y - b.minY,
-          })),
+          points: el.points.map((p) =>
+            sanitizeExcaliPoint({
+              x: el.x + p.x - b.minX,
+              y: el.y + p.y - b.minY,
+              ...(typeof p.p === 'number' ? { p: p.p } : {}),
+            })
+          ),
         };
         commitElements([...sceneRef.current.elements, finalized]);
       }
@@ -3402,7 +3777,7 @@ export function ExcalidrawCanvas({
       return;
     }
 
-    if (inter.mode === 'resize') {
+    if (inter.mode === 'resize' || inter.mode === 'rotate') {
       const prevElements = sceneRef.current.elements.map(
         (el) => inter.origElements.get(el.id) ?? el
       );
@@ -3466,10 +3841,20 @@ export function ExcalidrawCanvas({
       }
 
       const nextList = syncBoundArrows([...sceneRef.current.elements, ...added]);
-      commitElements(nextList);
+      if (inter.rawFreehandSnapshot) {
+        // Two-step Undo: 1st Undo restores raw freehand stroke; 2nd Undo removes it
+        const preSnap = snapshotFromScene(sceneRef.current);
+        const rawList = syncBoundArrows([...sceneRef.current.elements, inter.rawFreehandSnapshot]);
+        const rawSnap = snapshotFromScene({ ...sceneRef.current, elements: rawList });
+        setPast((p) => [...p.slice(-48), preSnap, rawSnap]);
+        setFuture([]);
+        onChangeSceneRef.current({ ...sceneRef.current, elements: nextList });
+      } else {
+        commitElements(nextList);
+      }
       // Never auto-select drawn items — user selects manually with the Selection tool
       setSelectedIds([]);
-      if (!lockTool && finalized.type !== 'freedraw') {
+      if (!lockTool && finalized.type !== 'freedraw' && !inter.rawFreehandSnapshot) {
         setTool(selectMode);
       }
     }
@@ -3825,10 +4210,79 @@ export function ExcalidrawCanvas({
         startBindingId: undefined,
         endBindingId: undefined,
         groupId: undefined,
+        points: e.points ? e.points.map((p) => ({ ...p })) : undefined,
       }));
     commitElements([...sceneRef.current.elements, ...clones]);
     setSelectedIds(clones.map((c) => c.id));
   }, [selectedIds, effectiveReadOnly, commitElements]);
+
+  const handleCopySelected = useCallback(() => {
+    if (selectedIds.length === 0) return;
+    const idSet = new Set(selectedIds);
+    const copied = sceneRef.current.elements
+      .filter((e) => idSet.has(e.id))
+      .map((e) => ({
+        ...e,
+        points: e.points ? e.points.map((p) => ({ ...p })) : undefined,
+      }));
+    if (copied.length === 0) return;
+    setClipboardElements(copied);
+    showToast(`Copied ${copied.length} item${copied.length === 1 ? '' : 's'}`);
+  }, [selectedIds, showToast]);
+
+  const handlePasteClipboard = useCallback(() => {
+    if (clipboardElements.length === 0 || effectiveReadOnly) return;
+    const pasted: ExcaliElement[] = clipboardElements.map((e) => ({
+      ...e,
+      id: makeExcaliId(),
+      x: e.x + 28,
+      y: e.y + 28,
+      seed: makeSeed(),
+      locked: false,
+      startBindingId: undefined,
+      endBindingId: undefined,
+      groupId: undefined,
+      points: e.points ? e.points.map((p) => ({ ...p })) : undefined,
+      ...(pageMode === 'paged' ? { pageId: activePageId } : {}),
+    }));
+    commitElements([...sceneRef.current.elements, ...pasted]);
+    setSelectedIds(pasted.map((p) => p.id));
+    setTool(selectMode);
+    setClipboardElements(pasted.map((p) => ({ ...p, points: p.points ? p.points.map((pt) => ({ ...pt })) : undefined })));
+    showToast(`Pasted ${pasted.length} item${pasted.length === 1 ? '' : 's'}`);
+  }, [clipboardElements, effectiveReadOnly, pageMode, activePageId, commitElements, selectMode, showToast]);
+
+  const handleRotateSelected = useCallback(
+    (degDelta: number) => {
+      if (selectedIds.length === 0 || effectiveReadOnly) return;
+      const rad = (degDelta * Math.PI) / 180;
+      const idSet = new Set(selectedIds);
+      const targets = sceneRef.current.elements.filter((e) => idSet.has(e.id) && !e.locked);
+      if (targets.length === 0) return;
+      const ub = targets.length > 1 ? getUnionBounds(targets) : null;
+      const gcx = ub ? (ub.minX + ub.maxX) / 2 : 0;
+      const gcy = ub ? (ub.minY + ub.maxY) / 2 : 0;
+      const next = sceneRef.current.elements.map((el) => {
+        if (!idSet.has(el.id) || el.locked) return el;
+        const nextAngle = (el.angle ?? 0) + rad;
+        if (targets.length === 1 || !ub) {
+          return { ...el, angle: nextAngle };
+        }
+        const eb = getElementBounds(el);
+        const ocx = (eb.minX + eb.maxX) / 2;
+        const ocy = (eb.minY + eb.maxY) / 2;
+        const rotated = rotatePointAround(ocx, ocy, gcx, gcy, rad);
+        return {
+          ...el,
+          x: el.x + (rotated.x - ocx),
+          y: el.y + (rotated.y - ocy),
+          angle: nextAngle,
+        };
+      });
+      commitElements(syncBoundArrows(next));
+    },
+    [selectedIds, effectiveReadOnly, commitElements, syncBoundArrows]
+  );
 
   const handleDeleteSelected = useCallback(() => {
     if (selectedIds.length === 0 || effectiveReadOnly) return;
@@ -4086,6 +4540,18 @@ export function ExcalidrawCanvas({
       e.preventDefault();
       e.stopPropagation();
       handleRedo();
+      return;
+    }
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'c' && selectedIds.length > 0) {
+      e.preventDefault();
+      e.stopPropagation();
+      handleCopySelected();
+      return;
+    }
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'v' && clipboardElements.length > 0) {
+      e.preventDefault();
+      e.stopPropagation();
+      handlePasteClipboard();
       return;
     }
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'd') {
@@ -4451,6 +4917,27 @@ export function ExcalidrawCanvas({
         node = rs.path(getCloudSvgPath(b), opts);
       } else if (el.type === 'document_box') {
         node = rs.path(getDocumentSvgPath(b), opts);
+      } else if (el.type === 'graph_axes') {
+        const { mainPath, arrowHeadsPath, ticksPath } = getGraphAxesSvgPaths(b);
+        const gAxes = document.createElementNS(svgNS, 'g');
+        gAxes.appendChild(rs.path(mainPath, { ...opts, fill: undefined }));
+        gAxes.appendChild(rs.path(arrowHeadsPath, { ...opts, fill: undefined }));
+        if (ticksPath) gAxes.appendChild(rs.path(ticksPath, { ...opts, fill: undefined }));
+        node = gAxes;
+      } else if (
+        el.type === 'cube_3d' ||
+        el.type === 'sphere_3d' ||
+        el.type === 'cone_3d' ||
+        el.type === 'pyramid_3d'
+      ) {
+        const { solidPaths, dashedPaths, fillPath } = get3DShapeSvgData(el.type, b);
+        const g3d = document.createElementNS(svgNS, 'g');
+        if (opts.fill) g3d.appendChild(rs.path(fillPath, { ...opts, stroke: 'none' }));
+        for (const sp of solidPaths) g3d.appendChild(rs.path(sp, { ...opts, fill: undefined }));
+        for (const dp of dashedPaths) {
+          g3d.appendChild(rs.path(dp, { ...opts, fill: undefined, strokeLineDash: [6, 5] }));
+        }
+        node = g3d;
       } else if (el.type === 'ellipse') {
         node = rs.ellipse((b.minX + b.maxX) / 2, (b.minY + b.maxY) / 2, b.w, b.h, opts);
       } else if (isConnectorOrPathType(el.type)) {
@@ -4460,9 +4947,22 @@ export function ExcalidrawCanvas({
             { x: el.width, y: el.height },
           ]
         ).map((p) => [el.x + p.x, el.y + p.y] as [number, number]);
-        node = rs.linearPath(pts, { ...opts, fill: undefined });
+        if (el.type === 'wavy_line' && pts.length >= 2) {
+          node = rs.path(getWavyLineSvgPath(pts[0], pts[pts.length - 1]), { ...opts, fill: undefined });
+        } else {
+          node = rs.linearPath(pts, { ...opts, fill: undefined });
+        }
       }
-      if (node) svg.appendChild(node);
+      if (node) {
+        if (el.angle) {
+          const deg = ((el.angle * 180) / Math.PI).toFixed(2);
+          node.setAttribute(
+            'transform',
+            `rotate(${deg} ${(b.minX + b.maxX) / 2} ${(b.minY + b.maxY) / 2})`
+          );
+        }
+        svg.appendChild(node);
+      }
       if (el.text) {
         const textNode = document.createElementNS(svgNS, 'text');
         textNode.setAttribute('x', String((b.minX + b.maxX) / 2));
@@ -4837,6 +5337,38 @@ export function ExcalidrawCanvas({
                       <button
                         type="button"
                         onClick={() => {
+                          activateRulerMode(rulerMode === 'off' ? 'straight' : 'off');
+                          setOpenMenu(null);
+                        }}
+                        className="w-full px-2.5 py-1.5 rounded-lg text-left hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 flex items-center justify-between"
+                      >
+                        <span className="inline-flex items-center gap-2">
+                          <Ruler className="w-3.5 h-3.5 text-amber-500" />
+                          <span>Ruler &amp; Stencils</span>
+                        </span>
+                        <span className="text-[10px] font-bold uppercase text-amber-600 dark:text-amber-400">
+                          {rulerMode === 'off' ? 'OFF' : rulerMode}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShapeRecognition((v) => !v);
+                          setOpenMenu(null);
+                        }}
+                        className="w-full px-2.5 py-1.5 rounded-lg text-left hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 flex items-center justify-between"
+                      >
+                        <span className="inline-flex items-center gap-2">
+                          <Sparkles className="w-3.5 h-3.5 text-indigo-500" />
+                          <span>Draw &amp; Hold Shapes</span>
+                        </span>
+                        <span className="text-[10px] font-bold text-indigo-600 dark:text-indigo-400">
+                          {shapeRecognition ? 'ON' : 'OFF'}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
                           commitScene({
                             pageMode: pageMode === 'paged' ? 'infinite' : 'paged',
                           }, false);
@@ -5151,6 +5683,124 @@ export function ExcalidrawCanvas({
           }`}
         />
 
+        {/* INK-3: Shared Interactive Drafting Ruler SVG Overlay (world-space) */}
+        {rulerMode !== 'off' && !zenMode && (() => {
+          const rCenter = rulerPos ?? getViewportCenterWorld();
+          return (
+            <svg
+              data-testid="canvas-ruler-overlay"
+              className="pointer-events-none absolute inset-0 w-full h-full overflow-visible z-10"
+            >
+              <g transform={`translate(${scene.viewport.x}, ${scene.viewport.y}) scale(${scene.viewport.zoom})`}>
+                <RulerOverlaySvg
+                  mode={rulerMode}
+                  cx={rCenter.x}
+                  cy={rCenter.y}
+                  angle={rulerAngle}
+                  radius={rulerRadius}
+                />
+              </g>
+            </svg>
+          );
+        })()}
+
+        {/* INK-3: Compact Floating Ruler Control Bar */}
+        {rulerMode !== 'off' && fullscreen && !effectiveReadOnly && !zenMode && (
+          <div
+            data-excalidraw="true"
+            data-no-drawer-swipe="true"
+            data-testid="ruler-control-bar"
+            className="absolute left-1/2 -translate-x-1/2 z-20 px-1.5 py-1 rounded-full border border-amber-300/90 dark:border-amber-700/90 bg-white/95 dark:bg-slate-900/95 shadow-lg flex items-center gap-1 max-w-[calc(100%-1rem)] overflow-x-auto no-scrollbar"
+            style={{ top: penBoxPrefs.toolbarMinimized ? '3.55rem' : '3.85rem' }}
+          >
+            {RULER_PRESETS.filter((p) => p.id !== 'off').map((preset) => {
+              const active = rulerMode === preset.id;
+              return (
+                <button
+                  key={preset.id}
+                  type="button"
+                  onClick={() => activateRulerMode(preset.id)}
+                  title={preset.label}
+                  className={`min-h-[36px] px-2 rounded-full text-[10px] font-bold inline-flex items-center gap-1 shrink-0 transition-colors ${
+                    active
+                      ? 'bg-amber-500 text-white'
+                      : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-amber-50 dark:hover:bg-amber-950/40'
+                  }`}
+                >
+                  <RulerVisualIcon kind={preset.id} className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">{preset.shortLabel}</span>
+                </button>
+              );
+            })}
+            {(rulerMode === 'straight' ||
+              rulerMode === 'set_square' ||
+              rulerMode === 'parallel_grid') && (
+              <>
+                <span className="w-px h-4 bg-slate-200 dark:bg-slate-700 shrink-0" />
+                <button
+                  type="button"
+                  onClick={() => setRulerAngle((a) => (a - 15 + 360) % 360)}
+                  className="min-w-[36px] min-h-[36px] px-1.5 rounded-full bg-slate-100 dark:bg-slate-800 text-[10px] font-bold text-slate-700 dark:text-slate-200 shrink-0"
+                  title="Rotate ruler -15°"
+                >
+                  -15°
+                </button>
+                <span className="text-[10px] font-mono font-bold text-amber-700 dark:text-amber-300 tabular-nums px-0.5 shrink-0">
+                  {rulerAngle}°
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setRulerAngle((a) => (a + 15) % 360)}
+                  className="min-w-[36px] min-h-[36px] px-1.5 rounded-full bg-slate-100 dark:bg-slate-800 text-[10px] font-bold text-slate-700 dark:text-slate-200 shrink-0"
+                  title="Rotate ruler +15°"
+                >
+                  +15°
+                </button>
+              </>
+            )}
+            {(rulerMode === 'circle_stencil' || rulerMode === 'protractor') && (
+              <>
+                <span className="w-px h-4 bg-slate-200 dark:bg-slate-700 shrink-0" />
+                <button
+                  type="button"
+                  onClick={() => setRulerRadius((r) => Math.max(50, r - 20))}
+                  className="min-w-[36px] min-h-[36px] px-1.5 rounded-full bg-slate-100 dark:bg-slate-800 text-[11px] font-bold shrink-0"
+                  title="Smaller radius"
+                >
+                  −R
+                </button>
+                <span className="text-[10px] font-mono font-bold text-amber-700 dark:text-amber-300 tabular-nums shrink-0">
+                  {rulerRadius}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setRulerRadius((r) => Math.min(320, r + 20))}
+                  className="min-w-[36px] min-h-[36px] px-1.5 rounded-full bg-slate-100 dark:bg-slate-800 text-[11px] font-bold shrink-0"
+                  title="Larger radius"
+                >
+                  +R
+                </button>
+              </>
+            )}
+            <button
+              type="button"
+              onClick={() => setRulerPos(getViewportCenterWorld())}
+              className="min-h-[36px] px-2 rounded-full bg-slate-100 dark:bg-slate-800 text-[10px] font-semibold text-slate-700 dark:text-slate-200 shrink-0"
+              title="Move ruler to screen center"
+            >
+              Center
+            </button>
+            <button
+              type="button"
+              onClick={() => setRulerMode('off')}
+              aria-label="Hide ruler"
+              className="min-w-[36px] min-h-[36px] rounded-full bg-rose-50 dark:bg-rose-950/50 text-rose-600 dark:text-rose-400 flex items-center justify-center shrink-0"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
+
         {/* Active Color Picker / Eyedropper Instruction Banner */}
         {!effectiveReadOnly && tool === 'eyedropper' && (
           <div className="pointer-events-none absolute top-13 inset-x-2 flex justify-center z-20">
@@ -5214,8 +5864,9 @@ export function ExcalidrawCanvas({
               }}
               className={`${
                 isActivelyDrawing ? 'pointer-events-none' : 'pointer-events-auto'
-              } relative px-1 py-0.5 rounded-full border shadow-lg flex items-center gap-0.5 max-w-full overflow-x-auto no-scrollbar`}
+              } relative px-1 py-0.5 rounded-full border shadow-lg flex items-center gap-0.5 max-w-full`}
             >
+              <div className="flex items-center gap-0.5 overflow-x-auto no-scrollbar min-w-0 flex-1">
               {/* Undo / Redo (single home — removed duplicate from outer header) */}
               <button
                 type="button"
@@ -5411,8 +6062,14 @@ export function ExcalidrawCanvas({
               >
                 <SlidersHorizontal className="w-4 h-4" />
               </button>
+              </div>
 
-              {/* Minimise Top Toolbar */}
+              <span
+                className="w-px h-5 mx-0.5 shrink-0"
+                style={{ backgroundColor: 'var(--jl-border, #cbd5e1)' }}
+              />
+
+              {/* Minimise Top Toolbar (always pinned on right edge without horizontal scroll) */}
               <button
                 type="button"
                 onClick={() => {
@@ -5459,17 +6116,48 @@ export function ExcalidrawCanvas({
         {/* Dropdown Panel: SHAPES & CURVES (Grouped Box per Shape with 3 Live Crisp / Sketch / Wild Previews) */}
         {openMenu === 'shapes' && !effectiveReadOnly && (
           <div className="absolute top-16 left-1/2 -translate-x-1/2 z-30 w-[22.5rem] sm:w-[27.5rem] max-w-[calc(100%-1rem)] max-h-[calc(100%-4.25rem)] overflow-y-auto no-scrollbar rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-2xl p-2 space-y-2">
-            <div className="flex items-center justify-between px-1">
-              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                Shapes, Curves &amp; Flowchart · Pick Style Box
+            <div className="flex items-center justify-between gap-1 px-1">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 truncate">
+                Shapes, 3D, Axes &amp; Curves
               </span>
-              <button
-                type="button"
-                onClick={() => setOpenMenu(null)}
-                className="p-0.5 text-slate-400 hover:text-slate-700"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
+              <div className="flex items-center gap-1 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setShapeRecognition((v) => !v)}
+                  className={`px-1.5 h-6 rounded-md text-[9.5px] font-bold inline-flex items-center gap-1 ${
+                    shapeRecognition
+                      ? 'bg-indigo-600 text-white'
+                      : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
+                  }`}
+                  title="Hold pen at end of stroke to auto-snap to shape"
+                >
+                  <Sparkles className="w-3 h-3" />
+                  <span>Hold Snap</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    activateRulerMode(rulerMode === 'off' ? 'straight' : 'off');
+                    setOpenMenu(null);
+                  }}
+                  className={`px-1.5 h-6 rounded-md text-[9.5px] font-bold inline-flex items-center gap-1 ${
+                    rulerMode !== 'off'
+                      ? 'bg-amber-500 text-white'
+                      : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
+                  }`}
+                  title="Toggle interactive drafting ruler"
+                >
+                  <Ruler className="w-3 h-3" />
+                  <span>Ruler</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setOpenMenu(null)}
+                  className="p-0.5 text-slate-400 hover:text-slate-700"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
@@ -5481,6 +6169,8 @@ export function ExcalidrawCanvas({
                   { id: 'curve', label: 'Arc Curve' },
                   { id: 's_curve', label: 'S-Curve' },
                   { id: 'step_line', label: 'Elbow Step' },
+                  { id: 'wavy_line', label: 'Wavy Line' },
+                  { id: 'graph_axes', label: 'Graph Axes' },
                   { id: 'rectangle', label: 'Rectangle' },
                   { id: 'rounded_rect', label: 'Round Box' },
                   { id: 'diamond', label: 'Diamond' },
@@ -5494,6 +6184,10 @@ export function ExcalidrawCanvas({
                   { id: 'cross_plus', label: 'Plus / Cross' },
                   { id: 'parallelogram', label: 'Parallelogram' },
                   { id: 'cylinder', label: 'Database' },
+                  { id: 'cube_3d', label: '3D Cube' },
+                  { id: 'sphere_3d', label: '3D Sphere' },
+                  { id: 'cone_3d', label: '3D Cone' },
+                  { id: 'pyramid_3d', label: '3D Pyramid' },
                   { id: 'cloud', label: 'Cloud' },
                   { id: 'document_box', label: 'Document' },
                   { id: 'callout_bubble', label: 'Callout' },
@@ -5741,6 +6435,48 @@ export function ExcalidrawCanvas({
                 Deselect
               </button>
             </div>
+            {(selectedIds.length > 0 || clipboardElements.length > 0) && (
+              <div className="pt-1.5 border-t border-slate-100 dark:border-slate-800 grid grid-cols-4 gap-1">
+                <button
+                  type="button"
+                  disabled={selectedIds.length === 0}
+                  onClick={() => {
+                    handleCopySelected();
+                    setOpenMenu(null);
+                  }}
+                  className="min-h-[34px] rounded-md bg-slate-100 dark:bg-slate-800 disabled:opacity-35 text-[10px] font-semibold text-slate-700 dark:text-slate-200"
+                >
+                  Copy
+                </button>
+                <button
+                  type="button"
+                  disabled={clipboardElements.length === 0}
+                  onClick={() => {
+                    handlePasteClipboard();
+                    setOpenMenu(null);
+                  }}
+                  className="min-h-[34px] rounded-md bg-slate-100 dark:bg-slate-800 disabled:opacity-35 text-[10px] font-semibold text-slate-700 dark:text-slate-200"
+                >
+                  Paste
+                </button>
+                <button
+                  type="button"
+                  disabled={selectedIds.length === 0}
+                  onClick={() => handleRotateSelected(15)}
+                  className="min-h-[34px] rounded-md bg-slate-100 dark:bg-slate-800 disabled:opacity-35 text-[10px] font-semibold text-slate-700 dark:text-slate-200"
+                >
+                  +15°
+                </button>
+                <button
+                  type="button"
+                  disabled={selectedIds.length === 0}
+                  onClick={() => setOpenMenu('color')}
+                  className="min-h-[34px] rounded-md bg-indigo-50 dark:bg-indigo-950/50 disabled:opacity-35 text-[10px] font-semibold text-indigo-700 dark:text-indigo-300"
+                >
+                  Recolour
+                </button>
+              </div>
+            )}
           </div>
         )}
 
@@ -6277,6 +7013,19 @@ export function ExcalidrawCanvas({
                 </button>
               ))}
             </div>
+
+            <button
+              type="button"
+              onClick={() => setEraserPressure((v) => !v)}
+              className={`w-full min-h-[40px] px-2.5 rounded-lg border text-[10.5px] font-semibold flex items-center justify-between transition-colors ${
+                eraserPressure
+                  ? 'border-rose-500 bg-rose-50/70 dark:bg-rose-950/30 text-rose-700 dark:text-rose-300'
+                  : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+              }`}
+            >
+              <span>Pen Pressure Sensitivity</span>
+              <span className="font-mono font-bold">{eraserPressure ? 'ON' : 'OFF'}</span>
+            </button>
 
             <div className="pt-2 border-t border-slate-100 dark:border-slate-800">
               {(() => {
@@ -8655,6 +9404,57 @@ export function ExcalidrawCanvas({
                 {primarySelected.tapeRevealed ? 'Mask Tape' : 'Peek Tape'}
               </button>
             )}
+            <button
+              type="button"
+              onClick={() => handleRotateSelected(15)}
+              title="Rotate +15°"
+              aria-label="Rotate selected +15 degrees"
+              className="h-7 px-2 rounded-lg bg-white/95 dark:bg-slate-900/95 border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-[10.5px] font-semibold shadow-md inline-flex items-center gap-1"
+            >
+              <RotateCw className="w-3 h-3" />
+              <span className="hidden sm:inline">15°</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setOpenMenu(openMenu === 'color' ? null : 'color')}
+              title="Recolour selected"
+              aria-label="Recolour selected"
+              className="h-7 px-2 rounded-lg bg-white/95 dark:bg-slate-900/95 border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-[10.5px] font-semibold shadow-md inline-flex items-center gap-1"
+            >
+              <Palette className="w-3 h-3 text-indigo-500" />
+              <span className="hidden sm:inline">Color</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleCopySelected}
+              title="Copy (Ctrl+C)"
+              aria-label="Copy selected"
+              className="h-7 px-2 rounded-lg bg-white/95 dark:bg-slate-900/95 border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-[10.5px] font-semibold shadow-md inline-flex items-center gap-1"
+            >
+              <Clipboard className="w-3 h-3" />
+              <span className="hidden sm:inline">Copy</span>
+            </button>
+            {clipboardElements.length > 0 && (
+              <button
+                type="button"
+                onClick={handlePasteClipboard}
+                title="Paste (Ctrl+V)"
+                aria-label="Paste clipboard"
+                className="h-7 px-2 rounded-lg bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-300 dark:border-indigo-700 text-indigo-700 dark:text-indigo-300 text-[10.5px] font-semibold shadow-md"
+              >
+                Paste
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={handleDuplicateSelected}
+              title="Duplicate (Ctrl+D)"
+              aria-label="Duplicate selected"
+              className="h-7 px-2 rounded-lg bg-white/95 dark:bg-slate-900/95 border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-[10.5px] font-semibold shadow-md inline-flex items-center gap-1"
+            >
+              <Copy className="w-3 h-3" />
+              <span className="hidden sm:inline">Clone</span>
+            </button>
             <button
               type="button"
               onClick={() => handleReorderLayer('front')}

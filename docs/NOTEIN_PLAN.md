@@ -291,3 +291,18 @@ export interface ExcaliPoint {
 5. `ChartBlock` (Chart & Graph visual block — now includes Full Screen overlay)
 6. `MermaidDiagramBlock` (Process Flowchart / Sequence / State / Mermaid diagram incl. `SimpleFlowchartBuilder` — now includes Full Screen overlay)
 
+---
+
+## INK-3 — Eraser, Lasso, Ruler & Smart Shapes (`27-12-2026`)
+> **Status:** DONE (on top of all `INK-2.1` fixes preserved; `INK-4` not started).
+
+### Pre-Existing Features Audited & Extended (Zero Duplicates)
+| Existing Feature | Extended In INK-3 |
+|---|---|
+| Eraser (`paint` Rub-out, `object` Whole Stroke/Object, size presets, Clear Whole Page w/ confirm + Undo) | Kept unchanged + added **optional Pen Pressure Sensitivity (`eraserPressure`)** scaling rub-out and object-hit widths for strokes with `.p`, while continuing to work seamlessly on legacy `.p`-less `freedraw` strokes & `SketchpadBlock`. |
+| Selection Modes (`select` rectangle marquee, `select_lasso` freehand lasso, `select_wand` magic wand) | Kept unchanged + added **center Rotation (`angle` on-canvas handle + `+15°` quick button + `Shift` 15° snap)**, **Copy (`Ctrl+C`) & Paste (`Ctrl+V`)**, **Duplicate**, **Recolour**, **Delete**, and **Undo/Redo** on all actions (extending contextual bottom pill at `bottom-[4.85rem]`). |
+| Shapes & Lines (`arrow`, `double_arrow`, `curve`, `s_curve`, `step_line`, `cylinder`, `dashed`/`dotted` stroke styles) | Kept all 22 shapes intact + added **`wavy_line`**, **`graph_axes`**, and **3D primitives** (`cube_3d`, `sphere_3d`, `cone_3d`, `pyramid_3d`), each with Crisp / Sketch / Wild previews. |
+| Interactive 5-mode Ruler in `SketchpadBlock.tsx` (`straight`, `protractor`, `set_square`, `circle_stencil`, `parallel_grid`) | Extracted into shared `src/components/blocks/excaliself/rulerMath.ts` + `RulerOverlaySvg.tsx` and reused by both `SketchpadBlock` and `ExcalidrawCanvas` (zero duplication). |
+| Symmetry & Mandala (`off`, `vertical`, `horizontal`, `quad`, `radial6`) | Preserved intact inside `More → Symmetry & Mandala` with zero conflicts with Hold-Snap / Ruler. |
+| Draw-and-Hold Shape Recognition | Added pure geometric classifier `src/components/blocks/excaliself/shapeRecognition.ts` (`line`, `arrow`, `rectangle`, `ellipse`, `triangle`) triggered after 520 ms hold at stroke end, pushing `[preSnap, rawFreehandSnap]` so **1st Undo restores the raw freehand stroke** and **2nd Undo removes it**. |
+

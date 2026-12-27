@@ -86,4 +86,30 @@
 - **Verification**: `npm run test:unit` 46/46 files (335/335 tests).
 - **NOT DONE**: Real phone/tablet/PC visual verification (on-device safe areas, vertical note scroll over all 6 locked previews, thick calligraphy rendering visually, and dragging/minimising toolbars on touch). `INK-3` intentionally not started.
 
+## 27-12-2026 — CHECK ONLY — Post INK-2.1 & INK-3 Audit
+- **Scope note**: Checked every `INK-2.1` requirement against the current codebase (`INK-3` was previously reverted during `HOTFIX INK-2.1` and has not been re-applied — `INK-4` not started).
+- **What changed**:
+  - `src/components/blocks/excaliself/ExcalidrawCanvas.tsx`: pinned the Floating Top Toolbar **Minimise** button (`shrink-0`) outside the inner horizontal `overflow-x-auto` button strip so it remains 1-tap visible without scrolling on narrow 360px phones while avoiding any overlap.
+- **Verification**:
+  - `npx tsc --noEmit`: ok (0 errors).
+  - `npm run build` (`vite build`): ok (`dist/assets/index-9ZBAb0FQ.js` = `448.07 kB` / gzip `109.35 kB`; `CanvasBlock-CMzGF6sU.js` = `390.98 kB`).
+  - `npm run test:unit`: **46/46 files, 335/335 tests passed** (49.05s).
+- **NOT DONE**: On-device touch/phone/PC visual inspection and `INK-3`/`INK-4` implementation (not requested in this check-only step).
+- **Files touched**: `src/components/blocks/excaliself/ExcalidrawCanvas.tsx`, `docs/BUILD_LOG.md`.
+
+## 27-12-2026 — INK-3 — Eraser, lasso, ruler and smart shapes
+- **Preserved `INK-2.1` fixes**: kept Rub-out / Whole Stroke eraser modes + Clear Whole Page w/ confirm & Undo, shared `CanvasPreviewLock` note-mode locks on all 6 canvas/diagram blocks, Floating Top Toolbar Minimise button (`shrink-0`) + draw-fade, solid continuous calligraphy ribbon, and zero phone overlap (`bottom-[4.85rem]`).
+- **What changed**:
+  - `src/components/blocks/excaliself/shapeRecognition.ts`: pure heuristic draw-and-hold shape recognizer (`line`, `arrow`, `rectangle`, `ellipse`, `triangle`) with orthogonal snap & style preservation.
+  - `src/components/blocks/excaliself/rulerMath.ts` & `src/components/blocks/excaliself/RulerOverlaySvg.tsx`: extracted shared 5-mode drafting ruler (`straight`, `protractor`, `set_square`, `circle_stencil`, `parallel_grid`) reused by both `SketchpadBlock.tsx` and `ExcalidrawCanvas.tsx` (zero duplicate ruler logic).
+  - `src/components/blocks/excaliself/types.ts`, `StudioIcons.tsx`, `renderers.ts`: added `wavy_line`, `graph_axes`, and 3D primitives (`cube_3d`, `sphere_3d`, `cone_3d`, `pyramid_3d`) with Crisp/Sketch/Wild previews, rotated canvas + SVG export geometry (`rotatePointAround`), and pressure-weighted `eraser_paint` segment rendering.
+  - `src/components/blocks/excaliself/ExcalidrawCanvas.tsx`: wired on-canvas top-center rotation handle (`angle`, `Shift` 15° snap), `+15°`/Recolour/Copy/Paste/Clone/Delete contextual & Selection Menu controls (`Ctrl+C`/`Ctrl+V`), optional `Pen Pressure Sensitivity` for both rub-out & whole-stroke eraser across new pressure strokes and legacy `.p`-less drawings, 520 ms draw-and-hold shape snap (`Hold Snap` toggle) with 2-step Undo back to the raw stroke, and shared 5-mode ruler overlay & compact mobile-safe control bar (`More → Ruler & Stencils` + `Shapes → Ruler`).
+  - `src/lib/__tests__/inkToolsPart3.test.tsx`: 7 tests covering shape recognition accuracy, all 5 ruler snap modes, 3D/axes/wavy SVG & pressure-eraser rendering, draw-and-hold 2-step Undo/Redo, lasso rotate/copy/paste/duplicate/recolour/delete, pressure eraser on legacy + pressure strokes, and `INK-2.1` regression checks.
+- **Verification**:
+  - `npx tsc --noEmit`: ok (0 errors).
+  - `npm run build` (`vite build`): `dist/assets/index-Boyt10Z8.js` = `448,050` B (`-20` B vs `448,070` B, gzip `109.37` kB); `dist/assets/CanvasBlock-B27m44gN.js` = `431,929` B (`+40,949` B vs `390,980` B, gzip `92.23` kB).
+  - `npm run test:unit`: **47/47 files, 342/342 tests passed** (`54.88s`).
+  - `npm run test:perf`: **6/6 files, 24/24 tests passed** (`24.64s`, `[2B2:5k] bundle=448050B`).
+- **NOT DONE**: Real phone/tablet/stylus visual & touch verification (draw-and-hold timing, rotation handle drag feel, 5-mode ruler touch usability on 360px screens); `INK-4` intentionally not started.
+- **Files touched**: `src/components/blocks/excaliself/shapeRecognition.ts`, `src/components/blocks/excaliself/rulerMath.ts`, `src/components/blocks/excaliself/RulerOverlaySvg.tsx`, `src/components/blocks/excaliself/types.ts`, `src/components/blocks/excaliself/StudioIcons.tsx`, `src/components/blocks/excaliself/renderers.ts`, `src/components/blocks/excaliself/ExcalidrawCanvas.tsx`, `src/components/blocks/SketchpadBlock.tsx`, `src/lib/__tests__/inkToolsPart3.test.tsx`, `docs/NOTEIN_PLAN.md`, `docs/BUILD_LOG.md`.
 

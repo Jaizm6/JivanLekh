@@ -743,6 +743,57 @@ export function ShapeVariantPreviewSvg({
         return <path d="M 7 4 H 29 V 18 Q 23.5 15 18 18 Q 12.5 21 7 18 Z" strokeWidth={sw} strokeLinejoin="round" />;
       case 'callout_bubble':
         return <polygon points="6,4 30,4 30,16 17,16 11,21 12.5,16 6,16" strokeWidth={sw} strokeLinejoin="round" />;
+      case 'wavy_line':
+        return (
+          <path
+            d="M 4 12 Q 7.5 6, 11 12 T 18 12 T 25 12 T 32 12"
+            fill="none"
+            strokeWidth={sw}
+            strokeLinecap="round"
+          />
+        );
+      case 'graph_axes':
+        return (
+          <>
+            <line x1="18" y1="3" x2="18" y2="21" strokeWidth={sw} strokeLinecap="round" />
+            <line x1="5" y1="12" x2="31" y2="12" strokeWidth={sw} strokeLinecap="round" />
+            <polyline points="15.5,5.5 18,3 20.5,5.5" fill="none" strokeWidth={sw} strokeLinecap="round" strokeLinejoin="round" />
+            <polyline points="28.5,9.5 31,12 28.5,14.5" fill="none" strokeWidth={sw} strokeLinecap="round" strokeLinejoin="round" />
+            <line x1="10" y1="10.5" x2="10" y2="13.5" strokeWidth="1.2" />
+            <line x1="25" y1="10.5" x2="25" y2="13.5" strokeWidth="1.2" />
+          </>
+        );
+      case 'cube_3d':
+        return (
+          <>
+            <rect x="7" y="8" width="14" height="12" strokeWidth={sw} strokeLinejoin="round" />
+            <polyline points="7,8 13,4 27,4 21,8" fill="none" strokeWidth={sw} strokeLinejoin="round" />
+            <polyline points="27,4 27,16 21,20" fill="none" strokeWidth={sw} strokeLinejoin="round" />
+          </>
+        );
+      case 'sphere_3d':
+        return (
+          <>
+            <circle cx="18" cy="12" r="8.5" strokeWidth={sw} />
+            <ellipse cx="18" cy="12" rx="8.5" ry="3" strokeWidth="1.2" />
+            <ellipse cx="18" cy="12" rx="3.2" ry="8.5" strokeWidth="1.1" strokeDasharray="2.5 2" />
+          </>
+        );
+      case 'cone_3d':
+        return (
+          <>
+            <path d="M 18 3.5 L 9 18 A 9 2.8 0 0 0 27 18 Z" strokeWidth={sw} strokeLinejoin="round" />
+            <path d="M 9 18 A 9 2.8 0 0 1 27 18" strokeWidth="1.1" strokeDasharray="2.5 2" />
+          </>
+        );
+      case 'pyramid_3d':
+        return (
+          <>
+            <polygon points="18,3.5 7,17.5 19,20.5 29,16" strokeWidth={sw} strokeLinejoin="round" />
+            <line x1="18" y1="3.5" x2="19" y2="20.5" strokeWidth={sw} />
+            <line x1="7" y1="17.5" x2="29" y2="16" strokeWidth="1" strokeDasharray="2 2" opacity="0.6" />
+          </>
+        );
       default:
         return <rect x="6" y="4" width="24" height="16" strokeWidth={sw} />;
     }

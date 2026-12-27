@@ -22,9 +22,15 @@ export type ExcaliTool =
   | 'curve'
   | 's_curve'
   | 'step_line'
+  | 'wavy_line'
   | 'arrow'
   | 'double_arrow'
   | 'line'
+  | 'graph_axes'
+  | 'cube_3d'
+  | 'sphere_3d'
+  | 'cone_3d'
+  | 'pyramid_3d'
   | 'net_cable'
   | 'freedraw'
   | 'pen_fine'
@@ -82,8 +88,14 @@ export type ExcaliElementType =
   | 'curve'
   | 's_curve'
   | 'step_line'
+  | 'wavy_line'
   | 'arrow'
   | 'line'
+  | 'graph_axes'
+  | 'cube_3d'
+  | 'sphere_3d'
+  | 'cone_3d'
+  | 'pyramid_3d'
   | 'freedraw'
   | 'text'
   | 'frame'
@@ -1095,8 +1107,14 @@ export function sanitizeExcaliScene(raw: unknown, fallbackTitle = 'Jeevan Draw')
     'curve',
     's_curve',
     'step_line',
+    'wavy_line',
     'arrow',
     'line',
+    'graph_axes',
+    'cube_3d',
+    'sphere_3d',
+    'cone_3d',
+    'pyramid_3d',
     'freedraw',
     'text',
     'frame',
@@ -1533,9 +1551,14 @@ export function exportToOfficialExcalidrawJson(scene: ExcaliScene): string {
       el.type === 'cylinder' ||
       el.type === 'cloud' ||
       el.type === 'document_box' ||
-      el.type === 'callout_bubble'
+      el.type === 'callout_bubble' ||
+      el.type === 'graph_axes' ||
+      el.type === 'cube_3d' ||
+      el.type === 'sphere_3d' ||
+      el.type === 'cone_3d' ||
+      el.type === 'pyramid_3d'
         ? 'rectangle'
-        : el.type === 'curve' || el.type === 's_curve' || el.type === 'step_line'
+        : el.type === 'curve' || el.type === 's_curve' || el.type === 'step_line' || el.type === 'wavy_line'
           ? 'line'
           : el.type;
 
@@ -1581,6 +1604,7 @@ export function exportToOfficialExcalidrawJson(scene: ExcaliScene): string {
       el.type === 'curve' ||
       el.type === 's_curve' ||
       el.type === 'step_line' ||
+      el.type === 'wavy_line' ||
       el.type === 'freedraw'
     ) {
       base.points = (el.points || [{ x: 0, y: 0 }, { x: el.width, y: el.height }]).map((p) => [
@@ -1592,7 +1616,8 @@ export function exportToOfficialExcalidrawJson(scene: ExcaliScene): string {
         el.type === 'line' ||
         el.type === 'curve' ||
         el.type === 's_curve' ||
-        el.type === 'step_line'
+        el.type === 'step_line' ||
+        el.type === 'wavy_line'
       ) {
         base.startArrowhead = el.startArrowhead === 'none' ? null : el.startArrowhead || null;
         base.endArrowhead =

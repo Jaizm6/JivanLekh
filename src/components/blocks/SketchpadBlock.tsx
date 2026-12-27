@@ -65,6 +65,15 @@ import {
   normalizeColorCodeInput,
 } from '../ui/CustomColorCodeButton';
 import { CanvasPreviewLock } from './CanvasPreviewLock';
+import {
+  RULER_PRESETS,
+  snapPointToRuler,
+  type RulerToolKind,
+} from './excaliself/rulerMath';
+import {
+  RulerOverlaySvg,
+  RulerVisualIcon,
+} from './excaliself/RulerOverlaySvg';
 
 export interface SketchPoint {
   x: number;
@@ -139,14 +148,6 @@ type SymmetryMode =
   | 'mandala6'
   | 'mandala8'
   | 'mandala12';
-
-type RulerToolKind =
-  | 'off'
-  | 'straight'
-  | 'protractor'
-  | 'set_square'
-  | 'circle_stencil'
-  | 'parallel_grid';
 
 type StabilizerLevel = 'off' | 'basic' | 'weighted';
 
@@ -414,50 +415,6 @@ const SHAPE_PRESETS: Array<{
   { id: 'hexagon', label: 'Hexagon Polygon', shortLabel: 'Hexagon' },
   { id: 'star', label: '5-Point Star', shortLabel: 'Star' },
   { id: 'callout_bubble', label: 'Speech Callout', shortLabel: 'Callout' },
-];
-
-const RULER_PRESETS: Array<{
-  id: RulerToolKind;
-  label: string;
-  shortLabel: string;
-  desc: string;
-}> = [
-  {
-    id: 'off',
-    label: 'No Ruler Active',
-    shortLabel: 'Rulers',
-    desc: 'Freehand drawing without ruler guides',
-  },
-  {
-    id: 'straight',
-    label: 'Straight-Edge Ruler',
-    shortLabel: 'Straight',
-    desc: 'Rotatable metric edge snaps straight lines',
-  },
-  {
-    id: 'protractor',
-    label: '180° Angle Protractor',
-    shortLabel: 'Protractor',
-    desc: 'Snaps strokes along radial degree rays or arc',
-  },
-  {
-    id: 'set_square',
-    label: '45°/90° L-Set Square',
-    shortLabel: 'Set Square',
-    desc: 'Drafting triangle for 90° and 45° corners',
-  },
-  {
-    id: 'circle_stencil',
-    label: 'Concentric Circle Stencil',
-    shortLabel: 'Circle Guide',
-    desc: 'Circular ring template snaps orbital arcs',
-  },
-  {
-    id: 'parallel_grid',
-    label: 'Parallel Hatching Ruler',
-    shortLabel: 'Hatch Ruler',
-    desc: 'Locks parallel shading lines at fixed angle',
-  },
 ];
 
 const SYMMETRY_PRESETS: Array<{
@@ -785,67 +742,6 @@ function SymmetryVisualIcon({ mode }: { mode: SymmetryMode }) {
           <line x1="1.5" y1="8" x2="14.5" y2="8" />
           <line x1="3.4" y1="3.4" x2="12.6" y2="12.6" />
           <line x1="12.6" y1="3.4" x2="3.4" y2="12.6" />
-        </>
-      )}
-    </svg>
-  );
-}
-
-/**
- * Compact visual icon for each Ruler tool in the Rulers dropdown.
- */
-function RulerVisualIcon({ kind }: { kind: RulerToolKind }) {
-  return (
-    <svg
-      width="16"
-      height="15"
-      viewBox="0 0 16 16"
-      className="shrink-0"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.5"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      {kind === 'off' && (
-        <>
-          <rect x="2" y="5.5" width="12" height="5" rx="1" strokeOpacity="0.6" />
-          <line x1="3" y1="13" x2="13" y2="3" />
-        </>
-      )}
-      {kind === 'straight' && (
-        <>
-          <rect x="1.5" y="5" width="13" height="6" rx="1" />
-          <line x1="4.5" y1="5" x2="4.5" y2="7.5" />
-          <line x1="8" y1="5" x2="8" y2="8.5" />
-          <line x1="11.5" y1="5" x2="11.5" y2="7.5" />
-        </>
-      )}
-      {kind === 'protractor' && (
-        <>
-          <path d="M2 12 A6 6 0 0 1 14 12 Z" />
-          <line x1="8" y1="12" x2="8" y2="6.5" />
-          <line x1="8" y1="12" x2="11.5" y2="8" />
-        </>
-      )}
-      {kind === 'set_square' && (
-        <>
-          <polygon points="2.5 2.5 13.5 13.5 2.5 13.5" />
-          <polygon points="4.8 8.2 8.5 11.8 4.8 11.8" strokeWidth="1.1" />
-        </>
-      )}
-      {kind === 'circle_stencil' && (
-        <>
-          <circle cx="8" cy="8" r="6" />
-          <circle cx="8" cy="8" r="3" strokeDasharray="2 1.5" />
-        </>
-      )}
-      {kind === 'parallel_grid' && (
-        <>
-          <line x1="2" y1="4" x2="14" y2="4" />
-          <line x1="2" y1="8" x2="14" y2="8" />
-          <line x1="2" y1="12" x2="14" y2="12" />
         </>
       )}
     </svg>
@@ -2066,84 +1962,14 @@ export function SketchpadBlock({
       BRUSH_TOOLS.has(activeTool as SketchToolKind) &&
       activeTool !== 'tape'
     ) {
-      const cx = BASE_CENTER_X;
-      const cy = rulerY;
-      const rad = (rulerAngle * Math.PI) / 180;
-      const dx = pt.x - cx;
-      const dy = pt.y - cy;
-
-      if (rulerMode === 'straight') {
-        const perpDist = -dx * Math.sin(rad) + dy * Math.cos(rad);
-        if (Math.abs(perpDist) <= 44) {
-          const along = dx * Math.cos(rad) + dy * Math.sin(rad);
-          const edgeOffset = perpDist >= 0 ? 18 : -18;
-          pt = {
-            x: Math.round(cx + along * Math.cos(rad) - edgeOffset * Math.sin(rad)),
-            y: Math.round(cy + along * Math.sin(rad) + edgeOffset * Math.cos(rad)),
-          };
-        }
-      } else if (rulerMode === 'parallel_grid') {
-        const along = dx * Math.cos(rad) + dy * Math.sin(rad);
-        const perpDist = -dx * Math.sin(rad) + dy * Math.cos(rad);
-        const snappedPerp = Math.round(perpDist / 24) * 24;
-        pt = {
-          x: Math.round(cx + along * Math.cos(rad) - snappedPerp * Math.sin(rad)),
-          y: Math.round(cy + along * Math.sin(rad) + snappedPerp * Math.cos(rad)),
-        };
-      } else if (rulerMode === 'circle_stencil') {
-        const dist = Math.hypot(dx, dy);
-        if (dist > 4) {
-          const ringStep = Math.max(25, Math.round(rulerRadius / 3));
-          const targetR =
-            Math.abs(dist - rulerRadius) <= 32
-              ? rulerRadius
-              : Math.round(dist / ringStep) * ringStep;
-          if (Math.abs(dist - targetR) <= 26 && targetR > 0) {
-            pt = {
-              x: Math.round(cx + (dx / dist) * targetR),
-              y: Math.round(cy + (dy / dist) * targetR),
-            };
-          }
-        }
-      } else if (rulerMode === 'protractor') {
-        const dist = Math.hypot(dx, dy);
-        const ang = Math.atan2(dy, dx);
-        if (Math.abs(dist - rulerRadius) <= 22) {
-          pt = {
-            x: Math.round(cx + Math.cos(ang) * rulerRadius),
-            y: Math.round(cy + Math.sin(ang) * rulerRadius),
-          };
-        } else {
-          const snapDeg = Math.round(((ang * 180) / Math.PI) / 15) * 15;
-          const snapRad = (snapDeg * Math.PI) / 180;
-          pt = {
-            x: Math.round(cx + Math.cos(snapRad) * dist),
-            y: Math.round(cy + Math.sin(snapRad) * dist),
-          };
-        }
-      } else if (rulerMode === 'set_square') {
-        const localX = dx * Math.cos(rad) + dy * Math.sin(rad);
-        const localY = -dx * Math.sin(rad) + dy * Math.cos(rad);
-        const size = 180;
-        let sx = localX;
-        let sy = localY;
-        if (Math.abs(localX + 90) <= 24 && localY >= -110 && localY <= 90) {
-          sx = -90;
-        } else if (Math.abs(localY - 70) <= 24 && localX >= -110 && localX <= 110) {
-          sy = 70;
-        } else {
-          const hypDist = (localX + 90 + (localY - 70 + size)) / Math.SQRT2;
-          if (Math.abs(hypDist) <= 24) {
-            const t = Math.max(0, Math.min(size, (localX + 90 + (70 - localY)) / 2));
-            sx = -90 + t;
-            sy = 70 - (size - t);
-          }
-        }
-        pt = {
-          x: Math.round(cx + sx * Math.cos(rad) - sy * Math.sin(rad)),
-          y: Math.round(cy + sx * Math.sin(rad) + sy * Math.cos(rad)),
-        };
-      }
+      pt = snapPointToRuler(pt, {
+        mode: rulerMode,
+        cx: BASE_CENTER_X,
+        cy: rulerY,
+        angle: rulerAngle,
+        radius: rulerRadius,
+        round: true,
+      });
     }
 
     return pt;
@@ -4941,160 +4767,15 @@ export function SketchpadBlock({
             />
           )}
 
-          {/* Multi-Ruler & Stencil Visual Overlays */}
-          {rulerMode === 'straight' && !effectiveReadOnly && (
-            <g
-              transform={`translate(${BASE_CENTER_X}, ${rulerY}) rotate(${rulerAngle})`}
-              pointerEvents="none"
-            >
-              <rect
-                x={-460}
-                y={-18}
-                width={920}
-                height={36}
-                rx={6}
-                fill="rgba(254, 243, 199, 0.78)"
-                stroke="rgba(217, 119, 6, 0.8)"
-                strokeWidth="1.5"
-              />
-              {Array.from({ length: 37 }, (_, i) => {
-                const tickX = -450 + i * 25;
-                const major = i % 2 === 0;
-                return (
-                  <line
-                    key={i}
-                    x1={tickX}
-                    y1={-18}
-                    x2={tickX}
-                    y2={major ? -6 : -11}
-                    stroke="rgba(180, 83, 9, 0.78)"
-                    strokeWidth={major ? 1.4 : 0.9}
-                  />
-                );
-              })}
-              <text
-                x={0}
-                y={6}
-                textAnchor="middle"
-                fill="rgba(146, 64, 14, 0.92)"
-                fontSize="12"
-                fontWeight="700"
-                fontFamily="monospace"
-              >
-                STRAIGHT-EDGE RULER · {rulerAngle}°
-              </text>
-            </g>
-          )}
-
-          {rulerMode === 'protractor' && !effectiveReadOnly && (
-            <g
-              transform={`translate(${BASE_CENTER_X}, ${rulerY})`}
-              pointerEvents="none"
-            >
-              <path
-                d={`M ${-rulerRadius} 0 A ${rulerRadius} ${rulerRadius} 0 0 1 ${rulerRadius} 0 Z`}
-                fill="rgba(254, 243, 199, 0.55)"
-                stroke="rgba(217, 119, 6, 0.85)"
-                strokeWidth="1.6"
-              />
-              {Array.from({ length: 13 }, (_, i) => {
-                const deg = i * 15;
-                const rad = (-deg * Math.PI) / 180;
-                const x1 = Math.cos(rad) * (rulerRadius - 14);
-                const y1 = Math.sin(rad) * (rulerRadius - 14);
-                const x2 = Math.cos(rad) * rulerRadius;
-                const y2 = Math.sin(rad) * rulerRadius;
-                return (
-                  <line
-                    key={i}
-                    x1={x1}
-                    y1={y1}
-                    x2={x2}
-                    y2={y2}
-                    stroke="rgba(180, 83, 9, 0.75)"
-                    strokeWidth="1.2"
-                  />
-                );
-              })}
-              <text
-                x={0}
-                y={-12}
-                textAnchor="middle"
-                fill="rgba(146, 64, 14, 0.92)"
-                fontSize="11"
-                fontWeight="700"
-                fontFamily="monospace"
-              >
-                180° PROTRACTOR (15° SNAP)
-              </text>
-            </g>
-          )}
-
-          {rulerMode === 'set_square' && !effectiveReadOnly && (
-            <g
-              transform={`translate(${BASE_CENTER_X}, ${rulerY}) rotate(${rulerAngle})`}
-              pointerEvents="none"
-            >
-              <polygon
-                points="-90,-110 90,70 -90,70"
-                fill="rgba(254, 243, 199, 0.62)"
-                stroke="rgba(217, 119, 6, 0.85)"
-                strokeWidth="1.6"
-              />
-              <polygon
-                points="-65,-35 20,50 -65,50"
-                fill="rgba(255, 255, 255, 0.55)"
-                stroke="rgba(217, 119, 6, 0.6)"
-                strokeWidth="1.2"
-              />
-              <text
-                x={-35}
-                y={64}
-                textAnchor="middle"
-                fill="rgba(146, 64, 14, 0.92)"
-                fontSize="10"
-                fontWeight="700"
-                fontFamily="monospace"
-              >
-                45°/90° SET SQUARE
-              </text>
-            </g>
-          )}
-
-          {rulerMode === 'circle_stencil' && !effectiveReadOnly && (
-            <g
-              transform={`translate(${BASE_CENTER_X}, ${rulerY})`}
-              pointerEvents="none"
-            >
-              {[1, 0.66, 0.33].map((scale, i) => (
-                <circle
-                  key={i}
-                  cx={0}
-                  cy={0}
-                  r={Math.round(rulerRadius * scale)}
-                  fill="none"
-                  stroke="rgba(217, 119, 6, 0.72)"
-                  strokeWidth={i === 0 ? '1.6' : '1.1'}
-                  strokeDasharray={i === 0 ? undefined : '5 3'}
-                />
-              ))}
-              <line x1={-12} y1={0} x2={12} y2={0} stroke="rgba(217, 119, 6, 0.8)" />
-              <line x1={0} y1={-12} x2={0} y2={12} stroke="rgba(217, 119, 6, 0.8)" />
-            </g>
-          )}
-
-          {rulerMode === 'parallel_grid' && !effectiveReadOnly && (
-            <g
-              transform={`translate(${BASE_CENTER_X}, ${rulerY}) rotate(${rulerAngle})`}
-              pointerEvents="none"
-              stroke="rgba(217, 119, 6, 0.45)"
-              strokeWidth="1.1"
-              strokeDasharray="6 4"
-            >
-              {[-96, -72, -48, -24, 0, 24, 48, 72, 96].map((offY) => (
-                <line key={offY} x1={-480} y1={offY} x2={480} y2={offY} />
-              ))}
-            </g>
+          {/* Multi-Ruler & Stencil Visual Overlays (shared component) */}
+          {rulerMode !== 'off' && !effectiveReadOnly && (
+            <RulerOverlaySvg
+              mode={rulerMode}
+              cx={BASE_CENTER_X}
+              cy={rulerY}
+              angle={rulerAngle}
+              radius={rulerRadius}
+            />
           )}
 
           {/* Ephemeral Glowing Laser Pointer Trails */}

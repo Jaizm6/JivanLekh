@@ -236,6 +236,178 @@ export function getDocumentSvgPath(b: {
   return `M ${b.minX} ${b.minY} L ${b.maxX} ${b.minY} L ${b.maxX} ${waveY} Q ${b.minX + b.w * 0.75} ${waveY - amp} ${b.minX + b.w * 0.5} ${waveY} Q ${b.minX + b.w * 0.25} ${waveY + amp} ${b.minX} ${waveY} Z`;
 }
 
+export function rotatePointAround(
+  px: number,
+  py: number,
+  cx: number,
+  cy: number,
+  angleRad: number
+): { x: number; y: number } {
+  if (!angleRad) return { x: px, y: py };
+  const cos = Math.cos(angleRad);
+  const sin = Math.sin(angleRad);
+  const dx = px - cx;
+  const dy = py - cy;
+  return {
+    x: cx + dx * cos - dy * sin,
+    y: cy + dx * sin + dy * cos,
+  };
+}
+
+export function buildWavyLinePoints(
+  pStart: [number, number],
+  pEnd: [number, number],
+  amplitude = 7,
+  wavelength = 22
+): [number, number][] {
+  const dx = pEnd[0] - pStart[0];
+  const dy = pEnd[1] - pStart[1];
+  const len = Math.hypot(dx, dy);
+  if (len < 4) return [pStart, pEnd];
+  const ux = dx / len;
+  const uy = dy / len;
+  const nx = -uy;
+  const ny = ux;
+  const halfWaves = Math.max(2, Math.round(len / Math.max(8, wavelength * 0.5)));
+  const steps = Math.max(12, halfWaves * 6);
+  const out: [number, number][] = [];
+  for (let i = 0; i <= steps; i++) {
+    const t = i / steps;
+    const dist = t * len;
+    const env = i === 0 || i === steps ? 0 : 1;
+    const wave = Math.sin(t * halfWaves * Math.PI) * amplitude * env;
+    out.push([pStart[0] + ux * dist + nx * wave, pStart[1] + uy * dist + ny * wave]);
+  }
+  return out;
+}
+
+export function getWavyLineSvgPath(
+  pStart: [number, number],
+  pEnd: [number, number],
+  amplitude = 7,
+  wavelength = 22
+): string {
+  const pts = buildWavyLinePoints(pStart, pEnd, amplitude, wavelength);
+  if (pts.length === 0) return '';
+  return (
+    `M ${pts[0][0].toFixed(1)} ${pts[0][1].toFixed(1)} ` +
+    pts
+      .slice(1)
+      .map((p) => `L ${p[0].toFixed(1)} ${p[1].toFixed(1)}`)
+      .join(' ')
+  );
+}
+
+export function getGraphAxesSvgPaths(b: {
+  minX: number;
+  minY: number;
+  maxX: number;
+  maxY: number;
+  w: number;
+  h: number;
+}): { mainPath: string; arrowHeadsPath: string; ticksPath: string } {
+  const cx = (b.minX + b.maxX) / 2;
+  const cy = (b.minY + b.maxY) / 2;
+  const mainPath = `M ${cx} ${b.maxY} L ${cx} ${b.minY} M ${b.minX} ${cy} L ${b.maxX} ${cy}`;
+  const ah = Math.max(6, Math.min(14, Math.min(b.w, b.h) * 0.1));
+  const arrowHeadsPath =
+    `M ${cx - ah * 0.6} ${b.minY + ah} L ${cx} ${b.minY} L ${cx + ah * 0.6} ${b.minY + ah} ` +
+    `M ${cx - ah * 0.6} ${b.maxY - ah} L ${cx} ${b.maxY} L ${cx + ah * 0.6} ${b.maxY - ah} ` +
+    `M ${b.maxX - ah} ${cy - ah * 0.6} L ${b.maxX} ${cy} L ${b.maxX - ah} ${cy + ah * 0.6} ` +
+    `M ${b.minX + ah} ${cy - ah * 0.6} L ${b.minX} ${cy} L ${b.minX + ah} ${cy + ah * 0.6}`;
+
+  const tickStep = Math.max(18, Math.min(40, Math.round(Math.min(b.w, b.h) / 6)));
+  const tickParts: string[] = [];
+  for (let d = tickStep; d < b.w / 2 - ah; d += tickStep) {
+    tickParts.push(`M ${cx + d} ${cy - 4} L ${cx + d} ${cy + 4}`);
+    tickParts.push(`M ${cx - d} ${cy - 4} L ${cx - d} ${cy + 4}`);
+  }
+  for (let d = tickStep; d < b.h / 2 - ah; d += tickStep) {
+    tickParts.push(`M ${cx - 4} ${cy + d} L ${cx + 4} ${cy + d}`);
+    tickParts.push(`M ${cx - 4} ${cy - d} L ${cx + 4} ${cy - d}`);
+  }
+  return { mainPath, arrowHeadsPath, ticksPath: tickParts.join(' ') };
+}
+
+export function get3DShapeSvgData(
+  kind: 'cube_3d' | 'sphere_3d' | 'cone_3d' | 'pyramid_3d',
+  b: { minX: number; minY: number; maxX: number; maxY: number; w: number; h: number }
+): { solidPaths: string[]; dashedPaths: string[]; fillPath: string } {
+  const { minX, minY, maxX, maxY, w, h } = b;
+  const mx = (minX + maxX) / 2;
+  const my = (minY + maxY) / 2;
+
+  if (kind === 'cube_3d') {
+    const dx = Math.max(10, Math.min(w * 0.28, 48));
+    const dy = Math.max(10, Math.min(h * 0.28, 42));
+    const fw = Math.max(10, w - dx);
+    const fh = Math.max(10, h - dy);
+    const fx = minX;
+    const fy = minY + dy;
+    const bx = fx + dx;
+    const by = minY;
+    const fillPath = `M ${fx} ${fy} L ${bx} ${by} L ${maxX} ${by} L ${maxX} ${by + fh} L ${fx + fw} ${maxY} L ${fx} ${maxY} Z`;
+    const solidPaths = [
+      `M ${fx} ${fy} H ${fx + fw} V ${fy + fh} H ${fx} Z`,
+      `M ${fx} ${fy} L ${bx} ${by} H ${bx + fw} V ${by + fh} L ${fx + fw} ${fy + fh}`,
+      `M ${fx + fw} ${fy} L ${bx + fw} ${by}`,
+    ];
+    const dashedPaths = [
+      `M ${bx} ${by} V ${by + fh} H ${bx + fw}`,
+      `M ${fx} ${fy + fh} L ${bx} ${by + fh}`,
+    ];
+    return { solidPaths, dashedPaths, fillPath };
+  }
+
+  if (kind === 'sphere_3d') {
+    const rx = Math.max(8, w / 2);
+    const ry = Math.max(8, h / 2);
+    const eqRy = Math.max(5, ry * 0.34);
+    const merRx = Math.max(5, rx * 0.36);
+    const fillPath = `M ${mx - rx} ${my} A ${rx} ${ry} 0 1 0 ${mx + rx} ${my} A ${rx} ${ry} 0 1 0 ${mx - rx} ${my} Z`;
+    const solidPaths = [
+      fillPath,
+      `M ${mx - rx} ${my} A ${rx} ${eqRy} 0 0 0 ${mx + rx} ${my}`,
+      `M ${mx} ${my - ry} A ${merRx} ${ry} 0 0 1 ${mx} ${my + ry}`,
+    ];
+    const dashedPaths = [
+      `M ${mx - rx} ${my} A ${rx} ${eqRy} 0 0 1 ${mx + rx} ${my}`,
+      `M ${mx} ${my - ry} A ${merRx} ${ry} 0 0 0 ${mx} ${my + ry}`,
+    ];
+    return { solidPaths, dashedPaths, fillPath };
+  }
+
+  if (kind === 'cone_3d') {
+    const rx = Math.max(8, w / 2);
+    const baseRy = Math.max(6, Math.min(22, h * 0.16));
+    const cy = maxY - baseRy;
+    const fillPath = `M ${mx} ${minY} L ${maxX} ${cy} A ${rx} ${baseRy} 0 0 1 ${minX} ${cy} Z`;
+    const solidPaths = [
+      `M ${mx} ${minY} L ${minX} ${cy} A ${rx} ${baseRy} 0 0 0 ${maxX} ${cy} Z`,
+    ];
+    const dashedPaths = [`M ${minX} ${cy} A ${rx} ${baseRy} 0 0 1 ${maxX} ${cy}`];
+    return { solidPaths, dashedPaths, fillPath };
+  }
+
+  // pyramid_3d
+  const apexX = mx;
+  const apexY = minY;
+  const fl: [number, number] = [minX + w * 0.08, maxY - h * 0.14];
+  const fm: [number, number] = [minX + w * 0.56, maxY];
+  const fr: [number, number] = [maxX, maxY - h * 0.2];
+  const bk: [number, number] = [minX + w * 0.44, maxY - h * 0.34];
+  const fillPath = `M ${apexX} ${apexY} L ${fr[0]} ${fr[1]} L ${fm[0]} ${fm[1]} L ${fl[0]} ${fl[1]} Z`;
+  const solidPaths = [
+    `M ${apexX} ${apexY} L ${fl[0]} ${fl[1]} L ${fm[0]} ${fm[1]} L ${fr[0]} ${fr[1]} Z`,
+    `M ${apexX} ${apexY} L ${fm[0]} ${fm[1]}`,
+  ];
+  const dashedPaths = [
+    `M ${fl[0]} ${fl[1]} L ${bk[0]} ${bk[1]} L ${fr[0]} ${fr[1]}`,
+    `M ${apexX} ${apexY} L ${bk[0]} ${bk[1]}`,
+  ];
+  return { solidPaths, dashedPaths, fillPath };
+}
+
 /**
  * Draw Canvas Paper Guides (Dots, Grid, Ruled, Isometric, Cornell, Perspective)
  */
@@ -384,15 +556,33 @@ export function drawFreedrawBrush(
     ctx.globalAlpha = 1;
     ctx.strokeStyle = '#000000';
     ctx.fillStyle = '#000000';
-    const w = Math.max(4, el.strokeWidth);
-    ctx.lineWidth = w;
+    const baseW = Math.max(4, el.strokeWidth);
+    const hasPressure = pts.some(
+      (pt) => typeof pt.p === 'number' && Number.isFinite(pt.p) && Math.abs(pt.p - 0.5) > 0.01
+    );
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
     if (pts.length === 1) {
+      const p0Scale =
+        hasPressure && typeof pts[0].p === 'number' ? 0.45 + pts[0].p * 0.9 : 1;
+      const r = Math.max(2, (baseW * p0Scale) / 2);
       ctx.beginPath();
-      ctx.arc(el.x + pts[0].x, el.y + pts[0].y, w / 2, 0, Math.PI * 2);
+      ctx.arc(el.x + pts[0].x, el.y + pts[0].y, r, 0, Math.PI * 2);
       ctx.fill();
+    } else if (hasPressure) {
+      for (let i = 1; i < pts.length; i++) {
+        const a = pts[i - 1];
+        const b = pts[i];
+        const pAvg =
+          ((typeof a.p === 'number' ? a.p : 0.5) + (typeof b.p === 'number' ? b.p : 0.5)) / 2;
+        ctx.lineWidth = Math.max(4, baseW * (0.45 + pAvg * 0.9));
+        ctx.beginPath();
+        ctx.moveTo(el.x + a.x, el.y + a.y);
+        ctx.lineTo(el.x + b.x, el.y + b.y);
+        ctx.stroke();
+      }
     } else {
+      ctx.lineWidth = baseW;
       tracePath();
       ctx.stroke();
     }
