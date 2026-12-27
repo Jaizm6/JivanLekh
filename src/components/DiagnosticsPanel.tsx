@@ -5,6 +5,7 @@ import {
   Copy,
   Download,
   Flag,
+  Gauge,
   Play,
   ShieldAlert,
   Trash2,
@@ -44,6 +45,10 @@ import {
   type SelfTestReport,
 } from '../lib/selfTest';
 import type { IssueReportRange } from '../lib/issueReport';
+import {
+  getLastSpeedTestReport,
+  type SpeedTestReport,
+} from '../lib/speedTestTypes';
 
 export const PERF_LITE_HINT_DISMISSED_KEY = 'jl_perf_lite_hint_dismissed';
 export const LONG_TASK_HINT_THRESHOLD = 5;
@@ -63,6 +68,10 @@ export function countSessionLongTasks(): number {
 
 const MarkMomentModal = lazy(() =>
   import('./MarkMomentModal').then((m) => ({ default: m.MarkMomentModal }))
+);
+
+const SpeedTestPanel = lazy(() =>
+  import('./SpeedTestPanel').then((m) => ({ default: m.SpeedTestPanel }))
 );
 
 const LEVEL_OPTIONS: Array<LogLevel | 'all'> = [
@@ -120,6 +129,11 @@ export function DiagnosticsPanel({
   const [reportRange, setReportRange] = useState<IssueReportRange>('5m');
   const [copiedIssueReport, setCopiedIssueReport] = useState(false);
   const [markModalOpen, setMarkModalOpen] = useState(false);
+  const [speedTestOpen, setSpeedTestOpen] = useState(false);
+  const [speedTestConfirm, setSpeedTestConfirm] = useState(false);
+  const [speedTestReport, setSpeedTestReport] = useState<SpeedTestReport | null>(
+    () => getLastSpeedTestReport()
+  );
   const [selfTestReport, setSelfTestReport] = useState<SelfTestReport | null>(
     () => getLastSelfTestReport()
   );
@@ -239,6 +253,7 @@ export function DiagnosticsPanel({
       const storageInfo = await collectRuntimeStorageInfo();
       const reportText = buildIssueReport({
         range: reportRange,
+        speedTest: speedTestReport ?? getLastSpeedTestReport(),
         env: {
           appVersion: APP_VERSION,
           perfLite: issueEnv?.perfLite ?? false,
@@ -536,6 +551,54 @@ export function DiagnosticsPanel({
           {statusMessage}
         </p>
       )}
+
+      {/* Device speed test (PART 1C — lazy-loaded, isolated scratch data) */}
+      <div
+        data-testid="diagnostics-speed-test-card"
+        className="rounded-[22px] border border-slate-200/85 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 space-y-3"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="min-w-0 space-y-0.5">
+            <p className="text-[14px] font-semibold text-slate-900 dark:text-slate-100">
+              Device speed test
+            </p>
+            <p className="text-[12px] text-slate-600 dark:text-slate-400">
+              Measures real browser speed on isolated scratch data. Your notes are not touched.
+            </p>
+          </div>
+          <button
+            type="button"
+            data-testid="diagnostics-run-speed-test-btn"
+            onClick={() => {
+              setSpeedTestOpen(true);
+              setSpeedTestConfirm(true);
+            }}
+            className="min-h-[44px] px-4 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-900 dark:text-slate-100 text-xs font-semibold inline-flex items-center justify-center gap-2 shrink-0"
+          >
+            <Gauge className="w-4 h-4 shrink-0" />
+            Run speed test
+          </button>
+        </div>
+
+        {(speedTestOpen || (speedTestReport && speedTestReport.scenarios.length > 0)) && (
+          <Suspense
+            fallback={
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Loading speed test…
+              </p>
+            }
+          >
+            <SpeedTestPanel
+              perfLite={issueEnv?.perfLite ?? false}
+              isSyncLockFree={isSyncLockFree}
+              report={speedTestReport}
+              onReportChange={setSpeedTestReport}
+              showConfirm={speedTestConfirm}
+              onCloseConfirm={() => setSpeedTestConfirm(false)}
+            />
+          </Suspense>
+        )}
+      </div>
 
       {/* Self-test results */}
       <div className="space-y-1.5">

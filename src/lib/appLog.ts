@@ -258,6 +258,12 @@ export function setIssueContext(ctx: IssueEventContext): void {
   }
 }
 
+let issueRecordingSuppressed = false;
+
+export function setIssueRecordingSuppressed(suppressed: boolean): void {
+  issueRecordingSuppressed = Boolean(suppressed);
+}
+
 export function recordIssueEvent(
   kind: IssueEventKind,
   code: string,
@@ -271,6 +277,7 @@ export function recordIssueEvent(
     skipRedact?: boolean;
   }
 ): IssueEvent | null {
+  if (issueRecordingSuppressed) return null;
   try {
     const ts = Date.now();
     const safeMsg = opts?.skipRedact

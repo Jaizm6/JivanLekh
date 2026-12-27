@@ -23,3 +23,15 @@
   - Updated `.github/workflows/build-native-apps.yml` so pushes to `main`/`master` (and `v*` tags) automatically build Windows (`.exe` Setup & Portable), Linux (`AppImage` & `.deb`), and signed Android (`.apk` / `.aab` when the 4 `ANDROID_*` signing secrets exist; Debug APK artifact fallback otherwise) and publish them directly under **GitHub Releases** as **Latest** (`JivanLekh v3.4.12`) with `target_commitish: ${{ github.sha }}` and no Debug APKs attached.
   - Added a static workflow test in `src/lib/__tests__/releasePipeline.test.ts`.
 - **Files touched**: `package.json`, `package-lock.json`, `CHANGELOG.md`, `src/lib/changelog.ts`, `.github/workflows/build-native-apps.yml`, `src/lib/__tests__/releasePipeline.test.ts`, `docs/BUILD_LOG.md`.
+
+## 25-12-2026 — PART 1C — "Run speed test" button (on-device, isolated)
+- **What changed**:
+  - `src/lib/speedTestTypes.ts`: pure in-memory types, green/amber/red status classifier (`< 100 ms` / `100-300 ms` / `> 300 ms`), and numeric-only `formatSpeedTestSection` (`DD-MM-YYYY HH:MM`, CPU cores, device memory, Performance Lite state, cold/warm paint, long-task count/longest/total, optional input delay and JS heap).
+  - `src/lib/appLog.ts`: added `setIssueRecordingSuppressed` so synthetic scratch paste/edit actions never pollute the user's real logs or trigger IndexedDB writes.
+  - `src/lib/issueReport.ts`: appended optional `== Speed test ==` section to `Copy report` when a speed test has been run (zero note text).
+  - `src/lib/speedTestRunner.ts` (lazy-loaded): runs all scenarios twice (cold/warm) inside an isolated off-screen scratch container using the real `BlockEditor`, paste pipeline, search Worker, `NoteList`, `JournalView`, and scheduled-backup serializer, with double-rAF paint timing, `PerformanceObserver` (`longtask` + Event Timing API), and JS heap readings, plus guaranteed cleanup on finish, cancel, or error.
+  - `src/components/SpeedTestPanel.tsx` (lazy-loaded) & `src/components/DiagnosticsPanel.tsx`: added "Run speed test" button (never auto-runs), exact warning banner, Cancel control, sync/backup busy guard, live progress, and color-coded result table inside Diagnostics.
+  - `src/lib/__tests__/speedTestPart1c.test.tsx`: 8 tests covering status colors, mixed fixtures, report formatting/redaction, zero `localStorage`/issue-event side effects, cancel cleanup, error cleanup, warning + busy guard, and no auto-run.
+- **Verification**: `npm run test:unit` 43/43 files (308/308 tests), `tsc --noEmit` ok, `vite build` ok.
+- **NOT DONE**: Real browser/slow-PC timings (`longtask` & Event Timing API are only meaningful on the user's real device).
+- **Files touched**: `src/lib/speedTestTypes.ts`, `src/lib/appLog.ts`, `src/lib/issueReport.ts`, `src/lib/speedTestRunner.ts`, `src/components/SpeedTestPanel.tsx`, `src/components/DiagnosticsPanel.tsx`, `src/lib/__tests__/speedTestPart1c.test.tsx`, `docs/BUILD_LOG.md`.

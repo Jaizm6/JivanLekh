@@ -8,6 +8,11 @@ import {
 } from './appLog';
 import { getPasteStabilityMetrics } from './perf';
 import { formatDateTime, formatTime } from './dateFormat';
+import {
+  formatSpeedTestSection,
+  getLastSpeedTestReport,
+  type SpeedTestReport,
+} from './speedTestTypes';
 
 export type IssueReportRange = '5m' | 'last30' | 'all';
 
@@ -32,6 +37,7 @@ export interface BuildIssueReportOptions {
   env: IssueReportEnvInput;
   events?: IssueEvent[];
   markedMoment?: IssueEvent | null;
+  speedTest?: SpeedTestReport | null;
   maxBytes?: number;
 }
 
@@ -273,6 +279,14 @@ export function buildIssueReport(opts: BuildIssueReportOptions): string {
     }
   }
 
+  // Optional Speed test section (PART 1C) — numeric metrics only, never note text
+  const speedTest =
+    opts.speedTest === undefined ? getLastSpeedTestReport() : opts.speedTest;
+  const speedTestSection: string[] =
+    speedTest && speedTest.scenarios.length > 0
+      ? ['', formatSpeedTestSection(speedTest)]
+      : [];
+
   // Timeline (last 60 events in range)
   const timelineCandidates = filteredEvents.slice(-60);
   const timelineHeader = ['', `== Timeline (last ${timelineCandidates.length}) ==`];
@@ -286,6 +300,7 @@ export function buildIssueReport(opts: BuildIssueReportOptions): string {
       ...markedSection,
       ...issuesSection,
       ...slowSection,
+      ...speedTestSection,
       ...(finalTimeline.length > 0 ? [...timelineHeader, ...finalTimeline] : [...timelineHeader, 'none']),
     ].join('\n');
 
