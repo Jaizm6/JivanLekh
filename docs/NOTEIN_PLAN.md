@@ -306,3 +306,18 @@ export interface ExcaliPoint {
 | Symmetry & Mandala (`off`, `vertical`, `horizontal`, `quad`, `radial6`) | Preserved intact inside `More → Symmetry & Mandala` with zero conflicts with Hold-Snap / Ruler. |
 | Draw-and-Hold Shape Recognition | Added pure geometric classifier `src/components/blocks/excaliself/shapeRecognition.ts` (`line`, `arrow`, `rectangle`, `ellipse`, `triangle`) triggered after 520 ms hold at stroke end, pushing `[preSnap, rawFreehandSnap]` so **1st Undo restores the raw freehand stroke** and **2nd Undo removes it**. |
 
+---
+
+## INK-4 — Text, Images, Tables, Stickers & Layers (`27-12-2026`)
+> **Status:** DONE (all `INK-2.1` and `INK-3` behaviours preserved; `INK-5` not started).
+
+### Pre-Existing Features Audited & Extended (Zero Duplicates)
+| Existing Feature & File Path | Extended In INK-4 |
+|---|---|
+| Text tool & inline `<textarea>` (`ExcalidrawCanvas.tsx`, `renderers.ts` `getFontCss` / `wrapTextLines` / `measureMultilineText`) | Added Devanagari font fallbacks (`Noto Sans Devanagari`, `Kohinoor Devanagari`, `Mangal`), improved bilingual Hindi/English word-wrapping + `1.38` line-height, rotated inline `<textarea>` matching element `angle`, floating Text Format Bar (`hand`/`sans`/`mono`, `A-`/`A+`, align cycle), `Edit Text` 1-tap phone pill, and Style menu size/align controls with Undo/Redo. |
+| Image insert (`fileInputRef` in `ExcalidrawCanvas.tsx`, inline `imageDataUrl` in `types.ts`, workspace `attachments` pipeline) | Kept gallery insert + inline legacy image compatibility unchanged; added Camera Scan input (`capture="environment"`), interactive non-destructive `crop?: ExcaliImageCrop` (4 corner drag handles, `Apply Crop`/`Reset`/`Cancel`, Canvas 2D + SVG `<clipPath>` export, Undo/Redo), and `src/lib/attachmentStore.ts` IndexedDB offloading for images `> 16 KiB` wired into `storage.ts`, `backupExportImport.ts`, `providers.ts`, `App.tsx`, `NoteEditor.tsx`, `BlockEditor.tsx`, and `CanvasBlock.tsx`. |
+| Spreadsheet tables (`src/components/blocks/TableSheetBlock.tsx`) | Extracted shared formula/summary/styling core into `src/components/blocks/tableSheetEngine.ts` (zero duplicate engine); added `type: 'table'` (`drawTableElement` + SVG export + lazy `<LazyTableSheetBlock>` modal editor w/ single-session Undo snapshot). |
+| Stickers (`STICKER_MARKERS` in `src/components/blocks/mindmap/types.ts`) | Added `src/components/blocks/excaliself/stickerPack.ts` (18 original vector stamps & bilingual HI/EN study stickers reusing `STICKER_MARKERS` concepts) and `type: 'sticker'` supporting move/resize/rotate/recolour/opacity/layer + Undo/Redo. |
+| Layers (`layerId: 1\|2\|3\|4` & `hiddenLayers` in `types.ts` + `ExcalidrawCanvas.tsx`) | Preserved legacy 4-layer scenes via `resolveSceneLayers` and extended to dynamic `ExcaliLayerMeta[]`: Add Layer, Rename, Reorder Up/Down, Hide/Show, Lock/Unlock (blocks draw/erase/select/edit/delete on locked items or layers), and Delete — all with full Undo/Redo. |
+| Insert menu (`openMenu === 'insert'` in `ExcalidrawCanvas.tsx`) | Extended in place with `Table Sheet`, `Stickers` picker, `Gallery Photo`, and `Camera Scan` using `>= 44px` hit areas safe at `360 px` phone width, tablet, and PC. |
+

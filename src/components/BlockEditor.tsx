@@ -2819,6 +2819,13 @@ interface ColumnsBlockProps {
   allNotes?: Array<{ id: string; title: string; body?: string; content?: string }>;
   noteId?: string;
   onOpenLinkedNote?: (target: string) => void;
+  onSaveCanvasAttachment?: (att: {
+    id: string;
+    filename: string;
+    mimeType: string;
+    size: number;
+    dataUrl: string;
+  }) => void;
 }
 
 const COLUMN_SLASH_TYPES: BlockType[] = [
@@ -2898,6 +2905,7 @@ function ColumnsBlock({
   allNotes = [],
   noteId,
   onOpenLinkedNote,
+  onSaveCanvasAttachment,
 }: ColumnsBlockProps) {
   const otherNotesForColumns = useMemo(
     () =>
@@ -4183,6 +4191,7 @@ function ColumnsBlock({
                                   availableNotes={otherNotesForColumns}
                                   readOnly={readOnly}
                                   onRequestUnlockEdit={onRequestUnlockEdit}
+                                  onSaveAttachment={onSaveCanvasAttachment}
                                   onChangePayload={(nextJson) =>
                                     updateInnerBlock(colIdx, child.id, {
                                       type: 'canvas',
@@ -4271,6 +4280,7 @@ function ColumnsBlock({
                                   availableNotes={otherNotesForColumns}
                                   readOnly={readOnly}
                                   onRequestUnlockEdit={onRequestUnlockEdit}
+                                  onSaveAttachment={onSaveCanvasAttachment}
                                   onChangePayload={(nextJson) =>
                                     updateInnerBlock(colIdx, child.id, {
                                       type: 'canvas',
@@ -4307,6 +4317,7 @@ function ColumnsBlock({
                                   availableNotes={otherNotesForColumns}
                                   readOnly={readOnly}
                                   onRequestUnlockEdit={onRequestUnlockEdit}
+                                  onSaveAttachment={onSaveCanvasAttachment}
                                   onChangePayload={(nextJson) =>
                                     updateInnerBlock(colIdx, child.id, {
                                       type: 'canvas',
@@ -4367,6 +4378,7 @@ function ColumnsBlock({
                                   availableNotes={otherNotesForColumns}
                                   readOnly={readOnly}
                                   onRequestUnlockEdit={onRequestUnlockEdit}
+                                  onSaveAttachment={onSaveCanvasAttachment}
                                   onChangePayload={(nextJson) =>
                                     updateInnerBlock(colIdx, child.id, {
                                       type: 'canvas',
@@ -4403,6 +4415,7 @@ function ColumnsBlock({
                                   availableNotes={otherNotesForColumns}
                                   readOnly={readOnly}
                                   onRequestUnlockEdit={onRequestUnlockEdit}
+                                  onSaveAttachment={onSaveCanvasAttachment}
                                   onChangePayload={(nextJson) =>
                                     updateInnerBlock(colIdx, child.id, {
                                       type: 'canvas',
@@ -4481,6 +4494,7 @@ function ColumnsBlock({
                                   availableNotes={otherNotesForColumns}
                                   readOnly={readOnly}
                                   onRequestUnlockEdit={onRequestUnlockEdit}
+                                  onSaveAttachment={onSaveCanvasAttachment}
                                   onChangePayload={(nextJson) =>
                                     updateInnerBlock(colIdx, child.id, {
                                       text: nextJson,
@@ -4917,6 +4931,13 @@ interface BlockRowProps {
   onSelectSlashCommand: (id: string, cmd: SlashCommandItem, query: string) => void;
   onSelectTocHeading: (headingText: string) => void;
   onOpenLinkedNote?: (noteId: string) => void;
+  onSaveCanvasAttachment?: (att: {
+    id: string;
+    filename: string;
+    mimeType: string;
+    size: number;
+    dataUrl: string;
+  }) => void;
   onRequestUnlockEdit?: () => void;
   autoFullscreenCanvas?: boolean;
   onExitFullscreenCanvas?: () => void;
@@ -5008,6 +5029,7 @@ const BlockRow = memo(function BlockRow({
   onSelectSlashCommand,
   onSelectTocHeading,
   onOpenLinkedNote,
+  onSaveCanvasAttachment,
   onRequestUnlockEdit,
   autoFullscreenCanvas = false,
   onExitFullscreenCanvas,
@@ -5342,6 +5364,7 @@ const BlockRow = memo(function BlockRow({
                 availableNotes={otherNotesForBlocks || []}
                 readOnly={readOnly}
                 onRequestUnlockEdit={onRequestUnlockEdit}
+                onSaveAttachment={onSaveCanvasAttachment}
                 onChangePayload={(nextJson) =>
                   onUpdateBlock(block.id, {
                     type: 'canvas',
@@ -5417,6 +5440,7 @@ const BlockRow = memo(function BlockRow({
                 availableNotes={otherNotesForBlocks || []}
                 readOnly={readOnly}
                 onRequestUnlockEdit={onRequestUnlockEdit}
+                onSaveAttachment={onSaveCanvasAttachment}
                 onChangePayload={(nextJson) =>
                   onUpdateBlock(block.id, {
                     type: 'canvas',
@@ -5451,6 +5475,7 @@ const BlockRow = memo(function BlockRow({
                 availableNotes={otherNotesForBlocks || []}
                 readOnly={readOnly}
                 onRequestUnlockEdit={onRequestUnlockEdit}
+                onSaveAttachment={onSaveCanvasAttachment}
                 onChangePayload={(nextJson) =>
                   onUpdateBlock(block.id, {
                     type: 'canvas',
@@ -5508,6 +5533,7 @@ const BlockRow = memo(function BlockRow({
                 availableNotes={otherNotesForBlocks || []}
                 readOnly={readOnly}
                 onRequestUnlockEdit={onRequestUnlockEdit}
+                onSaveAttachment={onSaveCanvasAttachment}
                 onChangePayload={(nextJson) =>
                   onUpdateBlock(block.id, {
                     type: 'canvas',
@@ -5542,6 +5568,7 @@ const BlockRow = memo(function BlockRow({
                 availableNotes={otherNotesForBlocks || []}
                 readOnly={readOnly}
                 onRequestUnlockEdit={onRequestUnlockEdit}
+                onSaveAttachment={onSaveCanvasAttachment}
                 onChangePayload={(nextJson) =>
                   onUpdateBlock(block.id, {
                     type: 'canvas',
@@ -5608,6 +5635,7 @@ const BlockRow = memo(function BlockRow({
                 availableNotes={otherNotesForBlocks || []}
                 readOnly={readOnly}
                 onRequestUnlockEdit={onRequestUnlockEdit}
+                onSaveAttachment={onSaveCanvasAttachment}
                 defaultFullscreen={autoFullscreenCanvas}
                 onExitFullscreen={onExitFullscreenCanvas}
                 onChangePayload={(nextJson) =>
@@ -5651,6 +5679,7 @@ const BlockRow = memo(function BlockRow({
             allNotes={allNotes}
             noteId={noteId}
             onOpenLinkedNote={onOpenLinkedNote}
+            onSaveCanvasAttachment={onSaveCanvasAttachment}
           />
         ) : block.type === 'math' ? (
           <Suspense fallback={BlockLoadingFallback}>
@@ -6180,6 +6209,13 @@ interface Props {
     highlightColor: EditorColorId | null;
   }) => void;
   onActiveMarksChange?: (marks: Partial<Record<InlineMarkKind, boolean>>) => void;
+  onSaveCanvasAttachment?: (att: {
+    id: string;
+    filename: string;
+    mimeType: string;
+    size: number;
+    dataUrl: string;
+  }) => void;
 }
 
 export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
@@ -6209,6 +6245,7 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
       onActiveFontSizeChange,
       onActiveColorsChange,
       onActiveMarksChange,
+      onSaveCanvasAttachment,
     },
     ref
   ) {
@@ -11486,6 +11523,7 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
             onSelectSlashCommand={handleSelectSlashCommandCb}
             onSelectTocHeading={handleSelectTocHeadingCb}
             onOpenLinkedNote={onOpenLinkedNote}
+            onSaveCanvasAttachment={onSaveCanvasAttachment}
             onRequestUnlockEdit={onRequestUnlockEdit}
             autoFullscreenCanvas={autoFullscreenCanvas && block.type === 'canvas'}
             onExitFullscreenCanvas={onExitFullscreenCanvas}

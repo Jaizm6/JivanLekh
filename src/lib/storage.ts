@@ -29,6 +29,10 @@ import {
 } from './storageErrors';
 import { measure } from './perf';
 import { appLog } from './appLog';
+import {
+  cacheAttachmentMetadataPayloads,
+  offloadLargeAttachmentsForStorage,
+} from './attachmentStore';
 
 export type { StorageWriteResult } from './storageErrors';
 
@@ -869,6 +873,7 @@ export function loadWorkspaceData(): WorkspaceLoadResult {
       migrated.notebooks,
       unsealedNotes
     );
+    cacheAttachmentMetadataPayloads(migrated.attachments);
 
     appLog.info('storage', 'WORKSPACE_LOAD_OK', 'Workspace loaded', {
       noteCount: ensured.notes.length,
@@ -997,12 +1002,13 @@ export function saveWorkspaceData(
 ): StorageWriteResult {
   return measure('save:total', () => {
     try {
+      const storageReady = offloadLargeAttachmentsForStorage(data);
       const sealedPayload: JivanlekhWorkspaceData = measure('save:seal', () => {
         const masterKey = getOrCreateSessionMasterKey();
         return {
-          ...data,
+          ...storageReady,
           schemaVersion: CURRENT_WORKSPACE_SCHEMA_VERSION,
-          notes: data.notes.map((n) =>
+          notes: storageReady.notes.map((n) =>
             stripUnreadableNoteFields(sealNoteForStorage(n, masterKey))
           ),
         };

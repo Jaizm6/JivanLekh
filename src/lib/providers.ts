@@ -32,6 +32,10 @@ import {
   serializeWorkspaceBackupManifest,
 } from './backupExportImport';
 import {
+  cacheAttachmentMetadataPayloads,
+  hydrateWorkspaceAttachments,
+} from './attachmentStore';
+import {
   getProviderName,
   isProviderComingSoon,
   isSecondaryBackupOnlyProvider,
@@ -980,6 +984,7 @@ export async function pullWorkspaceFromProvider(
     syncPassphrase,
     options
   );
+  cacheAttachmentMetadataPayloads(decoded.workspace.attachments);
   const metaRes = await writeRemoteVaultMeta(provider.id, rawText);
   handleRemoteVaultMetaResult(metaRes);
   return decoded;
@@ -1015,11 +1020,12 @@ export async function pushWorkspaceToProvider(
     );
   }
 
+  const hydratedData = await hydrateWorkspaceAttachments(data);
   const {
     serialized: serializedPayload,
     syncSaltUsed,
     syncKeyCheckUsed,
-  } = await serializeWorkspaceForSync(data, options);
+  } = await serializeWorkspaceForSync(hydratedData, options);
 
   if (provider.id === 'gdrive') {
     const token = resolveGoogleToken(provider);
@@ -1234,10 +1240,12 @@ export async function createBackupSnapshotForDestination(
   let snapshotContent: SnapshotContentPayload;
   let uploadText: string;
 
+  const hydratedData = await hydrateWorkspaceAttachments(data);
+
   if (options.useWorker) {
     const { prepareBackupPayloadOffThread } = await import('./backupWorkerClient');
     const prepared = await prepareBackupPayloadOffThread({
-      workspace: data,
+      workspace: hydratedData,
       destinationId,
       filename,
       now,
@@ -1273,12 +1281,12 @@ export async function createBackupSnapshotForDestination(
     }
   } else {
     const { plaintextJson, itemCount } = serializeWorkspaceBackupManifest(
-      data,
+      hydratedData,
       destinationId,
       now,
       Boolean(options.compact)
     );
-    const contentHash = await computeWorkspaceHash(data);
+    const contentHash = await computeWorkspaceHash(hydratedData);
 
     if (shouldEncrypt && cleanPassword) {
       const envelope = await encryptBackupPayload(

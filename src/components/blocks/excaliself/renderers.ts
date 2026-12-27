@@ -5,7 +5,18 @@ import type {
   ExcaliNetworkDeviceKind,
   ExcaliPaperKind,
 } from './types';
-import { DEFAULT_CHART_DATA, NETWORK_CABLE_META, NETWORK_DEVICE_META } from './types';
+import {
+  DEFAULT_CHART_DATA,
+  NETWORK_CABLE_META,
+  NETWORK_DEVICE_META,
+} from './types';
+import { getCachedAttachmentData } from '../../../lib/attachmentStore';
+import {
+  DEFAULT_TABLE_ROWS,
+  computeTableDisplayRows,
+  resolveTableCellBgHex,
+  resolveTableCellTextHex,
+} from '../tableSheetEngine';
 import {
   buildInkStrokeOutline,
   drawExtendedPaperTemplate,
@@ -15,13 +26,15 @@ import {
 } from './inkEngine';
 
 export function getFontCss(family: ExcaliFontFamily = 'hand', size = 16): string {
+  const devanagariFallbacks =
+    '"Noto Sans Devanagari", "Kohinoor Devanagari", "Mangal", "Nirmala UI"';
   if (family === 'mono') {
-    return `500 ${size}px "JetBrains Mono", ui-monospace, SFMono-Regular, monospace`;
+    return `500 ${size}px "JetBrains Mono", ui-monospace, SFMono-Regular, ${devanagariFallbacks}, monospace`;
   }
   if (family === 'sans') {
-    return `600 ${size}px "DM Sans", "Plus Jakarta Sans", system-ui, sans-serif`;
+    return `600 ${size}px "DM Sans", "Plus Jakarta Sans", ${devanagariFallbacks}, system-ui, sans-serif`;
   }
-  return `600 ${size}px "Caveat", "Segoe Print", "Bradley Hand", "Chalkboard SE", cursive, sans-serif`;
+  return `600 ${size}px "Caveat", "Segoe Print", "Bradley Hand", "Chalkboard SE", ${devanagariFallbacks}, cursive, sans-serif`;
 }
 
 export function resolveDisplayColor(color: string, isDarkBoard: boolean): string {
@@ -30,6 +43,122 @@ export function resolveDisplayColor(color: string, isDarkBoard: boolean): string
     return '#e5e7eb';
   }
   return color;
+}
+
+function estimateTextLineWidth(
+  line: string,
+  fontSize: number,
+  fontFamily: ExcaliFontFamily,
+  ctx?: CanvasRenderingContext2D | null
+): number {
+  if (ctx) {
+    return ctx.measureText(line).width;
+  }
+  let units = 0;
+  for (const ch of line) {
+    const cp = ch.codePointAt(0) ?? 0;
+    // Combining marks / Devanagari matras add almost zero horizontal advance
+    if (
+      (cp >= 0x0900 && cp <= 0x0903) ||
+      (cp >= 0x093a && cp <= 0x094f) ||
+      (cp >= 0x0951 && cp <= 0x0957) ||
+      (cp >= 0x0962 && cp <= 0x0963)
+    ) {
+      units += 0.22;
+    } else if (cp >= 0x0904 && cp <= 0x097f) {
+      units += 0.78;
+    } else if (ch === ' ') {
+      units += 0.34;
+    } else if (fontFamily === 'mono') {
+      units += 0.62;
+    } else {
+      units += 0.56;
+    }
+  }
+  return Math.max(0, units * fontSize);
+}
+
+let cachedMeasureCtx: CanvasRenderingContext2D | null | undefined;
+function getMeasureCtx(): CanvasRenderingContext2D | null {
+  if (cachedMeasureCtx !== undefined) return cachedMeasureCtx;
+  try {
+    if (typeof document !== 'undefined') {
+      const c = document.createElement('canvas');
+      cachedMeasureCtx = c.getContext('2d');
+      return cachedMeasureCtx;
+    }
+  } catch {
+    // Non-browser environment
+  }
+  cachedMeasureCtx = null;
+  return null;
+}
+
+export function wrapTextLines(
+  text: string,
+  fontSize: number,
+  fontFamily: ExcaliFontFamily,
+  maxWrapWidth?: number,
+  ctx?: CanvasRenderingContext2D | null
+): string[] {
+  const rawParagraphs = (text || '').split('\n');
+  if (!maxWrapWidth || maxWrapWidth <= 24) {
+    return rawParagraphs;
+  }
+  const measureWidth = (s: string) =>
+    estimateTextLineWidth(s, fontSize, fontFamily, ctx);
+
+  const out: string[] = [];
+  for (const para of rawParagraphs) {
+    if (!para) {
+      out.push('');
+      continue;
+    }
+    if (measureWidth(para) <= maxWrapWidth) {
+      out.push(para);
+      continue;
+    }
+    const tokens = para.split(/(\s+)/);
+    let current = '';
+    for (const tok of tokens) {
+      if (!tok) continue;
+      const candidate = current ? current + tok : tok.trimStart();
+      if (!candidate) continue;
+      if (measureWidth(candidate) <= maxWrapWidth || !current) {
+        current = candidate;
+      } else {
+        out.push(current.trimEnd());
+        current = tok.trimStart();
+      }
+    }
+    if (current) out.push(current.trimEnd());
+  }
+  return out.length > 0 ? out : [''];
+}
+
+export function measureMultilineText(
+  text: string,
+  fontSize: number,
+  fontFamily: ExcaliFontFamily = 'hand',
+  minWidth = 80,
+  maxWrapWidth = 460
+): { width: number; height: number; lines: string[]; lineHeight: number } {
+  const ctx = getMeasureCtx();
+  if (ctx) {
+    ctx.save();
+    ctx.font = getFontCss(fontFamily, fontSize);
+  }
+  const lines = wrapTextLines(text, fontSize, fontFamily, maxWrapWidth, ctx);
+  let longest = minWidth;
+  for (const ln of lines) {
+    const w = estimateTextLineWidth(ln, fontSize, fontFamily, ctx);
+    if (w + 18 > longest) longest = w + 18;
+  }
+  if (ctx) ctx.restore();
+  const lineHeight = Math.round(fontSize * 1.38);
+  const width = Math.max(minWidth, Math.ceil(longest));
+  const height = Math.max(lineHeight + 8, lines.length * lineHeight + 10);
+  return { width, height, lines, lineHeight };
 }
 
 export function drawMultilineText(
@@ -43,21 +172,28 @@ export function drawMultilineText(
   align: 'left' | 'center' | 'right',
   color: string
 ) {
-  const lines = text.split('\n');
   ctx.save();
   ctx.font = getFontCss(fontFamily, fontSize);
   ctx.fillStyle = color;
   ctx.textBaseline = 'middle';
   ctx.textAlign = align;
-  const lh = fontSize * 1.3;
+  const wrapWidth = maxWidth > 24 ? maxWidth : undefined;
+  const lines = wrapTextLines(text, fontSize, fontFamily, wrapWidth, ctx);
+  const lh = fontSize * 1.38;
   const totalH = lines.length * lh;
   const startY = cy - totalH / 2 + lh / 2;
   const drawX =
     align === 'left' ? cx - maxWidth / 2 : align === 'right' ? cx + maxWidth / 2 : cx;
   lines.forEach((ln, idx) => {
-    ctx.fillText(ln, drawX, startY + idx * lh, maxWidth + 8);
+    ctx.fillText(ln, drawX, startY + idx * lh, maxWidth + 10);
   });
   ctx.restore();
+}
+
+export function resolveElementImageSrc(el: ExcaliElement): string | undefined {
+  if (el.imageDataUrl) return el.imageDataUrl;
+  if (el.attachmentId) return getCachedAttachmentData(el.attachmentId);
+  return undefined;
 }
 
 /**
@@ -1845,4 +1981,155 @@ export function drawPacketTracerLinkDecorations(
     ctx.restore();
   }
 }
+
+/**
+ * Draw Canvas Table reusing the shared TableSheetBlock formula & styling engine.
+ */
+export function drawTableElement(
+  ctx: CanvasRenderingContext2D,
+  el: ExcaliElement,
+  b: { minX: number; minY: number; maxX: number; maxY: number; w: number; h: number },
+  isDarkBoard: boolean
+) {
+  const sourceRows =
+    el.tableRows && el.tableRows.length > 0 ? el.tableRows : DEFAULT_TABLE_ROWS;
+  const meta = el.tableMeta;
+  const colCount = Math.max(1, ...sourceRows.map((r) => r.length));
+  const rowCount = Math.max(1, sourceRows.length);
+  const { displayRows, summaryValues } = computeTableDisplayRows(sourceRows, meta);
+  const hasSummary =
+    Array.isArray(meta?.summaryRow) && meta!.summaryRow!.some((fn) => fn !== 'none');
+  const totalRenderRows = rowCount + (hasSummary ? 1 : 0);
+
+  const borderColor =
+    el.strokeColor && el.strokeColor !== '#1e1e1e'
+      ? resolveDisplayColor(el.strokeColor, isDarkBoard)
+      : isDarkBoard
+        ? '#475569'
+        : '#cbd5e1';
+  const baseBg =
+    el.backgroundColor && el.backgroundColor !== 'transparent'
+      ? el.backgroundColor
+      : isDarkBoard
+        ? '#0f172a'
+        : '#ffffff';
+
+  ctx.save();
+  ctx.beginPath();
+  ctx.roundRect(b.minX, b.minY, b.w, b.h, 10);
+  ctx.fillStyle = baseBg;
+  ctx.fill();
+  ctx.clip();
+
+  const colW = b.w / colCount;
+  const rowH = b.h / totalRenderRows;
+  const hasHeaderRow = meta?.hasHeaderRow !== false;
+  const hasHeaderCol = Boolean(meta?.hasHeaderCol);
+  const striped = Boolean(meta?.striped);
+
+  const drawRowCells = (rowIdx: number, cells: string[], isSummaryRow: boolean) => {
+    const ry = b.minY + rowIdx * rowH;
+    for (let cIdx = 0; cIdx < colCount; cIdx++) {
+      const rx = b.minX + cIdx * colW;
+      const cellKey = `${rowIdx}:${cIdx}`;
+      const customBg = isSummaryRow
+        ? undefined
+        : resolveTableCellBgHex(meta?.cellBg?.[cellKey], isDarkBoard);
+
+      if (customBg && customBg !== 'transparent') {
+        ctx.fillStyle = customBg;
+        ctx.fillRect(rx, ry, colW, rowH);
+      } else if (isSummaryRow) {
+        ctx.fillStyle = isDarkBoard ? 'rgba(51,65,85,0.55)' : '#f8fafc';
+        ctx.fillRect(rx, ry, colW, rowH);
+      } else if (rowIdx === 0 && hasHeaderRow) {
+        ctx.fillStyle = isDarkBoard ? 'rgba(79,70,229,0.22)' : '#eef2ff';
+        ctx.fillRect(rx, ry, colW, rowH);
+      } else if (cIdx === 0 && hasHeaderCol) {
+        ctx.fillStyle = isDarkBoard ? 'rgba(51,65,85,0.4)' : '#f1f5f9';
+        ctx.fillRect(rx, ry, colW, rowH);
+      } else if (striped && rowIdx % 2 === 1) {
+        ctx.fillStyle = isDarkBoard ? 'rgba(255,255,255,0.03)' : 'rgba(15,23,42,0.025)';
+        ctx.fillRect(rx, ry, colW, rowH);
+      }
+
+      const align = meta?.colAligns?.[cIdx] ?? 'left';
+      const bold =
+        isSummaryRow ||
+        (rowIdx === 0 && hasHeaderRow) ||
+        (cIdx === 0 && hasHeaderCol) ||
+        Boolean(meta?.cellBold?.[cellKey]);
+      const textHex =
+        (!isSummaryRow && resolveTableCellTextHex(meta?.cellColor?.[cellKey], isDarkBoard)) ||
+        (rowIdx === 0 && hasHeaderRow
+          ? isDarkBoard
+            ? '#e0e7ff'
+            : '#1e1b4b'
+          : isDarkBoard
+            ? '#e2e8f0'
+            : '#1e293b');
+      const val = (cells[cIdx] ?? '').toString();
+      if (val) {
+        const fontSize = Math.max(9, Math.min(13, Math.round(rowH * 0.42)));
+        ctx.font = `${bold ? 700 : 500} ${fontSize}px "DM Sans", "Noto Sans Devanagari", system-ui, sans-serif`;
+        ctx.fillStyle = textHex;
+        ctx.textAlign = align;
+        ctx.textBaseline = 'middle';
+        const pad = 6;
+        const tx =
+          align === 'center'
+            ? rx + colW / 2
+            : align === 'right'
+              ? rx + colW - pad
+              : rx + pad;
+        ctx.fillText(val, tx, ry + rowH / 2, Math.max(12, colW - pad * 2));
+      }
+    }
+  };
+
+  for (let r = 0; r < rowCount; r++) {
+    drawRowCells(r, displayRows[r] ?? [], false);
+  }
+  if (hasSummary) {
+    drawRowCells(rowCount, summaryValues, true);
+  }
+
+  // Internal gridlines
+  ctx.strokeStyle = isDarkBoard ? 'rgba(148,163,184,0.22)' : 'rgba(148,163,184,0.35)';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  for (let c = 1; c < colCount; c++) {
+    const x = b.minX + c * colW;
+    ctx.moveTo(x, b.minY);
+    ctx.lineTo(x, b.maxY);
+  }
+  for (let r = 1; r < totalRenderRows; r++) {
+    const y = b.minY + r * rowH;
+    ctx.moveTo(b.minX, y);
+    ctx.lineTo(b.maxX, y);
+  }
+  ctx.stroke();
+
+  if (hasSummary) {
+    const sy = b.minY + rowCount * rowH;
+    ctx.strokeStyle = isDarkBoard ? 'rgba(148,163,184,0.45)' : 'rgba(100,116,139,0.45)';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(b.minX, sy);
+    ctx.lineTo(b.maxX, sy);
+    ctx.stroke();
+  }
+
+  ctx.restore();
+
+  // Outer rounded frame
+  ctx.save();
+  ctx.strokeStyle = borderColor;
+  ctx.lineWidth = Math.max(1.4, Math.min(3, el.strokeWidth || 1.6));
+  ctx.beginPath();
+  ctx.roundRect(b.minX, b.minY, b.w, b.h, 10);
+  ctx.stroke();
+  ctx.restore();
+}
+
 

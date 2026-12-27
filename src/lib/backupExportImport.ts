@@ -18,6 +18,10 @@ import {
 } from './cryptoXChaCha';
 import { formatDate, formatFilenameDateStamp } from './dateFormat';
 import { stripLinkMarkers } from './linkMarker';
+import {
+  attachCachedAttachmentPayloadsSync,
+  cacheAttachmentMetadataPayloads,
+} from './attachmentStore';
 
 // ============================================================================
 // 1. CANONICAL SCHEMAS & TYPES
@@ -79,6 +83,11 @@ export function normalizeAndUnsealWorkspace(
     return stripUnreadableNoteFields(note);
   });
 
+  const attachments = Array.isArray(rawWorkspace.attachments)
+    ? rawWorkspace.attachments
+    : [];
+  cacheAttachmentMetadataPayloads(attachments);
+
   return {
     ...rawWorkspace,
     workspaces: Array.isArray(rawWorkspace.workspaces)
@@ -89,9 +98,7 @@ export function normalizeAndUnsealWorkspace(
       : [],
     notes,
     tags: Array.isArray(rawWorkspace.tags) ? rawWorkspace.tags : [],
-    attachments: Array.isArray(rawWorkspace.attachments)
-      ? rawWorkspace.attachments
-      : [],
+    attachments,
   };
 }
 
@@ -104,7 +111,8 @@ export function normalizeAndUnsealWorkspace(
 export function prepareWorkspaceForBackupOrExport(
   workspace: JivanlekhWorkspaceData
 ): JivanlekhWorkspaceData {
-  const cleanNotes = workspace.notes.map((n) => {
+  const withAttachments = attachCachedAttachmentPayloadsSync(workspace);
+  const cleanNotes = withAttachments.notes.map((n) => {
     if (n.unreadable) {
       return stripUnreadableNoteFields(n);
     }
@@ -121,9 +129,9 @@ export function prepareWorkspaceForBackupOrExport(
   });
 
   return {
-    ...workspace,
+    ...withAttachments,
     notes: cleanNotes,
-    settings: stripDeviceOnlySettings(workspace.settings),
+    settings: stripDeviceOnlySettings(withAttachments.settings),
   };
 }
 

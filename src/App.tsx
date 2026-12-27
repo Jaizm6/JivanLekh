@@ -4350,6 +4350,51 @@ function AppWorkspace({
     }));
   };
 
+  const handleRegisterCanvasAttachment = useCallback(
+    (
+      noteId: string,
+      att: { id: string; filename: string; mimeType: string; size: number; dataUrl: string }
+    ) => {
+      const nowIso = new Date().toISOString();
+      const activeDraft = draftNoteRef.current;
+      const promotedDraft =
+        activeDraft && activeDraft.id === noteId
+          ? { ...activeDraft, updatedAt: nowIso }
+          : null;
+      if (promotedDraft) {
+        draftNoteRef.current = null;
+        setDraftNote(null);
+      }
+      const meta: AttachmentMeta = {
+        id: att.id,
+        noteId,
+        filename: att.filename,
+        mimeType: att.mimeType || 'image/png',
+        size: att.size,
+        dataUrl: att.dataUrl,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+        deletedAt: null,
+      };
+      setWorkspace((prev) => {
+        const existingIdx = prev.attachments.findIndex((a) => a.id === meta.id);
+        const nextAttachments =
+          existingIdx >= 0
+            ? prev.attachments.map((a, i) => (i === existingIdx ? meta : a))
+            : [...prev.attachments, meta];
+        return {
+          ...prev,
+          notes:
+            promotedDraft && !prev.notes.some((n) => n.id === promotedDraft.id)
+              ? [promotedDraft, ...prev.notes]
+              : prev.notes,
+          attachments: nextAttachments,
+        };
+      });
+    },
+    []
+  );
+
   const handleRemoveAttachmentMeta = (attId: string) => {
     const nowIso = new Date().toISOString();
     setWorkspace((prev) => ({
@@ -5942,6 +5987,7 @@ function AppWorkspace({
                     }}
                     onSoftDeleteNote={handleSoftDeleteNote}
                     onAddAttachmentMeta={handleAddAttachmentMeta}
+                    onSaveCanvasAttachment={handleRegisterCanvasAttachment}
                     onRemoveAttachmentMeta={handleRemoveAttachmentMeta}
                     desktopHeaderPortalEl={
                       isNotesView && !focusMode ? editorHeaderSlotEl : null

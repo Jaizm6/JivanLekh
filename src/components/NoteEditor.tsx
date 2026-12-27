@@ -325,6 +325,10 @@ interface Props {
   onUpdateSettings: (patch: Partial<WorkspaceSettings>) => void;
   onSoftDeleteNote: (id: string) => void;
   onAddAttachmentMeta: (noteId: string, file: File) => void;
+  onSaveCanvasAttachment?: (
+    noteId: string,
+    att: { id: string; filename: string; mimeType: string; size: number; dataUrl: string }
+  ) => void;
   onRemoveAttachmentMeta: (attId: string) => void;
   onRegisterFlush?: (flushFn: (() => void) | null) => void;
   desktopHeaderPortalEl?: HTMLElement | null;
@@ -585,6 +589,7 @@ export const NoteEditor = React.memo(function NoteEditor({
   onUpdateSettings,
   onSoftDeleteNote,
   onAddAttachmentMeta,
+  onSaveCanvasAttachment,
   onRemoveAttachmentMeta,
   onRegisterFlush,
   desktopHeaderPortalEl = null,
@@ -6771,6 +6776,11 @@ export const NoteEditor = React.memo(function NoteEditor({
                 onActiveFontSizeChange={handleActiveFontSizeChange}
                 onActiveColorsChange={handleActiveColorsChange}
                 onActiveMarksChange={handleActiveMarksChange}
+                onSaveCanvasAttachment={
+                  onSaveCanvasAttachment
+                    ? (att) => onSaveCanvasAttachment(note.id, att)
+                    : undefined
+                }
               />
             </Suspense>
           ) : (

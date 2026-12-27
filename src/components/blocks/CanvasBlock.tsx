@@ -66,6 +66,13 @@ interface Props {
   defaultFullscreen?: boolean;
   onExitFullscreen?: () => void;
   perfLite?: boolean;
+  onSaveAttachment?: (att: {
+    id: string;
+    filename: string;
+    mimeType: string;
+    size: number;
+    dataUrl: string;
+  }) => void;
 }
 
 const VALID_SWATCH_KEYS = new Set(['amber', 'emerald', 'sky', 'violet', 'rose', 'slate']);
@@ -347,6 +354,7 @@ export function CanvasBlock({
   defaultFullscreen = false,
   onExitFullscreen,
   perfLite = false,
+  onSaveAttachment,
 }: Props) {
   const data = useMemo(() => parseCanvasPayload(rawPayload), [rawPayload]);
 
@@ -389,6 +397,7 @@ export function CanvasBlock({
       defaultFullscreen={defaultFullscreen}
       onExitFullscreen={onExitFullscreen}
       perfLite={perfLite}
+      onSaveAttachment={onSaveAttachment}
       onChangeScene={(nextScene) =>
         onChangePayload(
           JSON.stringify({

@@ -1,3 +1,6 @@
+import type { TableSheetMeta } from '../tableSheetEngine';
+import { getCachedAttachmentData } from '../../../lib/attachmentStore';
+
 export type ExcaliTool =
   | 'hand'
   | 'select'
@@ -100,12 +103,38 @@ export type ExcaliElementType =
   | 'text'
   | 'frame'
   | 'image'
+  | 'table'
+  | 'sticker'
   | 'sticky'
   | 'card'
   | 'note_card'
   | 'mindmap_node'
   | 'chart'
   | 'network_node';
+
+export type ExcaliLayerId = number | string;
+
+export interface ExcaliLayerMeta {
+  id: ExcaliLayerId;
+  name: string;
+  hidden?: boolean;
+  locked?: boolean;
+  color?: string;
+}
+
+export interface ExcaliImageCrop {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+export const DEFAULT_EXCALI_LAYERS: ExcaliLayerMeta[] = [
+  { id: 1, name: 'Background / Sketch' },
+  { id: 2, name: 'Main Drawing' },
+  { id: 3, name: 'Ink & Details' },
+  { id: 4, name: 'Highlights & Notes' },
+];
 
 export type ExcaliBrushKind =
   | 'pen'
@@ -255,11 +284,17 @@ export interface ExcaliElement {
   startBindingId?: string;
   endBindingId?: string;
   imageDataUrl?: string;
+  attachmentId?: string;
+  attachmentMimeType?: string;
+  crop?: ExcaliImageCrop;
+  tableRows?: string[][];
+  tableMeta?: TableSheetMeta;
+  stickerId?: string;
   locked?: boolean;
   groupId?: string;
   // Paint & Krita brushes, Layers, Blend Modes & Study Masking Tape
   brushKind?: ExcaliBrushKind;
-  layerId?: 1 | 2 | 3 | 4;
+  layerId?: ExcaliLayerId;
   blendMode?: ExcaliBlendMode;
   tapeRevealed?: boolean;
   // Embedded Live Workspace Note Card
@@ -297,8 +332,9 @@ export interface ExcaliScene {
   viewBackgroundColor: string;
   paperPattern?: ExcaliPaperKind;
   symmetryMode?: ExcaliSymmetryMode;
-  activeLayer?: 1 | 2 | 3 | 4;
-  hiddenLayers?: number[];
+  activeLayer?: ExcaliLayerId;
+  hiddenLayers?: ExcaliLayerId[];
+  layers?: ExcaliLayerMeta[];
   viewBgImage?: string;
   viewBgOpacity?: number;
   // INK-1 additive scene fields
@@ -1119,6 +1155,8 @@ export function sanitizeExcaliScene(raw: unknown, fallbackTitle = 'Jeevan Draw')
     'text',
     'frame',
     'image',
+    'table',
+    'sticker',
     'sticky',
     'card',
     'note_card',
@@ -1264,13 +1302,49 @@ export function sanitizeExcaliScene(raw: unknown, fallbackTitle = 'Jeevan Draw')
           startBindingId: typeof el.startBindingId === 'string' ? el.startBindingId : undefined,
           endBindingId: typeof el.endBindingId === 'string' ? el.endBindingId : undefined,
           imageDataUrl: typeof el.imageDataUrl === 'string' ? el.imageDataUrl : undefined,
+          ...(typeof el.attachmentId === 'string' && el.attachmentId
+            ? { attachmentId: el.attachmentId }
+            : {}),
+          ...(typeof el.attachmentMimeType === 'string' && el.attachmentMimeType
+            ? { attachmentMimeType: el.attachmentMimeType }
+            : {}),
+          ...(el.crop &&
+          typeof el.crop === 'object' &&
+          Number.isFinite(Number(el.crop.x)) &&
+          Number.isFinite(Number(el.crop.y)) &&
+          Number.isFinite(Number(el.crop.w)) &&
+          Number.isFinite(Number(el.crop.h))
+            ? {
+                crop: {
+                  x: Math.max(0, Math.min(0.95, Number(el.crop.x))),
+                  y: Math.max(0, Math.min(0.95, Number(el.crop.y))),
+                  w: Math.max(0.05, Math.min(1, Number(el.crop.w))),
+                  h: Math.max(0.05, Math.min(1, Number(el.crop.h))),
+                },
+              }
+            : {}),
+          ...(Array.isArray(el.tableRows)
+            ? {
+                tableRows: el.tableRows
+                  .filter((r): r is string[] => Array.isArray(r))
+                  .map((r) => r.map((c) => (c == null ? '' : String(c)))),
+              }
+            : {}),
+          ...(el.tableMeta && typeof el.tableMeta === 'object'
+            ? { tableMeta: el.tableMeta }
+            : {}),
+          ...(typeof el.stickerId === 'string' && el.stickerId
+            ? { stickerId: el.stickerId }
+            : {}),
           locked: Boolean(el.locked),
           groupId: typeof el.groupId === 'string' ? el.groupId : undefined,
           brushKind: el.brushKind && validBrushes.has(el.brushKind) ? el.brushKind : undefined,
           layerId:
-            el.layerId === 1 || el.layerId === 2 || el.layerId === 3 || el.layerId === 4
+            typeof el.layerId === 'number' && Number.isInteger(el.layerId)
               ? el.layerId
-              : 2,
+              : typeof el.layerId === 'string' && el.layerId
+                ? el.layerId
+                : 2,
           blendMode:
             el.blendMode === 'multiply' ||
             el.blendMode === 'screen' ||
@@ -1341,6 +1415,28 @@ export function sanitizeExcaliScene(raw: unknown, fallbackTitle = 'Jeevan Draw')
         }))
     : undefined;
 
+  const sanitizedLayers: ExcaliLayerMeta[] | undefined = Array.isArray(obj.layers)
+    ? obj.layers
+        .filter(
+          (l): l is ExcaliLayerMeta =>
+            Boolean(l && typeof l === 'object' && (typeof l.id === 'number' || (typeof l.id === 'string' && l.id)))
+        )
+        .map((l, idx) => ({
+          id: l.id,
+          name: typeof l.name === 'string' && l.name.trim() ? l.name : `Layer ${idx + 1}`,
+          ...(l.hidden ? { hidden: true } : {}),
+          ...(l.locked ? { locked: true } : {}),
+          ...(typeof l.color === 'string' ? { color: l.color } : {}),
+        }))
+    : undefined;
+
+  const hiddenLayersList: ExcaliLayerId[] = Array.isArray(obj.hiddenLayers)
+    ? obj.hiddenLayers.filter(
+        (n): n is ExcaliLayerId =>
+          (typeof n === 'number' && Number.isInteger(n)) || (typeof n === 'string' && Boolean(n))
+      )
+    : [];
+
   return {
     title: cleanTitle,
     viewport: {
@@ -1361,12 +1457,12 @@ export function sanitizeExcaliScene(raw: unknown, fallbackTitle = 'Jeevan Draw')
     symmetryMode:
       obj.symmetryMode && validSymmetry.has(obj.symmetryMode) ? obj.symmetryMode : 'off',
     activeLayer:
-      obj.activeLayer === 1 || obj.activeLayer === 2 || obj.activeLayer === 3 || obj.activeLayer === 4
+      (typeof obj.activeLayer === 'number' && Number.isInteger(obj.activeLayer)) ||
+      (typeof obj.activeLayer === 'string' && obj.activeLayer)
         ? obj.activeLayer
         : 2,
-    hiddenLayers: Array.isArray(obj.hiddenLayers)
-      ? obj.hiddenLayers.filter((n): n is number => Number.isInteger(n) && n >= 1 && n <= 4)
-      : [],
+    hiddenLayers: hiddenLayersList,
+    ...(sanitizedLayers && sanitizedLayers.length > 0 ? { layers: sanitizedLayers } : {}),
     viewBgImage: typeof obj.viewBgImage === 'string' ? obj.viewBgImage : undefined,
     viewBgOpacity: Number.isFinite(Number(obj.viewBgOpacity))
       ? Math.max(0.05, Math.min(1, Number(obj.viewBgOpacity)))
@@ -1381,6 +1477,40 @@ export function sanitizeExcaliScene(raw: unknown, fallbackTitle = 'Jeevan Draw')
     ...(obj.inputMode && validInputModes.has(obj.inputMode) ? { inputMode: obj.inputMode } : {}),
     elements,
   };
+}
+
+/**
+ * Resolve dynamic layer stack (bottom -> top) while preserving legacy L1-L4 scenes and hiddenLayers.
+ */
+export function resolveSceneLayers(scene: Pick<ExcaliScene, 'layers' | 'hiddenLayers' | 'elements'>): ExcaliLayerMeta[] {
+  const hiddenSet = new Set<ExcaliLayerId>(scene.hiddenLayers ?? []);
+  const base: ExcaliLayerMeta[] =
+    scene.layers && scene.layers.length > 0
+      ? scene.layers.map((l) => ({
+          ...l,
+          hidden: l.hidden !== undefined ? Boolean(l.hidden) : hiddenSet.has(l.id),
+          locked: Boolean(l.locked),
+        }))
+      : DEFAULT_EXCALI_LAYERS.map((l) => ({
+          ...l,
+          hidden: hiddenSet.has(l.id),
+          locked: false,
+        }));
+
+  const seen = new Set<ExcaliLayerId>(base.map((l) => l.id));
+  for (const el of scene.elements || []) {
+    const lid = el.layerId ?? 2;
+    if (!seen.has(lid)) {
+      seen.add(lid);
+      base.push({
+        id: lid,
+        name: typeof lid === 'number' ? `Layer ${lid}` : `Layer`,
+        hidden: hiddenSet.has(lid),
+        locked: false,
+      });
+    }
+  }
+  return base;
 }
 
 /**
@@ -1523,12 +1653,14 @@ export function exportToOfficialExcalidrawJson(scene: ExcaliScene): string {
 
   for (const el of scene.elements) {
     let fileId: string | null = null;
-    if (el.type === 'image' && el.imageDataUrl) {
+    const imgSrc =
+      el.imageDataUrl || (el.attachmentId ? getCachedAttachmentData(el.attachmentId) : undefined);
+    if (el.type === 'image' && imgSrc) {
       fileId = `file_${el.id}`;
       files[fileId] = {
         id: fileId,
-        dataURL: el.imageDataUrl,
-        mimeType: 'image/png',
+        dataURL: imgSrc,
+        mimeType: el.attachmentMimeType || 'image/png',
         created: Date.now(),
       };
     }
@@ -1540,6 +1672,8 @@ export function exportToOfficialExcalidrawJson(scene: ExcaliScene): string {
       el.type === 'mindmap_node' ||
       el.type === 'chart' ||
       el.type === 'network_node' ||
+      el.type === 'table' ||
+      el.type === 'sticker' ||
       el.type === 'triangle' ||
       el.type === 'right_triangle' ||
       el.type === 'pentagon' ||
@@ -1569,7 +1703,9 @@ export function exportToOfficialExcalidrawJson(scene: ExcaliScene): string {
           ? [el.text, el.cardBody].filter(Boolean).join('\n')
           : el.type === 'chart'
             ? `${el.text || 'Chart'}\n${(el.chartData || []).map((d) => `${d.label}: ${d.value}`).join(' · ')}`
-            : el.text;
+            : el.type === 'table'
+              ? (el.tableRows || []).map((r) => r.join(' | ')).join('\n')
+              : el.text;
 
     const base: Record<string, unknown> = {
       id: el.id,

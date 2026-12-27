@@ -1,9 +1,12 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import rough from 'roughjs';
 import type { Options as RoughOptions } from 'roughjs/bin/core';
 import {
   Activity,
+  AlignCenter,
+  AlignLeft,
+  AlignRight,
   ArrowDown,
   ArrowRight,
   ArrowUp,
@@ -11,11 +14,14 @@ import {
   BookOpen,
   Cable,
   Calculator,
+  Camera,
+  Check,
   ChevronDown,
   ChevronUp,
   Circle,
   Clipboard,
   Copy,
+  Crop,
   Diamond,
   Download,
   Droplet,
@@ -62,7 +68,9 @@ import {
   Spline,
   Square,
   Star,
+  Sticker,
   StickyNote,
+  Table2,
   Trash2,
   Triangle,
   Type,
@@ -93,7 +101,10 @@ import {
   type ExcaliElement,
   type ExcaliFillStyle,
   type ExcaliFontFamily,
+  type ExcaliImageCrop,
   type ExcaliInputMode,
+  type ExcaliLayerId,
+  type ExcaliLayerMeta,
   type ExcaliNetworkDeviceKind,
   type ExcaliPageMeta,
   type ExcaliPageMode,
@@ -114,10 +125,26 @@ import {
   importOfficialExcalidrawJson,
   makeExcaliId,
   makeSeed,
+  resolveSceneLayers,
 } from './types';
 import { CustomColorCodeButton } from '../../ui/CustomColorCodeButton';
 import { SimpleFlowchartBuilder } from '../SimpleFlowchartBuilder';
 import { CanvasPreviewLock } from '../CanvasPreviewLock';
+import {
+  DEFAULT_TABLE_ROWS,
+  evaluateSheetFormula,
+  type TableSheetMeta,
+} from '../tableSheetEngine';
+import { CANVAS_STICKERS, drawStickerElement, findStickerSpec } from './stickerPack';
+import {
+  getCachedAttachmentData,
+  putAttachmentData,
+  subscribeAttachmentLoad,
+} from '../../../lib/attachmentStore';
+
+const LazyTableSheetBlock = React.lazy(() =>
+  import('../TableSheetBlock').then((m) => ({ default: m.TableSheetBlock }))
+);
 import {
   drawCardElement,
   drawChartElement,
@@ -129,6 +156,7 @@ import {
   drawPacketTracerLinkDecorations,
   drawPaperPattern,
   drawStickyElement,
+  drawTableElement,
   get3DShapeSvgData,
   getCloudSvgPath,
   getCylinderSvgPaths,
@@ -137,7 +165,9 @@ import {
   getGraphAxesSvgPaths,
   getPolygonPointsForShape,
   getWavyLineSvgPath,
+  measureMultilineText,
   resolveDisplayColor,
+  resolveElementImageSrc,
   rotatePointAround,
 } from './renderers';
 import {
@@ -215,6 +245,14 @@ interface Props {
   onExitFullscreen?: () => void;
   /** Performance Lite mode caps canvas DPR to 1.5 for smoother rendering on low-end devices. */
   perfLite?: boolean;
+  /** INK-4: Register large canvas image files as workspace attachments so sync and backup include them. */
+  onSaveAttachment?: (att: {
+    id: string;
+    filename: string;
+    mimeType: string;
+    size: number;
+    dataUrl: string;
+  }) => void;
 }
 
 type ResizeHandle = 'nw' | 'n' | 'ne' | 'e' | 'se' | 's' | 'sw' | 'w';
@@ -261,6 +299,8 @@ const BINDABLE_TYPES = new Set([
   'mindmap_node',
   'chart',
   'network_node',
+  'table',
+  'sticker',
 ]);
 
 const SELECT_TOOLS = new Set<ExcaliTool>(['select', 'select_lasso', 'select_wand']);
@@ -631,11 +671,19 @@ function hitTestElement(el: ExcaliElement, rawWx: number, rawWy: number, pad = 1
   return wx >= b.minX - pad && wx <= b.maxX + pad && wy >= b.minY - pad && wy <= b.maxY + pad;
 }
 
-function sortElementsForPaintOrder(els: ExcaliElement[]): ExcaliElement[] {
+function sortElementsForPaintOrder(
+  els: ExcaliElement[],
+  layerOrderMap?: Map<ExcaliLayerId, number>
+): ExcaliElement[] {
   const indexMap = new Map(els.map((el, idx) => [el.id, idx]));
+  const getRank = (lid: ExcaliLayerId | undefined): number => {
+    const key = lid ?? 2;
+    if (layerOrderMap && layerOrderMap.has(key)) return layerOrderMap.get(key)!;
+    return typeof key === 'number' ? key - 1 : 99;
+  };
   return [...els].sort((a, b) => {
-    const la = a.layerId ?? 2;
-    const lb = b.layerId ?? 2;
+    const la = getRank(a.layerId);
+    const lb = getRank(b.layerId);
     if (la !== lb) return la - lb;
     const ia = indexMap.get(a.id) ?? 0;
     const ib = indexMap.get(b.id) ?? 0;
@@ -857,8 +905,9 @@ interface ExcaliHistorySnapshot {
   snapToGrid: boolean;
   paperPattern?: ExcaliPaperKind;
   symmetryMode?: ExcaliSymmetryMode;
-  activeLayer?: 1 | 2 | 3 | 4;
-  hiddenLayers?: number[];
+  activeLayer?: ExcaliLayerId;
+  hiddenLayers?: ExcaliLayerId[];
+  layers?: ExcaliLayerMeta[];
 }
 
 function snapshotFromScene(s: ExcaliScene): ExcaliHistorySnapshot {
@@ -873,6 +922,7 @@ function snapshotFromScene(s: ExcaliScene): ExcaliHistorySnapshot {
     symmetryMode: s.symmetryMode,
     activeLayer: s.activeLayer,
     hiddenLayers: s.hiddenLayers,
+    layers: s.layers ? s.layers.map((l) => ({ ...l })) : undefined,
   };
 }
 
@@ -892,6 +942,7 @@ function applySnapshotToScene(
     symmetryMode: snap.symmetryMode,
     activeLayer: snap.activeLayer,
     hiddenLayers: snap.hiddenLayers,
+    layers: snap.layers,
   };
 }
 
@@ -908,6 +959,7 @@ type DockMenuKind =
   | 'insert_mermaid'
   | 'insert_chart'
   | 'insert_network'
+  | 'insert_sticker'
   | 'color'
   | 'style'
   | 'more'
@@ -988,6 +1040,7 @@ export function ExcalidrawCanvas({
   defaultFullscreen = false,
   onExitFullscreen,
   perfLite = false,
+  onSaveAttachment,
 }: Props) {
   const [localUnlock, setLocalUnlock] = useState(false);
   const effectiveReadOnly = readOnly && !localUnlock;
@@ -1079,9 +1132,15 @@ export function ExcalidrawCanvas({
   const [past, setPast] = useState<ExcaliHistorySnapshot[]>([]);
   const [future, setFuture] = useState<ExcaliHistorySnapshot[]>([]);
 
-  // Inline text editing overlay state
+  // Inline text editing, image crop, table editor, and layer rename state
   const [editingTextId, setEditingTextId] = useState<string | null>(null);
   const [editingTextValue, setEditingTextValue] = useState('');
+  const [croppingElementId, setCroppingElementId] = useState<string | null>(null);
+  const [cropDraft, setCropDraft] = useState<ExcaliImageCrop | null>(null);
+  const [editingTableId, setEditingTableId] = useState<string | null>(null);
+  const tableModalHistoryPushedRef = useRef<string | null>(null);
+  const [renamingLayerId, setRenamingLayerId] = useState<ExcaliLayerId | null>(null);
+  const [renamingLayerName, setRenamingLayerName] = useState('');
 
   // Draft element while actively drawing, marquee/lasso selection, spacebar pan, press-hold quick menu
   const [draftElement, setDraftElement] = useState<ExcaliElement | null>(null);
@@ -1099,6 +1158,7 @@ export function ExcalidrawCanvas({
   const elementsBufferCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const wrapperRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const cameraFileInputRef = useRef<HTMLInputElement | null>(null);
   const bgFileInputRef = useRef<HTMLInputElement | null>(null);
   const excaliImportInputRef = useRef<HTMLInputElement | null>(null);
   const imageCacheRef = useRef<Map<string, HTMLImageElement>>(new Map());
@@ -1138,7 +1198,14 @@ export function ExcalidrawCanvas({
   const onExitFullscreenRef = useRef(onExitFullscreen);
   onExitFullscreenRef.current = onExitFullscreen;
   const backHandleRef = useRef(false);
-  backHandleRef.current = fullscreen || Boolean(openMenu) || penBoxPopoverOpen;
+  backHandleRef.current =
+    fullscreen || Boolean(openMenu) || penBoxPopoverOpen || Boolean(editingTableId) || Boolean(croppingElementId);
+
+  useEffect(() => {
+    if (!editingTableId) {
+      tableModalHistoryPushedRef.current = null;
+    }
+  }, [editingTableId]);
 
   useEffect(() => {
     if (defaultFullscreen) {
@@ -1153,7 +1220,12 @@ export function ExcalidrawCanvas({
 
   useEffect(() => {
     return attachDrawerBackButtonListener(backHandleRef, () => {
-      if (penBoxPopoverOpen) {
+      if (editingTableId) {
+        setEditingTableId(null);
+      } else if (croppingElementId) {
+        setCroppingElementId(null);
+        setCropDraft(null);
+      } else if (penBoxPopoverOpen) {
         setPenBoxPopoverOpen(false);
       } else if (openMenu) {
         setOpenMenu(null);
@@ -1161,7 +1233,7 @@ export function ExcalidrawCanvas({
         exitFullscreen();
       }
     });
-  }, [penBoxPopoverOpen, openMenu, fullscreen, exitFullscreen]);
+  }, [editingTableId, croppingElementId, penBoxPopoverOpen, openMenu, fullscreen, exitFullscreen]);
 
   const handleUpdatePenBoxPrefs = useCallback((next: InkBoxPreferences) => {
     setPenBoxPrefs(next);
@@ -1245,10 +1317,33 @@ export function ExcalidrawCanvas({
   const isDarkBoard =
     resolvedBgColor === '#12151c' || (scene.viewBackgroundColor === 'auto' && docDark);
 
-  const activeLayer: 1 | 2 | 3 | 4 = scene.activeLayer ?? 2;
-  const hiddenLayersSet = useMemo(
-    () => new Set(scene.hiddenLayers || []),
-    [scene.hiddenLayers]
+  const resolvedLayers = useMemo(() => resolveSceneLayers(scene), [scene]);
+  const activeLayer: ExcaliLayerId =
+    scene.activeLayer !== undefined && resolvedLayers.some((l) => l.id === scene.activeLayer)
+      ? scene.activeLayer
+      : resolvedLayers.find((l) => l.id === 2)?.id ?? resolvedLayers[0]?.id ?? 2;
+  const hiddenLayersSet = useMemo(() => {
+    const set = new Set<ExcaliLayerId>(scene.hiddenLayers || []);
+    for (const l of resolvedLayers) {
+      if (l.hidden) set.add(l.id);
+    }
+    return set;
+  }, [scene.hiddenLayers, resolvedLayers]);
+  const lockedLayersSet = useMemo(() => {
+    const set = new Set<ExcaliLayerId>();
+    for (const l of resolvedLayers) {
+      if (l.locked) set.add(l.id);
+    }
+    return set;
+  }, [resolvedLayers]);
+  const layerOrderMap = useMemo(() => {
+    const m = new Map<ExcaliLayerId, number>();
+    resolvedLayers.forEach((l, idx) => m.set(l.id, idx));
+    return m;
+  }, [resolvedLayers]);
+  const isElementLocked = useCallback(
+    (el: ExcaliElement) => Boolean(el.locked || lockedLayersSet.has(el.layerId ?? 2)),
+    [lockedLayersSet]
   );
   const symmetryMode: ExcaliSymmetryMode = scene.symmetryMode ?? 'off';
   const paperPattern: ExcaliPaperKind =
@@ -1286,6 +1381,7 @@ export function ExcalidrawCanvas({
         setPast((p) => [...p.slice(-49), snapshotFromScene(cur)]);
         setFuture([]);
       }
+      sceneRef.current = next;
       onChangeSceneRef.current(next);
     },
     []
@@ -1325,11 +1421,12 @@ export function ExcalidrawCanvas({
   const searchMatches = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     if (!q) return [];
-    return scene.elements.filter((el) =>
-      `${el.text || ''} ${el.cardBody || ''} ${el.ipAddress || ''} ${el.vlanTag || ''}`
+    return scene.elements.filter((el) => {
+      const tableText = el.tableRows ? el.tableRows.flat().join(' ') : '';
+      return `${el.text || ''} ${el.cardBody || ''} ${el.ipAddress || ''} ${el.vlanTag || ''} ${el.ocrText || ''} ${el.stickerId || ''} ${tableText}`
         .toLowerCase()
-        .includes(q)
-    );
+        .includes(q);
+    });
   }, [scene.elements, searchQuery]);
 
   const focusElementInViewport = useCallback(
@@ -1520,6 +1617,10 @@ export function ExcalidrawCanvas({
         drawChartElement(ctx, el, b, isDarkBoard);
       } else if (el.type === 'network_node') {
         drawNetworkNodeElement(ctx, el, b, isDarkBoard, editingTextId === el.id);
+      } else if (el.type === 'table') {
+        drawTableElement(ctx, el, b, isDarkBoard);
+      } else if (el.type === 'sticker') {
+        drawStickerElement(ctx, el, b);
       } else if (el.type === 'rectangle') {
         if (el.roundness === 'round') {
           rc.path(roundedRectSvgPath(b.minX, b.minY, b.w, b.h, 14), opts);
@@ -1848,27 +1949,64 @@ export function ExcalidrawCanvas({
             stroke
           );
         }
-      } else if (el.type === 'image' && el.imageDataUrl) {
-        let img = imageCacheRef.current.get(el.imageDataUrl);
-        if (!img) {
-          img = new Image();
-          img.onload = () => renderCanvasRef.current();
-          img.src = el.imageDataUrl;
-          imageCacheRef.current.set(el.imageDataUrl, img);
-        }
-        if (img.complete && img.naturalWidth > 0) {
+      } else if (el.type === 'image') {
+        const imgSrc = resolveElementImageSrc(el);
+        if (imgSrc) {
+          let img = imageCacheRef.current.get(imgSrc);
+          if (!img) {
+            img = new Image();
+            img.onload = () => renderCanvasRef.current();
+            img.src = imgSrc;
+            imageCacheRef.current.set(imgSrc, img);
+          }
+          if (img.complete && img.naturalWidth > 0) {
+            ctx.save();
+            ctx.beginPath();
+            ctx.roundRect(b.minX, b.minY, b.w, b.h, 8);
+            ctx.clip();
+            const isCropping = croppingElementId === el.id && cropDraft !== null;
+            if (isCropping && cropDraft) {
+              const prevAlpha = ctx.globalAlpha;
+              ctx.globalAlpha = prevAlpha * 0.32;
+              ctx.drawImage(img, b.minX, b.minY, b.w, b.h);
+              ctx.globalAlpha = prevAlpha;
+              const cx = b.minX + cropDraft.x * b.w;
+              const cy = b.minY + cropDraft.y * b.h;
+              const cw = cropDraft.w * b.w;
+              const ch = cropDraft.h * b.h;
+              ctx.beginPath();
+              ctx.rect(cx, cy, cw, ch);
+              ctx.clip();
+              ctx.drawImage(img, b.minX, b.minY, b.w, b.h);
+            } else if (el.crop) {
+              const natW = img.naturalWidth;
+              const natH = img.naturalHeight;
+              const sx = Math.max(0, Math.min(natW - 1, el.crop.x * natW));
+              const sy = Math.max(0, Math.min(natH - 1, el.crop.y * natH));
+              const sw = Math.max(1, Math.min(natW - sx, el.crop.w * natW));
+              const sh = Math.max(1, Math.min(natH - sy, el.crop.h * natH));
+              ctx.drawImage(img, sx, sy, sw, sh, b.minX, b.minY, b.w, b.h);
+            } else {
+              ctx.drawImage(img, b.minX, b.minY, b.w, b.h);
+            }
+            ctx.restore();
+          }
+        } else if (el.attachmentId) {
           ctx.save();
+          ctx.fillStyle = isDarkBoard ? 'rgba(30,41,59,0.65)' : 'rgba(241,245,249,0.9)';
+          ctx.strokeStyle = isDarkBoard ? '#475569' : '#cbd5e1';
+          ctx.lineWidth = 1.5;
           ctx.beginPath();
           ctx.roundRect(b.minX, b.minY, b.w, b.h, 8);
-          ctx.clip();
-          ctx.drawImage(img, b.minX, b.minY, b.w, b.h);
+          ctx.fill();
+          ctx.stroke();
           ctx.restore();
         }
       }
 
       ctx.restore();
     },
-    [isDarkBoard, editingTextId]
+    [isDarkBoard, editingTextId, croppingElementId, cropDraft]
   );
 
   // Render unified canvas
@@ -2006,7 +2144,7 @@ export function ExcalidrawCanvas({
 
     // Order by layerId (1 -> 4), keeping frames behind layer items and masking tape on top,
     // while keeping eraser_paint masks strictly in chronological z-order so MS Paint Eraser erases Study Tape too!
-    const ordered = sortElementsForPaintOrder(visibleEls);
+    const ordered = sortElementsForPaintOrder(visibleEls, layerOrderMap);
 
     if (bCtx) {
       bCtx.setTransform(1, 0, 0, 1, 0, 0);
@@ -2061,7 +2199,7 @@ export function ExcalidrawCanvas({
         ctx.restore();
       }
 
-      const unlockedSelected = selectedEls.filter((e) => !e.locked);
+      const unlockedSelected = selectedEls.filter((e) => !isElementLocked(e));
       const handleBox =
         unlockedSelected.length === 1
           ? getElementBounds(unlockedSelected[0])
@@ -2205,6 +2343,40 @@ export function ExcalidrawCanvas({
       drawSmartAlignOverlays(ctx, smartAlignRef.current, zoom);
     }
 
+    // INK-4: Interactive Image Crop Frame & 4 Corner Drag Handles
+    if (croppingElementId && cropDraft && !effectiveReadOnly) {
+      const cropEl = visibleEls.find((e) => e.id === croppingElementId);
+      if (cropEl) {
+        const cb = getElementBounds(cropEl);
+        const cx0 = cb.minX + cropDraft.x * cb.w;
+        const cy0 = cb.minY + cropDraft.y * cb.h;
+        const cw = cropDraft.w * cb.w;
+        const ch = cropDraft.h * cb.h;
+        ctx.save();
+        ctx.strokeStyle = '#f59e0b';
+        ctx.lineWidth = 2 / zoom;
+        ctx.setLineDash([5 / zoom, 3 / zoom]);
+        ctx.strokeRect(cx0, cy0, cw, ch);
+        ctx.setLineDash([]);
+        const chSize = 11 / zoom;
+        ctx.fillStyle = '#ffffff';
+        ctx.strokeStyle = '#d97706';
+        ctx.lineWidth = 2 / zoom;
+        for (const [hx, hy] of [
+          [cx0, cy0],
+          [cx0 + cw, cy0],
+          [cx0 + cw, cy0 + ch],
+          [cx0, cy0 + ch],
+        ]) {
+          ctx.beginPath();
+          ctx.roundRect(hx - chSize / 2, hy - chSize / 2, chSize, chSize, 2.5 / zoom);
+          ctx.fill();
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+    }
+
     ctx.restore();
   }, [
     scene,
@@ -2220,6 +2392,10 @@ export function ExcalidrawCanvas({
     paperPattern,
     symmetryMode,
     hiddenLayersSet,
+    layerOrderMap,
+    isElementLocked,
+    croppingElementId,
+    cropDraft,
     drawElementOnCtx,
     tool,
     cableSourceId,
@@ -2241,6 +2417,19 @@ export function ExcalidrawCanvas({
   useEffect(() => {
     renderCanvas();
   }, [renderCanvas]);
+
+  useEffect(() => {
+    for (const el of scene.elements) {
+      if (
+        el.type === 'image' &&
+        el.attachmentId &&
+        !el.imageDataUrl &&
+        !getCachedAttachmentData(el.attachmentId)
+      ) {
+        subscribeAttachmentLoad(el.attachmentId, () => renderCanvasRef.current());
+      }
+    }
+  }, [scene.elements]);
 
   useEffect(() => {
     if (!minimapOpen || zenMode) return;
@@ -2366,6 +2555,14 @@ export function ExcalidrawCanvas({
     | { mode: 'erase'; erasedIds: Set<string>; origElements: ExcaliElement[] }
     | { mode: 'paint_erase'; element: ExcaliElement }
     | { mode: 'laser' }
+    | {
+        mode: 'crop';
+        elId: string;
+        handle: 'nw' | 'ne' | 'se' | 'sw' | 'move';
+        startWorld: ExcaliPoint;
+        origCrop: ExcaliImageCrop;
+        bounds: BoundsBox;
+      }
   >(null);
 
   const trySnapCurrentStrokeToShape = useCallback(() => {
@@ -2436,9 +2633,14 @@ export function ExcalidrawCanvas({
           )
         );
       } else {
-        const lines = val.split('\n');
-        const longest = Math.max(4, ...lines.map((l) => l.length));
         const fs = target.fontSize || 16;
+        const measured = measureMultilineText(
+          val,
+          fs,
+          target.fontFamily || 'hand',
+          80,
+          Math.max(260, target.width || 360)
+        );
         commitElements(
           sceneRef.current.elements.map((e) =>
             e.id === editingTextId
@@ -2447,8 +2649,8 @@ export function ExcalidrawCanvas({
                   text: val,
                   ...(e.type === 'text'
                     ? {
-                        width: Math.max(80, longest * fs * 0.62 + 16),
-                        height: Math.max(30, lines.length * fs * 1.35 + 10),
+                        width: Math.max(target.width || 80, measured.width),
+                        height: Math.max(36, measured.height),
                       }
                     : {}),
                 }
@@ -2507,8 +2709,53 @@ export function ExcalidrawCanvas({
       (el) => !hiddenLayersSet.has(el.layerId ?? 2) && isOnActivePage(el)
     );
 
-    const orderedVisible = sortElementsForPaintOrder(visibleEls);
+    const orderedVisible = sortElementsForPaintOrder(visibleEls, layerOrderMap);
     const frontToBackVisible = [...orderedVisible].reverse();
+
+    if (!effectiveReadOnly && croppingElementId && cropDraft) {
+      const cropEl = visibleEls.find((el) => el.id === croppingElementId);
+      if (cropEl) {
+        const cb = getElementBounds(cropEl);
+        const cx0 = cb.minX + cropDraft.x * cb.w;
+        const cy0 = cb.minY + cropDraft.y * cb.h;
+        const cw = cropDraft.w * cb.w;
+        const ch = cropDraft.h * cb.h;
+        const tol = 20 / scene.viewport.zoom;
+        const cropHandles: Array<{ id: 'nw' | 'ne' | 'se' | 'sw'; x: number; y: number }> = [
+          { id: 'nw', x: cx0, y: cy0 },
+          { id: 'ne', x: cx0 + cw, y: cy0 },
+          { id: 'se', x: cx0 + cw, y: cy0 + ch },
+          { id: 'sw', x: cx0, y: cy0 + ch },
+        ];
+        const hitCropHandle = cropHandles.find(
+          (h) => Math.hypot(pt.x - h.x, pt.y - h.y) <= tol
+        );
+        if (hitCropHandle) {
+          interactionRef.current = {
+            mode: 'crop',
+            elId: cropEl.id,
+            handle: hitCropHandle.id,
+            startWorld: pt,
+            origCrop: { ...cropDraft },
+            bounds: cb,
+          };
+          return;
+        }
+        if (pt.x >= cx0 && pt.x <= cx0 + cw && pt.y >= cy0 && pt.y <= cy0 + ch) {
+          interactionRef.current = {
+            mode: 'crop',
+            elId: cropEl.id,
+            handle: 'move',
+            startWorld: pt,
+            origCrop: { ...cropDraft },
+            bounds: cb,
+          };
+          return;
+        }
+      }
+      setCroppingElementId(null);
+      setCropDraft(null);
+    }
 
     // Read-only tap still allows Study Masking Tape peek & Live Note navigation;
     // when inline (!fullscreen), allow native touch swipe / page scroll directly over the locked canvas
@@ -2579,7 +2826,7 @@ export function ExcalidrawCanvas({
           ? styleDefaults.backgroundColor
           : styleDefaults.strokeColor;
       const hit = frontToBackVisible.find(
-        (el) => !el.locked && el.type !== 'freedraw' && hitTestElement(el, pt.x, pt.y)
+        (el) => !isElementLocked(el) && el.type !== 'freedraw' && hitTestElement(el, pt.x, pt.y)
       );
       if (hit) {
         commitElements(
@@ -2658,11 +2905,16 @@ export function ExcalidrawCanvas({
       setEraserHoverPressure(eraserPressure && erasePress !== undefined ? erasePress : null);
 
       if (eraseMode === 'paint') {
-        const maxUnlockedLayer = visibleEls.reduce<number>(
-          (mx, el) => (el.locked ? mx : Math.max(mx, el.layerId ?? 2)),
-          activeLayer
-        );
-        const eraseLayer = (Math.min(4, Math.max(1, maxUnlockedLayer)) as 1 | 2 | 3 | 4);
+        const unlockedLayers = resolvedLayers.filter((l) => !lockedLayersSet.has(l.id));
+        const fallbackLayerObj =
+          !lockedLayersSet.has(activeLayer)
+            ? resolvedLayers.find((l) => l.id === activeLayer)
+            : unlockedLayers[unlockedLayers.length - 1];
+        if (!fallbackLayerObj) {
+          showToast('All layers are locked — unlock a layer to erase');
+          return;
+        }
+        const eraseLayer = fallbackLayerObj.id;
         const eraseStrokeEl: ExcaliElement = {
           id: makeExcaliId(),
           type: 'freedraw',
@@ -2697,7 +2949,7 @@ export function ExcalidrawCanvas({
       const erasePad = Math.max(4, (eraserSize * pressMult) / (2 * scene.viewport.zoom));
       const hits = [...visibleEls]
         .reverse()
-        .filter((el) => !el.locked && hitTestElement(el, pt.x, pt.y, erasePad));
+        .filter((el) => !isElementLocked(el) && hitTestElement(el, pt.x, pt.y, erasePad));
       const erased = new Set<string>();
       if (hits.length > 0) {
         hits.forEach((h) => erased.add(h.id));
@@ -2781,6 +3033,10 @@ export function ExcalidrawCanvas({
     }
 
     if (activeTool === 'text') {
+      if (lockedLayersSet.has(activeLayer)) {
+        showToast('Active layer is locked — unlock or switch layer');
+        return;
+      }
       const newEl: ExcaliElement = {
         id: makeExcaliId(),
         type: 'text',
@@ -2916,7 +3172,7 @@ export function ExcalidrawCanvas({
 
       // 1. Check resize handles on unlocked selection, unless an unselected element strictly in front is clicked
       const unlockedSelected = visibleEls.filter(
-        (el) => selectedIds.includes(el.id) && !el.locked && el.brushKind !== 'eraser_paint'
+        (el) => selectedIds.includes(el.id) && !isElementLocked(el) && el.brushKind !== 'eraser_paint'
       );
       const maxSelectedPaintIdx = unlockedSelected.reduce(
         (mx, el) => Math.max(mx, paintIdxById.get(el.id) ?? -1),
@@ -3034,7 +3290,7 @@ export function ExcalidrawCanvas({
 
         const origMap = new Map<string, ExcaliElement>();
         scene.elements
-          .filter((el) => nextSel.includes(el.id) && !el.locked)
+          .filter((el) => nextSel.includes(el.id) && !isElementLocked(el))
           .forEach((el) =>
             origMap.set(el.id, { ...el, points: el.points ? [...el.points] : undefined })
           );
@@ -3083,6 +3339,10 @@ export function ExcalidrawCanvas({
 
     // Drawing tools: clear any previous selection so handles never clutter active drawing
     setSelectedIds([]);
+    if (lockedLayersSet.has(activeLayer)) {
+      showToast('Active layer is locked — unlock or switch layer');
+      return;
+    }
 
     // Drawing tools: shapes, connectors, frames, and all 26 Paint & Photoshop brushes
     const isBrush = BRUSH_TOOLS.has(activeTool);
@@ -3270,6 +3530,47 @@ export function ExcalidrawCanvas({
       return;
     }
 
+    if (inter.mode === 'crop') {
+      const bw = Math.max(1, inter.bounds.w);
+      const bh = Math.max(1, inter.bounds.h);
+      const dxFrac = (pt.x - inter.startWorld.x) / bw;
+      const dyFrac = (pt.y - inter.startWorld.y) / bh;
+      const o = inter.origCrop;
+      const minFrac = 0.08;
+      let nx = o.x;
+      let ny = o.y;
+      let nw = o.w;
+      let nh = o.h;
+      if (inter.handle === 'move') {
+        nx = Math.max(0, Math.min(1 - o.w, o.x + dxFrac));
+        ny = Math.max(0, Math.min(1 - o.h, o.y + dyFrac));
+      } else {
+        const right = o.x + o.w;
+        const bottom = o.y + o.h;
+        if (inter.handle.includes('w')) {
+          nx = Math.max(0, Math.min(right - minFrac, o.x + dxFrac));
+          nw = right - nx;
+        }
+        if (inter.handle.includes('e')) {
+          nw = Math.max(minFrac, Math.min(1 - o.x, o.w + dxFrac));
+        }
+        if (inter.handle.includes('n')) {
+          ny = Math.max(0, Math.min(bottom - minFrac, o.y + dyFrac));
+          nh = bottom - ny;
+        }
+        if (inter.handle.includes('s')) {
+          nh = Math.max(minFrac, Math.min(1 - o.y, o.h + dyFrac));
+        }
+      }
+      setCropDraft({
+        x: Number(nx.toFixed(4)),
+        y: Number(ny.toFixed(4)),
+        w: Number(nw.toFixed(4)),
+        h: Number(nh.toFixed(4)),
+      });
+      return;
+    }
+
     if (inter.mode === 'erase') {
       const hasPress =
         e.pointerType === 'pen' || (e.pressure > 0 && Math.abs(e.pressure - 0.5) > 0.01);
@@ -3279,7 +3580,10 @@ export function ExcalidrawCanvas({
       const hits = [...sceneRef.current.elements]
         .reverse()
         .filter(
-          (el) => !el.locked && !inter.erasedIds.has(el.id) && hitTestElement(el, pt.x, pt.y, erasePad)
+          (el) =>
+            !isElementLocked(el) &&
+            !inter.erasedIds.has(el.id) &&
+            hitTestElement(el, pt.x, pt.y, erasePad)
         );
       if (hits.length > 0) {
         hits.forEach((h) => inter.erasedIds.add(h.id));
@@ -3669,6 +3973,11 @@ export function ExcalidrawCanvas({
     setIsActivelyDrawing(false);
     if (!inter) return;
 
+    if (inter.mode === 'crop') {
+      renderCanvas();
+      return;
+    }
+
     if (inter.mode === 'erase') {
       if (inter.erasedIds.size > 0) {
         setPast((p) => [
@@ -3713,7 +4022,12 @@ export function ExcalidrawCanvas({
       const maxY = Math.max(inter.startWorld.y, pt.y);
       if (maxX - minX > 5 || maxY - minY > 5) {
         const picked = sceneRef.current.elements
-          .filter((el) => !hiddenLayersSet.has(el.layerId ?? 2) && el.brushKind !== 'eraser_paint')
+          .filter(
+            (el) =>
+              !hiddenLayersSet.has(el.layerId ?? 2) &&
+              !isElementLocked(el) &&
+              el.brushKind !== 'eraser_paint'
+          )
           .filter((el) => {
             const b = getElementBounds(el);
             return b.maxX >= minX && b.minX <= maxX && b.maxY >= minY && b.minY <= maxY;
@@ -3730,7 +4044,12 @@ export function ExcalidrawCanvas({
       setLassoPoints(null);
       if (poly.length >= 3) {
         const picked = sceneRef.current.elements
-          .filter((el) => !hiddenLayersSet.has(el.layerId ?? 2) && el.brushKind !== 'eraser_paint')
+          .filter(
+            (el) =>
+              !hiddenLayersSet.has(el.layerId ?? 2) &&
+              !isElementLocked(el) &&
+              el.brushKind !== 'eraser_paint'
+          )
           .filter((el) => {
             const b = getElementBounds(el);
             const cx = (b.minX + b.maxX) / 2;
@@ -3864,14 +4183,22 @@ export function ExcalidrawCanvas({
     if (effectiveReadOnly) return;
     const pt = screenToWorld(e.clientX, e.clientY);
     const visibleEls = scene.elements.filter((el) => !hiddenLayersSet.has(el.layerId ?? 2));
-    const hit = [...sortElementsForPaintOrder(visibleEls)]
+    const hit = [...sortElementsForPaintOrder(visibleEls, layerOrderMap)]
       .reverse()
       .find(
         (el) => el.type !== 'image' && el.type !== 'freedraw' && hitTestElement(el, pt.x, pt.y)
       );
 
-    if (hit && !hit.locked) {
+    if (hit) {
+      if (isElementLocked(hit)) {
+        showToast('Layer or item is locked');
+        return;
+      }
       setSelectedIds([hit.id]);
+      if (hit.type === 'table') {
+        setEditingTableId(hit.id);
+        return;
+      }
       if (hit.type === 'chart' || hit.type === 'network_node') {
         setOpenMenu('style');
         return;
@@ -3884,6 +4211,11 @@ export function ExcalidrawCanvas({
       } else {
         setEditingTextValue(hit.text || '');
       }
+      return;
+    }
+
+    if (lockedLayersSet.has(activeLayer)) {
+      showToast('Active layer is locked — unlock or switch layer');
       return;
     }
 
@@ -3975,15 +4307,16 @@ export function ExcalidrawCanvas({
         ...(patch.curved !== undefined ? { curved: patch.curved } : {}),
         ...(patch.blendMode !== undefined ? { blendMode: patch.blendMode } : {}),
       }));
-      if (selectedIds.length === 0 || effectiveReadOnly) return;
-      const idSet = new Set(selectedIds);
+      const targetIds = selectedIds.length > 0 ? selectedIds : editingTextId ? [editingTextId] : [];
+      if (targetIds.length === 0 || effectiveReadOnly) return;
+      const idSet = new Set(targetIds);
       commitElements(
         sceneRef.current.elements.map((el) =>
-          idSet.has(el.id) && !el.locked ? { ...el, ...patch } : el
+          idSet.has(el.id) && !isElementLocked(el) ? { ...el, ...patch } : el
         )
       );
     },
-    [selectedIds, effectiveReadOnly, commitElements, tool]
+    [selectedIds, editingTextId, effectiveReadOnly, commitElements, tool, isElementLocked]
   );
 
   // Collection Group / Ungroup actions
@@ -4257,13 +4590,13 @@ export function ExcalidrawCanvas({
       if (selectedIds.length === 0 || effectiveReadOnly) return;
       const rad = (degDelta * Math.PI) / 180;
       const idSet = new Set(selectedIds);
-      const targets = sceneRef.current.elements.filter((e) => idSet.has(e.id) && !e.locked);
+      const targets = sceneRef.current.elements.filter((e) => idSet.has(e.id) && !isElementLocked(e));
       if (targets.length === 0) return;
       const ub = targets.length > 1 ? getUnionBounds(targets) : null;
       const gcx = ub ? (ub.minX + ub.maxX) / 2 : 0;
       const gcy = ub ? (ub.minY + ub.maxY) / 2 : 0;
       const next = sceneRef.current.elements.map((el) => {
-        if (!idSet.has(el.id) || el.locked) return el;
+        if (!idSet.has(el.id) || isElementLocked(el)) return el;
         const nextAngle = (el.angle ?? 0) + rad;
         if (targets.length === 1 || !ub) {
           return { ...el, angle: nextAngle };
@@ -4281,41 +4614,45 @@ export function ExcalidrawCanvas({
       });
       commitElements(syncBoundArrows(next));
     },
-    [selectedIds, effectiveReadOnly, commitElements, syncBoundArrows]
+    [selectedIds, effectiveReadOnly, commitElements, syncBoundArrows, isElementLocked]
   );
 
   const handleDeleteSelected = useCallback(() => {
     if (selectedIds.length === 0 || effectiveReadOnly) return;
     const idSet = new Set(selectedIds);
-    commitElements(sceneRef.current.elements.filter((e) => !idSet.has(e.id) || e.locked));
+    commitElements(sceneRef.current.elements.filter((e) => !idSet.has(e.id) || isElementLocked(e)));
+    if (croppingElementId && idSet.has(croppingElementId)) {
+      setCroppingElementId(null);
+      setCropDraft(null);
+    }
+    if (editingTableId && idSet.has(editingTableId)) {
+      setEditingTableId(null);
+    }
     setSelectedIds([]);
-  }, [selectedIds, effectiveReadOnly, commitElements]);
+  }, [selectedIds, effectiveReadOnly, commitElements, isElementLocked, croppingElementId, editingTableId]);
 
   const handleReorderLayer = useCallback(
     (dir: 'front' | 'back' | 'forward' | 'backward') => {
       if (selectedIds.length === 0 || effectiveReadOnly) return;
       const cur = [...sceneRef.current.elements];
       const idSet = new Set(selectedIds);
-      const picked = cur.filter((e) => idSet.has(e.id));
-      const rest = cur.filter((e) => !idSet.has(e.id));
+      const picked = cur.filter((e) => idSet.has(e.id) && !isElementLocked(e));
+      if (picked.length === 0) return;
+      const rest = cur.filter((e) => !idSet.has(e.id) || isElementLocked(e));
+      const layersList = resolvedLayers;
+      const bottomLayerId = layersList[0]?.id ?? 1;
+      const topLayerId = layersList[layersList.length - 1]?.id ?? 4;
+
       if (dir === 'front') {
-        const maxLayer = Math.max(
-          2,
-          ...cur.map((e) => e.layerId ?? 2)
-        ) as 1 | 2 | 3 | 4;
-        const promoted = picked.map((e) => ({ ...e, layerId: maxLayer }));
+        const promoted = picked.map((e) => ({ ...e, layerId: topLayerId }));
         commitElements([...rest, ...promoted]);
       } else if (dir === 'back') {
-        const minLayer = Math.min(
-          4,
-          ...cur.map((e) => e.layerId ?? 2)
-        ) as 1 | 2 | 3 | 4;
-        const demoted = picked.map((e) => ({ ...e, layerId: minLayer }));
+        const demoted = picked.map((e) => ({ ...e, layerId: bottomLayerId }));
         commitElements([...demoted, ...rest]);
       } else if (dir === 'forward') {
         let movedWithinArray = false;
         for (let i = cur.length - 2; i >= 0; i--) {
-          if (idSet.has(cur[i].id) && !idSet.has(cur[i + 1].id)) {
+          if (idSet.has(cur[i].id) && !idSet.has(cur[i + 1].id) && !isElementLocked(cur[i])) {
             const la = cur[i].layerId ?? 2;
             const lb = cur[i + 1].layerId ?? 2;
             if (la === lb) {
@@ -4325,11 +4662,13 @@ export function ExcalidrawCanvas({
           }
         }
         if (!movedWithinArray) {
-          const pickedMaxLayer = Math.max(...picked.map((e) => e.layerId ?? 2));
-          if (pickedMaxLayer < 4) {
-            const nextLayer = (pickedMaxLayer + 1) as 1 | 2 | 3 | 4;
+          const pickedMaxIdx = Math.max(
+            ...picked.map((e) => layerOrderMap.get(e.layerId ?? 2) ?? 1)
+          );
+          if (pickedMaxIdx < layersList.length - 1) {
+            const nextLayer = layersList[pickedMaxIdx + 1].id;
             commitElements(
-              cur.map((e) => (idSet.has(e.id) ? { ...e, layerId: nextLayer } : e))
+              cur.map((e) => (idSet.has(e.id) && !isElementLocked(e) ? { ...e, layerId: nextLayer } : e))
             );
             return;
           }
@@ -4338,7 +4677,7 @@ export function ExcalidrawCanvas({
       } else {
         let movedWithinArray = false;
         for (let i = 1; i < cur.length; i++) {
-          if (idSet.has(cur[i].id) && !idSet.has(cur[i - 1].id)) {
+          if (idSet.has(cur[i].id) && !idSet.has(cur[i - 1].id) && !isElementLocked(cur[i])) {
             const la = cur[i].layerId ?? 2;
             const lb = cur[i - 1].layerId ?? 2;
             if (la === lb) {
@@ -4348,11 +4687,13 @@ export function ExcalidrawCanvas({
           }
         }
         if (!movedWithinArray) {
-          const pickedMinLayer = Math.min(...picked.map((e) => e.layerId ?? 2));
-          if (pickedMinLayer > 1) {
-            const nextLayer = (pickedMinLayer - 1) as 1 | 2 | 3 | 4;
+          const pickedMinIdx = Math.min(
+            ...picked.map((e) => layerOrderMap.get(e.layerId ?? 2) ?? 1)
+          );
+          if (pickedMinIdx > 0) {
+            const nextLayer = layersList[pickedMinIdx - 1].id;
             commitElements(
-              cur.map((e) => (idSet.has(e.id) ? { ...e, layerId: nextLayer } : e))
+              cur.map((e) => (idSet.has(e.id) && !isElementLocked(e) ? { ...e, layerId: nextLayer } : e))
             );
             return;
           }
@@ -4360,7 +4701,224 @@ export function ExcalidrawCanvas({
         commitElements(cur);
       }
     },
-    [selectedIds, effectiveReadOnly, commitElements]
+    [selectedIds, effectiveReadOnly, commitElements, isElementLocked, resolvedLayers, layerOrderMap]
+  );
+
+  // INK-4: Dynamic Layer CRUD with full Undo/Redo support
+  const handleAddLayer = useCallback(() => {
+    if (effectiveReadOnly) return;
+    const baseLayers = resolveSceneLayers(sceneRef.current);
+    const newId: ExcaliLayerId = `layer_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`;
+    const nextLayer: ExcaliLayerMeta = {
+      id: newId,
+      name: `Layer ${baseLayers.length + 1}`,
+    };
+    commitScene({
+      layers: [...baseLayers, nextLayer],
+      activeLayer: newId,
+    });
+    showToast(`Added ${nextLayer.name}`);
+  }, [effectiveReadOnly, commitScene, showToast]);
+
+  const handleRenameLayer = useCallback(
+    (lid: ExcaliLayerId, rawName: string) => {
+      if (effectiveReadOnly) return;
+      const trimmed = rawName.trim();
+      setRenamingLayerId(null);
+      if (!trimmed) return;
+      const baseLayers = resolveSceneLayers(sceneRef.current);
+      commitScene({
+        layers: baseLayers.map((l) => (l.id === lid ? { ...l, name: trimmed } : l)),
+      });
+    },
+    [effectiveReadOnly, commitScene]
+  );
+
+  const handleToggleLayerHidden = useCallback(
+    (lid: ExcaliLayerId) => {
+      if (effectiveReadOnly) return;
+      const baseLayers = resolveSceneLayers(sceneRef.current);
+      const target = baseLayers.find((l) => l.id === lid);
+      const nextHiddenState = !(target?.hidden || (sceneRef.current.hiddenLayers || []).includes(lid));
+      const nextHiddenArr = nextHiddenState
+        ? Array.from(new Set([...(sceneRef.current.hiddenLayers || []), lid]))
+        : (sceneRef.current.hiddenLayers || []).filter((x) => x !== lid);
+      commitScene({
+        layers: baseLayers.map((l) => (l.id === lid ? { ...l, hidden: nextHiddenState } : l)),
+        hiddenLayers: nextHiddenArr,
+      });
+    },
+    [effectiveReadOnly, commitScene]
+  );
+
+  const handleToggleLayerLocked = useCallback(
+    (lid: ExcaliLayerId) => {
+      if (effectiveReadOnly) return;
+      const baseLayers = resolveSceneLayers(sceneRef.current);
+      const target = baseLayers.find((l) => l.id === lid);
+      const nextLocked = !target?.locked;
+      commitScene({
+        layers: baseLayers.map((l) => (l.id === lid ? { ...l, locked: nextLocked } : l)),
+      });
+      showToast(nextLocked ? `Locked ${target?.name || 'layer'}` : `Unlocked ${target?.name || 'layer'}`);
+    },
+    [effectiveReadOnly, commitScene, showToast]
+  );
+
+  const handleReorderSceneLayer = useCallback(
+    (lid: ExcaliLayerId, dir: 'up' | 'down') => {
+      if (effectiveReadOnly) return;
+      const baseLayers = [...resolveSceneLayers(sceneRef.current)];
+      const idx = baseLayers.findIndex((l) => l.id === lid);
+      if (idx < 0) return;
+      const swapIdx = dir === 'up' ? idx + 1 : idx - 1;
+      if (swapIdx < 0 || swapIdx >= baseLayers.length) return;
+      [baseLayers[idx], baseLayers[swapIdx]] = [baseLayers[swapIdx], baseLayers[idx]];
+      commitScene({ layers: baseLayers });
+    },
+    [effectiveReadOnly, commitScene]
+  );
+
+  const handleDeleteLayer = useCallback(
+    (lid: ExcaliLayerId) => {
+      if (effectiveReadOnly) return;
+      const baseLayers = resolveSceneLayers(sceneRef.current);
+      if (baseLayers.length <= 1) {
+        showToast('At least one layer must remain');
+        return;
+      }
+      const fallback = baseLayers.find((l) => l.id !== lid)!;
+      const remainingLayers = baseLayers.filter((l) => l.id !== lid);
+      const nextElements = sceneRef.current.elements.filter((el) => (el.layerId ?? 2) !== lid);
+      const nextHidden = (sceneRef.current.hiddenLayers || []).filter((x) => x !== lid);
+      commitScene({
+        layers: remainingLayers,
+        hiddenLayers: nextHidden,
+        elements: nextElements,
+        activeLayer: sceneRef.current.activeLayer === lid ? fallback.id : sceneRef.current.activeLayer,
+      });
+      setSelectedIds([]);
+      showToast('Deleted layer (Undo to restore)');
+    },
+    [effectiveReadOnly, commitScene, showToast]
+  );
+
+  const handleStartImageCrop = useCallback(() => {
+    if (!primarySelected || primarySelected.type !== 'image' || effectiveReadOnly) return;
+    if (isElementLocked(primarySelected)) {
+      showToast('Unlock image/layer first');
+      return;
+    }
+    setCroppingElementId(primarySelected.id);
+    setCropDraft(primarySelected.crop ? { ...primarySelected.crop } : { x: 0, y: 0, w: 1, h: 1 });
+    setOpenMenu(null);
+  }, [primarySelected, effectiveReadOnly, isElementLocked, showToast]);
+
+  const handleApplyImageCrop = useCallback(() => {
+    if (!croppingElementId || !cropDraft || effectiveReadOnly) return;
+    const isFull =
+      cropDraft.x <= 0.005 &&
+      cropDraft.y <= 0.005 &&
+      cropDraft.w >= 0.99 &&
+      cropDraft.h >= 0.99;
+    commitElements(
+      sceneRef.current.elements.map((el) =>
+        el.id === croppingElementId ? { ...el, crop: isFull ? undefined : cropDraft } : el
+      )
+    );
+    setCroppingElementId(null);
+    setCropDraft(null);
+    showToast(isFull ? 'Restored full image' : 'Applied image crop');
+  }, [croppingElementId, cropDraft, effectiveReadOnly, commitElements, showToast]);
+
+  const handleResetImageCrop = useCallback(() => {
+    if (!croppingElementId || effectiveReadOnly) return;
+    commitElements(
+      sceneRef.current.elements.map((el) =>
+        el.id === croppingElementId ? { ...el, crop: undefined } : el
+      )
+    );
+    setCroppingElementId(null);
+    setCropDraft(null);
+    showToast('Reset image crop');
+  }, [croppingElementId, effectiveReadOnly, commitElements, showToast]);
+
+  const handleInsertTable = useCallback(() => {
+    if (effectiveReadOnly) return;
+    if (lockedLayersSet.has(activeLayer)) {
+      showToast('Active layer is locked — unlock or switch layer');
+      return;
+    }
+    const c = getViewportCenterWorld();
+    const rowsCopy = DEFAULT_TABLE_ROWS.map((r) => [...r]);
+    const el: ExcaliElement = {
+      id: makeExcaliId(),
+      type: 'table',
+      x: c.x - 170,
+      y: c.y - 95,
+      width: 340,
+      height: 190,
+      strokeColor: '#4f46e5',
+      backgroundColor: '#ffffff',
+      fillStyle: 'solid',
+      strokeWidth: 1.6,
+      strokeStyle: 'solid',
+      roughness: 0,
+      opacity: 100,
+      roundness: 'round',
+      seed: makeSeed(),
+      tableRows: rowsCopy,
+      tableMeta: { hasHeaderRow: true, striped: true },
+      layerId: activeLayer,
+      ...(pageMode === 'paged' ? { pageId: activePageId } : {}),
+    };
+    commitElements([...sceneRef.current.elements, el]);
+    setSelectedIds([el.id]);
+    setTool('select');
+    setOpenMenu(null);
+    setEditingTableId(el.id);
+    showToast('Added Canvas Table (double-tap anytime to edit)');
+  }, [effectiveReadOnly, lockedLayersSet, activeLayer, showToast, getViewportCenterWorld, pageMode, activePageId, commitElements]);
+
+  const handleInsertSticker = useCallback(
+    (stickerId: string) => {
+      if (effectiveReadOnly) return;
+      if (lockedLayersSet.has(activeLayer)) {
+        showToast('Active layer is locked — unlock or switch layer');
+        return;
+      }
+      const spec = findStickerSpec(stickerId);
+      const c = getViewportCenterWorld();
+      const w = spec.kind === 'stamp' ? 148 : spec.kind === 'badge' ? 156 : 108;
+      const h = spec.kind === 'stamp' ? 54 : spec.kind === 'badge' ? 46 : 96;
+      const el: ExcaliElement = {
+        id: makeExcaliId(),
+        type: 'sticker',
+        stickerId: spec.id,
+        text: spec.shortText || spec.label,
+        x: c.x - Math.round(w / 2),
+        y: c.y - Math.round(h / 2),
+        width: w,
+        height: h,
+        strokeColor: spec.accent,
+        backgroundColor: spec.bg,
+        fillStyle: 'solid',
+        strokeWidth: 1.8,
+        strokeStyle: 'solid',
+        roughness: 0,
+        opacity: 100,
+        roundness: 'round',
+        seed: makeSeed(),
+        layerId: activeLayer,
+        ...(pageMode === 'paged' ? { pageId: activePageId } : {}),
+      };
+      commitElements([...sceneRef.current.elements, el]);
+      setSelectedIds([el.id]);
+      setTool('select');
+      setOpenMenu(null);
+      showToast(`Added ${spec.label} sticker`);
+    },
+    [effectiveReadOnly, lockedLayersSet, activeLayer, showToast, getViewportCenterWorld, pageMode, activePageId, commitElements]
   );
 
   // Quick Insert actions (Sticky, Card, Frame Collection, Live Note, Mind Map, Flowchart, Chart, Network)
@@ -4610,7 +5168,12 @@ export function ExcalidrawCanvas({
       return;
     }
     if (e.key === 'Escape') {
-      if (penBoxPopoverOpen) {
+      if (editingTableId) {
+        setEditingTableId(null);
+      } else if (croppingElementId) {
+        setCroppingElementId(null);
+        setCropDraft(null);
+      } else if (penBoxPopoverOpen) {
         setPenBoxPopoverOpen(false);
       } else if (openMenu || searchOpen || selectedIds.length > 0) {
         setSelectedIds([]);
@@ -4706,16 +5269,31 @@ export function ExcalidrawCanvas({
   };
 
   const handleInsertImageFile = (file: File) => {
+    if (lockedLayersSet.has(activeLayer)) {
+      showToast('Active layer is locked — unlock or switch layer');
+      return;
+    }
     const reader = new FileReader();
     reader.onload = () => {
       const dataUrl = String(reader.result || '');
       if (!dataUrl) return;
-      const img = new Image();
-      img.onload = () => {
-        const scale = Math.min(1, 360 / Math.max(img.width, img.height, 1));
-        const w = Math.max(80, Math.round(img.width * scale));
-        const h = Math.max(60, Math.round(img.height * scale));
+      const finishInsert = (naturalW: number, naturalH: number) => {
+        const scale = Math.min(1, 360 / Math.max(naturalW, naturalH, 1));
+        const w = Math.max(80, Math.round(naturalW * scale));
+        const h = Math.max(60, Math.round(naturalH * scale));
         const c = getViewportCenterWorld();
+        const isLarge = dataUrl.length > 16 * 1024;
+        const attId = isLarge ? `att_${makeExcaliId()}` : undefined;
+        if (attId) {
+          putAttachmentData(attId, dataUrl);
+          onSaveAttachment?.({
+            id: attId,
+            filename: file.name || `canvas-image-${Date.now()}.png`,
+            mimeType: file.type || 'image/png',
+            size: file.size || dataUrl.length,
+            dataUrl,
+          });
+        }
         const newEl: ExcaliElement = {
           id: makeExcaliId(),
           type: 'image',
@@ -4731,13 +5309,28 @@ export function ExcalidrawCanvas({
           roughness: 0,
           opacity: 100,
           seed: makeSeed(),
-          imageDataUrl: dataUrl,
+          ...(attId && onSaveAttachment
+            ? {
+                attachmentId: attId,
+                attachmentMimeType: file.type || 'image/png',
+              }
+            : {
+                imageDataUrl: dataUrl,
+                ...(attId ? { attachmentId: attId } : {}),
+              }),
           layerId: activeLayer,
+          ...(pageMode === 'paged' ? { pageId: activePageId } : {}),
         };
         commitElements([...sceneRef.current.elements, newEl]);
         setSelectedIds([newEl.id]);
         setTool('select');
+        setOpenMenu(null);
+        showToast(attId && onSaveAttachment ? 'Inserted image as synced attachment' : 'Inserted image');
       };
+
+      const img = new Image();
+      img.onload = () => finishInsert(img.width, img.height);
+      img.onerror = () => finishInsert(280, 200);
       img.src = dataUrl;
     };
     reader.readAsDataURL(file);
@@ -4785,7 +5378,7 @@ export function ExcalidrawCanvas({
     buf.width = c.width;
     buf.height = c.height;
     const bCtx = buf.getContext('2d');
-    const ordered = [...els].sort((a, b) => (a.layerId ?? 2) - (b.layerId ?? 2));
+    const ordered = sortElementsForPaintOrder(els, layerOrderMap);
     if (bCtx) {
       bCtx.scale(2, 2);
       bCtx.translate(pad - ub.minX, pad - ub.minY);
@@ -4867,12 +5460,108 @@ export function ExcalidrawCanvas({
     svg.appendChild(bgRect);
 
     const rs = rough.svg(svg);
-    for (const el of els) {
+    const orderedEls = sortElementsForPaintOrder(els, layerOrderMap);
+    for (const el of orderedEls) {
       const b = getElementBounds(el);
       const stroke = resolveDisplayColor(el.strokeColor, isDarkBoard);
       const opts = buildRoughOptions(el, isDarkBoard);
       let node: SVGGElement | null = null;
-      if (
+      if (el.type === 'image') {
+        const src = resolveElementImageSrc(el);
+        if (src) {
+          const g = document.createElementNS(svgNS, 'g');
+          const imgEl = document.createElementNS(svgNS, 'image');
+          imgEl.setAttribute('href', src);
+          if (el.crop) {
+            const fullW = b.w / Math.max(0.05, el.crop.w);
+            const fullH = b.h / Math.max(0.05, el.crop.h);
+            const clipId = `clip_${el.id}`;
+            const clipPath = document.createElementNS(svgNS, 'clipPath');
+            clipPath.setAttribute('id', clipId);
+            const clipRect = document.createElementNS(svgNS, 'rect');
+            clipRect.setAttribute('x', String(b.minX));
+            clipRect.setAttribute('y', String(b.minY));
+            clipRect.setAttribute('width', String(b.w));
+            clipRect.setAttribute('height', String(b.h));
+            clipRect.setAttribute('rx', '8');
+            clipPath.appendChild(clipRect);
+            g.appendChild(clipPath);
+            imgEl.setAttribute('x', String(b.minX - el.crop.x * fullW));
+            imgEl.setAttribute('y', String(b.minY - el.crop.y * fullH));
+            imgEl.setAttribute('width', String(fullW));
+            imgEl.setAttribute('height', String(fullH));
+            imgEl.setAttribute('preserveAspectRatio', 'none');
+            imgEl.setAttribute('clip-path', `url(#${clipId})`);
+          } else {
+            imgEl.setAttribute('x', String(b.minX));
+            imgEl.setAttribute('y', String(b.minY));
+            imgEl.setAttribute('width', String(b.w));
+            imgEl.setAttribute('height', String(b.h));
+            imgEl.setAttribute('preserveAspectRatio', 'none');
+          }
+          g.appendChild(imgEl);
+          if (el.angle) {
+            const deg = ((el.angle * 180) / Math.PI).toFixed(2);
+            g.setAttribute(
+              'transform',
+              `rotate(${deg} ${(b.minX + b.maxX) / 2} ${(b.minY + b.maxY) / 2})`
+            );
+          }
+          svg.appendChild(g);
+        }
+        continue;
+      } else if (el.type === 'table') {
+        const gTable = document.createElementNS(svgNS, 'g');
+        const rows = el.tableRows && el.tableRows.length > 0 ? el.tableRows : DEFAULT_TABLE_ROWS;
+        const colCnt = Math.max(1, ...rows.map((r) => r.length));
+        const rH = b.h / Math.max(1, rows.length);
+        const cW = b.w / colCnt;
+        const frame = document.createElementNS(svgNS, 'rect');
+        frame.setAttribute('x', String(b.minX));
+        frame.setAttribute('y', String(b.minY));
+        frame.setAttribute('width', String(b.w));
+        frame.setAttribute('height', String(b.h));
+        frame.setAttribute('rx', '10');
+        frame.setAttribute('fill', el.backgroundColor !== 'transparent' ? el.backgroundColor : '#ffffff');
+        frame.setAttribute('stroke', stroke);
+        frame.setAttribute('stroke-width', '1.6');
+        gTable.appendChild(frame);
+        rows.forEach((row, rIdx) => {
+          row.forEach((cell, cIdx) => {
+            const tNode = document.createElementNS(svgNS, 'text');
+            tNode.setAttribute('x', String(b.minX + cIdx * cW + 8));
+            tNode.setAttribute('y', String(b.minY + rIdx * rH + rH / 2));
+            tNode.setAttribute('dominant-baseline', 'middle');
+            tNode.setAttribute('font-size', '11');
+            tNode.setAttribute('fill', stroke);
+            tNode.textContent = cell.trim().startsWith('=')
+              ? evaluateSheetFormula(cell, rows, rIdx, cIdx) ?? cell
+              : cell;
+            gTable.appendChild(tNode);
+          });
+        });
+        if (el.angle) {
+          const deg = ((el.angle * 180) / Math.PI).toFixed(2);
+          gTable.setAttribute(
+            'transform',
+            `rotate(${deg} ${(b.minX + b.maxX) / 2} ${(b.minY + b.maxY) / 2})`
+          );
+        }
+        svg.appendChild(gTable);
+        continue;
+      } else if (el.type === 'sticker') {
+        const spec = findStickerSpec(el.stickerId);
+        const box = document.createElementNS(svgNS, 'rect');
+        box.setAttribute('x', String(b.minX));
+        box.setAttribute('y', String(b.minY));
+        box.setAttribute('width', String(b.w));
+        box.setAttribute('height', String(b.h));
+        box.setAttribute('rx', '14');
+        box.setAttribute('fill', el.backgroundColor !== 'transparent' ? el.backgroundColor : spec.bg);
+        box.setAttribute('stroke', el.strokeColor !== '#1e1e1e' ? el.strokeColor : spec.accent);
+        box.setAttribute('stroke-width', '2');
+        svg.appendChild(box);
+      } else if (
         el.type === 'rectangle' ||
         el.type === 'sticky' ||
         el.type === 'card' ||
@@ -5041,6 +5730,14 @@ export function ExcalidrawCanvas({
     [editingTextId, scene.elements]
   );
 
+  const editingTableElement = useMemo(
+    () =>
+      editingTableId
+        ? scene.elements.find((e) => e.id === editingTableId && e.type === 'table') ?? null
+        : null,
+    [editingTableId, scene.elements]
+  );
+
   const activeStroke = primarySelected?.strokeColor ?? styleDefaults.strokeColor;
   const activeBg = primarySelected?.backgroundColor ?? styleDefaults.backgroundColor;
   const activeFillStyle = primarySelected?.fillStyle ?? styleDefaults.fillStyle;
@@ -5049,7 +5746,9 @@ export function ExcalidrawCanvas({
   const activeRoughness = primarySelected?.roughness ?? styleDefaults.roughness;
   const activeRoundness = primarySelected?.roundness ?? styleDefaults.roundness;
   const activeOpacity = primarySelected?.opacity ?? styleDefaults.opacity;
+  const activeFontSize = primarySelected?.fontSize ?? styleDefaults.fontSize;
   const activeFontFamily = primarySelected?.fontFamily ?? styleDefaults.fontFamily;
+  const activeTextAlign = primarySelected?.textAlign ?? styleDefaults.textAlign;
   const activeArrowhead = primarySelected?.endArrowhead ?? styleDefaults.endArrowhead;
   const activeCurved = primarySelected?.curved ?? styleDefaults.curved;
   const activeBlendMode = primarySelected?.blendMode ?? styleDefaults.blendMode;
@@ -5075,6 +5774,7 @@ export function ExcalidrawCanvas({
     openMenu === 'insert_mermaid' ||
     openMenu === 'insert_chart' ||
     openMenu === 'insert_network' ||
+    openMenu === 'insert_sticker' ||
     tool === 'net_cable' ||
     tool === 'sticky' ||
     tool === 'card' ||
@@ -5099,6 +5799,18 @@ export function ExcalidrawCanvas({
         ref={fileInputRef}
         type="file"
         accept="image/*"
+        className="hidden"
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          if (f) handleInsertImageFile(f);
+          e.target.value = '';
+        }}
+      />
+      <input
+        ref={cameraFileInputRef}
+        type="file"
+        accept="image/*"
+        capture="environment"
         className="hidden"
         onChange={(e) => {
           const f = e.target.files?.[0];
@@ -5650,7 +6362,7 @@ export function ExcalidrawCanvas({
             const wr = wrapperRef.current?.getBoundingClientRect();
             const pt = screenToWorld(e.clientX, e.clientY);
             const visibleEls = scene.elements.filter((el) => !hiddenLayersSet.has(el.layerId ?? 2));
-            const hit = [...sortElementsForPaintOrder(visibleEls)]
+            const hit = [...sortElementsForPaintOrder(visibleEls, layerOrderMap)]
               .reverse()
               .find((el) => hitTestElement(el, pt.x, pt.y, 12));
             if (hit || selectedIds.length > 0) {
@@ -5999,7 +6711,7 @@ export function ExcalidrawCanvas({
                   setPenBoxPopoverOpen(false);
                   setOpenMenu(openMenu === 'layers' ? null : 'layers');
                 }}
-                title={`Layers (Active: L${activeLayer})`}
+                title={`Layers (Active: ${resolvedLayers.find((l) => l.id === activeLayer)?.name || 'Layer'})`}
                 aria-label="Layers"
                 className={`min-w-[44px] min-h-[44px] rounded-full flex items-center justify-center shrink-0 transition-colors ${
                   layersMenuActive ? 'bg-sky-600 text-white' : 'hover:bg-slate-500/10'
@@ -6777,98 +7489,190 @@ export function ExcalidrawCanvas({
           </div>
         )}
 
-        {/* Dropdown Panel: DEDICATED LAYERS MANAGER (L1 - L4) */}
+        {/* Dropdown Panel: DYNAMIC LAYERS MANAGER (Add, Rename, Reorder, Hide, Lock, Delete + Undo/Redo) */}
         {openMenu === 'layers' && !effectiveReadOnly && (
-          <div className="absolute top-16 left-1/2 -translate-x-1/2 z-30 w-72 max-w-[calc(100%-1rem)] max-h-[calc(100%-4.25rem)] overflow-y-auto no-scrollbar rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-2xl p-2.5 space-y-2">
-            <div className="flex items-center justify-between">
+          <div className="absolute top-16 left-1/2 -translate-x-1/2 z-30 w-80 max-w-[calc(100%-1rem)] max-h-[calc(100%-4.25rem)] overflow-y-auto no-scrollbar rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-2xl p-2.5 space-y-2">
+            <div className="flex items-center justify-between gap-2">
               <span className="text-xs font-bold text-slate-800 dark:text-slate-100 inline-flex items-center gap-1.5">
                 <Layers className="w-3.5 h-3.5 text-sky-600" />
-                <span>Canvas Layers (Bottom → Top)</span>
+                <span>Layers ({resolvedLayers.length})</span>
               </span>
-              <button
-                type="button"
-                onClick={() => setOpenMenu(null)}
-                className="p-0.5 text-slate-400 hover:text-slate-700"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={handleAddLayer}
+                  title="Add New Layer"
+                  className="min-h-[32px] px-2 rounded-lg bg-sky-600 hover:bg-sky-700 text-white text-[10.5px] font-bold inline-flex items-center gap-1"
+                >
+                  <Plus className="w-3 h-3" />
+                  <span>Add Layer</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setOpenMenu(null)}
+                  className="p-1 text-slate-400 hover:text-slate-700"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
             </div>
             <div className="space-y-1.5">
-              {([4, 3, 2, 1] as const).map((lid) => {
+              {[...resolvedLayers].reverse().map((layer, revIdx) => {
+                const realIdx = resolvedLayers.length - 1 - revIdx;
+                const lid = layer.id;
                 const isActive = activeLayer === lid;
                 const isHidden = hiddenLayersSet.has(lid);
+                const isLocked = Boolean(layer.locked);
+                const isRenaming = renamingLayerId === lid;
                 const count = scene.elements.filter((el) => (el.layerId ?? 2) === lid).length;
-                const layerName =
-                  lid === 1
-                    ? 'Background / Sketch'
-                    : lid === 2
-                      ? 'Main Drawing'
-                      : lid === 3
-                        ? 'Ink & Details'
-                        : 'Highlights & Notes';
                 return (
                   <div
-                    key={lid}
-                    className={`flex items-center gap-1.5 p-1.5 rounded-lg border transition-colors ${
+                    key={String(lid)}
+                    className={`flex items-center gap-1 p-1.5 rounded-lg border transition-colors ${
                       isActive
                         ? 'border-sky-500 bg-sky-50/80 dark:bg-sky-950/40'
                         : 'border-slate-200/80 dark:border-slate-700/80 bg-slate-50/60 dark:bg-slate-800/50'
                     }`}
                   >
-                    <button
-                      type="button"
-                      onClick={() => onChangeScene({ ...scene, activeLayer: lid })}
-                      className="flex-1 min-w-0 flex items-center gap-2 text-left"
-                    >
-                      <span
-                        className={`w-6 h-6 rounded-md text-[10px] font-bold flex items-center justify-center shrink-0 ${
-                          isActive
-                            ? 'bg-sky-600 text-white'
-                            : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
-                        }`}
-                      >
-                        L{lid}
-                      </span>
-                      <div className="min-w-0">
-                        <div className="text-[11px] font-bold text-slate-800 dark:text-slate-100 truncate">
-                          {layerName}
-                        </div>
-                        <div className="text-[9.5px] text-slate-400">
-                          {count} item{count === 1 ? '' : 's'}
-                          {isActive ? ' · Active' : ''}
-                        </div>
-                      </div>
-                    </button>
-                    {selectedIds.length > 0 && (
+                    <div className="flex flex-col gap-0.5 shrink-0">
                       <button
                         type="button"
-                        onClick={() => {
-                          updateSelectedProps({ layerId: lid });
-                          showToast(`Moved ${selectedIds.length} item(s) to L${lid}`);
-                        }}
-                        title={`Move selected items to Layer ${lid}`}
-                        className="px-1.5 h-6 rounded bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-[9.5px] font-bold text-sky-700 dark:text-sky-300 hover:bg-sky-50"
+                        disabled={realIdx >= resolvedLayers.length - 1}
+                        onClick={() => handleReorderSceneLayer(lid, 'up')}
+                        title="Move layer up"
+                        aria-label={`Move ${layer.name} up`}
+                        className="w-5 h-4 rounded bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 disabled:opacity-30 flex items-center justify-center text-slate-500 hover:text-slate-800"
                       >
-                        Move
+                        <ChevronUp className="w-3 h-3" />
+                      </button>
+                      <button
+                        type="button"
+                        disabled={realIdx <= 0}
+                        onClick={() => handleReorderSceneLayer(lid, 'down')}
+                        title="Move layer down"
+                        aria-label={`Move ${layer.name} down`}
+                        className="w-5 h-4 rounded bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 disabled:opacity-30 flex items-center justify-center text-slate-500 hover:text-slate-800"
+                      >
+                        <ChevronDown className="w-3 h-3" />
+                      </button>
+                    </div>
+
+                    {isRenaming ? (
+                      <div className="flex-1 min-w-0 flex items-center gap-1">
+                        <input
+                          type="text"
+                          autoFocus
+                          value={renamingLayerName}
+                          onChange={(e) => setRenamingLayerName(e.target.value)}
+                          onKeyDown={(e) => {
+                            e.stopPropagation();
+                            if (e.key === 'Enter') handleRenameLayer(lid, renamingLayerName);
+                            else if (e.key === 'Escape') setRenamingLayerId(null);
+                          }}
+                          className="flex-1 min-w-0 h-7 px-1.5 rounded border border-sky-500 bg-white dark:bg-slate-900 text-[11px] font-semibold outline-none"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => handleRenameLayer(lid, renamingLayerName)}
+                          aria-label="Save layer name"
+                          className="w-7 h-7 rounded bg-sky-600 text-white flex items-center justify-center shrink-0"
+                        >
+                          <Check className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => onChangeScene({ ...scene, activeLayer: lid })}
+                        className="flex-1 min-w-0 flex items-center gap-1.5 text-left"
+                      >
+                        <span
+                          className={`w-6 h-6 rounded-md text-[10px] font-bold flex items-center justify-center shrink-0 ${
+                            isActive
+                              ? 'bg-sky-600 text-white'
+                              : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+                          }`}
+                        >
+                          L{realIdx + 1}
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <div className="text-[11px] font-bold text-slate-800 dark:text-slate-100 truncate">
+                            {layer.name}
+                          </div>
+                          <div className="text-[9.5px] text-slate-400">
+                            {count} item{count === 1 ? '' : 's'}
+                            {isActive ? ' · Active' : ''}
+                            {isLocked ? ' · Locked' : ''}
+                          </div>
+                        </div>
                       </button>
                     )}
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const nextHidden = isHidden
-                          ? (scene.hiddenLayers || []).filter((x) => x !== lid)
-                          : [...(scene.hiddenLayers || []), lid];
-                        commitScene({ hiddenLayers: nextHidden });
-                      }}
-                      title={isHidden ? `Show Layer ${lid}` : `Hide Layer ${lid}`}
-                      className="w-7 h-7 rounded-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 flex items-center justify-center text-slate-500 hover:text-slate-800"
-                    >
-                      {isHidden ? (
-                        <EyeOff className="w-3.5 h-3.5 text-rose-500" />
-                      ) : (
-                        <Eye className="w-3.5 h-3.5" />
-                      )}
-                    </button>
+
+                    {!isRenaming && (
+                      <div className="flex items-center gap-0.5 shrink-0">
+                        {selectedIds.length > 0 && !isLocked && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              updateSelectedProps({ layerId: lid });
+                              showToast(`Moved ${selectedIds.length} item(s) to ${layer.name}`);
+                            }}
+                            title={`Move selected items to ${layer.name}`}
+                            className="px-1.5 h-7 rounded bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-[9.5px] font-bold text-sky-700 dark:text-sky-300 hover:bg-sky-50"
+                          >
+                            Move
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setRenamingLayerId(lid);
+                            setRenamingLayerName(layer.name);
+                          }}
+                          title={`Rename ${layer.name}`}
+                          aria-label={`Rename ${layer.name}`}
+                          className="w-7 h-7 rounded-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 flex items-center justify-center text-slate-500 hover:text-slate-800"
+                        >
+                          <Pencil className="w-3 h-3" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleToggleLayerLocked(lid)}
+                          title={isLocked ? `Unlock ${layer.name}` : `Lock ${layer.name}`}
+                          aria-label={isLocked ? `Unlock ${layer.name}` : `Lock ${layer.name}`}
+                          className="w-7 h-7 rounded-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 flex items-center justify-center text-slate-500 hover:text-slate-800"
+                        >
+                          {isLocked ? (
+                            <Lock className="w-3 h-3 text-amber-600" />
+                          ) : (
+                            <Unlock className="w-3 h-3" />
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleToggleLayerHidden(lid)}
+                          title={isHidden ? `Show ${layer.name}` : `Hide ${layer.name}`}
+                          aria-label={isHidden ? `Show ${layer.name}` : `Hide ${layer.name}`}
+                          className="w-7 h-7 rounded-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 flex items-center justify-center text-slate-500 hover:text-slate-800"
+                        >
+                          {isHidden ? (
+                            <EyeOff className="w-3 h-3 text-rose-500" />
+                          ) : (
+                            <Eye className="w-3 h-3" />
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={resolvedLayers.length <= 1}
+                          onClick={() => handleDeleteLayer(lid)}
+                          title={`Delete ${layer.name}`}
+                          aria-label={`Delete ${layer.name}`}
+                          className="w-7 h-7 rounded-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 disabled:opacity-30 flex items-center justify-center text-rose-500 hover:bg-rose-50"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                        </button>
+                      </div>
+                    )}
                   </div>
                 );
               })}
@@ -7215,7 +8019,7 @@ export function ExcalidrawCanvas({
               <button
                 type="button"
                 onClick={() => setOpenMenu('insert_network')}
-                className="p-2 rounded-lg bg-rose-50/80 dark:bg-rose-950/30 hover:bg-rose-100/80 dark:hover:bg-rose-950/60 border border-rose-200/70 dark:border-rose-800/50 text-left flex items-center gap-2"
+                className="min-h-[44px] p-2 rounded-lg bg-rose-50/80 dark:bg-rose-950/30 hover:bg-rose-100/80 dark:hover:bg-rose-950/60 border border-rose-200/70 dark:border-rose-800/50 text-left flex items-center gap-2"
               >
                 <Shield className="w-4 h-4 text-rose-600 shrink-0" />
                 <div className="min-w-0">
@@ -7225,6 +8029,105 @@ export function ExcalidrawCanvas({
                   <div className="text-[9.5px] text-slate-500 truncate">NGFW, Router, VLAN</div>
                 </div>
               </button>
+
+              <button
+                type="button"
+                onClick={handleInsertTable}
+                className="min-h-[44px] p-2 rounded-lg bg-indigo-50/80 dark:bg-indigo-950/30 hover:bg-indigo-100/80 dark:hover:bg-indigo-950/60 border border-indigo-200/70 dark:border-indigo-800/50 text-left flex items-center gap-2"
+              >
+                <Table2 className="w-4 h-4 text-indigo-600 shrink-0" />
+                <div className="min-w-0">
+                  <div className="text-[11.5px] font-bold text-slate-800 dark:text-slate-100">
+                    Table Sheet
+                  </div>
+                  <div className="text-[9.5px] text-slate-500 truncate">Formulas &amp; rows</div>
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setOpenMenu('insert_sticker')}
+                className="min-h-[44px] p-2 rounded-lg bg-pink-50/80 dark:bg-pink-950/30 hover:bg-pink-100/80 dark:hover:bg-pink-950/60 border border-pink-200/70 dark:border-pink-800/50 text-left flex items-center gap-2"
+              >
+                <Sticker className="w-4 h-4 text-pink-600 shrink-0" />
+                <div className="min-w-0">
+                  <div className="text-[11.5px] font-bold text-slate-800 dark:text-slate-100">
+                    Stickers
+                  </div>
+                  <div className="text-[9.5px] text-slate-500 truncate">Study &amp; HI/EN stamps</div>
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setOpenMenu(null);
+                  fileInputRef.current?.click();
+                }}
+                className="min-h-[44px] p-2 rounded-lg bg-cyan-50/80 dark:bg-cyan-950/30 hover:bg-cyan-100/80 dark:hover:bg-cyan-950/60 border border-cyan-200/70 dark:border-cyan-800/50 text-left flex items-center gap-2"
+              >
+                <ImageIcon className="w-4 h-4 text-cyan-600 shrink-0" />
+                <div className="min-w-0">
+                  <div className="text-[11.5px] font-bold text-slate-800 dark:text-slate-100">
+                    Gallery Photo
+                  </div>
+                  <div className="text-[9.5px] text-slate-500 truncate">Crop &amp; sync</div>
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setOpenMenu(null);
+                  cameraFileInputRef.current?.click();
+                }}
+                className="min-h-[44px] p-2 rounded-lg bg-teal-50/80 dark:bg-teal-950/30 hover:bg-teal-100/80 dark:hover:bg-teal-950/60 border border-teal-200/70 dark:border-teal-800/50 text-left flex items-center gap-2"
+              >
+                <Camera className="w-4 h-4 text-teal-600 shrink-0" />
+                <div className="min-w-0">
+                  <div className="text-[11.5px] font-bold text-slate-800 dark:text-slate-100">
+                    Camera Scan
+                  </div>
+                  <div className="text-[9.5px] text-slate-500 truncate">Capture &amp; annotate</div>
+                </div>
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Sub-Panel: INSERT VECTOR STICKERS */}
+        {openMenu === 'insert_sticker' && !effectiveReadOnly && (
+          <div className="absolute top-16 left-1/2 -translate-x-1/2 z-30 w-80 max-w-[calc(100%-1rem)] max-h-[calc(100%-4.25rem)] overflow-y-auto no-scrollbar rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-2xl p-2.5 space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-bold text-slate-800 dark:text-slate-100 inline-flex items-center gap-1.5">
+                <Sticker className="w-3.5 h-3.5 text-pink-600" />
+                <span>Canvas Vector Stickers</span>
+              </span>
+              <button
+                type="button"
+                onClick={() => setOpenMenu('insert')}
+                className="text-[11px] font-semibold text-indigo-600"
+              >
+                Back
+              </button>
+            </div>
+            <div className="grid grid-cols-2 gap-1.5">
+              {CANVAS_STICKERS.map((st) => (
+                <button
+                  key={st.id}
+                  type="button"
+                  onClick={() => handleInsertSticker(st.id)}
+                  style={{ borderColor: st.accent, backgroundColor: st.bg }}
+                  className="min-h-[44px] px-2.5 py-1.5 rounded-lg border text-left transition-transform hover:scale-[1.01] active:scale-[0.99]"
+                >
+                  <div className="text-[11px] font-bold truncate" style={{ color: st.accent }}>
+                    {st.shortText || st.label}
+                  </div>
+                  <div className="text-[9.5px] font-semibold text-slate-600 truncate">
+                    {st.category} · {st.label}
+                  </div>
+                </button>
+              ))}
             </div>
           </div>
         )}
@@ -8666,6 +9569,64 @@ export function ExcalidrawCanvas({
               </div>
             </div>
 
+            {/* Text Size & Alignment (English & Hindi Devanagari) */}
+            <div className="grid grid-cols-2 gap-2.5">
+              <div>
+                <div className="flex items-center justify-between mb-1">
+                  <span className="text-[9.5px] font-bold uppercase tracking-wider text-slate-500">
+                    Text Size
+                  </span>
+                  <span className="text-[10px] font-mono font-bold text-slate-600 dark:text-slate-300">
+                    {activeFontSize}px
+                  </span>
+                </div>
+                <div className="flex items-center gap-1">
+                  {[12, 16, 22, 30].map((sz) => (
+                    <button
+                      key={sz}
+                      type="button"
+                      onClick={() => updateSelectedProps({ fontSize: sz })}
+                      className={`flex-1 h-6.5 rounded-md text-[9.5px] font-mono font-bold ${
+                        activeFontSize === sz
+                          ? 'bg-indigo-600 text-white'
+                          : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
+                      }`}
+                    >
+                      {sz}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div>
+                <div className="text-[9.5px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                  Text Align
+                </div>
+                <div className="grid grid-cols-3 gap-1">
+                  {(
+                    [
+                      { id: 'left', Icon: AlignLeft, label: 'Align left' },
+                      { id: 'center', Icon: AlignCenter, label: 'Align center' },
+                      { id: 'right', Icon: AlignRight, label: 'Align right' },
+                    ] as const
+                  ).map((al) => (
+                    <button
+                      key={al.id}
+                      type="button"
+                      aria-label={al.label}
+                      onClick={() => updateSelectedProps({ textAlign: al.id })}
+                      className={`h-6.5 rounded-md flex items-center justify-center ${
+                        activeTextAlign === al.id
+                          ? 'bg-indigo-600 text-white'
+                          : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
+                      }`}
+                    >
+                      <al.Icon className="w-3.5 h-3.5" />
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+
             {/* Arrow style */}
             {(tool === 'arrow' ||
               tool === 'double_arrow' ||
@@ -9113,7 +10074,7 @@ export function ExcalidrawCanvas({
           </div>
         )}
 
-        {/* Inline On-Canvas Text Editor */}
+        {/* Inline On-Canvas Text Editor + Floating Hindi/English Text Format Bar */}
         {editingElement && !effectiveReadOnly && (() => {
           const b = getElementBounds(editingElement);
           const wrapW = wrapperRef.current?.clientWidth || 560;
@@ -9122,41 +10083,158 @@ export function ExcalidrawCanvas({
           const screenH =
             editingElement.type === 'frame'
               ? 28
-              : Math.max(36, b.h * scene.viewport.zoom);
+              : Math.max(38, b.h * scene.viewport.zoom);
           const rawX = b.minX * scene.viewport.zoom + scene.viewport.x;
           const rawY =
             (editingElement.type === 'frame' ? b.minY - 28 : b.minY) * scene.viewport.zoom +
             scene.viewport.y;
           const screenX = Math.max(8, Math.min(rawX, Math.max(8, wrapW - screenW - 8)));
           const screenY = Math.max(8, Math.min(rawY, Math.max(8, wrapH - screenH - 8)));
+          const barTop = Math.max(54, screenY - 46);
           return (
-            <textarea
-              autoFocus
-              value={editingTextValue}
-              onChange={(e) => setEditingTextValue(e.target.value)}
-              onBlur={commitTextEdit}
-              onKeyDown={(e) => {
-                e.stopPropagation();
-                if (e.key === 'Escape' || (e.key === 'Enter' && (e.ctrlKey || e.metaKey))) {
-                  commitTextEdit();
-                }
-              }}
-              style={{
-                left: `${screenX}px`,
-                top: `${screenY}px`,
-                width: `${screenW}px`,
-                height: `${screenH}px`,
-                font: getFontCss(
-                  editingElement.fontFamily || 'hand',
-                  Math.max(12, (editingElement.fontSize || 16) * scene.viewport.zoom)
-                ),
-                color: resolveDisplayColor(editingElement.strokeColor, isDarkBoard),
-                textAlign: editingElement.textAlign || 'center',
-              }}
-              className="absolute z-40 p-1.5 rounded-lg bg-white/95 dark:bg-slate-900/95 border-2 border-indigo-500 shadow-lg outline-none resize-none"
-            />
+            <>
+              {editingElement.type === 'text' && (
+                <div
+                  style={{
+                    left: `${Math.max(8, Math.min(screenX, Math.max(8, wrapW - 290)))}px`,
+                    top: `${barTop}px`,
+                  }}
+                  onPointerDown={(e) => e.stopPropagation()}
+                  className="absolute z-40 px-1.5 py-1 rounded-xl border border-slate-200 dark:border-slate-700 bg-white/95 dark:bg-slate-900/95 shadow-xl flex items-center gap-1"
+                >
+                  {(['hand', 'sans', 'mono'] as const).map((ff) => (
+                    <button
+                      key={ff}
+                      type="button"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => updateSelectedProps({ fontFamily: ff })}
+                      className={`h-7 px-1.5 rounded-md text-[10px] font-bold capitalize ${
+                        (editingElement.fontFamily || 'hand') === ff
+                          ? 'bg-indigo-600 text-white'
+                          : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
+                      }`}
+                    >
+                      {ff}
+                    </button>
+                  ))}
+                  <button
+                    type="button"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() =>
+                      updateSelectedProps({
+                        fontSize: Math.max(10, (editingElement.fontSize || 16) - 2),
+                      })
+                    }
+                    aria-label="Decrease text size"
+                    className="w-7 h-7 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-bold"
+                  >
+                    A-
+                  </button>
+                  <button
+                    type="button"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() =>
+                      updateSelectedProps({
+                        fontSize: Math.min(64, (editingElement.fontSize || 16) + 2),
+                      })
+                    }
+                    aria-label="Increase text size"
+                    className="w-7 h-7 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-bold"
+                  >
+                    A+
+                  </button>
+                  <button
+                    type="button"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => {
+                      const order: Array<'left' | 'center' | 'right'> = ['left', 'center', 'right'];
+                      const curA = editingElement.textAlign || 'left';
+                      const nextA = order[(order.indexOf(curA) + 1) % order.length];
+                      updateSelectedProps({ textAlign: nextA });
+                    }}
+                    aria-label="Cycle text alignment"
+                    className="w-7 h-7 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 flex items-center justify-center"
+                  >
+                    {(editingElement.textAlign || 'left') === 'center' ? (
+                      <AlignCenter className="w-3.5 h-3.5" />
+                    ) : (editingElement.textAlign || 'left') === 'right' ? (
+                      <AlignRight className="w-3.5 h-3.5" />
+                    ) : (
+                      <AlignLeft className="w-3.5 h-3.5" />
+                    )}
+                  </button>
+                </div>
+              )}
+              <textarea
+                autoFocus
+                value={editingTextValue}
+                onChange={(e) => setEditingTextValue(e.target.value)}
+                onBlur={commitTextEdit}
+                onKeyDown={(e) => {
+                  e.stopPropagation();
+                  if (e.key === 'Escape' || (e.key === 'Enter' && (e.ctrlKey || e.metaKey))) {
+                    commitTextEdit();
+                  }
+                }}
+                placeholder="Type Hindi / English…"
+                style={{
+                  left: `${screenX}px`,
+                  top: `${screenY}px`,
+                  width: `${screenW}px`,
+                  height: `${screenH}px`,
+                  lineHeight: '1.38',
+                  transform: editingElement.angle ? `rotate(${editingElement.angle}rad)` : undefined,
+                  transformOrigin: 'center center',
+                  font: getFontCss(
+                    editingElement.fontFamily || 'hand',
+                    Math.max(12, (editingElement.fontSize || 16) * scene.viewport.zoom)
+                  ),
+                  color: resolveDisplayColor(editingElement.strokeColor, isDarkBoard),
+                  textAlign: editingElement.textAlign || 'center',
+                }}
+                className="absolute z-40 p-1.5 rounded-lg bg-white/95 dark:bg-slate-900/95 border-2 border-indigo-500 shadow-lg outline-none resize-none"
+              />
+            </>
           );
         })()}
+
+        {/* Interactive Non-Destructive Image Crop Bar */}
+        {croppingElementId && cropDraft && !effectiveReadOnly && (
+          <div
+            onPointerDown={(e) => e.stopPropagation()}
+            className="absolute top-16 left-1/2 -translate-x-1/2 z-40 px-2.5 py-1.5 rounded-xl border border-amber-400 bg-white/95 dark:bg-slate-900/95 shadow-2xl flex items-center gap-1.5"
+          >
+            <Crop className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+            <span className="text-[11px] font-bold text-slate-700 dark:text-slate-200 hidden sm:inline">
+              Drag corners to crop
+            </span>
+            <button
+              type="button"
+              onClick={handleApplyImageCrop}
+              className="min-h-[34px] px-2.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-bold"
+            >
+              Apply Crop
+            </button>
+            <button
+              type="button"
+              onClick={handleResetImageCrop}
+              className="min-h-[34px] px-2 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-[11px] font-semibold"
+            >
+              Reset
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setCroppingElementId(null);
+                setCropDraft(null);
+              }}
+              aria-label="Cancel crop"
+              className="min-h-[34px] px-2 rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 text-[11px] font-semibold"
+            >
+              Cancel
+            </button>
+          </div>
+        )}
 
         {/* Press & Hold Floating Quick Action Bar (Delete, Duplicate & Canva Layer Order) */}
         {!zenMode && holdActionMenu && primarySelected && !effectiveReadOnly && (() => {
@@ -9381,6 +10459,39 @@ export function ExcalidrawCanvas({
                 className="h-7 px-2.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-semibold shadow-md"
               >
                 Edit IP / VLAN
+              </button>
+            )}
+            {primarySelected.type === 'image' && (
+              <button
+                type="button"
+                onClick={handleStartImageCrop}
+                className="h-7 px-2.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-semibold shadow-md inline-flex items-center gap-1"
+              >
+                <Crop className="w-3 h-3" />
+                <span>Crop</span>
+              </button>
+            )}
+            {primarySelected.type === 'text' && (
+              <button
+                type="button"
+                onClick={() => {
+                  setEditingTextId(primarySelected.id);
+                  setEditingTextValue(primarySelected.text || '');
+                }}
+                className="h-7 px-2.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-semibold shadow-md inline-flex items-center gap-1"
+              >
+                <Type className="w-3 h-3" />
+                <span>Edit Text</span>
+              </button>
+            )}
+            {primarySelected.type === 'table' && (
+              <button
+                type="button"
+                onClick={() => setEditingTableId(primarySelected.id)}
+                className="h-7 px-2.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-semibold shadow-md inline-flex items-center gap-1"
+              >
+                <Table2 className="w-3 h-3" />
+                <span>Edit Table</span>
               </button>
             )}
             {primarySelected.type === 'note_card' && primarySelected.noteId && onOpenWorkspaceNote && (
@@ -9646,6 +10757,80 @@ export function ExcalidrawCanvas({
             containerRef={wrapperRef}
             onToast={showToast}
           />
+        )}
+
+        {/* INK-4: Canvas Table Editor Modal (reusing TableSheetBlock without duplicating engine) */}
+        {editingTableElement && (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Edit Canvas Table"
+            onPointerDown={(e) => {
+              e.stopPropagation();
+              if (e.target === e.currentTarget) {
+                setEditingTableId(null);
+              }
+            }}
+            onKeyDown={(e) => {
+              e.stopPropagation();
+              if (e.key === 'Escape') {
+                setEditingTableId(null);
+              }
+            }}
+            className="absolute inset-0 z-50 bg-slate-950/50 flex items-center justify-center p-2 sm:p-4"
+          >
+            <div className="w-full max-w-3xl max-h-[88vh] rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-2xl flex flex-col overflow-hidden">
+              <div className="px-3 py-2 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2 bg-slate-50/90 dark:bg-slate-900 shrink-0">
+                <div className="flex items-center gap-2 min-w-0">
+                  <Table2 className="w-4 h-4 text-indigo-600 shrink-0" />
+                  <span className="text-xs font-bold text-slate-800 dark:text-slate-100 truncate">
+                    Canvas Table Sheet
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setEditingTableId(null)}
+                  className="min-h-[36px] px-3 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold shrink-0"
+                >
+                  Done
+                </button>
+              </div>
+              <div className="flex-1 overflow-auto p-2 sm:p-3">
+                <Suspense
+                  fallback={
+                    <div className="py-10 text-center text-xs text-slate-400">
+                      Loading table sheet…
+                    </div>
+                  }
+                >
+                  <LazyTableSheetBlock
+                    rows={
+                      editingTableElement.tableRows && editingTableElement.tableRows.length > 0
+                        ? editingTableElement.tableRows
+                        : DEFAULT_TABLE_ROWS
+                    }
+                    meta={editingTableElement.tableMeta}
+                    readOnly={effectiveReadOnly || isElementLocked(editingTableElement)}
+                    onChange={(nextRows: string[][], nextMeta: TableSheetMeta) => {
+                      const shouldPushSnapshot =
+                        tableModalHistoryPushedRef.current !== editingTableElement.id;
+                      if (shouldPushSnapshot) {
+                        tableModalHistoryPushedRef.current = editingTableElement.id;
+                      }
+                      commitElements(
+                        sceneRef.current.elements.map((el) =>
+                          el.id === editingTableElement.id
+                            ? { ...el, tableRows: nextRows, tableMeta: nextMeta }
+                            : el
+                        ),
+                        shouldPushSnapshot
+                      );
+                    }}
+                  />
+                </Suspense>
+              </div>
+            </div>
+          </div>
         )}
 
         {toastMsg && (

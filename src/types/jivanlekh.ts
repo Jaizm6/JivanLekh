@@ -192,6 +192,7 @@ export interface AttachmentMeta {
   filename: string;
   mimeType: string;
   size: number;
+  dataUrl?: string;
   createdAt: string;
   updatedAt: string;
   deletedAt?: string | null;
