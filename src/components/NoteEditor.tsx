@@ -309,6 +309,8 @@ interface Props {
   onBackMobile: () => void;
   onOpenLinkedNote?: (noteId: string) => void;
   onCreateNote?: () => void;
+  autoFullscreenCanvas?: boolean;
+  onExitFullscreenCanvas?: () => void;
   onDuplicateNote?: (noteId: string) => void;
   onCreateNoteFromTemplate?: (tpl: {
     title: string;
@@ -571,6 +573,8 @@ export const NoteEditor = React.memo(function NoteEditor({
   onBackMobile,
   onOpenLinkedNote,
   onCreateNote,
+  autoFullscreenCanvas = false,
+  onExitFullscreenCanvas,
   onDuplicateNote,
   onCreateNoteFromTemplate,
   syncLabel = 'Off',
@@ -6729,6 +6733,8 @@ export const NoteEditor = React.memo(function NoteEditor({
                 markdown={activeBody}
                 readOnly={isReadOnly}
                 safeMode={safeMode}
+                autoFullscreenCanvas={autoFullscreenCanvas}
+                onExitFullscreenCanvas={onExitFullscreenCanvas}
                 noteTaskLinks={note.taskLinks}
                 canSendToJivanos={canSendToJivanos}
                 onRequestSendToJivanos={handleRequestSendToJivanos}

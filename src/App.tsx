@@ -3319,6 +3319,64 @@ function AppWorkspace({
     setMobileShowEditor(true);
   };
 
+  const [autoFullscreenCanvasNoteId, setAutoFullscreenCanvasNoteId] = useState<string | null>(null);
+
+  const handleCreateInkNote = () => {
+    const now = new Date();
+    const nowIso = now.toISOString();
+    const canvasPayload = {
+      title: 'Jeevan Draw',
+      visualMode: 'excaliself',
+      excaliScene: {
+        title: 'Jeevan Draw',
+        viewport: { x: 0, y: 0, zoom: 1 },
+        showGrid: true,
+        snapToGrid: false,
+        viewBackgroundColor: 'auto',
+        paperPattern: 'dots',
+        elements: [],
+      },
+      viewport: { x: 0, y: 0, zoom: 1 },
+      showGrid: true,
+      snapToGrid: false,
+      items: [],
+      edges: [],
+    };
+    const newNote: NoteItem = {
+      id: `note_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      title: `Ink Note ${formatDate(now)}`,
+      content: `:::canvas\n${JSON.stringify(canvasPayload)}\n:::\n`,
+      workspaceId: activeWorkspaceId,
+      notebookId:
+        activeSection === 'notebook' && selectedNotebookId
+          ? selectedNotebookId
+          : (defaultNotebookForActiveWorkspace?.id ?? null),
+      tags: activeSection === 'tag' && selectedTagName ? [selectedTagName] : [],
+      pinned: false,
+      favorite: activeSection === 'favorites',
+      color: activeSection === 'color' && selectedColor ? selectedColor : 'gray',
+      createdAt: nowIso,
+      updatedAt: nowIso,
+      deletedAt: null,
+    };
+    draftNoteRef.current = newNote;
+    setDraftNote(newNote);
+    setSelectedNoteId(newNote.id);
+    setNewlyCreatedNoteId(newNote.id);
+    setAutoFullscreenCanvasNoteId(newNote.id);
+    if (
+      activeSection === 'bin' ||
+      activeSection === 'sync_backup' ||
+      activeSection === 'reminders' ||
+      activeSection === 'settings' ||
+      activeSection === 'notebooks_manager' ||
+      activeSection === 'tags_manager'
+    ) {
+      setActiveSection('all_notes');
+    }
+    setMobileShowEditor(true);
+  };
+
   const handleUpdateNote = useCallback((id: string, patch: Partial<NoteItem>) => {
     if (patch.locked !== undefined) {
       flushNextSaveImmediatelyRef.current = true;
@@ -5645,6 +5703,7 @@ function AppWorkspace({
                     setMobileShowEditor(true);
                   }}
                   onCreateNote={handleCreateNote}
+                  onCreateInkNote={handleCreateInkNote}
                   onDuplicateNote={handleDuplicateNote}
                   onMoveNotePosition={handleMoveNotePosition}
                   onTogglePinNote={(id) => {
@@ -5841,6 +5900,10 @@ function AppWorkspace({
                       setMobileShowEditor(true);
                     }}
                     onCreateNote={handleCreateNote}
+                    autoFullscreenCanvas={Boolean(
+                      autoFullscreenCanvasNoteId && autoFullscreenCanvasNoteId === selectedNoteId
+                    )}
+                    onExitFullscreenCanvas={() => setAutoFullscreenCanvasNoteId(null)}
                     onDuplicateNote={handleDuplicateNote}
                     onCreateNoteFromTemplate={handleCreateNoteFromTemplate}
                     syncLabel={activeSyncLabel}

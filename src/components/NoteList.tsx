@@ -207,6 +207,7 @@ interface Props {
   onSortDirectionChange?: (direction: 'asc' | 'desc') => void;
   onSelectNote: (id: string) => void;
   onCreateNote: () => void;
+  onCreateInkNote?: () => void;
   onDuplicateNote?: (id: string) => void;
   onMoveNotePosition?: (
     id: string,
@@ -1611,6 +1612,7 @@ export const NoteList = React.memo(function NoteList({
   onSortDirectionChange,
   onSelectNote,
   onCreateNote,
+  onCreateInkNote,
   onDuplicateNote,
   onMoveNotePosition,
   onTogglePinNote,
@@ -2337,6 +2339,21 @@ export const NoteList = React.memo(function NoteList({
         : null;
 
   const notesMenuSections: PageHeaderMenuSection[] = [
+    ...(onCreateInkNote
+      ? [
+          {
+            id: 'create',
+            label: 'Create',
+            items: [
+              {
+                id: 'new_ink_note',
+                label: 'New Ink / Draw Note',
+                onSelect: onCreateInkNote,
+              },
+            ],
+          },
+        ]
+      : []),
     {
       id: 'show',
       label: 'Show',

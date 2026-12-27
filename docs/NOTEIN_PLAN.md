@@ -244,8 +244,8 @@ export interface ExcaliPoint {
 
 ---
 
-## Questions Before Starting `INK-1`
-1. **Default canvas entry point**: Should tapping "New Draw / Ink Note" open a dedicated full-screen ink note directly (like the phone screenshot), or keep inserting a `Jeevan Draw` block inside a normal text note (and add an expand-to-full-screen button)?
-2. **Legacy `SketchpadBlock`**: Keep `SketchpadBlock` strictly read/edit-compatible for old notes while routing all new drawing/handwriting to the upgraded `ExcalidrawCanvas`?
-3. **PDF markup (`INK-5`)**: Are you comfortable adding `pdfjs-dist` (Apache-2.0) strictly as an on-demand lazy chunk loaded only when a user opens a PDF for markup, while keeping `PdfExternalBlock` as the zero-bloat option?
-4. **OCR & AI (`INK-6`)**: Should handwriting-to-text OCR use an optional on-demand local pack download (`tesseract.js`, Apache-2.0) or wait for optional server-side AI later?
+## Approved Decisions (Recorded `27-12-2026`)
+1. **"New Ink / Draw Note" entry point**: Opens full-screen directly, saved as a `Jeevan Draw` block inside a normal note so search, folders, tags, links, and sync keep working unchanged. Existing draw blocks gain a full-screen button.
+2. **Legacy `SketchpadBlock`**: Kept strictly for existing old notes; all new handwriting and canvas work uses `ExcalidrawCanvas`. Never auto-convert or delete old sketches.
+3. **PDF markup (`INK-5`)**: Lazy-load `pdfjs-dist` (Apache-2.0) on demand in `INK-5`, keeping `PdfExternalBlock` as the zero-bloat external reader option.
+4. **Handwriting OCR (`INK-6`)**: Do **not** add `tesseract.js` for handwriting; leave OCR for an optional later AI step.

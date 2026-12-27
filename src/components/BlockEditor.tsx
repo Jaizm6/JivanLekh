@@ -4918,6 +4918,8 @@ interface BlockRowProps {
   onSelectTocHeading: (headingText: string) => void;
   onOpenLinkedNote?: (noteId: string) => void;
   onRequestUnlockEdit?: () => void;
+  autoFullscreenCanvas?: boolean;
+  onExitFullscreenCanvas?: () => void;
   taskLink?: TaskLinkV1;
   canSendToJivanos?: boolean;
   onSendToJivanos: (id: string) => void;
@@ -5007,6 +5009,8 @@ const BlockRow = memo(function BlockRow({
   onSelectTocHeading,
   onOpenLinkedNote,
   onRequestUnlockEdit,
+  autoFullscreenCanvas = false,
+  onExitFullscreenCanvas,
   taskLink,
   canSendToJivanos = false,
   onSendToJivanos,
@@ -5604,6 +5608,8 @@ const BlockRow = memo(function BlockRow({
                 availableNotes={otherNotesForBlocks || []}
                 readOnly={readOnly}
                 onRequestUnlockEdit={onRequestUnlockEdit}
+                defaultFullscreen={autoFullscreenCanvas}
+                onExitFullscreen={onExitFullscreenCanvas}
                 onChangePayload={(nextJson) =>
                   onUpdateBlock(block.id, { text: nextJson })
                 }
@@ -6141,6 +6147,8 @@ interface Props {
   readOnly?: boolean;
   safeMode?: boolean;
   onRequestUnlockEdit?: () => void;
+  autoFullscreenCanvas?: boolean;
+  onExitFullscreenCanvas?: () => void;
   noteTaskLinks?: Record<string, TaskLinkV1>;
   canSendToJivanos?: boolean;
   onRequestSendToJivanos?: (blockId: string) => void;
@@ -6182,6 +6190,8 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
       readOnly: readOnlyProp = false,
       safeMode = false,
       onRequestUnlockEdit,
+      autoFullscreenCanvas = false,
+      onExitFullscreenCanvas,
       noteTaskLinks,
       canSendToJivanos = true,
       onRequestSendToJivanos,
@@ -11477,6 +11487,8 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
             onSelectTocHeading={handleSelectTocHeadingCb}
             onOpenLinkedNote={onOpenLinkedNote}
             onRequestUnlockEdit={onRequestUnlockEdit}
+            autoFullscreenCanvas={autoFullscreenCanvas && block.type === 'canvas'}
+            onExitFullscreenCanvas={onExitFullscreenCanvas}
             taskLink={
               block.linkId && noteTaskLinks && ALLOWED_LINK_BLOCK_TYPES.has(block.type)
                 ? noteTaskLinks[block.linkId]

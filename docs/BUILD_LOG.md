@@ -35,3 +35,22 @@
 - **Verification**: `npm run test:unit` 43/43 files (308/308 tests), `tsc --noEmit` ok, `vite build` ok.
 - **NOT DONE**: Real browser/slow-PC timings (`longtask` & Event Timing API are only meaningful on the user's real device).
 - **Files touched**: `src/lib/speedTestTypes.ts`, `src/lib/appLog.ts`, `src/lib/issueReport.ts`, `src/lib/speedTestRunner.ts`, `src/components/SpeedTestPanel.tsx`, `src/components/DiagnosticsPanel.tsx`, `src/lib/__tests__/speedTestPart1c.test.tsx`, `docs/BUILD_LOG.md`.
+
+## 27-12-2026 — INK-1 — Canvas and ink engine
+- **Decisions recorded in `docs/NOTEIN_PLAN.md`**:
+  1. "New Ink / Draw Note" opens full-screen directly and saves as a normal note containing a `Jeevan Draw` block so search, folders, tags, links, and sync keep working. Existing draw blocks keep a full-screen button.
+  2. `SketchpadBlock` stays strictly for existing old notes; all new handwriting uses `ExcalidrawCanvas` (no auto-convert or deletion).
+  3. Lazy-load `pdfjs-dist` (Apache-2.0) in `INK-5`; keep `PdfExternalBlock`.
+  4. Do not add `tesseract.js`; leave OCR for an optional later AI step.
+- **What changed**:
+  - Installed `perfect-freehand@1.2.3` (MIT, zero runtime deps) and added notices to `THIRD_PARTY_NOTICES.md` and `src/lib/thirdPartyNotices.ts`.
+  - `src/components/blocks/excaliself/types.ts`: additive optional `p`/`t` on `ExcaliPoint`, 4 new `ExcaliPaperKind` templates (`planner_daily`, `planner_weekly`, `meeting`, `music`), optional `pageMode`, `pageSize`, `pages`, `activePageId`, `minimapOpen`, `inputMode` on `ExcaliScene`, optional `pageId`, `audioId`, `audioOffsetMs`, `ocrText` on `ExcaliElement`, plus sanitizer support keeping legacy scenes identical.
+  - `src/components/blocks/excaliself/inkEngine.ts`: `perfect-freehand` pressure/velocity outline builder, `0.2–3.0 mm` calibration (`96 / 25.4`), DPR clamping (`1.5` in Performance Lite), palm rejection helper, procedural templates (`planner_daily`, `planner_weekly`, `meeting`, `music`), paged sheet frame (`a4`/`a5`/`letter`/`square`), minimap geometry, and two-finger pinch-zoom/pan math.
+  - `src/components/blocks/excaliself/renderers.ts`: smooth outline rendering for ink brushes (preserving dashed/dotted lines and textured paint brushes) and extended paper template rendering.
+  - `src/components/blocks/excaliself/ExcalidrawCanvas.tsx`: coalesced/pressure pointer capture, two-finger pinch-zoom + midpoint pan, palm rejection (`auto`/`stylus`/`touch`), Performance Lite DPR cap (`isPerfLiteActive()`), paged mode switcher + page frame, interactive minimap, extended paper guide options inside existing dropdown, `data-excalidraw="true"`, Escape & Android Back (`@capacitor/app`) exit handling, and `defaultFullscreen`/`onExitFullscreen` props.
+  - `src/components/blocks/CanvasBlock.tsx`, `src/components/BlockEditor.tsx`, `src/components/NoteEditor.tsx`, `src/components/NoteList.tsx`, `src/App.tsx`: wired **"New Ink / Draw Note"** in the Notes options menu (Create section) creating a normal note with a `Jeevan Draw` block and launching full-screen without eagerly importing excaliself into the main bundle.
+  - `src/lib/__tests__/inkEnginePart1.test.tsx`: 12 unit tests covering legacy scene compat, round-trip sanitization, ink payload parsing, mm calibration, pressure outlines, palm rejection, DPR cap, pinch math, extended templates, minimap math, drawer-swipe exclusion, and Android Back handling.
+- **Bundle size (`npm run build`)**:
+  - `dist/assets/index-*.js`: `446,978` B (gzip `109.03` kB) → `448,041` B (gzip `109.34` kB) (`+1,063` B).
+  - `dist/assets/CanvasBlock-*.js`: `329,720` B (gzip `67.49` kB) → `350,375` B (gzip `73.97` kB) (`+20,655` B).
+- **NOT DONE**: Real phone/stylus hardware testing (palm rejection timing, S Pen / capacitive pressure feel, Android Back gesture coexistence) and PC trackpad/mouse-wheel/Space-drag check; INK-2 onwards intentionally not started.

@@ -63,6 +63,9 @@ interface Props {
   onRequestUnlockEdit?: () => void;
   onChangePayload: (nextJson: string) => void;
   onOpenNote?: (noteId: string) => void;
+  defaultFullscreen?: boolean;
+  onExitFullscreen?: () => void;
+  perfLite?: boolean;
 }
 
 const VALID_SWATCH_KEYS = new Set(['amber', 'emerald', 'sky', 'violet', 'rose', 'slate']);
@@ -341,6 +344,9 @@ export function CanvasBlock({
   onRequestUnlockEdit,
   onChangePayload,
   onOpenNote,
+  defaultFullscreen = false,
+  onExitFullscreen,
+  perfLite = false,
 }: Props) {
   const data = useMemo(() => parseCanvasPayload(rawPayload), [rawPayload]);
 
@@ -380,6 +386,9 @@ export function CanvasBlock({
       scene={activeScene}
       readOnly={readOnly}
       onRequestUnlockEdit={onRequestUnlockEdit}
+      defaultFullscreen={defaultFullscreen}
+      onExitFullscreen={onExitFullscreen}
+      perfLite={perfLite}
       onChangeScene={(nextScene) =>
         onChangePayload(
           JSON.stringify({

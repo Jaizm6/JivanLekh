@@ -89,7 +89,11 @@ import {
   type ExcaliElement,
   type ExcaliFillStyle,
   type ExcaliFontFamily,
+  type ExcaliInputMode,
   type ExcaliNetworkDeviceKind,
+  type ExcaliPageMeta,
+  type ExcaliPageMode,
+  type ExcaliPageSize,
   type ExcaliPaperKind,
   type ExcaliPoint,
   type ExcaliScene,
@@ -143,6 +147,19 @@ import {
   drawSmartAlignOverlays,
   type SmartAlignOverlay,
 } from './smartAlign';
+import {
+  EXTENDED_PAPER_OPTIONS,
+  PAGE_SIZE_PX,
+  clampCanvasDpr,
+  computeMinimapGeometry,
+  computePinchTransform,
+  drawPagedPaperFrame,
+  sanitizeExcaliPoint,
+  shouldRejectPalmTouch,
+  type PinchSnapshot,
+} from './inkEngine';
+import { attachDrawerBackButtonListener } from '../../../hooks/useDrawerSwipe';
+import { isPerfLiteActive } from '../../../utils/motion';
 import { computeCidrInfo } from '../network/simulator';
 
 export interface UnifiedLinkableNote {
@@ -164,6 +181,11 @@ interface Props {
   /** Workspace boards index for cross-board search & quick switcher */
   workspaceBoards?: ExcaliBoardWorkspaceRef[];
   onOpenWorkspaceNote?: (noteId: string) => void;
+  /** INK-1: Launch directly in full-screen (e.g. from New Ink / Draw Note). */
+  defaultFullscreen?: boolean;
+  onExitFullscreen?: () => void;
+  /** Performance Lite mode caps canvas DPR to 1.5 for smoother rendering on low-end devices. */
+  perfLite?: boolean;
 }
 
 type ResizeHandle = 'nw' | 'n' | 'ne' | 'e' | 'se' | 's' | 'sw' | 'w';
@@ -908,6 +930,9 @@ export function ExcalidrawCanvas({
   availableNotes = [],
   workspaceBoards = [],
   onOpenWorkspaceNote,
+  defaultFullscreen = false,
+  onExitFullscreen,
+  perfLite = false,
 }: Props) {
   const [localUnlock, setLocalUnlock] = useState(false);
   const effectiveReadOnly = readOnly && !localUnlock;
@@ -916,7 +941,7 @@ export function ExcalidrawCanvas({
   const [selectMode, setSelectMode] = useState<'select' | 'select_lasso' | 'select_wand'>('select');
   const [lockTool, setLockTool] = useState(false);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
-  const [fullscreen, setFullscreen] = useState(false);
+  const [fullscreen, setFullscreen] = useState(Boolean(defaultFullscreen));
   const [zenMode, setZenMode] = useState(false);
   const [stabilizer, setStabilizer] = useState<ExcaliStabilizerLevel>('basic');
 
@@ -1011,6 +1036,12 @@ export function ExcalidrawCanvas({
   const imageCacheRef = useRef<Map<string, HTMLImageElement>>(new Map());
   const laserTrailRef = useRef<LaserPoint[]>([]);
   const smartAlignRef = useRef<SmartAlignOverlay | null>(null);
+  const touchPointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
+  const pinchRef = useRef<PinchSnapshot | null>(null);
+  const activePenPointerIdRef = useRef<number | null>(null);
+  const strokeStartTimeRef = useRef<number>(0);
+  const minimapCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const minimapDraggingRef = useRef<boolean>(false);
   const longPressTimerRef = useRef<number | null>(null);
   const clearLongPressTimer = useCallback(() => {
     if (longPressTimerRef.current !== null) {
@@ -1024,6 +1055,31 @@ export function ExcalidrawCanvas({
   sceneRef.current = scene;
   const onChangeSceneRef = useRef(onChangeScene);
   onChangeSceneRef.current = onChangeScene;
+  const onExitFullscreenRef = useRef(onExitFullscreen);
+  onExitFullscreenRef.current = onExitFullscreen;
+  const backHandleRef = useRef(false);
+  backHandleRef.current = fullscreen || Boolean(openMenu);
+
+  useEffect(() => {
+    if (defaultFullscreen) {
+      setFullscreen(true);
+    }
+  }, [defaultFullscreen]);
+
+  const exitFullscreen = useCallback(() => {
+    setFullscreen(false);
+    onExitFullscreenRef.current?.();
+  }, []);
+
+  useEffect(() => {
+    return attachDrawerBackButtonListener(backHandleRef, () => {
+      if (openMenu) {
+        setOpenMenu(null);
+      } else if (fullscreen) {
+        exitFullscreen();
+      }
+    });
+  }, [openMenu, fullscreen, exitFullscreen]);
 
   // Detect dark mode on <html>
   const [docDark, setDocDark] = useState(() =>
@@ -1056,6 +1112,27 @@ export function ExcalidrawCanvas({
   const symmetryMode: ExcaliSymmetryMode = scene.symmetryMode ?? 'off';
   const paperPattern: ExcaliPaperKind =
     scene.paperPattern ?? (scene.showGrid ? 'dots' : 'plain');
+  const pageMode: ExcaliPageMode = scene.pageMode ?? 'infinite';
+  const pageSize: ExcaliPageSize = scene.pageSize ?? 'a4';
+  const inputMode: ExcaliInputMode = scene.inputMode ?? 'auto';
+  const minimapOpen = Boolean(scene.minimapOpen);
+  const scenePages: ExcaliPageMeta[] = useMemo(() => {
+    if (scene.pages && scene.pages.length > 0) return scene.pages;
+    return [{ id: 'page_1', label: 'Page 1', paperPattern, pageSize }];
+  }, [scene.pages, paperPattern, pageSize]);
+  const activePageId =
+    scene.activePageId && scenePages.some((pg) => pg.id === scene.activePageId)
+      ? scene.activePageId
+      : scenePages[0].id;
+  const firstPageId = scenePages[0].id;
+  const isOnActivePage = useCallback(
+    (el: ExcaliElement) => {
+      if (pageMode !== 'paged') return true;
+      if (!el.pageId) return activePageId === firstPageId;
+      return el.pageId === activePageId;
+    },
+    [pageMode, activePageId, firstPageId]
+  );
 
   const commitScene = useCallback(
     (
@@ -1588,7 +1665,7 @@ export function ExcalidrawCanvas({
     const height = wrapper.clientHeight;
     if (width <= 0 || height <= 0) return;
 
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const dpr = clampCanvasDpr(window.devicePixelRatio || 1, perfLite || isPerfLiteActive());
     const targetW = Math.round(width * dpr);
     const targetH = Math.round(height * dpr);
     if (canvas.width !== targetW || canvas.height !== targetH) {
@@ -1633,6 +1710,10 @@ export function ExcalidrawCanvas({
 
     ctx.translate(vpX, vpY);
     ctx.scale(zoom, zoom);
+
+    if (pageMode === 'paged') {
+      drawPagedPaperFrame(ctx, pageSize, isDarkBoard);
+    }
 
     // Krita Symmetry axis guide lines
     if (symmetryMode !== 'off') {
@@ -1702,7 +1783,7 @@ export function ExcalidrawCanvas({
     const allToRender =
       liveDrafts.length > 0 ? [...scene.elements, ...liveDrafts] : scene.elements;
     const visibleEls = allToRender.filter(
-      (e) => !hiddenLayersSet.has(e.layerId ?? 2)
+      (e) => !hiddenLayersSet.has(e.layerId ?? 2) && isOnActivePage(e)
     );
     const searchMatchIdSet = new Set(searchMatches.map((m) => m.id));
     const activeSearchId = searchMatches[searchMatchIdx]?.id;
@@ -1902,6 +1983,10 @@ export function ExcalidrawCanvas({
     eraserHoverPt,
     eraserSize,
     eraseMode,
+    perfLite,
+    pageMode,
+    pageSize,
+    isOnActivePage,
   ]);
 
   const renderCanvasRef = useRef(renderCanvas);
@@ -1910,6 +1995,55 @@ export function ExcalidrawCanvas({
   useEffect(() => {
     renderCanvas();
   }, [renderCanvas]);
+
+  useEffect(() => {
+    if (!minimapOpen || zenMode) return;
+    const cvs = minimapCanvasRef.current;
+    const wrap = wrapperRef.current;
+    if (!cvs || !wrap) return;
+    const ctx = cvs.getContext('2d');
+    if (!ctx) return;
+    const mapW = 128;
+    const mapH = 88;
+    const els = scene.elements.filter(
+      (el) => !hiddenLayersSet.has(el.layerId ?? 2) && el.brushKind !== 'eraser_paint' && isOnActivePage(el)
+    );
+    const geo = computeMinimapGeometry(
+      els,
+      scene.viewport,
+      wrap.clientWidth || 600,
+      wrap.clientHeight || 420,
+      mapW,
+      mapH
+    );
+    ctx.clearRect(0, 0, mapW, mapH);
+    ctx.fillStyle = isDarkBoard ? '#0f172a' : '#f8fafc';
+    ctx.fillRect(0, 0, mapW, mapH);
+    if (pageMode === 'paged') {
+      const dim = PAGE_SIZE_PX[pageSize] ?? PAGE_SIZE_PX.a4;
+      ctx.strokeStyle = isDarkBoard ? 'rgba(148,163,184,0.45)' : 'rgba(100,116,139,0.4)';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(
+        geo.offsetX + (0 - geo.worldMinX) * geo.scale,
+        geo.offsetY + (0 - geo.worldMinY) * geo.scale,
+        dim.w * geo.scale,
+        dim.h * geo.scale
+      );
+    }
+    ctx.fillStyle = isDarkBoard ? '#94a3b8' : '#475569';
+    for (const el of els) {
+      const rx = geo.offsetX + (el.x - geo.worldMinX) * geo.scale;
+      const ry = geo.offsetY + (el.y - geo.worldMinY) * geo.scale;
+      const rw = Math.max(1.5, Math.abs(el.width || 4) * geo.scale);
+      const rh = Math.max(1.5, Math.abs(el.height || 4) * geo.scale);
+      ctx.fillRect(rx, ry, rw, rh);
+    }
+    ctx.strokeStyle = '#6366f1';
+    ctx.lineWidth = 1.5;
+    ctx.fillStyle = 'rgba(99,102,241,0.14)';
+    ctx.fillRect(geo.viewRect.x, geo.viewRect.y, geo.viewRect.w, geo.viewRect.h);
+    ctx.strokeRect(geo.viewRect.x, geo.viewRect.y, geo.viewRect.w, geo.viewRect.h);
+  }, [minimapOpen, zenMode, scene, hiddenLayersSet, isOnActivePage, isDarkBoard, pageMode, pageSize]);
 
   useEffect(() => {
     const wrapper = wrapperRef.current;
@@ -2028,8 +2162,40 @@ export function ExcalidrawCanvas({
       commitTextEdit();
     }
 
+    // INK-1: Track active stylus and multi-touch pointers for palm rejection & pinch-zoom/pan
+    if (e.pointerType === 'pen') {
+      activePenPointerIdRef.current = e.pointerId;
+    }
+    if (e.pointerType === 'touch') {
+      touchPointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (touchPointersRef.current.size >= 2) {
+        const pts2 = Array.from(touchPointersRef.current.values());
+        const midX = (pts2[0].x + pts2[1].x) / 2;
+        const midY = (pts2[0].y + pts2[1].y) / 2;
+        const dist = Math.hypot(pts2[1].x - pts2[0].x, pts2[1].y - pts2[0].y);
+        setDraftElement(null);
+        interactionRef.current = null;
+        pinchRef.current = {
+          midX,
+          midY,
+          dist,
+          vpX: sceneRef.current.viewport.x,
+          vpY: sceneRef.current.viewport.y,
+          zoom: sceneRef.current.viewport.zoom,
+        };
+        try {
+          (e.currentTarget as HTMLCanvasElement).setPointerCapture(e.pointerId);
+        } catch {
+          // ignore synthetic events
+        }
+        return;
+      }
+    }
+
     const pt = screenToWorld(e.clientX, e.clientY);
-    const visibleEls = scene.elements.filter((el) => !hiddenLayersSet.has(el.layerId ?? 2));
+    const visibleEls = scene.elements.filter(
+      (el) => !hiddenLayersSet.has(el.layerId ?? 2) && isOnActivePage(el)
+    );
 
     const orderedVisible = sortElementsForPaintOrder(visibleEls);
     const frontToBackVisible = [...orderedVisible].reverse();
@@ -2056,8 +2222,21 @@ export function ExcalidrawCanvas({
       }
     }
 
+    // Palm rejection: while pen is active in 'auto' mode, ignore stray touch contacts.
+    // In 'stylus' mode, single-finger touch smoothly pans instead of drawing.
+    const palmRejected = shouldRejectPalmTouch(
+      e.pointerType,
+      inputMode,
+      activePenPointerIdRef.current !== null
+    );
+    if (palmRejected && inputMode === 'auto') {
+      return;
+    }
+
     const activeTool: ExcaliTool =
-      e.button === 1 || spacePanning || effectiveReadOnly ? 'hand' : tool;
+      e.button === 1 || spacePanning || effectiveReadOnly || (palmRejected && inputMode === 'stylus')
+        ? 'hand'
+        : tool;
 
     try {
       (e.currentTarget as HTMLCanvasElement).setPointerCapture(e.pointerId);
@@ -2624,7 +2803,11 @@ export function ExcalidrawCanvas({
         activeTool === 's_curve' ||
         activeTool === 'step_line' ||
         isBrush
-          ? [{ x: 0, y: 0 }]
+          ? [
+              isBrush && (e.pointerType === 'pen' || (e.pressure > 0 && Math.abs(e.pressure - 0.5) > 0.01))
+                ? sanitizeExcaliPoint({ x: 0, y: 0, p: e.pressure, t: 0 })
+                : { x: 0, y: 0 },
+            ]
           : undefined,
       startArrowhead: activeTool === 'double_arrow' ? 'arrow' : 'none',
       endArrowhead: isArrowTool ? styleDefaults.endArrowhead : 'none',
@@ -2634,13 +2817,28 @@ export function ExcalidrawCanvas({
       tapeRevealed: false,
       layerId: activeLayer,
       blendMode: styleDefaults.blendMode,
+      ...(pageMode === 'paged' ? { pageId: activePageId } : {}),
     };
 
+    if (isBrush) {
+      strokeStartTimeRef.current = e.timeStamp || Date.now();
+    }
     setDraftElement(created);
     interactionRef.current = { mode: 'draw', startWorld: { x: sx, y: sy }, element: created };
   };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (e.pointerType === 'touch' && touchPointersRef.current.has(e.pointerId)) {
+      touchPointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (pinchRef.current && touchPointersRef.current.size >= 2) {
+        const pts2 = Array.from(touchPointersRef.current.values());
+        const midX = (pts2[0].x + pts2[1].x) / 2;
+        const midY = (pts2[0].y + pts2[1].y) / 2;
+        const dist = Math.hypot(pts2[1].x - pts2[0].x, pts2[1].y - pts2[0].y);
+        commitViewport(computePinchTransform(pinchRef.current, midX, midY, dist));
+        return;
+      }
+    }
     const pt = screenToWorld(e.clientX, e.clientY);
     if (tool === 'eraser' && !effectiveReadOnly) {
       setEraserHoverPt(pt);
@@ -2859,19 +3057,43 @@ export function ExcalidrawCanvas({
     if (inter.mode === 'draw') {
       const el = inter.element;
       if (el.type === 'freedraw') {
+        const nativeEvt = e.nativeEvent as PointerEvent & {
+          getCoalescedEvents?: () => PointerEvent[];
+        };
+        const coalesced =
+          typeof nativeEvt.getCoalescedEvents === 'function'
+            ? nativeEvt.getCoalescedEvents()
+            : null;
+        const samples = coalesced && coalesced.length > 0 ? coalesced : [e.nativeEvent];
         const prevPts = el.points || [{ x: 0, y: 0 }];
-        const last = prevPts[prevPts.length - 1];
-        const rawRelX = pt.x - el.x;
-        const rawRelY = pt.y - el.y;
+        let nextPts = prevPts;
+        let last = prevPts[prevPts.length - 1];
         const weight = stabilizer === 'weighted' ? 0.42 : stabilizer === 'basic' ? 0.68 : 1;
-        const relX = last.x + (rawRelX - last.x) * weight;
-        const relY = last.y + (rawRelY - last.y) * weight;
+        const t0 = strokeStartTimeRef.current || 0;
 
-        if (Math.hypot(relX - last.x, relY - last.y) >= 2.2) {
-          const updated: ExcaliElement = {
-            ...el,
-            points: [...prevPts, { x: relX, y: relY }],
-          };
+        for (const sample of samples) {
+          const sp = screenToWorld(sample.clientX, sample.clientY);
+          const rawRelX = sp.x - el.x;
+          const rawRelY = sp.y - el.y;
+          const relX = last.x + (rawRelX - last.x) * weight;
+          const relY = last.y + (rawRelY - last.y) * weight;
+          if (Math.hypot(relX - last.x, relY - last.y) >= 1.8) {
+            const hasPressure =
+              sample.pointerType === 'pen' ||
+              (sample.pressure > 0 && Math.abs(sample.pressure - 0.5) > 0.01);
+            const ptNext = sanitizeExcaliPoint({
+              x: relX,
+              y: relY,
+              ...(hasPressure ? { p: sample.pressure } : {}),
+              t: Math.max(0, (sample.timeStamp || Date.now()) - t0),
+            });
+            if (nextPts === prevPts) nextPts = [...prevPts];
+            nextPts.push(ptNext);
+            last = ptNext;
+          }
+        }
+        if (nextPts !== prevPts) {
+          const updated: ExcaliElement = { ...el, points: nextPts };
           inter.element = updated;
           setDraftElement(updated);
         }
@@ -2976,6 +3198,15 @@ export function ExcalidrawCanvas({
   const handlePointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
     clearLongPressTimer();
     smartAlignRef.current = null;
+    if (e.pointerType === 'pen' && activePenPointerIdRef.current === e.pointerId) {
+      activePenPointerIdRef.current = null;
+    }
+    if (e.pointerType === 'touch') {
+      touchPointersRef.current.delete(e.pointerId);
+      if (touchPointersRef.current.size < 2) {
+        pinchRef.current = null;
+      }
+    }
     const inter = interactionRef.current;
     interactionRef.current = null;
     if (!inter) return;
@@ -3112,10 +3343,14 @@ export function ExcalidrawCanvas({
           y: b.minY,
           width: b.w,
           height: b.h,
-          points: el.points.map((p) => ({
-            x: el.x + p.x - b.minX,
-            y: el.y + p.y - b.minY,
-          })),
+          points: el.points.map((p) =>
+            sanitizeExcaliPoint({
+              x: el.x + p.x - b.minX,
+              y: el.y + p.y - b.minY,
+              ...(typeof p.p === 'number' ? { p: p.p } : {}),
+              ...(typeof p.t === 'number' ? { t: p.t } : {}),
+            })
+          ),
         };
       } else if (el.type === 'arrow' && el.points && el.points.length >= 2) {
         const endPt = {
@@ -3799,10 +4034,16 @@ export function ExcalidrawCanvas({
       return;
     }
     if (e.key === 'Escape') {
-      setSelectedIds([]);
-      setOpenMenu(null);
-      setSearchOpen(false);
-      setTool('select');
+      if (openMenu || searchOpen || selectedIds.length > 0) {
+        setSelectedIds([]);
+        setOpenMenu(null);
+        setSearchOpen(false);
+        setTool('select');
+      } else if (fullscreen) {
+        exitFullscreen();
+      } else {
+        setTool('select');
+      }
       return;
     }
 
@@ -4185,6 +4426,7 @@ export function ExcalidrawCanvas({
   const boardUi = (
     <div
       tabIndex={0}
+      data-excalidraw="true"
       data-no-drawer-swipe={effectiveReadOnly && !fullscreen ? undefined : 'true'}
       onKeyDown={handleContainerKeyDown}
       onKeyUp={(e) => {
@@ -4532,7 +4774,7 @@ export function ExcalidrawCanvas({
 
             <button
               type="button"
-              onClick={() => setFullscreen((v) => !v)}
+              onClick={() => (fullscreen ? exitFullscreen() : setFullscreen(true))}
               title={fullscreen ? 'Exit Fullscreen' : 'Fullscreen Jeevan Draw'}
               aria-label={fullscreen ? 'Exit Fullscreen' : 'Fullscreen Jeevan Draw'}
               className="w-7 h-7 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 flex items-center justify-center"
@@ -4574,10 +4816,19 @@ export function ExcalidrawCanvas({
           onPointerDown={handlePointerDown}
           onPointerMove={handlePointerMove}
           onPointerUp={handlePointerUp}
-          onPointerCancel={() => {
+          onPointerCancel={(e) => {
             clearLongPressTimer();
             smartAlignRef.current = null;
             interactionRef.current = null;
+            if (e.pointerType === 'pen' && activePenPointerIdRef.current === e.pointerId) {
+              activePenPointerIdRef.current = null;
+            }
+            if (e.pointerType === 'touch') {
+              touchPointersRef.current.delete(e.pointerId);
+              if (touchPointersRef.current.size < 2) {
+                pinchRef.current = null;
+              }
+            }
           }}
           onPointerLeave={() => {
             clearLongPressTimer();
@@ -7511,7 +7762,104 @@ export function ExcalidrawCanvas({
                   <option value="isometric">Isometric 3D</option>
                   <option value="cornell">Cornell Study</option>
                   <option value="perspective">1-Pt Perspective</option>
+                  {EXTENDED_PAPER_OPTIONS.map((opt) => (
+                    <option key={opt.id} value={opt.id}>
+                      {opt.label}
+                    </option>
+                  ))}
                 </select>
+              </div>
+
+              {/* INK-1: Canvas Mode, Page Size, Input Mode & Minimap */}
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[9.5px] font-bold uppercase tracking-wider text-slate-500 shrink-0">
+                  Canvas
+                </span>
+                <div className="flex items-center gap-1">
+                  {(['infinite', 'paged'] as ExcaliPageMode[]).map((m) => (
+                    <button
+                      key={m}
+                      type="button"
+                      onClick={() =>
+                        commitScene({
+                          pageMode: m,
+                          ...(m === 'paged' && (!scene.pages || scene.pages.length === 0)
+                            ? {
+                                pages: [{ id: 'page_1', label: 'Page 1', paperPattern, pageSize }],
+                                activePageId: 'page_1',
+                              }
+                            : {}),
+                        })
+                      }
+                      className={`h-6 px-2 rounded-md text-[10px] font-semibold capitalize ${
+                        pageMode === m
+                          ? 'bg-indigo-600 text-white'
+                          : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
+                      }`}
+                    >
+                      {m}
+                    </button>
+                  ))}
+                  {pageMode === 'paged' && (
+                    <select
+                      aria-label="Page size"
+                      value={pageSize}
+                      onChange={(e) => commitScene({ pageSize: e.target.value as ExcaliPageSize })}
+                      className="h-6 px-1.5 rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-[10px] font-semibold"
+                    >
+                      {(Object.keys(PAGE_SIZE_PX) as ExcaliPageSize[]).map((sz) => (
+                        <option key={sz} value={sz}>
+                          {PAGE_SIZE_PX[sz].label}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[9.5px] font-bold uppercase tracking-wider text-slate-500 shrink-0">
+                  Input
+                </span>
+                <div className="flex items-center gap-1">
+                  {(
+                    [
+                      { id: 'auto', label: 'Auto' },
+                      { id: 'stylus', label: 'Pen Only' },
+                      { id: 'touch', label: 'Finger' },
+                    ] as Array<{ id: ExcaliInputMode; label: string }>
+                  ).map((mode) => (
+                    <button
+                      key={mode.id}
+                      type="button"
+                      onClick={() => commitScene({ inputMode: mode.id }, false)}
+                      className={`h-6 px-2 rounded-md text-[10px] font-semibold ${
+                        inputMode === mode.id
+                          ? 'bg-indigo-600 text-white'
+                          : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
+                      }`}
+                    >
+                      {mode.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[9.5px] font-bold uppercase tracking-wider text-slate-500 shrink-0">
+                  Minimap
+                </span>
+                <button
+                  type="button"
+                  onClick={() => commitScene({ minimapOpen: !minimapOpen }, false)}
+                  className={`h-6 px-2 rounded-md text-[10px] font-semibold ${
+                    minimapOpen
+                      ? 'bg-indigo-600 text-white'
+                      : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
+                  }`}
+                >
+                  {minimapOpen ? 'On' : 'Off'}
+                </button>
               </div>
 
               {/* Tracing Reference Photo */}
@@ -8019,6 +8367,119 @@ export function ExcalidrawCanvas({
             <Eye className="w-3.5 h-3.5" />
             <span>Exit Zen</span>
           </button>
+        )}
+
+        {/* INK-1: Paged mode page thumbnails/switcher strip */}
+        {pageMode === 'paged' && !zenMode && (
+          <div className="absolute bottom-2 left-2 z-20 flex items-center gap-1 max-w-[calc(100%-148px)] overflow-x-auto px-1.5 py-1 rounded-xl border border-slate-200/90 dark:border-slate-700/90 bg-white/95 dark:bg-slate-900/95 shadow-md">
+            {scenePages.map((pg, idx) => (
+              <button
+                key={pg.id}
+                type="button"
+                onClick={() =>
+                  commitScene(
+                    {
+                      activePageId: pg.id,
+                      paperPattern: pg.paperPattern ?? paperPattern,
+                    },
+                    false
+                  )
+                }
+                className={`min-h-[32px] px-2 rounded-lg text-[10px] font-semibold shrink-0 border transition-colors ${
+                  pg.id === activePageId
+                    ? 'border-indigo-500 bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300'
+                    : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
+                }`}
+              >
+                {pg.label || `Page ${idx + 1}`}
+              </button>
+            ))}
+            {!effectiveReadOnly && (
+              <button
+                type="button"
+                onClick={() => {
+                  const nextIdx = scenePages.length + 1;
+                  const newPg: ExcaliPageMeta = {
+                    id: `page_${Date.now().toString(36)}`,
+                    label: `Page ${nextIdx}`,
+                    paperPattern,
+                    pageSize,
+                  };
+                  commitScene({
+                    pages: [...scenePages, newPg],
+                    activePageId: newPg.id,
+                  });
+                }}
+                title="Add Page"
+                aria-label="Add Page"
+                className="min-h-[32px] min-w-[32px] rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 flex items-center justify-center shrink-0"
+              >
+                <Plus className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
+        )}
+
+        {/* INK-1: Optional interactive Canvas minimap */}
+        {minimapOpen && !zenMode && (
+          <div className="absolute bottom-2 right-2 z-20 rounded-xl border border-slate-200/90 dark:border-slate-700/90 bg-white/95 dark:bg-slate-900/95 shadow-lg p-1 overflow-hidden">
+            <canvas
+              ref={minimapCanvasRef}
+              width={128}
+              height={88}
+              className="block w-[128px] h-[88px] rounded-lg cursor-pointer touch-none"
+              onPointerDown={(e) => {
+                minimapDraggingRef.current = true;
+                const cvs = minimapCanvasRef.current;
+                const wrap = wrapperRef.current;
+                if (!cvs || !wrap) return;
+                const rect = cvs.getBoundingClientRect();
+                const geo = computeMinimapGeometry(
+                  scene.elements.filter((el) => isOnActivePage(el)),
+                  scene.viewport,
+                  wrap.clientWidth || 600,
+                  wrap.clientHeight || 420,
+                  128,
+                  88
+                );
+                const wx = geo.worldMinX + (e.clientX - rect.left - geo.offsetX) / geo.scale;
+                const wy = geo.worldMinY + (e.clientY - rect.top - geo.offsetY) / geo.scale;
+                commitViewport({
+                  ...scene.viewport,
+                  x: Math.round((wrap.clientWidth || 600) / 2 - wx * scene.viewport.zoom),
+                  y: Math.round((wrap.clientHeight || 420) / 2 - wy * scene.viewport.zoom),
+                });
+              }}
+              onPointerMove={(e) => {
+                if (!minimapDraggingRef.current) return;
+                const cvs = minimapCanvasRef.current;
+                const wrap = wrapperRef.current;
+                if (!cvs || !wrap) return;
+                const rect = cvs.getBoundingClientRect();
+                const geo = computeMinimapGeometry(
+                  scene.elements.filter((el) => isOnActivePage(el)),
+                  scene.viewport,
+                  wrap.clientWidth || 600,
+                  wrap.clientHeight || 420,
+                  128,
+                  88
+                );
+                const wx = geo.worldMinX + (e.clientX - rect.left - geo.offsetX) / geo.scale;
+                const wy = geo.worldMinY + (e.clientY - rect.top - geo.offsetY) / geo.scale;
+                commitViewport({
+                  ...scene.viewport,
+                  x: Math.round((wrap.clientWidth || 600) / 2 - wx * scene.viewport.zoom),
+                  y: Math.round((wrap.clientHeight || 420) / 2 - wy * scene.viewport.zoom),
+                });
+              }}
+              onPointerUp={() => {
+                minimapDraggingRef.current = false;
+              }}
+              onPointerCancel={() => {
+                minimapDraggingRef.current = false;
+              }}
+            />
+          </div>
         )}
 
         {toastMsg && (

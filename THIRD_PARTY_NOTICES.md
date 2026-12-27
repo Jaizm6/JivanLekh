@@ -6,7 +6,7 @@ This document lists the third-party production dependencies bundled with **Jivan
 - **Compound-license notice (`pako`):** `pako` is licensed under `(MIT AND Zlib)`. Both the MIT and Zlib license notices and disclaimers apply and are included below.
 - **Self-hosted fonts (`@fontsource/*`):** Bundled under the **SIL Open Font License 1.1 (OFL-1.1)**; font copyright notices and license texts are retained below.
 
-Total third-party production packages: **32**
+Total third-party production packages: **33**
 
 | Package | Version | Direct | License | Copyright Holder |
 | --- | --- | --- | --- | --- |
@@ -30,6 +30,7 @@ Total third-party production packages: **32**
 | `lucide-react` | 0.546.0 | Yes | ISC | Copyright (c) for portions of Lucide are held by Cole Bemis 2013-2023 as part of Feather (MIT). All other copyright (c) for Lucide are held by Lucide Contributors 2025.; Copyright (c) 2013-2023 Cole Bemis |
 | `pako` | 1.0.11 | No | (MIT AND Zlib) | Copyright (C) 2014-2017 by Vitaly Puzrin and Andrei Tuputcyn |
 | `path-data-parser` | 0.1.0 | No | MIT | Copyright (c) 2020 Preet Shihn |
+| `perfect-freehand` | 1.2.3 | Yes | MIT | Copyright (c) 2021 Stephen Ruiz Ltd |
 | `points-on-curve` | 0.2.0 | No | MIT | Copyright (c) 2020 Preet Shihn |
 | `points-on-path` | 0.2.1 | No | MIT | Copyright (c) 2020 Preet |
 | `process-nextick-args` | 2.0.1 | No | MIT | See package repository / license file |
@@ -1967,4 +1968,29 @@ HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
 WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
 FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
 OTHER DEALINGS IN THE SOFTWARE.
+```
+### perfect-freehand@1.2.3 (MIT)
+
+```text
+MIT License
+
+Copyright (c) 2021 Stephen Ruiz Ltd
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
 ```

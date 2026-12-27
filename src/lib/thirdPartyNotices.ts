@@ -180,6 +180,14 @@ export const THIRD_PARTY_NOTICES: ThirdPartyNoticeEntry[] = [
     "direct": false
   },
   {
+    "name": "perfect-freehand",
+    "version": "1.2.3",
+    "license": "MIT",
+    "copyright": "Copyright (c) 2021 Stephen Ruiz Ltd",
+    "repository": "https://github.com/steveruizok/perfect-freehand",
+    "direct": true
+  },
+  {
     "name": "points-on-curve",
     "version": "0.2.0",
     "license": "MIT",

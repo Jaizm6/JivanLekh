@@ -142,7 +142,23 @@ export type ExcaliPaperKind =
   | 'ruled'
   | 'isometric'
   | 'cornell'
-  | 'perspective';
+  | 'perspective'
+  | 'planner_daily'
+  | 'planner_weekly'
+  | 'meeting'
+  | 'music';
+
+export type ExcaliPageMode = 'infinite' | 'paged';
+export type ExcaliPageSize = 'a4' | 'a5' | 'letter' | 'square';
+export type ExcaliInputMode = 'auto' | 'stylus' | 'touch';
+
+export interface ExcaliPageMeta {
+  id: string;
+  label?: string;
+  paperPattern?: ExcaliPaperKind;
+  pageSize?: ExcaliPageSize;
+  backgroundColor?: string;
+}
 
 export type ExcaliStabilizerLevel = 'off' | 'basic' | 'weighted';
 
@@ -192,6 +208,10 @@ export type ExcaliArrowhead = 'none' | 'arrow' | 'triangle' | 'dot' | 'bar';
 export interface ExcaliPoint {
   x: number;
   y: number;
+  /** Optional normalized pointer pressure in [0, 1] (INK-1). */
+  p?: number;
+  /** Optional relative stroke timestamp in ms (INK-1). */
+  t?: number;
 }
 
 export interface ExcaliElement {
@@ -250,6 +270,11 @@ export interface ExcaliElement {
   linkSpeed?: string;
   fromPort?: string;
   toPort?: string;
+  // INK-1 additive metadata (strictly optional so legacy notes load identically)
+  pageId?: string;
+  audioId?: string;
+  audioOffsetMs?: number;
+  ocrText?: string;
 }
 
 export interface ExcaliScene {
@@ -264,6 +289,13 @@ export interface ExcaliScene {
   hiddenLayers?: number[];
   viewBgImage?: string;
   viewBgOpacity?: number;
+  // INK-1 additive scene fields
+  pageMode?: ExcaliPageMode;
+  pageSize?: ExcaliPageSize;
+  pages?: ExcaliPageMeta[];
+  activePageId?: string;
+  minimapOpen?: boolean;
+  inputMode?: ExcaliInputMode;
   elements: ExcaliElement[];
 }
 
@@ -1152,7 +1184,13 @@ export function sanitizeExcaliScene(raw: unknown, fallbackTitle = 'Jeevan Draw')
     'isometric',
     'cornell',
     'perspective',
+    'planner_daily',
+    'planner_weekly',
+    'meeting',
+    'music',
   ]);
+  const validPageSizes = new Set<ExcaliPageSize>(['a4', 'a5', 'letter', 'square']);
+  const validInputModes = new Set<ExcaliInputMode>(['auto', 'stylus', 'touch']);
 
   const elements: ExcaliElement[] = Array.isArray(obj.elements)
     ? obj.elements
@@ -1191,7 +1229,16 @@ export function sanitizeExcaliScene(raw: unknown, fallbackTitle = 'Jeevan Draw')
           points: Array.isArray(el.points)
             ? el.points
                 .filter((p) => p && Number.isFinite(Number(p.x)) && Number.isFinite(Number(p.y)))
-                .map((p) => ({ x: Number(p.x), y: Number(p.y) }))
+                .map((p) => {
+                  const pt: ExcaliPoint = { x: Number(p.x), y: Number(p.y) };
+                  if (Number.isFinite(Number(p.p))) {
+                    pt.p = Math.max(0, Math.min(1, Number(p.p)));
+                  }
+                  if (Number.isFinite(Number(p.t)) && Number(p.t) >= 0) {
+                    pt.t = Number(p.t);
+                  }
+                  return pt;
+                })
             : undefined,
           startArrowhead: el.startArrowhead ?? 'none',
           endArrowhead: el.endArrowhead ?? (el.type === 'arrow' ? 'arrow' : 'none'),
@@ -1245,6 +1292,12 @@ export function sanitizeExcaliScene(raw: unknown, fallbackTitle = 'Jeevan Draw')
           linkSpeed: typeof el.linkSpeed === 'string' ? el.linkSpeed : undefined,
           fromPort: typeof el.fromPort === 'string' ? el.fromPort : undefined,
           toPort: typeof el.toPort === 'string' ? el.toPort : undefined,
+          ...(typeof el.pageId === 'string' && el.pageId ? { pageId: el.pageId } : {}),
+          ...(typeof el.audioId === 'string' && el.audioId ? { audioId: el.audioId } : {}),
+          ...(Number.isFinite(Number(el.audioOffsetMs)) && Number(el.audioOffsetMs) >= 0
+            ? { audioOffsetMs: Number(el.audioOffsetMs) }
+            : {}),
+          ...(typeof el.ocrText === 'string' ? { ocrText: el.ocrText } : {}),
         }))
     : fallback.elements;
 
@@ -1254,6 +1307,21 @@ export function sanitizeExcaliScene(raw: unknown, fallbackTitle = 'Jeevan Draw')
     rawTitle && rawTitle !== 'Visual Studio' && rawTitle !== 'ExcaliSelf Whiteboard'
       ? rawTitle
       : fallbackTitle;
+
+  const sanitizedPages: ExcaliPageMeta[] | undefined = Array.isArray(obj.pages)
+    ? obj.pages
+        .filter((pg): pg is ExcaliPageMeta => Boolean(pg && typeof pg === 'object' && typeof pg.id === 'string' && pg.id))
+        .map((pg, idx) => ({
+          id: pg.id,
+          label: typeof pg.label === 'string' && pg.label ? pg.label : `Page ${idx + 1}`,
+          paperPattern:
+            pg.paperPattern && validPapers.has(pg.paperPattern) ? pg.paperPattern : undefined,
+          pageSize:
+            pg.pageSize && validPageSizes.has(pg.pageSize) ? pg.pageSize : undefined,
+          backgroundColor:
+            typeof pg.backgroundColor === 'string' ? pg.backgroundColor : undefined,
+        }))
+    : undefined;
 
   return {
     title: cleanTitle,
@@ -1285,6 +1353,14 @@ export function sanitizeExcaliScene(raw: unknown, fallbackTitle = 'Jeevan Draw')
     viewBgOpacity: Number.isFinite(Number(obj.viewBgOpacity))
       ? Math.max(0.05, Math.min(1, Number(obj.viewBgOpacity)))
       : 0.4,
+    ...(obj.pageMode === 'paged' || obj.pageMode === 'infinite' ? { pageMode: obj.pageMode } : {}),
+    ...(obj.pageSize && validPageSizes.has(obj.pageSize) ? { pageSize: obj.pageSize } : {}),
+    ...(sanitizedPages && sanitizedPages.length > 0 ? { pages: sanitizedPages } : {}),
+    ...(typeof obj.activePageId === 'string' && obj.activePageId
+      ? { activePageId: obj.activePageId }
+      : {}),
+    ...(typeof obj.minimapOpen === 'boolean' ? { minimapOpen: obj.minimapOpen } : {}),
+    ...(obj.inputMode && validInputModes.has(obj.inputMode) ? { inputMode: obj.inputMode } : {}),
     elements,
   };
 }

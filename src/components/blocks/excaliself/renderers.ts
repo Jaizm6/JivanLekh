@@ -6,6 +6,13 @@ import type {
   ExcaliPaperKind,
 } from './types';
 import { DEFAULT_CHART_DATA, NETWORK_CABLE_META, NETWORK_DEVICE_META } from './types';
+import {
+  buildInkStrokeOutline,
+  drawExtendedPaperTemplate,
+  isExtendedPaperTemplate,
+  isInkOutlineBrush,
+  traceInkOutlineOnCanvas,
+} from './inkEngine';
 
 export function getFontCss(family: ExcaliFontFamily = 'hand', size = 16): string {
   if (family === 'mono') {
@@ -336,6 +343,8 @@ export function drawPaperPattern(
       ctx.lineTo(vx + Math.cos(a) * Math.max(width, height), vy + Math.sin(a) * Math.max(width, height));
     }
     ctx.stroke();
+  } else if (isExtendedPaperTemplate(pattern)) {
+    drawExtendedPaperTemplate(ctx, pattern, width, height, vpX, vpY, zoom, isDarkBoard);
   }
 
   ctx.restore();
@@ -434,6 +443,24 @@ export function drawFreedrawBrush(
     ctx.stroke();
     ctx.restore();
     return;
+  }
+
+  // INK-1: Smooth variable-width outlines via perfect-freehand (uses real pressure when present, velocity simulation otherwise).
+  if (
+    isInkOutlineBrush(brush) &&
+    pts.length >= 2 &&
+    el.strokeStyle !== 'dashed' &&
+    el.strokeStyle !== 'dotted'
+  ) {
+    const outline = buildInkStrokeOutline(pts, el.strokeWidth, brush);
+    if (outline.length >= 2) {
+      ctx.globalAlpha = brush === 'ballpoint' ? baseAlpha * 0.92 : baseAlpha;
+      ctx.fillStyle = stroke;
+      traceInkOutlineOnCanvas(ctx, outline, el.x, el.y);
+      ctx.fill();
+      ctx.restore();
+      return;
+    }
   }
 
   if (brush === 'pen_fine') {
