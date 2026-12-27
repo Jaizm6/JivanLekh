@@ -928,17 +928,21 @@ export function drawFreedrawBrush(
   if (brush === 'calligraphy') {
     ctx.fillStyle = stroke;
     ctx.globalAlpha = baseAlpha;
-    const nib = Math.max(3, el.strokeWidth * 1.6);
+    const baseNib = Math.max(3, el.strokeWidth * 1.6);
     for (let i = 1; i < pts.length; i++) {
       const x0 = el.x + pts[i - 1].x;
       const y0 = el.y + pts[i - 1].y;
       const x1 = el.x + pts[i].x;
       const y1 = el.y + pts[i].y;
+      const p0 = typeof pts[i - 1].p === 'number' ? 0.65 + pts[i - 1].p! * 0.75 : 1;
+      const p1 = typeof pts[i].p === 'number' ? 0.65 + pts[i].p! * 0.75 : 1;
+      const nib0 = baseNib * p0;
+      const nib1 = baseNib * p1;
       ctx.beginPath();
-      ctx.moveTo(x0 - nib, y0 - nib * 0.55);
-      ctx.lineTo(x0 + nib, y0 + nib * 0.55);
-      ctx.lineTo(x1 + nib, y1 + nib * 0.55);
-      ctx.lineTo(x1 - nib, y1 - nib * 0.55);
+      ctx.moveTo(x0 - nib0, y0 - nib0 * 0.55);
+      ctx.lineTo(x0 + nib0, y0 + nib0 * 0.55);
+      ctx.lineTo(x1 + nib1, y1 + nib1 * 0.55);
+      ctx.lineTo(x1 - nib1, y1 - nib1 * 0.55);
       ctx.closePath();
       ctx.fill();
     }

@@ -1,0 +1,736 @@
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { Check, GripHorizontal, GripVertical, Plus, Star, Trash2, X } from 'lucide-react';
+import { CustomColorCodeButton } from '../../ui/CustomColorCodeButton';
+import { MAX_INK_MM, MIN_INK_MM, clampInkMm } from './inkEngine';
+import {
+  MAX_FAVORITE_PENS,
+  PEN_BOX_TOOLS,
+  addFavoritePen,
+  getNearestEdgeForCorner,
+  getPenBoxToolMeta,
+  removeFavoritePen,
+  resolvePenBoxDropTarget,
+  type FavoritePen,
+  type InkBoxPreferences,
+  type PenBoxCorner,
+  type PenBoxDockEdge,
+  type PenBoxToolId,
+  type PerToolBrushSettings,
+} from './penBoxConfig';
+import { PenBoxToolSvg } from './PenBoxIcons';
+import type { ExcaliTool } from './types';
+
+interface FloatingPenBoxProps {
+  activeTool: ExcaliTool;
+  prefs: InkBoxPreferences;
+  popoverOpen: boolean;
+  onChangePopoverOpen: (open: boolean) => void;
+  onChangePrefs: (next: InkBoxPreferences) => void;
+  onSelectPenTool: (toolId: PenBoxToolId, settings: PerToolBrushSettings, isSecondTap: boolean) => void;
+  containerRef: React.RefObject<HTMLDivElement | null>;
+  onToast?: (msg: string) => void;
+}
+
+export function FloatingPenBox({
+  activeTool,
+  prefs,
+  popoverOpen,
+  onChangePopoverOpen,
+  onChangePrefs,
+  onSelectPenTool,
+  containerRef,
+  onToast,
+}: FloatingPenBoxProps) {
+  const [dragOffset, setDragOffset] = useState<{ x: number; y: number } | null>(null);
+  const [isDragging, setIsDragging] = useState(false);
+  const dragStartRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startY: number;
+    moved: boolean;
+  } | null>(null);
+  const lastTapRef = useRef<number>(0);
+  const [viewportTick, setViewportTick] = useState(0);
+
+  // Re-clamp safely on rotate / resize
+  useEffect(() => {
+    const bump = () => setViewportTick((v) => v + 1);
+    window.addEventListener('resize', bump);
+    window.addEventListener('orientationchange', bump);
+    return () => {
+      window.removeEventListener('resize', bump);
+      window.removeEventListener('orientationchange', bump);
+    };
+  }, []);
+
+  const activeBoxToolId: PenBoxToolId = PEN_BOX_TOOLS.some((t) => t.id === activeTool)
+    ? (activeTool as PenBoxToolId)
+    : prefs.activeToolId;
+  const activeMeta = getPenBoxToolMeta(activeBoxToolId);
+  const activeSettings = prefs.perTool[activeBoxToolId];
+  const isVertical = !prefs.collapsedCorner && (prefs.dockEdge === 'left' || prefs.dockEdge === 'right');
+
+  const updateToolSettings = useCallback(
+    (toolId: PenBoxToolId, patch: Partial<PerToolBrushSettings>) => {
+      const prev = prefs.perTool[toolId];
+      const nextTool: PerToolBrushSettings = {
+        ...prev,
+        ...patch,
+      };
+      const nextPrefs: InkBoxPreferences = {
+        ...prefs,
+        activeToolId: toolId,
+        perTool: {
+          ...prefs.perTool,
+          [toolId]: nextTool,
+        },
+      };
+      onChangePrefs(nextPrefs);
+      onSelectPenTool(toolId, nextTool, false);
+    },
+    [prefs, onChangePrefs, onSelectPenTool]
+  );
+
+  const handleDockPointerDown = (e: React.PointerEvent<HTMLElement>) => {
+    e.stopPropagation();
+    dragStartRef.current = {
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      startY: e.clientY,
+      moved: false,
+    };
+    setIsDragging(true);
+    setDragOffset({ x: 0, y: 0 });
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // ignore synthetic events
+    }
+  };
+
+  const handleDockPointerMove = (e: React.PointerEvent<HTMLElement>) => {
+    const start = dragStartRef.current;
+    if (!start || start.pointerId !== e.pointerId) return;
+    const dx = e.clientX - start.startX;
+    const dy = e.clientY - start.startY;
+    if (Math.hypot(dx, dy) > 8) {
+      start.moved = true;
+    }
+    setDragOffset({ x: dx, y: dy });
+  };
+
+  const handleDockPointerUp = (e: React.PointerEvent<HTMLElement>) => {
+    const start = dragStartRef.current;
+    if (!start || start.pointerId !== e.pointerId) return;
+    dragStartRef.current = null;
+    setIsDragging(false);
+    setDragOffset(null);
+
+    if (!start.moved) {
+      // Double-tap on collapsed corner expands back to nearest edge middle
+      if (prefs.collapsedCorner) {
+        const now = Date.now();
+        if (now - lastTapRef.current < 360) {
+          lastTapRef.current = 0;
+          onChangePrefs({
+            ...prefs,
+            dockEdge: getNearestEdgeForCorner(prefs.collapsedCorner),
+            collapsedCorner: null,
+          });
+        } else {
+          lastTapRef.current = now;
+        }
+      }
+      return;
+    }
+
+    const rect = containerRef.current?.getBoundingClientRect();
+    if (!rect || rect.width <= 0 || rect.height <= 0) return;
+    const dropX = e.clientX - rect.left;
+    const dropY = e.clientY - rect.top;
+    const snapped = resolvePenBoxDropTarget(dropX, dropY, rect.width, rect.height);
+    if (snapped.collapsedCorner) {
+      onChangePopoverOpen(false);
+    }
+    onChangePrefs({
+      ...prefs,
+      dockEdge: snapped.dockEdge,
+      collapsedCorner: snapped.collapsedCorner,
+    });
+  };
+
+  const handleExpandFromCorner = () => {
+    if (!prefs.collapsedCorner) return;
+    onChangePrefs({
+      ...prefs,
+      dockEdge: getNearestEdgeForCorner(prefs.collapsedCorner),
+      collapsedCorner: null,
+    });
+  };
+
+  const handleAddFavorite = () => {
+    if (!activeMeta.supportsColor) return;
+    const res = addFavoritePen(prefs.favorites, {
+      toolId: activeBoxToolId,
+      color: activeSettings.color,
+      widthMm: activeSettings.widthMm,
+      opacity: activeSettings.opacity,
+    });
+    if (res.limitReached) {
+      onToast?.(`Max ${MAX_FAVORITE_PENS} favourites reached`);
+      return;
+    }
+    if (!res.added) {
+      onToast?.('Already in favourites');
+      return;
+    }
+    onChangePrefs({ ...prefs, favorites: res.next });
+    onToast?.('Saved to favourites');
+  };
+
+  const handleApplyFavorite = (fav: FavoritePen) => {
+    const prev = prefs.perTool[fav.toolId];
+    const nextTool: PerToolBrushSettings = {
+      ...prev,
+      color: fav.color,
+      widthMm: fav.widthMm,
+      opacity: fav.opacity,
+    };
+    onChangePrefs({
+      ...prefs,
+      activeToolId: fav.toolId,
+      perTool: {
+        ...prefs.perTool,
+        [fav.toolId]: nextTool,
+      },
+    });
+    onSelectPenTool(fav.toolId, nextTool, false);
+  };
+
+  const handleRemoveFavorite = (id: string) => {
+    onChangePrefs({
+      ...prefs,
+      favorites: removeFavoritePen(prefs.favorites, id),
+    });
+  };
+
+  const activeMatchingFav = prefs.favorites.find(
+    (f) =>
+      f.toolId === activeBoxToolId &&
+      f.color.toLowerCase() === activeSettings.color.toLowerCase() &&
+      Math.abs(f.widthMm - activeSettings.widthMm) < 0.01 &&
+      f.opacity === activeSettings.opacity
+  );
+
+  // Position classes respecting canonical safe-area tokens
+  const getCornerStyle = (corner: PenBoxCorner): React.CSSProperties => {
+    const padX = 'max(0.5rem, var(--jl-safe-left, 0px))';
+    const padR = 'max(0.5rem, var(--jl-safe-right, 0px))';
+    const padT = 'max(4rem, var(--jl-safe-top, 0px))';
+    const padB = 'max(0.5rem, var(--jl-safe-bottom, 0px))';
+    switch (corner) {
+      case 'tl':
+        return { top: padT, left: padX };
+      case 'tr':
+        return { top: padT, right: padR };
+      case 'bl':
+        return { bottom: padB, left: padX };
+      case 'br':
+        return { bottom: padB, right: padR };
+    }
+  };
+
+  const getEdgeStyle = (edge: PenBoxDockEdge): React.CSSProperties => {
+    switch (edge) {
+      case 'bottom':
+        return {
+          bottom: 'max(0.5rem, var(--jl-safe-bottom, 0px))',
+          left: '50%',
+          transform: dragOffset
+            ? `translate3d(calc(-50% + ${dragOffset.x}px), ${dragOffset.y}px, 0)`
+            : 'translate3d(-50%, 0, 0)',
+          maxWidth: 'calc(100% - max(1rem, var(--jl-safe-left, 0px) + var(--jl-safe-right, 0px)))',
+        };
+      case 'top':
+        return {
+          top: 'max(4rem, var(--jl-safe-top, 0px))',
+          left: '50%',
+          transform: dragOffset
+            ? `translate3d(calc(-50% + ${dragOffset.x}px), ${dragOffset.y}px, 0)`
+            : 'translate3d(-50%, 0, 0)',
+          maxWidth: 'calc(100% - max(1rem, var(--jl-safe-left, 0px) + var(--jl-safe-right, 0px)))',
+        };
+      case 'left':
+        return {
+          left: 'max(0.5rem, var(--jl-safe-left, 0px))',
+          top: '50%',
+          transform: dragOffset
+            ? `translate3d(${dragOffset.x}px, calc(-50% + ${dragOffset.y}px), 0)`
+            : 'translate3d(0, -50%, 0)',
+          maxHeight: 'calc(100% - 5.5rem)',
+        };
+      case 'right':
+        return {
+          right: 'max(0.5rem, var(--jl-safe-right, 0px))',
+          top: '50%',
+          transform: dragOffset
+            ? `translate3d(${dragOffset.x}px, calc(-50% + ${dragOffset.y}px), 0)`
+            : 'translate3d(0, -50%, 0)',
+          maxHeight: 'calc(100% - 5.5rem)',
+        };
+    }
+  };
+
+  const getPopoverStyle = (): React.CSSProperties => {
+    const base: React.CSSProperties = {
+      width: 'min(292px, calc(100% - 1rem))',
+      maxHeight: 'calc(100% - 5.5rem)',
+    };
+    if (prefs.collapsedCorner) {
+      const isTop = prefs.collapsedCorner === 'tl' || prefs.collapsedCorner === 'tr';
+      const isLeft = prefs.collapsedCorner === 'tl' || prefs.collapsedCorner === 'bl';
+      return {
+        ...base,
+        ...(isTop ? { top: 'max(7.5rem, var(--jl-safe-top, 0px))' } : { bottom: 'max(4.5rem, var(--jl-safe-bottom, 0px))' }),
+        ...(isLeft ? { left: 'max(0.5rem, var(--jl-safe-left, 0px))' } : { right: 'max(0.5rem, var(--jl-safe-right, 0px))' }),
+      };
+    }
+    switch (prefs.dockEdge) {
+      case 'bottom':
+        return { ...base, bottom: 'max(4.85rem, calc(var(--jl-safe-bottom, 0px) + 4.35rem))', left: '50%', transform: 'translateX(-50%)' };
+      case 'top':
+        return { ...base, top: 'max(8.35rem, calc(var(--jl-safe-top, 0px) + 7.85rem))', left: '50%', transform: 'translateX(-50%)' };
+      case 'left':
+        return { ...base, left: 'max(4.6rem, calc(var(--jl-safe-left, 0px) + 4.1rem))', top: '50%', transform: 'translateY(-50%)' };
+      case 'right':
+        return { ...base, right: 'max(4.6rem, calc(var(--jl-safe-right, 0px) + 4.1rem))', top: '50%', transform: 'translateY(-50%)' };
+    }
+  };
+
+  // Raised direction follows dock edge so selected nib points inward toward the canvas
+  const getRaisedClass = (selected: boolean) => {
+    if (!selected) return '';
+    switch (prefs.dockEdge) {
+      case 'bottom':
+        return '-translate-y-2.5 scale-[1.07]';
+      case 'top':
+        return 'translate-y-2.5 scale-[1.07]';
+      case 'left':
+        return 'translate-x-2.5 scale-[1.07]';
+      case 'right':
+        return '-translate-x-2.5 scale-[1.07]';
+    }
+  };
+
+  // Ensure resize tick is used cleanly to keep React lint happy
+  void viewportTick;
+
+  return (
+    <>
+      {/* Anchored Per-Tool Brush Settings Popover */}
+      {popoverOpen && activeMeta.supportsColor && (
+        <div
+          data-excalidraw="true"
+          data-no-drawer-swipe="true"
+          data-testid="ink-brush-popover"
+          onPointerDown={(e) => e.stopPropagation()}
+          style={{
+            ...getPopoverStyle(),
+            backgroundColor: 'var(--jl-surface, #ffffff)',
+            borderColor: 'var(--jl-border, #cbd5e1)',
+            color: 'var(--jl-text, #0f172a)',
+          }}
+          className="absolute z-30 rounded-2xl border shadow-2xl p-3 space-y-2.5 overflow-y-auto no-scrollbar"
+        >
+          {/* Header */}
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <span
+                className="w-3 h-3 rounded-full border shrink-0"
+                style={{
+                  backgroundColor: activeSettings.color,
+                  borderColor: 'var(--jl-border, #94a3b8)',
+                }}
+              />
+              <span className="text-xs font-bold truncate">{activeMeta.label}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => onChangePopoverOpen(false)}
+              aria-label="Close brush settings"
+              className="min-w-[44px] min-h-[44px] -m-2 rounded-xl flex items-center justify-center opacity-70 hover:opacity-100"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+
+          {/* 10 Colours (2x5 grid) + Custom Colour Picker */}
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[10px] font-bold uppercase tracking-wider opacity-65">
+                Colours
+              </span>
+              <CustomColorCodeButton
+                size="sm"
+                value={activeSettings.color}
+                label={`${activeMeta.label} Colour`}
+                title="Custom colour picker"
+                onChange={(hex) => {
+                  const nextColors = [...activeSettings.colors];
+                  const idx = nextColors.findIndex(
+                    (c) => c.toLowerCase() === activeSettings.color.toLowerCase()
+                  );
+                  if (idx >= 0) nextColors[idx] = hex;
+                  updateToolSettings(activeBoxToolId, { color: hex, colors: nextColors });
+                }}
+              />
+            </div>
+            <div className="grid grid-cols-5 gap-1">
+              {activeSettings.colors.map((hex, idx) => {
+                const isSelected = hex.toLowerCase() === activeSettings.color.toLowerCase();
+                const isLight =
+                  hex.toLowerCase() === '#ffffff' ||
+                  hex.toLowerCase() === '#facc15' ||
+                  hex.toLowerCase() === '#fdfcf8';
+                return (
+                  <button
+                    key={`${hex}_${idx}`}
+                    type="button"
+                    aria-label={`Colour ${hex}`}
+                    aria-pressed={isSelected}
+                    onClick={() => updateToolSettings(activeBoxToolId, { color: hex })}
+                    className="min-w-[44px] min-h-[44px] rounded-xl flex items-center justify-center transition-transform active:scale-95"
+                  >
+                    <span
+                      className={`w-7 h-7 rounded-lg border flex items-center justify-center ${
+                        isSelected ? 'ring-2 ring-offset-1 ring-indigo-500' : ''
+                      }`}
+                      style={{
+                        backgroundColor: hex,
+                        borderColor: isLight ? '#94a3b8' : 'rgba(15,23,42,0.2)',
+                      }}
+                    >
+                      {isSelected && (
+                        <Check
+                          className="w-3.5 h-3.5 stroke-[3]"
+                          style={{ color: isLight ? '#0f172a' : '#ffffff' }}
+                        />
+                      )}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* 3 Thickness Presets */}
+          <div className="grid grid-cols-3 gap-1.5">
+            {activeSettings.presetsMm.map((presetMm, idx) => {
+              const pIdx = idx as 0 | 1 | 2;
+              const isPresetActive = activeSettings.activePreset === pIdx;
+              const previewPx = Math.max(1.2, Math.min(8, presetMm * 2.4));
+              return (
+                <button
+                  key={pIdx}
+                  type="button"
+                  aria-label={`Thickness preset ${presetMm.toFixed(1)} mm`}
+                  aria-pressed={isPresetActive}
+                  onClick={() =>
+                    updateToolSettings(activeBoxToolId, {
+                      activePreset: pIdx,
+                      widthMm: presetMm,
+                    })
+                  }
+                  style={{
+                    borderColor: isPresetActive
+                      ? 'var(--jl-primary, #4f46e5)'
+                      : 'var(--jl-border, #cbd5e1)',
+                  }}
+                  className="min-h-[44px] rounded-xl border flex flex-col items-center justify-center gap-0.5 transition-colors"
+                >
+                  <svg viewBox="0 0 24 24" className="w-5 h-5" aria-hidden="true">
+                    <line
+                      x1="5"
+                      y1="19"
+                      x2="19"
+                      y2="5"
+                      stroke={activeSettings.color}
+                      strokeWidth={previewPx}
+                      strokeLinecap="round"
+                    />
+                  </svg>
+                  <span className="text-[10px] font-mono tabular-nums font-semibold">
+                    {Number(presetMm.toFixed(1))}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* 0.2 – 3.0 mm Slider */}
+          <div className="space-y-1">
+            <div className="flex items-center justify-between text-[11px] font-semibold">
+              <span>Thickness</span>
+              <span className="font-mono tabular-nums">{activeSettings.widthMm.toFixed(1)} mm</span>
+            </div>
+            <input
+              type="range"
+              aria-label="Brush thickness in millimetres"
+              min={MIN_INK_MM}
+              max={MAX_INK_MM}
+              step={0.1}
+              value={activeSettings.widthMm}
+              onChange={(e) => {
+                const mm = clampInkMm(Number(e.target.value));
+                const nextPresets = [...activeSettings.presetsMm] as [number, number, number];
+                nextPresets[activeSettings.activePreset] = mm;
+                updateToolSettings(activeBoxToolId, {
+                  widthMm: mm,
+                  presetsMm: nextPresets,
+                });
+              }}
+              className="w-full h-8 accent-indigo-600 cursor-pointer"
+            />
+          </div>
+
+          {/* Opacity Slider */}
+          <div className="space-y-1">
+            <div className="flex items-center justify-between text-[11px] font-semibold">
+              <span>Opacity</span>
+              <span className="font-mono tabular-nums">{activeSettings.opacity}%</span>
+            </div>
+            <input
+              type="range"
+              aria-label="Brush opacity"
+              min={10}
+              max={100}
+              step={1}
+              value={activeSettings.opacity}
+              onChange={(e) =>
+                updateToolSettings(activeBoxToolId, {
+                  opacity: Math.max(10, Math.min(100, Number(e.target.value))),
+                })
+              }
+              className="w-full h-8 accent-indigo-600 cursor-pointer"
+            />
+          </div>
+
+          {/* Favourites (up to 20) */}
+          <div className="space-y-1.5 pt-1 border-t" style={{ borderColor: 'var(--jl-border, #e2e8f0)' }}>
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[10px] font-bold uppercase tracking-wider opacity-65 inline-flex items-center gap-1">
+                <Star className="w-3 h-3" />
+                <span>Favourites ({prefs.favorites.length}/{MAX_FAVORITE_PENS})</span>
+              </span>
+              <div className="flex items-center gap-1">
+                {activeMatchingFav && (
+                  <button
+                    type="button"
+                    onClick={() => handleRemoveFavorite(activeMatchingFav.id)}
+                    aria-label="Remove favourite pen"
+                    className="min-w-[44px] min-h-[44px] -my-2 rounded-xl flex items-center justify-center text-rose-500 hover:bg-rose-500/10"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={handleAddFavorite}
+                  disabled={prefs.favorites.length >= MAX_FAVORITE_PENS}
+                  aria-label="Save current pen to favourites"
+                  className="min-h-[44px] px-2.5 -my-2 rounded-xl text-[11px] font-bold inline-flex items-center gap-1 disabled:opacity-40"
+                  style={{ color: 'var(--jl-primary, #4f46e5)' }}
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Save</span>
+                </button>
+              </div>
+            </div>
+            {prefs.favorites.length > 0 && (
+              <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+                {prefs.favorites.map((fav) => {
+                  const favMeta = getPenBoxToolMeta(fav.toolId);
+                  const isFavCurrent = activeMatchingFav?.id === fav.id;
+                  return (
+                    <button
+                      key={fav.id}
+                      type="button"
+                      title={`${favMeta.label} ${fav.widthMm.toFixed(1)} mm`}
+                      onClick={() => handleApplyFavorite(fav)}
+                      style={{
+                        borderColor: isFavCurrent
+                          ? 'var(--jl-primary, #4f46e5)'
+                          : 'var(--jl-border, #cbd5e1)',
+                      }}
+                      className="min-w-[44px] min-h-[44px] px-2 rounded-xl border shrink-0 flex flex-col items-center justify-center gap-0.5"
+                    >
+                      <span
+                        className="w-3.5 h-3.5 rounded-full border"
+                        style={{
+                          backgroundColor: fav.color,
+                          borderColor: 'var(--jl-border, #94a3b8)',
+                        }}
+                      />
+                      <span className="text-[9px] font-mono tabular-nums leading-none">
+                        {fav.widthMm.toFixed(1)}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Movable Pen Box — Collapsed Corner Pill */}
+      {prefs.collapsedCorner ? (
+        <div
+          data-excalidraw="true"
+          data-no-drawer-swipe="true"
+          data-testid="floating-pen-box"
+          data-collapsed-corner={prefs.collapsedCorner}
+          onPointerDown={handleDockPointerDown}
+          onPointerMove={handleDockPointerMove}
+          onPointerUp={handleDockPointerUp}
+          onPointerCancel={handleDockPointerUp}
+          onDoubleClick={handleExpandFromCorner}
+          style={{
+            ...getCornerStyle(prefs.collapsedCorner),
+            transform: dragOffset ? `translate3d(${dragOffset.x}px, ${dragOffset.y}px, 0)` : undefined,
+            backgroundColor: 'var(--jl-surface, #ffffff)',
+            borderColor: 'var(--jl-border, #cbd5e1)',
+            color: 'var(--jl-text, #0f172a)',
+          }}
+          title="Drag to move · Double-tap to expand Pen Box"
+          aria-label="Collapsed Pen Box (double-tap to expand)"
+          className={`absolute z-20 rounded-full border shadow-xl px-2 py-1 flex items-center gap-1.5 touch-none select-none cursor-grab active:cursor-grabbing ${
+            isDragging ? 'opacity-90' : ''
+          }`}
+        >
+          <PenBoxToolSvg toolId={activeBoxToolId} color={activeSettings.color} className="w-5 h-7" />
+          <div className="flex flex-col items-center leading-none pr-1">
+            <span
+              className="w-2.5 h-2.5 rounded-full border mb-0.5"
+              style={{
+                backgroundColor: activeSettings.color,
+                borderColor: 'var(--jl-border, #94a3b8)',
+              }}
+            />
+            <span className="text-[9.5px] font-mono tabular-nums font-bold">
+              {activeSettings.widthMm.toFixed(1)}
+            </span>
+          </div>
+        </div>
+      ) : (
+        /* Movable Pen Box — Expanded Edge Pill */
+        <div
+          data-excalidraw="true"
+          data-no-drawer-swipe="true"
+          data-testid="floating-pen-box"
+          data-dock-edge={prefs.dockEdge}
+          style={{
+            ...getEdgeStyle(prefs.dockEdge),
+            backgroundColor: 'var(--jl-surface, #ffffff)',
+            borderColor: 'var(--jl-border, #cbd5e1)',
+            color: 'var(--jl-text, #0f172a)',
+          }}
+          className={`absolute z-20 rounded-2xl border shadow-2xl flex items-center touch-none select-none ${
+            isVertical
+              ? 'flex-col py-1 px-0.5 overflow-y-auto no-scrollbar'
+              : 'flex-row px-1 py-0.5 overflow-x-auto no-scrollbar'
+          } ${isDragging ? 'opacity-90' : ''}`}
+        >
+          {/* Drag Handle */}
+          <button
+            type="button"
+            onPointerDown={handleDockPointerDown}
+            onPointerMove={handleDockPointerMove}
+            onPointerUp={handleDockPointerUp}
+            onPointerCancel={handleDockPointerUp}
+            title="Drag pen box to any edge or corner"
+            aria-label="Move pen box"
+            className="min-w-[44px] min-h-[44px] rounded-xl flex items-center justify-center opacity-55 hover:opacity-100 cursor-grab active:cursor-grabbing shrink-0"
+          >
+            {isVertical ? (
+              <GripHorizontal className="w-4 h-4" />
+            ) : (
+              <GripVertical className="w-4 h-4" />
+            )}
+          </button>
+
+          {/* 9 Original SVG Tools */}
+          {PEN_BOX_TOOLS.map((meta) => {
+            const toolSettings = prefs.perTool[meta.id];
+            const isSelected = activeTool === meta.id;
+            return (
+              <button
+                key={meta.id}
+                type="button"
+                aria-label={`${meta.label} (${meta.shortcut})`}
+                aria-pressed={isSelected}
+                title={`${meta.label} (${meta.shortcut})${isSelected && meta.supportsColor ? ' · Tap again for settings' : ''}`}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onSelectPenTool(meta.id, toolSettings, isSelected);
+                }}
+                className={`relative min-w-[44px] min-h-[44px] rounded-xl flex items-end justify-center shrink-0 transition-transform duration-150 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-indigo-500 ${getRaisedClass(
+                  isSelected
+                )}`}
+              >
+                <PenBoxToolSvg
+                  toolId={meta.id}
+                  color={toolSettings.color}
+                  className={isVertical ? 'w-5 h-7' : 'w-6 h-8'}
+                />
+                {isSelected && meta.supportsColor && (
+                  <span
+                    className="absolute bottom-0.5 right-0.5 w-2.5 h-2.5 rounded-full border"
+                    style={{
+                      backgroundColor: toolSettings.color,
+                      borderColor: 'var(--jl-surface, #ffffff)',
+                    }}
+                  />
+                )}
+              </button>
+            );
+          })}
+
+          {/* Thickness / Brush Settings Quick Chip */}
+          {activeMeta.supportsThickness && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onChangePopoverOpen(!popoverOpen);
+              }}
+              title="Brush colour, thickness & favourites"
+              aria-label="Brush settings"
+              aria-expanded={popoverOpen}
+              className="min-w-[44px] min-h-[44px] rounded-xl flex flex-col items-center justify-center gap-0.5 shrink-0"
+            >
+              <span
+                className="w-6 h-6 rounded-full border-2 flex items-center justify-center"
+                style={{
+                  borderColor: activeSettings.color,
+                }}
+              >
+                <span
+                  className="rounded-full block"
+                  style={{
+                    backgroundColor: activeSettings.color,
+                    width: `${Math.max(4, Math.min(14, activeSettings.widthMm * 5))}px`,
+                    height: `${Math.max(4, Math.min(14, activeSettings.widthMm * 5))}px`,
+                  }}
+                />
+              </span>
+              <span className="text-[9.5px] font-mono tabular-nums font-bold leading-none">
+                {activeSettings.widthMm.toFixed(1)}
+              </span>
+            </button>
+          )}
+        </div>
+      )}
+    </>
+  );
+}
