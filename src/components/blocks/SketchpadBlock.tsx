@@ -64,6 +64,7 @@ import {
   CustomColorCodeButton,
   normalizeColorCodeInput,
 } from '../ui/CustomColorCodeButton';
+import { CanvasPreviewLock } from './CanvasPreviewLock';
 
 export interface SketchPoint {
   x: number;
@@ -4211,34 +4212,24 @@ export function SketchpadBlock({
         </form>
       )}
 
-      {/* Main Full-Bleed Edge-to-Edge Vector & Krita SVG Canvas */}
+      {/* Main Full-Bleed Edge-to-Edge Vector & Krita SVG Canvas (locked static preview in note mode via CanvasPreviewLock) */}
+      <CanvasPreviewLock
+        locked={!isFullscreen}
+        label="Sketch preview"
+        onOpenFullscreen={openFullscreenToEdit}
+        className="w-full rounded-lg"
+      >
       <div
-        data-no-drawer-swipe="true"
+        data-no-drawer-swipe={isFullscreen ? 'true' : undefined}
         style={{
-          touchAction: effectiveReadOnly ? 'pan-y' : 'none',
-          overscrollBehavior: effectiveReadOnly ? 'auto' : 'contain',
+          touchAction: !isFullscreen || effectiveReadOnly ? 'pan-y' : 'none',
+          overscrollBehavior: !isFullscreen || effectiveReadOnly ? 'auto' : 'contain',
           WebkitTouchCallout: 'none',
         }}
         className={`relative ${
           isFullscreen ? 'flex-1 min-h-[200px] flex flex-col' : ''
-        } ${effectiveReadOnly ? '' : 'touch-none overscroll-contain'}`}
+        } ${!isFullscreen || effectiveReadOnly ? 'touch-pan-y' : 'touch-none overscroll-contain'}`}
       >
-        {effectiveReadOnly && !isFullscreen && (
-          <div className="pointer-events-none absolute bottom-3 inset-x-0 flex justify-center z-20">
-            <button
-              type="button"
-              onPointerDown={(e) => e.stopPropagation()}
-              onClick={() => {
-                setLocalUnlock(true);
-                onRequestUnlockEdit?.();
-              }}
-              className="pointer-events-auto h-8 px-3.5 rounded-full border border-purple-400/80 bg-white dark:bg-slate-900 hover:bg-purple-50 dark:hover:bg-purple-950/60 text-purple-700 dark:text-purple-300 shadow-lg text-xs font-semibold inline-flex items-center gap-1.5"
-            >
-              <Unlock className="w-3.5 h-3.5" />
-              <span>Tap to Edit</span>
-            </button>
-          </div>
-        )}
         {!effectiveReadOnly && activeTool === 'eyedropper' && (
           <div className="absolute top-2.5 left-1/2 -translate-x-1/2 z-20 px-3 py-1 rounded-full bg-sky-600/95 text-white text-[11px] font-semibold shadow-lg flex items-center gap-2 pointer-events-auto">
             <Pipette className="w-3.5 h-3.5 shrink-0" />
@@ -4292,10 +4283,10 @@ export function SketchpadBlock({
           role="img"
           aria-label="Paint and Krita Art Studio canvas"
           data-no-drawer-swipe="true"
-          onWheel={handleWheel}
+          onWheel={isFullscreen ? handleWheel : undefined}
           onContextMenu={(e: MouseEvent<SVGSVGElement>) => {
             e.preventDefault();
-            if (effectiveReadOnly || activePointerIdRef.current !== null || draggingPanRef.current) {
+            if (!isFullscreen || effectiveReadOnly || activePointerIdRef.current !== null || draggingPanRef.current) {
               return;
             }
             const r = e.currentTarget.getBoundingClientRect();
@@ -4305,21 +4296,24 @@ export function SketchpadBlock({
             });
           }}
           style={{
-            touchAction: effectiveReadOnly ? 'pan-y' : 'none',
+            touchAction: !isFullscreen || effectiveReadOnly ? 'pan-y' : 'none',
             WebkitUserSelect: 'none',
             WebkitTouchCallout: 'none',
-            cursor: buildMsPaintToolCursor(activeTool, color, effectiveReadOnly),
+            cursor: !isFullscreen
+              ? 'default'
+              : buildMsPaintToolCursor(activeTool, color, effectiveReadOnly),
           }}
           className={`w-full ${
             isFullscreen ? 'flex-1 min-h-0 h-full' : inlineHeightClass
           } block rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 select-none ${
-            effectiveReadOnly
+            !isFullscreen || effectiveReadOnly
               ? 'touch-pan-y'
               : activeTool === 'pan'
                 ? 'touch-none active:cursor-grabbing'
                 : 'touch-none'
           }`}
           onDoubleClick={() => {
+            if (!isFullscreen) return;
             if (effectiveReadOnly) {
               setLocalUnlock(true);
               onRequestUnlockEdit?.();
@@ -5316,6 +5310,7 @@ export function SketchpadBlock({
           </div>
         )}
       </div>
+      </CanvasPreviewLock>
 
       {/* Bottom Status Bar */}
       <div className="pt-0.5 flex flex-wrap items-center justify-between gap-2 text-[10.5px] text-slate-500 dark:text-slate-400 shrink-0">

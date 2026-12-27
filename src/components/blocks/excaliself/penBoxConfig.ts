@@ -154,6 +154,7 @@ export interface InkBoxPreferences {
   dockEdge: PenBoxDockEdge;
   collapsedCorner: PenBoxCorner | null;
   activeToolId: PenBoxToolId;
+  toolbarMinimized?: boolean;
   perTool: Record<PenBoxToolId, PerToolBrushSettings>;
   favorites: FavoritePen[];
 }
@@ -188,6 +189,7 @@ export function createDefaultInkBoxPreferences(): InkBoxPreferences {
     dockEdge: 'bottom',
     collapsedCorner: null,
     activeToolId: 'fountain_pen',
+    toolbarMinimized: false,
     perTool,
     favorites: [],
   };
@@ -268,6 +270,7 @@ export function sanitizeInkBoxPreferences(raw: unknown): InkBoxPreferences {
     dockEdge,
     collapsedCorner,
     activeToolId,
+    toolbarMinimized: Boolean(obj.toolbarMinimized),
     perTool,
     favorites,
   };

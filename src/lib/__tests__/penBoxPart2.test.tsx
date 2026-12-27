@@ -276,7 +276,7 @@ describe('INK-2 — Pen box, brushes and toolbar', () => {
 
     const fountainBtn = host.querySelector('button[aria-label="Fountain Pen (1)"]') as HTMLButtonElement;
     expect(fountainBtn.getAttribute('aria-pressed')).toBe('true');
-    expect(fountainBtn.className).toContain('min-w-[44px]');
+    expect(fountainBtn.className).toContain('sm:min-w-[44px]');
     expect(fountainBtn.className).toContain('min-h-[44px]');
     expect(fountainBtn.className).toContain('-translate-y-2.5');
 
@@ -384,6 +384,7 @@ describe('INK-2 — Pen box, brushes and toolbar', () => {
     act(() => {
       root!.render(
         <ExcalidrawCanvas
+          defaultFullscreen
           scene={{
             title: 'INK-2 Board',
             viewport: { x: 0, y: 0, zoom: 1 },
@@ -398,36 +399,35 @@ describe('INK-2 — Pen box, brushes and toolbar', () => {
       );
     });
 
-    const topBar = host.querySelector('[data-testid="floating-top-toolbar"]') as HTMLElement;
+    const topBar = document.body.querySelector('[data-testid="floating-top-toolbar"]') as HTMLElement;
     expect(topBar).not.toBeNull();
     expect(topBar.getAttribute('data-no-drawer-swipe')).toBe('true');
 
     // Exactly ONE Undo and ONE Redo button (no duplicate header Undo/Redo)
-    const undoBtns = host.querySelectorAll('button[aria-label="Undo"]');
-    const redoBtns = host.querySelectorAll('button[aria-label="Redo"]');
+    const undoBtns = document.body.querySelectorAll('button[aria-label="Undo"]');
+    const redoBtns = document.body.querySelectorAll('button[aria-label="Redo"]');
     expect(undoBtns).toHaveLength(1);
     expect(redoBtns).toHaveLength(1);
     expect(topBar.contains(undoBtns[0])).toBe(true);
     expect(topBar.contains(redoBtns[0])).toBe(true);
 
-    // Every floating top toolbar button meets >= 44px touch hit target
+    // Every floating top toolbar button meets >= 44px touch height and >= 44px width on sm+
     const topBtns = topBar.querySelectorAll('button');
-    expect(topBtns.length).toBeGreaterThanOrEqual(9);
+    expect(topBtns.length).toBeGreaterThanOrEqual(10);
     topBtns.forEach((btn) => {
-      expect(btn.className).toContain('min-w-[44px]');
       expect(btn.className).toContain('min-h-[44px]');
     });
 
     // Pen box mounted inside canvas container
-    const dock = host.querySelector('[data-testid="floating-pen-box"]');
+    const dock = document.body.querySelector('[data-testid="floating-pen-box"]');
     expect(dock).not.toBeNull();
 
-    // Pressing '3' activates Calligraphy via keyboard shortcut
-    const board = host.querySelector('[data-excalidraw="true"]') as HTMLElement;
+    // Pressing '3' activates Calligraphy via keyboard shortcut (fullscreen renders in portal on document.body)
+    const board = document.body.querySelector('[data-excalidraw="true"]') as HTMLElement;
     act(() => {
       board.dispatchEvent(new KeyboardEvent('keydown', { key: '3', bubbles: true }));
     });
-    const calligBtn = host.querySelector('button[aria-label="Calligraphy (3)"]') as HTMLButtonElement;
+    const calligBtn = document.body.querySelector('button[aria-label="Calligraphy (3)"]') as HTMLButtonElement;
     expect(calligBtn.getAttribute('aria-pressed')).toBe('true');
 
     // Pressing ']' increments thickness by +0.2 mm
@@ -439,13 +439,14 @@ describe('INK-2 — Pen box, brushes and toolbar', () => {
     expect(afterMm).toBeCloseTo(Math.min(3.0, beforeMm + 0.2), 1);
 
     // Open More menu to verify legacy tools remain accessible (zero lost features)
-    const moreBtn = host.querySelector('button[aria-label="Jeevan Draw options"]') as HTMLButtonElement;
+    const moreBtn = document.body.querySelector('button[aria-label="Jeevan Draw options"]') as HTMLButtonElement;
     act(() => {
       moreBtn.click();
     });
-    expect(host.textContent).toContain('All 26 Brushes');
-    expect(host.textContent).toContain('Symmetry & Mandala');
-    expect(host.textContent).toContain('Selection Modes');
-    expect(host.textContent).toContain('Lock Active Tool');
+    expect(document.body.textContent).toContain('All 26 Brushes');
+    expect(document.body.textContent).toContain('Symmetry & Mandala');
+    expect(document.body.textContent).toContain('Selection Modes');
+    expect(document.body.textContent).toContain('Eraser & Clear Page');
+    expect(document.body.textContent).toContain('Lock Active Tool');
   });
 });

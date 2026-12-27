@@ -9,6 +9,7 @@ import React, {
 import { createPortal } from 'react-dom';
 import { isImageCachedSync, markImageCached } from '../../utils/motion';
 import { DateInputDDMMYYYY } from '../ui/DateInputDDMMYYYY';
+import { CanvasPreviewLock } from './CanvasPreviewLock';
 import {
   AlertCircle,
   ArrowDown,
@@ -2883,17 +2884,29 @@ export const MindMapBlock = React.memo(function MindMapBlock({
           onAddChild={(parentId) => addChildNode(parentId)}
         />
       ) : (
+        <CanvasPreviewLock
+          locked={!isFullscreen}
+          label="Mind map preview"
+          onOpenFullscreen={() => {
+            if (readOnly) {
+              setLocalUnlock(true);
+              onRequestUnlockEdit?.();
+            }
+            setIsFullscreen(true);
+          }}
+          className="w-full"
+        >
         <div
           ref={viewportRef}
-          data-no-drawer-swipe={isCanvasLocked ? undefined : 'true'}
-          onPointerDown={handleViewportPointerDown}
-          onTouchStart={handleViewportTouchStart}
-          onTouchMove={handleViewportTouchMove}
-          onTouchEnd={handleViewportTouchEnd}
-          onTouchCancel={handleViewportTouchEnd}
-          onWheel={handleWheel}
+          data-no-drawer-swipe={!isFullscreen || isCanvasLocked ? undefined : 'true'}
+          onPointerDown={isFullscreen ? handleViewportPointerDown : undefined}
+          onTouchStart={isFullscreen ? handleViewportTouchStart : undefined}
+          onTouchMove={isFullscreen ? handleViewportTouchMove : undefined}
+          onTouchEnd={isFullscreen ? handleViewportTouchEnd : undefined}
+          onTouchCancel={isFullscreen ? handleViewportTouchEnd : undefined}
+          onWheel={isFullscreen ? handleWheel : undefined}
           style={{
-            touchAction: isCanvasLocked ? 'pan-y' : 'none',
+            touchAction: !isFullscreen || isCanvasLocked ? 'pan-y' : 'none',
             WebkitUserSelect: 'none',
             backgroundImage:
               'radial-gradient(circle, rgba(148, 163, 184, 0.35) 1px, transparent 1px)',
@@ -2901,33 +2914,17 @@ export const MindMapBlock = React.memo(function MindMapBlock({
             backgroundPosition: `${pan.x}px ${pan.y}px`,
           }}
           className={`relative overflow-hidden select-none ${
-            isCanvasLocked ? 'touch-pan-y cursor-default' : 'touch-none'
+            !isFullscreen || isCanvasLocked ? 'touch-pan-y cursor-default' : 'touch-none'
           } ${
-            isCanvasLocked
+            !isFullscreen || isCanvasLocked
               ? ''
               : relatingFromId
                 ? 'cursor-crosshair'
                 : isPanning
                   ? 'cursor-grabbing'
                   : 'cursor-grab'
-          } ${isFullscreen ? 'flex-1' : 'h-[400px] sm:h-[445px]'}`}
+          } ${isFullscreen ? 'flex-1' : 'h-[360px] sm:h-[400px]'}`}
         >
-          {effectiveReadOnly && !isFullscreen && (
-            <div className="pointer-events-none absolute bottom-3 inset-x-0 flex justify-center z-20">
-              <button
-                type="button"
-                onPointerDown={(e) => e.stopPropagation()}
-                onClick={() => {
-                  setLocalUnlock(true);
-                  onRequestUnlockEdit?.();
-                }}
-                className="pointer-events-auto h-8 px-3.5 rounded-full border border-emerald-400/80 bg-white dark:bg-slate-900 hover:bg-emerald-50 dark:hover:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 shadow-lg text-xs font-semibold inline-flex items-center gap-1.5"
-              >
-                <Unlock className="w-3.5 h-3.5" />
-                <span>Tap to Edit</span>
-              </button>
-            </div>
-          )}
           {/* Transformed 1:1 Stage */}
           <div
             style={{
@@ -3689,6 +3686,7 @@ export const MindMapBlock = React.memo(function MindMapBlock({
             </div>
           )}
         </div>
+        </CanvasPreviewLock>
       )}
 
       {/* Selected Relationship / Boundary / Summary Inline Editors */}

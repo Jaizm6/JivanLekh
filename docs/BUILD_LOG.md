@@ -68,3 +68,22 @@
   - `dist/assets/CanvasBlock-*.js`: `350,375` B (gzip `73.97` kB) → `384,982` B (gzip `82.03` kB) (`+34,607` B).
 - **NOT DONE**: Real phone/tablet/PC visual and touch check (dragging pen box across edges/corners, safe-area inset on notched/gesture-nav phones, double-tap feel, stylus pressure across calligraphy/fountain pen, narrow phone horizontal scrolling of floating top pill); INK-3 onwards intentionally not started.
 
+## 27-12-2026 — HOTFIX INK-2.1 — Restore, Eraser, Phone Layout, Toolbar, Lock & Calligraphy
+- **Reverted premature INK-3 additions**: deleted `shapeRecognition.ts`, `rulerMath.ts`, `RulerOverlaySvg.tsx` and reverted `wavy_line`, `graph_axes`, `cube_3d`, `sphere_3d`, `cone_3d`, `pyramid_3d` from `types.ts`, `StudioIcons.tsx`, and `renderers.ts`.
+- **Audit & Restore (`docs/NOTEIN_PLAN.md`)**: recorded honest restoration table (`old feature / where it is now / restored`). Workspace has no `.git` repository, so pre-`INK-2` git history is unavailable; audit used live code, `docs/NOTEIN_PLAN.md`, and `docs/BUILD_LOG.md`. Promoted `Eraser & Clear Page`, `Page Mode`, and `Minimap` directly into `More`.
+- **Shared note-mode lock (`src/components/blocks/CanvasPreviewLock.tsx`)**: wrapped inline note-mode previews for ALL 6 canvas/diagram blocks (`ExcalidrawCanvas`/`CanvasBlock`, `SketchpadBlock`, `NetworkTopologyBlock`, `MindMapBlock`, `ChartBlock`, `MermaidDiagramBlock` incl. `SimpleFlowchartBuilder`) as static `touch-pan-y` / `pointer-events-none` previews with only a Full screen unlock button (added Full screen overlays to `ChartBlock` and `MermaidDiagramBlock`).
+- **Eraser UX**: renamed clearly to **Rub-out Eraser** (`paint`) and **Whole Stroke / Object** (`object`, deleting touched stroke, object, or text), kept size slider/px/presets, kept **Clear Whole Page** (active page in paged mode, canvas in infinite mode) with Confirm/Cancel and Undo, and added a **1-tap `Mode` chip** in `FloatingPenBox` when Eraser or Lasso is active.
+- **Phone layout fixes**:
+  - `FloatingPenBox.tsx`: compact responsive phone sizing (`w-[calc(100%-0.75rem)]`, `min-w-[29px] flex-1 sm:flex-none sm:min-w-[44px] min-h-[44px]`) so all 9 tools including Lasso fit on 360px phones with zero cutoff.
+  - `ExcalidrawCanvas.tsx`: fixed outer header `Hand` / Input Mode button sizing (`h-8 w-8 sm:w-auto sm:px-2 shrink-0 whitespace-nowrap`) and readable board title (`min-w-[84px] flex-1 truncate`).
+  - Lifted bottom-right contextual selection pill (with red `Delete` button) to `bottom-[4.85rem]` when Pen Box is docked at bottom so it is never hidden behind the Pen Box; adjusted minimap and paged strip offsets cleanly above it.
+- **Top toolbar minimise + draw-fade**: added persisted `toolbarMinimized` toggle (`jivanlekh_ink_prefs_v1`) collapsing floating top toolbar to a `Tools` expand handle (`>= 44px`), and wired `isActivelyDrawing` fade (`opacity-15 pointer-events-none`) while drawing, restoring on `pointerup`/`pointercancel`.
+- **Calligraphy solid fill**: replaced disconnected per-segment quads in `renderers.ts` with a single continuous closed polygon ribbon filled with `fill('nonzero')` plus subtle seam-seal outer stroke.
+- **Tests (`src/lib/__tests__/hotfixInk21.test.tsx`)**: added 6 tests covering shared `CanvasPreviewLock`, all 6 locked block types, eraser modes + clear-page confirm/cancel/undo, toolbar minimise persistence + phone layout, draw-fade on pointer down/up, and single-path solid calligraphy rendering. Updated `src/lib/__tests__/penBoxPart2.test.tsx` for fullscreen portal & responsive phone classes.
+- **Bundle size (`npm run build`)**:
+  - `dist/assets/index-*.js`: `448,070` B (gzip `109.36` kB) — `+0` B vs `INK-2`.
+  - `dist/assets/CanvasBlock-*.js`: `384,982` B → `390,672` B (gzip `82.03` kB → `83.27` kB) (`+5,690` B).
+- **Verification**: `npm run test:unit` 46/46 files (335/335 tests).
+- **NOT DONE**: Real phone/tablet/PC visual verification (on-device safe areas, vertical note scroll over all 6 locked previews, thick calligraphy rendering visually, and dragging/minimising toolbars on touch). `INK-3` intentionally not started.
+
+

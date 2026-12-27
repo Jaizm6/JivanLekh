@@ -43,6 +43,7 @@ import {
   BookOpen,
 } from 'lucide-react';
 import { CustomColorCodeButton } from '../ui/CustomColorCodeButton';
+import { CanvasPreviewLock } from './CanvasPreviewLock';
 import {
   CABLE_CATALOG,
   type CableType,
@@ -956,40 +957,42 @@ export const NetworkTopologyBlock = React.memo(function NetworkTopologyBlock({
         </div>
       )}
 
-      {/* Main Topology Canvas */}
+      {/* Main Topology Canvas (locked static preview in note mode via CanvasPreviewLock) */}
+      <CanvasPreviewLock
+        locked={!isFullscreen}
+        label="Network diagram"
+        onOpenFullscreen={() => {
+          if (readOnly) {
+            setLocalUnlock(true);
+            onRequestUnlockEdit?.();
+          }
+          setIsFullscreen(true);
+        }}
+        className="w-full"
+      >
       <div
         ref={viewportRef}
-        onPointerDown={handleViewportPointerDown}
-        onWheel={handleWheel}
+        onPointerDown={isFullscreen ? handleViewportPointerDown : undefined}
+        onWheel={isFullscreen ? handleWheel : undefined}
         style={{
-          touchAction: effectiveReadOnly && !isFullscreen ? 'pan-y' : 'none',
+          touchAction: !isFullscreen ? 'pan-y' : 'none',
           backgroundImage:
             'radial-gradient(circle, rgba(148, 163, 184, 0.35) 1px, transparent 1px)',
           backgroundSize: `${Math.max(12, Math.round(20 * zoom))}px ${Math.max(12, Math.round(20 * zoom))}px`,
           backgroundPosition: `${pan.x}px ${pan.y}px`,
         }}
         className={`relative overflow-hidden select-none ${
-          effectiveReadOnly && !isFullscreen ? 'touch-pan-y' : 'touch-none'
+          !isFullscreen ? 'touch-pan-y cursor-default' : 'touch-none'
         } ${
-          connectCableMode ? 'cursor-crosshair' : isPanning ? 'cursor-grabbing' : 'cursor-grab'
-        } ${isFullscreen ? 'flex-1' : 'h-[395px] sm:h-[430px]'}`}
+          !isFullscreen
+            ? ''
+            : connectCableMode
+              ? 'cursor-crosshair'
+              : isPanning
+                ? 'cursor-grabbing'
+                : 'cursor-grab'
+        } ${isFullscreen ? 'flex-1' : 'h-[360px] sm:h-[400px]'}`}
       >
-        {effectiveReadOnly && !isFullscreen && (
-          <div className="pointer-events-none absolute bottom-3 inset-x-0 flex justify-center z-20">
-            <button
-              type="button"
-              onPointerDown={(e) => e.stopPropagation()}
-              onClick={() => {
-                setLocalUnlock(true);
-                onRequestUnlockEdit?.();
-              }}
-              className="pointer-events-auto h-8 px-3.5 rounded-full border border-emerald-400/80 bg-white dark:bg-slate-900 hover:bg-emerald-50 dark:hover:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 shadow-lg text-xs font-semibold inline-flex items-center gap-1.5"
-            >
-              <Unlock className="w-3.5 h-3.5" />
-              <span>Tap to Edit</span>
-            </button>
-          </div>
-        )}
         <div
           style={{
             transform: `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${zoom})`,
@@ -1177,6 +1180,7 @@ export const NetworkTopologyBlock = React.memo(function NetworkTopologyBlock({
           })}
         </div>
       </div>
+      </CanvasPreviewLock>
 
       {/* Engineering Inspector Pane (Device / Link / Zone) */}
       {selectedLink && (

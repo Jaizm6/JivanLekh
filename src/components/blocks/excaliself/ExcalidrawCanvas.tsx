@@ -12,6 +12,7 @@ import {
   Cable,
   Calculator,
   ChevronDown,
+  ChevronUp,
   Circle,
   Copy,
   Diamond,
@@ -113,6 +114,7 @@ import {
 } from './types';
 import { CustomColorCodeButton } from '../../ui/CustomColorCodeButton';
 import { SimpleFlowchartBuilder } from '../SimpleFlowchartBuilder';
+import { CanvasPreviewLock } from '../CanvasPreviewLock';
 import {
   drawCardElement,
   drawChartElement,
@@ -972,6 +974,7 @@ export function ExcalidrawCanvas({
   const [eraserSizeDraft, setEraserSizeDraft] = useState('24');
   const [eraserHoverPt, setEraserHoverPt] = useState<ExcaliPoint | null>(null);
   const [confirmClearAll, setConfirmClearAll] = useState(false);
+  const [isActivelyDrawing, setIsActivelyDrawing] = useState(false);
 
   // Brush / stroke width smooth numeric draft & unified 2-box color target (stroke vs background/fill)
   const [strokeWidthDraft, setStrokeWidthDraft] = useState('2');
@@ -2251,6 +2254,7 @@ export function ExcalidrawCanvas({
         const midY = (pts2[0].y + pts2[1].y) / 2;
         const dist = Math.hypot(pts2[1].x - pts2[0].x, pts2[1].y - pts2[0].y);
         setDraftElement(null);
+        setIsActivelyDrawing(false);
         interactionRef.current = null;
         pinchRef.current = {
           midX,
@@ -2335,6 +2339,7 @@ export function ExcalidrawCanvas({
     if (activeTool === 'laser') {
       laserTrailRef.current.push({ x: pt.x, y: pt.y, t: Date.now() });
       interactionRef.current = { mode: 'laser' };
+      setIsActivelyDrawing(true);
       renderCanvas();
       return;
     }
@@ -2444,6 +2449,7 @@ export function ExcalidrawCanvas({
           layerId: eraseLayer,
         };
         setDraftElement(eraseStrokeEl);
+        setIsActivelyDrawing(true);
         interactionRef.current = { mode: 'paint_erase', element: eraseStrokeEl };
         return;
       }
@@ -2461,6 +2467,7 @@ export function ExcalidrawCanvas({
           false
         );
       }
+      setIsActivelyDrawing(true);
       interactionRef.current = { mode: 'erase', erasedIds: erased, origElements: origSnapshot };
       return;
     }
@@ -2901,6 +2908,7 @@ export function ExcalidrawCanvas({
       strokeStartTimeRef.current = e.timeStamp || Date.now();
     }
     setDraftElement(created);
+    setIsActivelyDrawing(true);
     interactionRef.current = { mode: 'draw', startWorld: { x: sx, y: sy }, element: created };
   };
 
@@ -3286,6 +3294,7 @@ export function ExcalidrawCanvas({
     }
     const inter = interactionRef.current;
     interactionRef.current = null;
+    setIsActivelyDrawing(false);
     if (!inter) return;
 
     if (inter.mode === 'erase') {
@@ -4579,7 +4588,7 @@ export function ExcalidrawCanvas({
     <div
       tabIndex={0}
       data-excalidraw="true"
-      data-no-drawer-swipe={effectiveReadOnly && !fullscreen ? undefined : 'true'}
+      data-no-drawer-swipe={fullscreen ? 'true' : undefined}
       onKeyDown={handleContainerKeyDown}
       onKeyUp={(e) => {
         if (e.code === 'Space') setSpacePanning(false);
@@ -4622,25 +4631,32 @@ export function ExcalidrawCanvas({
 
       {/* Compact Single-Row Jeevan Draw Header */}
       {!zenMode && (
-        <div className="px-2.5 py-1.5 border-b border-slate-200 dark:border-slate-800 bg-slate-50/90 dark:bg-slate-950/75 flex items-center justify-between gap-1.5">
-          <div className="flex items-center gap-1.5 min-w-0 flex-1">
-            <span className="h-6.5 px-1.5 rounded-lg bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-200/80 dark:border-indigo-800/70 text-indigo-700 dark:text-indigo-300 inline-flex items-center gap-1 shrink-0">
-              <PenTool className="w-3.5 h-3.5" />
+        <div
+          style={{
+            paddingTop: fullscreen ? 'max(0.375rem, var(--jl-safe-top, 0px))' : undefined,
+            paddingLeft: fullscreen ? 'max(0.625rem, var(--jl-safe-left, 0px))' : undefined,
+            paddingRight: fullscreen ? 'max(0.625rem, var(--jl-safe-right, 0px))' : undefined,
+          }}
+          className="px-2.5 py-1.5 border-b border-slate-200 dark:border-slate-800 bg-slate-50/90 dark:bg-slate-950/75 flex items-center justify-between gap-2 min-w-0"
+        >
+          <div className="flex items-center gap-1.5 min-w-0 flex-1 overflow-hidden">
+            <span className="h-8 w-8 sm:w-auto sm:px-2 rounded-lg bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-200/80 dark:border-indigo-800/70 text-indigo-700 dark:text-indigo-300 inline-flex items-center justify-center gap-1 shrink-0">
+              <PenTool className="w-3.5 h-3.5 shrink-0" />
               <span className="text-[10.5px] font-bold tracking-tight hidden sm:inline">
                 Jeevan Draw
               </span>
             </span>
-            {!effectiveReadOnly ? (
+            {!effectiveReadOnly && fullscreen ? (
               <input
                 type="text"
                 value={scene.title}
                 onChange={(e) => onChangeScene({ ...scene, title: e.target.value })}
                 aria-label="Jeevan Draw board title"
-                className="w-full max-w-44 h-7 px-1.5 rounded-lg bg-transparent hover:bg-white dark:hover:bg-slate-900 focus:bg-white dark:focus:bg-slate-900 text-xs font-bold text-slate-800 dark:text-slate-100 outline-none border border-transparent focus:border-indigo-500"
+                className="min-w-[84px] flex-1 max-w-full sm:max-w-52 h-8 px-1.5 rounded-lg bg-transparent hover:bg-white dark:hover:bg-slate-900 focus:bg-white dark:focus:bg-slate-900 text-xs font-bold text-slate-800 dark:text-slate-100 outline-none border border-transparent focus:border-indigo-500 truncate"
               />
             ) : (
-              <span className="text-xs font-bold text-slate-800 dark:text-slate-100 truncate">
-                {scene.title}
+              <span className="min-w-0 flex-1 text-xs font-bold text-slate-800 dark:text-slate-100 truncate">
+                {scene.title || 'Jeevan Draw'}
               </span>
             )}
             <span className="text-[10.5px] text-slate-400 tabular-nums hidden md:inline shrink-0">
@@ -4649,7 +4665,7 @@ export function ExcalidrawCanvas({
           </div>
 
           <div className="flex items-center gap-1 shrink-0">
-            {!effectiveReadOnly && (
+            {!effectiveReadOnly && fullscreen && (
               <button
                 type="button"
                 onClick={() => {
@@ -4666,34 +4682,36 @@ export function ExcalidrawCanvas({
                 }}
                 title={`Input mode: ${inputMode === 'stylus' ? 'Pen Only' : inputMode === 'touch' ? 'Finger' : 'Auto'} (tap to switch)`}
                 aria-label={`Input mode: ${inputMode}`}
-                className={`min-h-[32px] px-2 rounded-lg border text-[10.5px] font-semibold inline-flex items-center gap-1 transition-colors ${
+                className={`h-8 w-8 sm:w-auto sm:px-2 rounded-lg border text-[10.5px] font-semibold inline-flex items-center justify-center gap-1 shrink-0 whitespace-nowrap transition-colors ${
                   inputMode === 'stylus'
                     ? 'border-indigo-500 bg-indigo-50 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-300'
                     : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
                 }`}
               >
-                <Hand className="w-3.5 h-3.5" />
+                <Hand className="w-3.5 h-3.5 shrink-0" />
                 <span className="hidden sm:inline">
                   {inputMode === 'stylus' ? 'Pen' : inputMode === 'touch' ? 'Touch' : 'Auto'}
                 </span>
               </button>
             )}
-            <button
-              type="button"
-              onClick={() => setSearchOpen((v) => !v)}
-              title="Find text in canvas (Ctrl+F)"
-              aria-label="Find text in canvas"
-              className={`min-w-[32px] min-h-[32px] rounded-lg border flex items-center justify-center transition-colors ${
-                searchOpen
-                  ? 'border-amber-400 bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300'
-                  : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
-              }`}
-            >
-              <Search className="w-3.5 h-3.5" />
-            </button>
+            {fullscreen && (
+              <button
+                type="button"
+                onClick={() => setSearchOpen((v) => !v)}
+                title="Find text in canvas (Ctrl+F)"
+                aria-label="Find text in canvas"
+                className={`w-8 h-8 rounded-lg border flex items-center justify-center shrink-0 transition-colors ${
+                  searchOpen
+                    ? 'border-amber-400 bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300'
+                    : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                }`}
+              >
+                <Search className="w-3.5 h-3.5 shrink-0" />
+              </button>
+            )}
 
-            {/* Compact More Menu (Templates, Boards, Grid, Zen, Export, Import) */}
-            <div className="relative">
+            {/* Compact More Menu (Templates, Boards, Grid, Zen, Eraser, Export, Import) */}
+            <div className="relative shrink-0">
               <button
                 type="button"
                 onClick={() =>
@@ -4705,13 +4723,13 @@ export function ExcalidrawCanvas({
                 }
                 title="Templates, Boards, Grid & Export"
                 aria-label="Jeevan Draw options"
-                className={`h-7 px-1.5 rounded-lg border flex items-center gap-0.5 transition-colors ${
+                className={`w-8 h-8 rounded-lg border flex items-center justify-center shrink-0 transition-colors ${
                   openMenu === 'more' || openMenu === 'templates' || openMenu === 'boards'
                     ? 'border-indigo-500 bg-indigo-50 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-300'
                     : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
                 }`}
               >
-                <MoreHorizontal className="w-3.5 h-3.5" />
+                <MoreHorizontal className="w-3.5 h-3.5 shrink-0" />
               </button>
 
               {openMenu === 'more' && (
@@ -4804,6 +4822,51 @@ export function ExcalidrawCanvas({
                       >
                         <SelectionToolIcon mode={selectMode} className="w-3.5 h-3.5 text-indigo-500" />
                         <span>Selection Modes</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setConfirmClearAll(false);
+                          setOpenMenu('eraser');
+                        }}
+                        className="w-full px-2.5 py-1.5 rounded-lg text-left hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 flex items-center gap-2"
+                      >
+                        <Eraser className="w-3.5 h-3.5 text-rose-500" />
+                        <span>Eraser &amp; Clear Page</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          commitScene({
+                            pageMode: pageMode === 'paged' ? 'infinite' : 'paged',
+                          }, false);
+                          setOpenMenu(null);
+                        }}
+                        className="w-full px-2.5 py-1.5 rounded-lg text-left hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 flex items-center justify-between"
+                      >
+                        <span className="inline-flex items-center gap-2">
+                          <FileText className="w-3.5 h-3.5 text-sky-500" />
+                          <span>Page Mode</span>
+                        </span>
+                        <span className="text-[10px] font-bold uppercase text-sky-600 dark:text-sky-400">
+                          {pageMode}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          commitScene({ minimapOpen: !minimapOpen }, false);
+                          setOpenMenu(null);
+                        }}
+                        className="w-full px-2.5 py-1.5 rounded-lg text-left hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 flex items-center justify-between"
+                      >
+                        <span className="inline-flex items-center gap-2">
+                          <LayoutGrid className="w-3.5 h-3.5 text-emerald-500" />
+                          <span>Minimap</span>
+                        </span>
+                        <span className="text-[10px] font-bold text-emerald-600 dark:text-emerald-400">
+                          {minimapOpen ? 'ON' : 'OFF'}
+                        </span>
                       </button>
                       <button
                         type="button"
@@ -4986,12 +5049,12 @@ export function ExcalidrawCanvas({
               onClick={() => (fullscreen ? exitFullscreen() : setFullscreen(true))}
               title={fullscreen ? 'Exit Fullscreen' : 'Fullscreen Jeevan Draw'}
               aria-label={fullscreen ? 'Exit Fullscreen' : 'Fullscreen Jeevan Draw'}
-              className="w-7 h-7 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 flex items-center justify-center"
+              className="w-8 h-8 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 flex items-center justify-center shrink-0"
             >
               {fullscreen ? (
-                <Minimize2 className="w-3.5 h-3.5" />
+                <Minimize2 className="w-3.5 h-3.5 shrink-0" />
               ) : (
-                <Maximize2 className="w-3.5 h-3.5" />
+                <Maximize2 className="w-3.5 h-3.5 shrink-0" />
               )}
             </button>
 
@@ -5012,23 +5075,30 @@ export function ExcalidrawCanvas({
         </div>
       )}
 
-      {/* Main Infinite Interactive Canvas Viewport */}
+      {/* Main Infinite Interactive Canvas Viewport (locked static preview in note mode via CanvasPreviewLock) */}
+      <CanvasPreviewLock
+        locked={!fullscreen}
+        label="Drawing preview"
+        onOpenFullscreen={() => setFullscreen(true)}
+        className="w-full h-[340px] sm:h-[420px]"
+      >
       <div
         ref={wrapperRef}
         className={`relative w-full overflow-hidden select-none ${
-          fullscreen ? 'flex-1 min-h-0' : 'h-[430px] sm:h-[490px]'
+          fullscreen ? 'flex-1 min-h-0' : 'h-full'
         }`}
         style={{ backgroundColor: resolvedBgColor }}
       >
         <canvas
           ref={canvasRef}
-          onPointerDown={handlePointerDown}
-          onPointerMove={handlePointerMove}
-          onPointerUp={handlePointerUp}
+          onPointerDown={fullscreen ? handlePointerDown : undefined}
+          onPointerMove={fullscreen ? handlePointerMove : undefined}
+          onPointerUp={fullscreen ? handlePointerUp : undefined}
           onPointerCancel={(e) => {
             clearLongPressTimer();
             smartAlignRef.current = null;
             interactionRef.current = null;
+            setIsActivelyDrawing(false);
             if (e.pointerType === 'pen' && activePenPointerIdRef.current === e.pointerId) {
               activePenPointerIdRef.current = null;
             }
@@ -5044,7 +5114,7 @@ export function ExcalidrawCanvas({
             if (eraserHoverPt) setEraserHoverPt(null);
           }}
           onContextMenu={(e) => {
-            if (effectiveReadOnly) return;
+            if (!fullscreen || effectiveReadOnly) return;
             const wr = wrapperRef.current?.getBoundingClientRect();
             const pt = screenToWorld(e.clientX, e.clientY);
             const visibleEls = scene.elements.filter((el) => !hiddenLayersSet.has(el.layerId ?? 2));
@@ -5062,11 +5132,11 @@ export function ExcalidrawCanvas({
               });
             }
           }}
-          onDoubleClick={handleDoubleClick}
-          onWheel={handleWheel}
+          onDoubleClick={fullscreen ? handleDoubleClick : undefined}
+          onWheel={fullscreen ? handleWheel : undefined}
           className={`block w-full h-full ${
-            effectiveReadOnly && !fullscreen
-              ? 'touch-auto cursor-default'
+            !fullscreen
+              ? 'pointer-events-none touch-pan-y cursor-default'
               : `touch-none ${
                   spacePanning || tool === 'hand' || effectiveReadOnly
                     ? 'cursor-grab active:cursor-grabbing'
@@ -5080,24 +5150,6 @@ export function ExcalidrawCanvas({
                 }`
           }`}
         />
-
-        {/* Floating Tap-to-Edit Pill on Inline Read-Only Canvas (especially mobile) */}
-        {effectiveReadOnly && !fullscreen && (
-          <div className="pointer-events-none absolute bottom-3 inset-x-0 flex justify-center z-20">
-            <button
-              type="button"
-              onPointerDown={(e) => e.stopPropagation()}
-              onClick={() => {
-                setLocalUnlock(true);
-                onRequestUnlockEdit?.();
-              }}
-              className="pointer-events-auto h-8 px-3.5 rounded-full border border-indigo-400/80 bg-white dark:bg-slate-900 hover:bg-indigo-50 dark:hover:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 shadow-lg text-xs font-semibold inline-flex items-center gap-1.5"
-            >
-              <Unlock className="w-3.5 h-3.5" />
-              <span>Tap to Edit</span>
-            </button>
-          </div>
-        )}
 
         {/* Active Color Picker / Eyedropper Instruction Banner */}
         {!effectiveReadOnly && tool === 'eyedropper' && (
@@ -5121,9 +5173,36 @@ export function ExcalidrawCanvas({
           </div>
         )}
 
-        {/* INK-2: Sleek Notein-style Floating Top Pill Toolbar (replaces old crowded dock; zero duplicates, zero dead buttons) */}
-        {!effectiveReadOnly && !zenMode && (
-          <div className="pointer-events-none absolute top-2 inset-x-1.5 flex justify-center z-20">
+        {/* INK-2 / HOTFIX 2.1: Floating Top Pill Toolbar (fullscreen only, minimise handle remembered, fades while drawing) */}
+        {fullscreen && !effectiveReadOnly && !zenMode && (
+          <div
+            className={`pointer-events-none absolute top-2 inset-x-1.5 flex justify-center z-20 transition-opacity duration-150 ${
+              isActivelyDrawing ? 'opacity-15' : 'opacity-100'
+            }`}
+            data-toolbar-faded={isActivelyDrawing ? 'true' : 'false'}
+          >
+            {penBoxPrefs.toolbarMinimized ? (
+              <button
+                type="button"
+                data-excalidraw="true"
+                data-no-drawer-swipe="true"
+                data-testid="floating-top-toolbar-handle"
+                aria-label="Expand toolbar"
+                title="Expand floating toolbar"
+                onClick={() =>
+                  handleUpdatePenBoxPrefs({ ...penBoxPrefs, toolbarMinimized: false })
+                }
+                style={{
+                  backgroundColor: 'var(--jl-surface, #ffffff)',
+                  borderColor: 'var(--jl-border, #cbd5e1)',
+                  color: 'var(--jl-text, #0f172a)',
+                }}
+                className="pointer-events-auto min-w-[44px] min-h-[44px] px-3 rounded-full border shadow-lg inline-flex items-center justify-center gap-1.5 text-[11px] font-semibold"
+              >
+                <ChevronDown className="w-4 h-4 shrink-0" />
+                <span>Tools</span>
+              </button>
+            ) : (
             <div
               data-excalidraw="true"
               data-no-drawer-swipe="true"
@@ -5133,7 +5212,9 @@ export function ExcalidrawCanvas({
                 borderColor: 'var(--jl-border, #cbd5e1)',
                 color: 'var(--jl-text, #0f172a)',
               }}
-              className="pointer-events-auto relative px-1 py-0.5 rounded-full border shadow-lg flex items-center gap-0.5 max-w-full overflow-x-auto no-scrollbar"
+              className={`${
+                isActivelyDrawing ? 'pointer-events-none' : 'pointer-events-auto'
+              } relative px-1 py-0.5 rounded-full border shadow-lg flex items-center gap-0.5 max-w-full overflow-x-auto no-scrollbar`}
             >
               {/* Undo / Redo (single home — removed duplicate from outer header) */}
               <button
@@ -5142,7 +5223,7 @@ export function ExcalidrawCanvas({
                 onClick={handleUndo}
                 title="Undo (Ctrl+Z)"
                 aria-label="Undo"
-                className="min-w-[44px] min-h-[44px] rounded-full hover:bg-slate-500/10 disabled:opacity-35 flex items-center justify-center shrink-0 transition-colors"
+                className="min-w-[36px] sm:min-w-[44px] min-h-[44px] rounded-full hover:bg-slate-500/10 disabled:opacity-35 flex items-center justify-center shrink-0 transition-colors"
               >
                 <Undo2 className="w-4 h-4" />
               </button>
@@ -5152,7 +5233,7 @@ export function ExcalidrawCanvas({
                 onClick={handleRedo}
                 title="Redo (Ctrl+Y)"
                 aria-label="Redo"
-                className="min-w-[44px] min-h-[44px] rounded-full hover:bg-slate-500/10 disabled:opacity-35 flex items-center justify-center shrink-0 transition-colors"
+                className="min-w-[36px] sm:min-w-[44px] min-h-[44px] rounded-full hover:bg-slate-500/10 disabled:opacity-35 flex items-center justify-center shrink-0 transition-colors"
               >
                 <Redo2 className="w-4 h-4" />
               </button>
@@ -5324,13 +5405,29 @@ export function ExcalidrawCanvas({
                 }}
                 title="Properties, Paper Templates, Paged Mode & Minimap"
                 aria-label="Inspector & Settings"
-                className={`min-w-[44px] min-h-[44px] rounded-full flex items-center justify-center shrink-0 transition-colors ${
+                className={`min-w-[36px] sm:min-w-[44px] min-h-[44px] rounded-full flex items-center justify-center shrink-0 transition-colors ${
                   openMenu === 'style' ? 'bg-slate-800 dark:bg-slate-100 text-white dark:text-slate-900' : 'hover:bg-slate-500/10'
                 }`}
               >
                 <SlidersHorizontal className="w-4 h-4" />
               </button>
+
+              {/* Minimise Top Toolbar */}
+              <button
+                type="button"
+                onClick={() => {
+                  setOpenMenu(null);
+                  setPenBoxPopoverOpen(false);
+                  handleUpdatePenBoxPrefs({ ...penBoxPrefs, toolbarMinimized: true });
+                }}
+                title="Minimise toolbar"
+                aria-label="Minimise toolbar"
+                className="min-w-[36px] sm:min-w-[44px] min-h-[44px] rounded-full hover:bg-slate-500/10 flex items-center justify-center shrink-0 transition-colors opacity-75 hover:opacity-100"
+              >
+                <ChevronUp className="w-4 h-4" />
+              </button>
             </div>
+            )}
           </div>
         )}
 
@@ -6060,40 +6157,42 @@ export function ExcalidrawCanvas({
               </button>
             </div>
 
-            {/* MS Paint Partial-Path Mode vs Whole Item Mode */}
+            {/* Rub-out Partial Eraser vs Whole Stroke / Object / Text Mode */}
             <div className="grid grid-cols-2 gap-1.5">
               <button
                 type="button"
+                data-eraser-mode="paint"
                 onClick={() => {
                   setEraseMode('paint');
                   setTool('eraser');
                 }}
-                className={`p-1.5 rounded-lg border text-left transition-colors ${
+                className={`min-h-[44px] p-2 rounded-lg border text-left transition-colors ${
                   eraseMode === 'paint'
                     ? 'border-rose-600 bg-rose-50 dark:bg-rose-950/40 text-rose-800 dark:text-rose-200'
                     : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
                 }`}
               >
-                <div className="text-[10.5px] font-bold">MS Paint Eraser</div>
+                <div className="text-[10.5px] font-bold">Rub-out Eraser</div>
                 <div className="text-[9px] opacity-80 leading-tight">
-                  Erases only where it touches
+                  Erases only where I move
                 </div>
               </button>
               <button
                 type="button"
+                data-eraser-mode="object"
                 onClick={() => {
                   setEraseMode('object');
                   setTool('eraser');
                 }}
-                className={`p-1.5 rounded-lg border text-left transition-colors ${
+                className={`min-h-[44px] p-2 rounded-lg border text-left transition-colors ${
                   eraseMode === 'object'
                     ? 'border-rose-600 bg-rose-50 dark:bg-rose-950/40 text-rose-800 dark:text-rose-200'
                     : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
                 }`}
               >
-                <div className="text-[10.5px] font-bold">Whole Object</div>
+                <div className="text-[10.5px] font-bold">Whole Stroke / Object</div>
                 <div className="text-[9px] opacity-80 leading-tight">
-                  Deletes entire touched box/line
+                  Deletes touched stroke, object or text
                 </div>
               </button>
             </div>
@@ -6168,7 +6267,7 @@ export function ExcalidrawCanvas({
                     setEraserSizeDraft(String(presetPx));
                     setTool('eraser');
                   }}
-                  className={`h-6 rounded-md text-[10px] font-mono font-bold transition-colors ${
+                  className={`min-h-[36px] rounded-md text-[10px] font-mono font-bold transition-colors ${
                     eraserSize === presetPx
                       ? 'bg-rose-600 text-white'
                       : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-rose-50 dark:hover:bg-rose-950/40'
@@ -6180,41 +6279,54 @@ export function ExcalidrawCanvas({
             </div>
 
             <div className="pt-2 border-t border-slate-100 dark:border-slate-800">
-              {!confirmClearAll ? (
-                <button
-                  type="button"
-                  disabled={scene.elements.length === 0}
-                  onClick={() => setConfirmClearAll(true)}
-                  className="w-full h-7.5 rounded-lg border border-rose-200 dark:border-rose-800/70 bg-rose-50/80 dark:bg-rose-950/30 hover:bg-rose-100 dark:hover:bg-rose-950/60 disabled:opacity-40 text-rose-700 dark:text-rose-300 text-[11px] font-bold inline-flex items-center justify-center gap-1.5"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                  <span>Clear All Canvas ({scene.elements.length})</span>
-                </button>
-              ) : (
-                <div className="flex items-center gap-1.5">
+              {(() => {
+                const pageItems = pageMode === 'paged'
+                  ? scene.elements.filter((el) => isOnActivePage(el))
+                  : scene.elements;
+                return !confirmClearAll ? (
                   <button
                     type="button"
-                    onClick={() => {
-                      commitElements([]);
-                      setSelectedIds([]);
-                      setCableSourceId(null);
-                      setConfirmClearAll(false);
-                      setOpenMenu(null);
-                      showToast('Cleared canvas — tap Undo to restore');
-                    }}
-                    className="flex-1 h-7.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-bold"
+                    disabled={pageItems.length === 0}
+                    onClick={() => setConfirmClearAll(true)}
+                    className="w-full min-h-[40px] rounded-lg border border-rose-200 dark:border-rose-800/70 bg-rose-50/80 dark:bg-rose-950/30 hover:bg-rose-100 dark:hover:bg-rose-950/60 disabled:opacity-40 text-rose-700 dark:text-rose-300 text-[11px] font-bold inline-flex items-center justify-center gap-1.5"
                   >
-                    Confirm Clear ({scene.elements.length})
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>
+                      {pageMode === 'paged'
+                        ? `Clear Whole Page (${pageItems.length})`
+                        : `Clear Whole Page (${scene.elements.length})`}
+                    </span>
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => setConfirmClearAll(false)}
-                    className="px-2.5 h-7.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 text-[11px] font-semibold"
-                  >
-                    Cancel
-                  </button>
-                </div>
-              )}
+                ) : (
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const remaining =
+                          pageMode === 'paged'
+                            ? scene.elements.filter((el) => !isOnActivePage(el))
+                            : [];
+                        commitElements(remaining);
+                        setSelectedIds([]);
+                        setCableSourceId(null);
+                        setConfirmClearAll(false);
+                        setOpenMenu(null);
+                        showToast('Cleared page — tap Undo to restore');
+                      }}
+                      className="flex-1 min-h-[40px] rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-bold"
+                    >
+                      Confirm Clear ({pageItems.length})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmClearAll(false)}
+                      className="px-3 min-h-[40px] rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 text-[11px] font-semibold"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                );
+              })()}
             </div>
           </div>
         )}
@@ -8378,7 +8490,8 @@ export function ExcalidrawCanvas({
           );
         })()}
 
-        {/* Bottom-Left Compact Zoom Bar (clears bottom Pen Box when docked at bottom) */}
+        {/* Bottom-Left Compact Zoom Bar (fullscreen only; clears bottom Pen Box) */}
+        {fullscreen && (
         <div
           className={`absolute left-2 z-20 flex items-center gap-1 ${
             !effectiveReadOnly && !zenMode && !penBoxPrefs.collapsedCorner && penBoxPrefs.dockEdge === 'bottom'
@@ -8423,10 +8536,17 @@ export function ExcalidrawCanvas({
             </button>
           </div>
         </div>
+        )}
 
-        {/* Bottom-Right Contextual Action Pill */}
-        {!zenMode && primarySelected && !effectiveReadOnly && (
-          <div className="absolute bottom-2 right-2 z-20 flex items-center gap-1">
+        {/* Bottom-Right Contextual Action Pill (fullscreen only; clears bottom Pen Box so red Delete is never hidden) */}
+        {fullscreen && !zenMode && primarySelected && !effectiveReadOnly && (
+          <div
+            className={`absolute right-2 z-20 flex items-center gap-1 flex-wrap justify-end max-w-[calc(100%-7.5rem)] ${
+              !penBoxPrefs.collapsedCorner && penBoxPrefs.dockEdge === 'bottom'
+                ? 'bottom-[4.85rem]'
+                : 'bottom-2'
+            }`}
+          >
             {selectedIds.length > 1 && (
               <button
                 type="button"
@@ -8576,12 +8696,12 @@ export function ExcalidrawCanvas({
           </button>
         )}
 
-        {/* INK-1: Paged mode page thumbnails/switcher strip */}
-        {pageMode === 'paged' && !zenMode && (
+        {/* INK-1: Paged mode page thumbnails/switcher strip (fullscreen only) */}
+        {fullscreen && pageMode === 'paged' && !zenMode && (
           <div
             className={`absolute left-2 z-20 flex items-center gap-1 max-w-[calc(100%-148px)] overflow-x-auto px-1.5 py-1 rounded-xl border border-slate-200/90 dark:border-slate-700/90 bg-white/95 dark:bg-slate-900/95 shadow-md ${
               !effectiveReadOnly && !penBoxPrefs.collapsedCorner && penBoxPrefs.dockEdge === 'bottom'
-                ? 'bottom-[7.25rem]'
+                ? 'bottom-[7.5rem]'
                 : 'bottom-10'
             }`}
           >
@@ -8633,13 +8753,17 @@ export function ExcalidrawCanvas({
           </div>
         )}
 
-        {/* INK-1: Optional interactive Canvas minimap */}
-        {minimapOpen && !zenMode && (
+        {/* INK-1: Optional interactive Canvas minimap (fullscreen only; clears Pen Box & selection pill) */}
+        {fullscreen && minimapOpen && !zenMode && (
           <div
             className={`absolute right-2 z-20 rounded-xl border border-slate-200/90 dark:border-slate-700/90 bg-white/95 dark:bg-slate-900/95 shadow-lg p-1 overflow-hidden ${
               !effectiveReadOnly && !penBoxPrefs.collapsedCorner && penBoxPrefs.dockEdge === 'bottom'
-                ? 'bottom-[4.85rem]'
-                : 'bottom-2'
+                ? primarySelected
+                  ? 'bottom-[7.5rem]'
+                  : 'bottom-[4.85rem]'
+                : primarySelected
+                  ? 'bottom-12'
+                  : 'bottom-2'
             }`}
           >
             <canvas
@@ -8701,8 +8825,8 @@ export function ExcalidrawCanvas({
           </div>
         )}
 
-        {/* INK-2: Movable Pen Box (bottom center default, draggable to any edge or corner) */}
-        {!effectiveReadOnly && !zenMode && (
+        {/* INK-2: Movable Pen Box (fullscreen only; bottom center default, draggable to any edge or corner) */}
+        {fullscreen && !effectiveReadOnly && !zenMode && (
           <FloatingPenBox
             activeTool={tool}
             prefs={penBoxPrefs}
@@ -8710,6 +8834,15 @@ export function ExcalidrawCanvas({
             onChangePopoverOpen={setPenBoxPopoverOpen}
             onChangePrefs={handleUpdatePenBoxPrefs}
             onSelectPenTool={handleSelectPenBoxTool}
+            onOpenToolOptions={(toolId) => {
+              setPenBoxPopoverOpen(false);
+              if (toolId === 'eraser') {
+                setConfirmClearAll(false);
+                setOpenMenu((cur) => (cur === 'eraser' ? null : 'eraser'));
+              } else {
+                setOpenMenu((cur) => (cur === 'selection' ? null : 'selection'));
+              }
+            }}
             containerRef={wrapperRef}
             onToast={showToast}
           />
@@ -8721,6 +8854,7 @@ export function ExcalidrawCanvas({
           </div>
         )}
       </div>
+      </CanvasPreviewLock>
     </div>
   );
 

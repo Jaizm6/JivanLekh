@@ -249,3 +249,45 @@ export interface ExcaliPoint {
 2. **Legacy `SketchpadBlock`**: Kept strictly for existing old notes; all new handwriting and canvas work uses `ExcalidrawCanvas`. Never auto-convert or delete old sketches.
 3. **PDF markup (`INK-5`)**: Lazy-load `pdfjs-dist` (Apache-2.0) on demand in `INK-5`, keeping `PdfExternalBlock` as the zero-bloat external reader option.
 4. **Handwriting OCR (`INK-6`)**: Do **not** add `tesseract.js` for handwriting; leave OCR for an optional later AI step.
+
+---
+
+## HOTFIX INK-2.1 — Pre-INK-2 Feature Audit & Restoration (`27-12-2026`)
+> **Honest history note:** This workspace contains **no `.git` repository**, so a commit-by-commit diff against pre-`INK-2` code is unavailable. The table below is compiled strictly from live source code (`ExcalidrawCanvas.tsx`, `FloatingPenBox.tsx`, `CanvasBlock.tsx`, `SketchpadBlock.tsx`), `docs/NOTEIN_PLAN.md`, and `docs/BUILD_LOG.md`. Nothing unverified was guessed.
+
+| Old Feature | Where It Is Now | Restored / Status |
+|---|---|---|
+| Undo / Redo | Single pair inside Floating Top Pill Toolbar (duplicate removed from outer header) | Kept & verified (1 Undo, 1 Redo) |
+| All 26 Brushes (`paint` menu) | `More` → `All 26 Brushes` (`openMenu === 'paint'`) | Accessible in `More` (zero lost brushes) |
+| Symmetry & Mandala (`symmetry` menu) | `More` → `Symmetry & Mandala` (`openMenu === 'symmetry'`) | Accessible in `More` |
+| Selection Modes (Rectangle, Free-Form Lasso, Magic Wand, Select All / Invert / Deselect) | `More` → `Selection Modes`, plus **1-tap `Mode` chip** in `FloatingPenBox` when Lasso is active | Restored 1-tap phone access |
+| Eraser — Rub-out partial eraser (`paint` mode) | `openMenu === 'eraser'` (renamed clearly **Rub-out Eraser**) + `More` → `Eraser & Clear Page` + **1-tap `Mode` chip** in `FloatingPenBox` when Eraser is active | Restored 1-tap phone access |
+| Eraser — Whole Stroke / Object / Text (`object` mode) | `openMenu === 'eraser'` (renamed clearly **Whole Stroke / Object**) | Restored & clearly labelled |
+| Eraser — Size slider, numeric px & presets (`10/24/48/72px`) | `openMenu === 'eraser'` | Kept & touch targets enlarged |
+| Clear Whole Page / Canvas (with confirmation & Undo) | `openMenu === 'eraser'` (**Clear Whole Page** — clears active page in paged mode or canvas in infinite mode, Confirm/Cancel + Undo) | Kept & Undo-tested |
+| Lock Active Tool | `More` → `Lock Active Tool` | Accessible in `More` |
+| Templates & Kits | `More` → `Templates & Kits` (`openMenu === 'templates'`) | Accessible in `More` |
+| Workspace Boards search | `More` → `Workspace Boards` (`openMenu === 'boards'`) | Accessible in `More` |
+| Grid & Snap toggle | `More` → `Grid & Snap` | Accessible in `More` |
+| Zen Mode | `More` → `Zen Mode` | Accessible in `More` |
+| Page Mode (`infinite` / `paged`) & Minimap toggles | `Inspector & Settings` **and** promoted into `More` menu | Restored quick access in `More` |
+| Shapes & Curves (22 shapes × 3 roughness styles) | Floating Top Pill → Shapes button | Kept |
+| Insert (Sticky, Card, Frame, Live Note, Mind Map, Chart, Network) | Floating Top Pill → `+` button | Kept |
+| Layers (4 layers, hide/show, move selected) | Floating Top Pill → Layers button | Kept |
+| Color Tools (Fill Bucket, Eyedropper, Swatches) | Floating Top Pill → Color button | Kept |
+| Inspector / Paper Templates | Floating Top Pill → Sliders button | Kept |
+| Pan / Hand tool | Floating Top Pill → Hand button | Kept |
+| Input mode switch (`auto` / `stylus` / `touch`) | Outer fullscreen header (fixed `h-8 w-8 sm:w-auto` sizing, non-clipped) | Fixed clipping |
+| Export PNG, Copy PNG, Export SVG, Save/Import `.excalidraw`, Import Spatial Cards | `More` menu | Kept |
+| Bottom Contextual Action Pill (Group, Ungroup, Front, Back, **red Delete**, Peek Tape, Open Note) | Lifted to `bottom-[4.85rem]` when Pen Box is docked at bottom | Restored (was hidden behind Pen Box) |
+| Floating Top Toolbar Minimise + Draw-Fade | New **Minimise** chevron inside toolbar (persisted in `jivanlekh_ink_prefs_v1`) + auto-fade while drawing | Added in `INK-2.1` |
+| Inline Note-Mode Lock Preview | Shared `src/components/blocks/CanvasPreviewLock.tsx` | Added across all 6 canvas/diagram blocks |
+
+### Locked Note-Mode Block Types (all sharing `CanvasPreviewLock`)
+1. `CanvasBlock` / `ExcalidrawCanvas` (Jeevan Draw whiteboard, handwriting & legacy spatial boards)
+2. `SketchpadBlock` (legacy Paint & Krita Art Studio SVG sketches)
+3. `NetworkTopologyBlock` (Network & Firewall Lab topology diagram)
+4. `MindMapBlock` (Xmind-style Mind Map canvas)
+5. `ChartBlock` (Chart & Graph visual block — now includes Full Screen overlay)
+6. `MermaidDiagramBlock` (Process Flowchart / Sequence / State / Mermaid diagram incl. `SimpleFlowchartBuilder` — now includes Full Screen overlay)
+

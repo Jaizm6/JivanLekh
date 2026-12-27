@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   BarChart3,
   Check,
@@ -8,6 +9,8 @@ import {
   Download,
   LineChart,
   Lock,
+  Maximize2,
+  Minimize2,
   Pencil,
   PieChart,
   Plus,
@@ -17,6 +20,7 @@ import {
   Unlock,
 } from 'lucide-react';
 import { CustomColorCodeButton } from '../ui/CustomColorCodeButton';
+import { CanvasPreviewLock } from './CanvasPreviewLock';
 
 export type ChartKind = 'bar' | 'line' | 'pie' | 'donut' | 'area' | 'radar';
 
@@ -847,6 +851,7 @@ export const ChartBlock = React.memo(function ChartBlock({
   // By default, keep the chart edit-locked so scrolling on mobile shows a clean chart + full title without toolbar clutter
   const [showStylePicker, setShowStylePicker] = useState(false);
   const [controlsMinimized, setControlsMinimized] = useState(true);
+  const [isFullscreen, setIsFullscreen] = useState(false);
   const [editingData, setEditingData] = useState(false);
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
   const [csvDraft, setCsvDraft] = useState('');
@@ -2233,9 +2238,22 @@ export const ChartBlock = React.memo(function ChartBlock({
 
   const currentVariants = CHART_VARIANTS_BY_KIND[payload.kind];
 
-  return (
+  const chartUi = (
     <div
-      className="my-2 rounded-2xl border border-slate-200/90 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xs overflow-hidden"
+      data-no-drawer-swipe={isFullscreen ? 'true' : undefined}
+      style={
+        isFullscreen
+          ? {
+              paddingTop: 'max(0.5rem, var(--jl-safe-top, 0px))',
+              paddingBottom: 'max(0.5rem, var(--jl-safe-bottom, 0px))',
+            }
+          : undefined
+      }
+      className={
+        isFullscreen
+          ? 'fixed inset-0 sm:inset-4 z-[120] rounded-none sm:rounded-2xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-2xl overflow-y-auto flex flex-col'
+          : 'my-2 rounded-2xl border border-slate-200/90 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xs overflow-hidden'
+      }
       onClick={(e) => e.stopPropagation()}
     >
       {/* Row 1: Full Readable Title + Copy/Export Icons + Edit-Lock Toggle Icon */}
@@ -2293,7 +2311,34 @@ export const ChartBlock = React.memo(function ChartBlock({
             </button>
           )}
 
-          {!readOnly && (
+          <button
+            type="button"
+            onClick={() => {
+              setIsFullscreen((prev) => {
+                const next = !prev;
+                if (!next) {
+                  setControlsMinimized(true);
+                  setShowStylePicker(false);
+                  setEditingData(false);
+                }
+                return next;
+              });
+            }}
+            title={isFullscreen ? 'Exit Full Screen Chart' : 'Open Full Screen Chart'}
+            aria-label={isFullscreen ? 'Exit Full Screen Chart' : 'Open Full Screen Chart'}
+            className="h-7 px-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-100 text-[11px] font-semibold inline-flex items-center gap-1"
+          >
+            {isFullscreen ? (
+              <>
+                <Minimize2 className="w-3.5 h-3.5" />
+                <span>Done</span>
+              </>
+            ) : (
+              <Maximize2 className="w-3.5 h-3.5" />
+            )}
+          </button>
+
+          {!readOnly && isFullscreen && (
             <button
               type="button"
               onClick={() => {
@@ -2475,7 +2520,13 @@ export const ChartBlock = React.memo(function ChartBlock({
         </div>
       )}
 
-      {/* Visual Chart Canvas + Legend */}
+      {/* Visual Chart Canvas + Legend (locked static preview in note mode via CanvasPreviewLock) */}
+      <CanvasPreviewLock
+        locked={!isFullscreen}
+        label="Chart preview"
+        onOpenFullscreen={() => setIsFullscreen(true)}
+        className="w-full"
+      >
       <div className="p-4 flex flex-col md:flex-row items-center gap-4">
         <div className="w-full flex-1 min-w-0">
           {payload.kind === 'pie' || payload.kind === 'donut'
@@ -2526,6 +2577,7 @@ export const ChartBlock = React.memo(function ChartBlock({
             </div>
           )}
       </div>
+      </CanvasPreviewLock>
 
       {/* Collapsible Interactive Data Editor Drawer */}
       {editingData && !readOnly && !controlsMinimized && (
@@ -2714,4 +2766,9 @@ export const ChartBlock = React.memo(function ChartBlock({
       )}
     </div>
   );
+
+  if (isFullscreen && typeof document !== 'undefined') {
+    return createPortal(chartUi, document.body);
+  }
+  return chartUi;
 });

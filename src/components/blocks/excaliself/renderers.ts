@@ -926,25 +926,48 @@ export function drawFreedrawBrush(
   }
 
   if (brush === 'calligraphy') {
-    ctx.fillStyle = stroke;
-    ctx.globalAlpha = baseAlpha;
+    // Draw a solid continuous italic ribbon (eliminates striped seams between segments on thick strokes).
     const baseNib = Math.max(3, el.strokeWidth * 1.6);
-    for (let i = 1; i < pts.length; i++) {
-      const x0 = el.x + pts[i - 1].x;
-      const y0 = el.y + pts[i - 1].y;
-      const x1 = el.x + pts[i].x;
-      const y1 = el.y + pts[i].y;
-      const p0 = typeof pts[i - 1].p === 'number' ? 0.65 + pts[i - 1].p! * 0.75 : 1;
-      const p1 = typeof pts[i].p === 'number' ? 0.65 + pts[i].p! * 0.75 : 1;
-      const nib0 = baseNib * p0;
-      const nib1 = baseNib * p1;
+    const nibAngle = 0.55; // ~29 deg italic slant ratio
+    ctx.fillStyle = stroke;
+    ctx.strokeStyle = stroke;
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'round';
+    ctx.globalAlpha = baseAlpha;
+    if (pts.length === 1) {
+      const x0 = el.x + pts[0].x;
+      const y0 = el.y + pts[0].y;
+      const p0 = typeof pts[0].p === 'number' ? 0.65 + pts[0].p * 0.75 : 1;
+      const nib = baseNib * p0;
       ctx.beginPath();
-      ctx.moveTo(x0 - nib0, y0 - nib0 * 0.55);
-      ctx.lineTo(x0 + nib0, y0 + nib0 * 0.55);
-      ctx.lineTo(x1 + nib1, y1 + nib1 * 0.55);
-      ctx.lineTo(x1 - nib1, y1 - nib1 * 0.55);
-      ctx.closePath();
+      ctx.ellipse(x0, y0, nib, Math.max(1.5, nib * 0.45), Math.atan(nibAngle), 0, Math.PI * 2);
       ctx.fill();
+    } else {
+      const leftPts: Array<[number, number]> = [];
+      const rightPts: Array<[number, number]> = [];
+      for (let i = 0; i < pts.length; i++) {
+        const x = el.x + pts[i].x;
+        const y = el.y + pts[i].y;
+        const p = typeof pts[i].p === 'number' ? 0.65 + pts[i].p! * 0.75 : 1;
+        const nib = baseNib * p;
+        leftPts.push([x - nib, y - nib * nibAngle]);
+        rightPts.push([x + nib, y + nib * nibAngle]);
+      }
+      // Build one closed solid polygon outline, and fill overlapping segment quads using solid stroke+fill
+      // only for sharp reversals so there are zero anti-aliased seams or striped gaps.
+      ctx.beginPath();
+      ctx.moveTo(leftPts[0][0], leftPts[0][1]);
+      for (let i = 1; i < leftPts.length; i++) {
+        ctx.lineTo(leftPts[i][0], leftPts[i][1]);
+      }
+      for (let i = rightPts.length - 1; i >= 0; i--) {
+        ctx.lineTo(rightPts[i][0], rightPts[i][1]);
+      }
+      ctx.closePath();
+      ctx.fill('nonzero');
+      // Subtle solid seam-seal stroke along the outer polygon eliminates subpixel hairlines
+      ctx.lineWidth = Math.max(0.8, Math.min(1.6, baseNib * 0.14));
+      ctx.stroke();
     }
     ctx.restore();
     return;
@@ -1632,3 +1655,4 @@ export function drawPacketTracerLinkDecorations(
     ctx.restore();
   }
 }
+

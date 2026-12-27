@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Check, GripHorizontal, GripVertical, Plus, Star, Trash2, X } from 'lucide-react';
+import { Check, GripHorizontal, GripVertical, Plus, SlidersHorizontal, Star, Trash2, X } from 'lucide-react';
 import { CustomColorCodeButton } from '../../ui/CustomColorCodeButton';
 import { MAX_INK_MM, MIN_INK_MM, clampInkMm } from './inkEngine';
 import {
@@ -27,6 +27,7 @@ interface FloatingPenBoxProps {
   onChangePopoverOpen: (open: boolean) => void;
   onChangePrefs: (next: InkBoxPreferences) => void;
   onSelectPenTool: (toolId: PenBoxToolId, settings: PerToolBrushSettings, isSecondTap: boolean) => void;
+  onOpenToolOptions?: (toolId: 'eraser' | 'select_lasso') => void;
   containerRef: React.RefObject<HTMLDivElement | null>;
   onToast?: (msg: string) => void;
 }
@@ -38,6 +39,7 @@ export function FloatingPenBox({
   onChangePopoverOpen,
   onChangePrefs,
   onSelectPenTool,
+  onOpenToolOptions,
   containerRef,
   onToast,
 }: FloatingPenBoxProps) {
@@ -249,7 +251,7 @@ export function FloatingPenBox({
           transform: dragOffset
             ? `translate3d(calc(-50% + ${dragOffset.x}px), ${dragOffset.y}px, 0)`
             : 'translate3d(-50%, 0, 0)',
-          maxWidth: 'calc(100% - max(1rem, var(--jl-safe-left, 0px) + var(--jl-safe-right, 0px)))',
+          maxWidth: 'calc(100% - max(0.5rem, var(--jl-safe-left, 0px) + var(--jl-safe-right, 0px)))',
         };
       case 'top':
         return {
@@ -638,7 +640,7 @@ export function FloatingPenBox({
           className={`absolute z-20 rounded-2xl border shadow-2xl flex items-center touch-none select-none ${
             isVertical
               ? 'flex-col py-1 px-0.5 overflow-y-auto no-scrollbar'
-              : 'flex-row px-1 py-0.5 overflow-x-auto no-scrollbar'
+              : 'flex-row px-0.5 sm:px-1 py-0.5 overflow-x-auto no-scrollbar w-[calc(100%-0.75rem)] sm:w-auto justify-between sm:justify-start'
           } ${isDragging ? 'opacity-90' : ''}`}
         >
           {/* Drag Handle */}
@@ -650,16 +652,16 @@ export function FloatingPenBox({
             onPointerCancel={handleDockPointerUp}
             title="Drag pen box to any edge or corner"
             aria-label="Move pen box"
-            className="min-w-[44px] min-h-[44px] rounded-xl flex items-center justify-center opacity-55 hover:opacity-100 cursor-grab active:cursor-grabbing shrink-0"
+            className="w-6 sm:min-w-[44px] min-h-[44px] rounded-xl flex items-center justify-center opacity-55 hover:opacity-100 cursor-grab active:cursor-grabbing shrink-0"
           >
             {isVertical ? (
               <GripHorizontal className="w-4 h-4" />
             ) : (
-              <GripVertical className="w-4 h-4" />
+              <GripVertical className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
             )}
           </button>
 
-          {/* 9 Original SVG Tools */}
+          {/* 9 Original SVG Tools — all fit cleanly on 360px phones with zero cutoff */}
           {PEN_BOX_TOOLS.map((meta) => {
             const toolSettings = prefs.perTool[meta.id];
             const isSelected = activeTool === meta.id;
@@ -669,23 +671,23 @@ export function FloatingPenBox({
                 type="button"
                 aria-label={`${meta.label} (${meta.shortcut})`}
                 aria-pressed={isSelected}
-                title={`${meta.label} (${meta.shortcut})${isSelected && meta.supportsColor ? ' · Tap again for settings' : ''}`}
+                title={`${meta.label} (${meta.shortcut})${isSelected ? ' · Tap again for settings' : ''}`}
                 onClick={(e) => {
                   e.stopPropagation();
                   onSelectPenTool(meta.id, toolSettings, isSelected);
                 }}
-                className={`relative min-w-[44px] min-h-[44px] rounded-xl flex items-end justify-center shrink-0 transition-transform duration-150 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-indigo-500 ${getRaisedClass(
+                className={`relative min-w-[29px] flex-1 sm:flex-none sm:min-w-[44px] min-h-[44px] rounded-xl flex items-end justify-center shrink-0 transition-transform duration-150 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-indigo-500 ${getRaisedClass(
                   isSelected
                 )}`}
               >
                 <PenBoxToolSvg
                   toolId={meta.id}
                   color={toolSettings.color}
-                  className={isVertical ? 'w-5 h-7' : 'w-6 h-8'}
+                  className={isVertical ? 'w-5 h-7' : 'w-[22px] h-7 sm:w-6 sm:h-8'}
                 />
                 {isSelected && meta.supportsColor && (
                   <span
-                    className="absolute bottom-0.5 right-0.5 w-2.5 h-2.5 rounded-full border"
+                    className="absolute bottom-0.5 right-0.5 w-2 h-2 sm:w-2.5 sm:h-2.5 rounded-full border"
                     style={{
                       backgroundColor: toolSettings.color,
                       borderColor: 'var(--jl-surface, #ffffff)',
@@ -696,8 +698,8 @@ export function FloatingPenBox({
             );
           })}
 
-          {/* Thickness / Brush Settings Quick Chip */}
-          {activeMeta.supportsThickness && (
+          {/* Thickness / Brush Settings Quick Chip — or 1-tap Eraser/Lasso options */}
+          {activeMeta.supportsThickness ? (
             <button
               type="button"
               onClick={(e) => {
@@ -707,10 +709,10 @@ export function FloatingPenBox({
               title="Brush colour, thickness & favourites"
               aria-label="Brush settings"
               aria-expanded={popoverOpen}
-              className="min-w-[44px] min-h-[44px] rounded-xl flex flex-col items-center justify-center gap-0.5 shrink-0"
+              className="w-8 sm:min-w-[44px] min-h-[44px] rounded-xl flex flex-col items-center justify-center gap-0.5 shrink-0"
             >
               <span
-                className="w-6 h-6 rounded-full border-2 flex items-center justify-center"
+                className="w-5 h-5 sm:w-6 sm:h-6 rounded-full border-2 flex items-center justify-center"
                 style={{
                   borderColor: activeSettings.color,
                 }}
@@ -719,16 +721,41 @@ export function FloatingPenBox({
                   className="rounded-full block"
                   style={{
                     backgroundColor: activeSettings.color,
-                    width: `${Math.max(4, Math.min(14, activeSettings.widthMm * 5))}px`,
-                    height: `${Math.max(4, Math.min(14, activeSettings.widthMm * 5))}px`,
+                    width: `${Math.max(3, Math.min(12, activeSettings.widthMm * 4.5))}px`,
+                    height: `${Math.max(3, Math.min(12, activeSettings.widthMm * 4.5))}px`,
                   }}
                 />
               </span>
-              <span className="text-[9.5px] font-mono tabular-nums font-bold leading-none">
+              <span className="text-[8.5px] sm:text-[9.5px] font-mono tabular-nums font-bold leading-none">
                 {activeSettings.widthMm.toFixed(1)}
               </span>
             </button>
-          )}
+          ) : (activeBoxToolId === 'eraser' || activeBoxToolId === 'select_lasso') && onOpenToolOptions ? (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onOpenToolOptions(activeBoxToolId);
+              }}
+              title={
+                activeBoxToolId === 'eraser'
+                  ? 'Eraser modes & Clear page'
+                  : 'Selection modes (Rectangle, Lasso, Wand)'
+              }
+              aria-label={activeBoxToolId === 'eraser' ? 'Eraser options' : 'Selection options'}
+              className="w-8 sm:min-w-[44px] min-h-[44px] rounded-xl flex flex-col items-center justify-center gap-0.5 shrink-0 hover:bg-slate-500/10"
+            >
+              <SlidersHorizontal
+                className="w-4 h-4"
+                style={{
+                  color: activeBoxToolId === 'eraser' ? '#e11d48' : 'var(--jl-primary, #4f46e5)',
+                }}
+              />
+              <span className="text-[8px] sm:text-[9px] font-bold leading-none opacity-80">
+                {activeBoxToolId === 'eraser' ? 'Mode' : 'Mode'}
+              </span>
+            </button>
+          ) : null}
         </div>
       )}
     </>

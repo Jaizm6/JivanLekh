@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import rough from 'roughjs';
 import {
   Bookmark,
@@ -12,6 +13,8 @@ import {
   Globe,
   ListTree,
   Lock,
+  Maximize2,
+  Minimize2,
   PenTool,
   Share2,
   Sparkles,
@@ -24,6 +27,7 @@ import {
 } from '../../lib/nativeBridge';
 import { convertMermaidToExcaliElements } from './excaliself/types';
 import { SimpleFlowchartBuilder } from './SimpleFlowchartBuilder';
+import { CanvasPreviewLock } from './CanvasPreviewLock';
 
 // ============================================================================
 // 1. INLINE TABLE OF CONTENTS BLOCK (:::toc)
@@ -976,6 +980,7 @@ export function MermaidDiagramBlock({
   const [showStyles, setShowStyles] = useState(false);
   const [showCode, setShowCode] = useState(false);
   const [controlsMinimized, setControlsMinimized] = useState(true);
+  const [isFullscreen, setIsFullscreen] = useState(false);
   const [renderStyle, setRenderStyle] = useState<'vector' | 'excaliself'>('vector');
   const [showVisualMenu, setShowVisualMenu] = useState(false);
 
@@ -1000,8 +1005,23 @@ export function MermaidDiagramBlock({
     [parsed.slices]
   );
 
-  return (
-    <div className="my-1.5 rounded-2xl border border-slate-200/90 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xs overflow-hidden">
+  const diagramUi = (
+    <div
+      data-no-drawer-swipe={isFullscreen ? 'true' : undefined}
+      style={
+        isFullscreen
+          ? {
+              paddingTop: 'max(0.5rem, var(--jl-safe-top, 0px))',
+              paddingBottom: 'max(0.5rem, var(--jl-safe-bottom, 0px))',
+            }
+          : undefined
+      }
+      className={
+        isFullscreen
+          ? 'fixed inset-0 sm:inset-4 z-[120] rounded-none sm:rounded-2xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-2xl overflow-y-auto flex flex-col'
+          : 'my-1.5 rounded-2xl border border-slate-200/90 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xs overflow-hidden'
+      }
+    >
       {/* Row 1: Full Readable Title + Edit-Lock Toggle Icon (never truncates title on smartphone) */}
       <div className="px-3.5 py-2 border-b border-slate-100 dark:border-slate-800/80 flex items-center justify-between gap-2 bg-slate-50/70 dark:bg-slate-900/50 text-xs">
         <div className="flex items-center gap-2 min-w-0 flex-1">
@@ -1116,7 +1136,34 @@ export function MermaidDiagramBlock({
             )}
           </div>
 
-          {!readOnly && (
+          <button
+            type="button"
+            onClick={() => {
+              setIsFullscreen((prev) => {
+                const next = !prev;
+                if (!next) {
+                  setControlsMinimized(true);
+                  setShowStyles(false);
+                  setShowCode(false);
+                }
+                return next;
+              });
+            }}
+            title={isFullscreen ? 'Exit Full Screen Diagram' : 'Open Full Screen Diagram'}
+            aria-label={isFullscreen ? 'Exit Full Screen Diagram' : 'Open Full Screen Diagram'}
+            className="h-7 px-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-100 text-[11px] font-semibold inline-flex items-center gap-1"
+          >
+            {isFullscreen ? (
+              <>
+                <Minimize2 className="w-3.5 h-3.5" />
+                <span>Done</span>
+              </>
+            ) : (
+              <Maximize2 className="w-3.5 h-3.5" />
+            )}
+          </button>
+
+          {!readOnly && isFullscreen && (
             <button
               type="button"
               onClick={() => {
@@ -1263,9 +1310,15 @@ export function MermaidDiagramBlock({
         </div>
       )}
 
-      {/* Visual Diagram Canvas */}
+      {/* Visual Diagram Canvas (locked static preview in note mode via CanvasPreviewLock) */}
+      <CanvasPreviewLock
+        locked={!isFullscreen}
+        label="Flowchart diagram preview"
+        onOpenFullscreen={() => setIsFullscreen(true)}
+        className="w-full"
+      >
       <div
-        className={`overflow-x-auto p-3.5 ${
+        className={`${isFullscreen ? 'overflow-x-auto flex-1' : 'overflow-hidden'} p-3.5 ${
           renderStyle === 'excaliself'
             ? 'bg-[#fcfbf7] dark:bg-slate-950/60'
             : ''
@@ -1459,8 +1512,14 @@ export function MermaidDiagramBlock({
           </pre>
         )}
       </div>
+      </CanvasPreviewLock>
     </div>
   );
+
+  if (isFullscreen && typeof document !== 'undefined') {
+    return createPortal(diagramUi, document.body);
+  }
+  return diagramUi;
 }
 
 // ============================================================================
