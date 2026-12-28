@@ -1,5 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { subscribeSharedTicker } from '../../lib/sharedTicker';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   CARD_BORDER_WIDTH,
   CARD_HEIGHT,
@@ -14,6 +13,7 @@ import {
   DATE_ROW_LAYOUT,
   DIGITAL_LAYOUT,
   DIGIT_FONT_FAMILY,
+  HORIZONTAL_DIVIDER_SPEC,
   HOUR_HAND_POINTS_STR,
   MINUTE_HAND_POINTS_STR,
   NUMERAL_FONT_SIZE,
@@ -29,14 +29,11 @@ import {
 export interface ClockCardProps {
   /** Optional controlled timestamp for deterministic tests; defaults to live device time. */
   now?: Date;
-  /** When false, ticks once per minute instead of once per second. */
-  showSeconds?: boolean;
   className?: string;
 }
 
 export const ClockCard = React.memo(function ClockCard({
   now,
-  showSeconds = true,
   className = '',
 }: ClockCardProps) {
   const [liveNow, setLiveNow] = useState<Date>(() => now ?? new Date());
@@ -44,36 +41,73 @@ export const ClockCard = React.memo(function ClockCard({
   useEffect(() => {
     if (now) return;
 
-    const refresh = (next?: Date) => {
-      setLiveNow(next ?? new Date());
-    };
+    let timerId: number | null = null;
+    let disposed = false;
 
-    refresh();
-
-    // Shared ticker pauses automatically when document.visibilityState === 'hidden'
-    const unsubscribeTicker = subscribeSharedTicker(
-      showSeconds ? 'second' : 'minute',
-      refresh
-    );
-
-    const handleFocus = () => {
-      if (document.visibilityState === 'visible') {
-        refresh();
+    const clearTimer = () => {
+      if (timerId !== null) {
+        window.clearTimeout(timerId);
+        timerId = null;
       }
     };
+
+    const scheduleNextSecond = () => {
+      if (disposed || document.visibilityState === 'hidden') return;
+      clearTimer();
+      const delay = Math.max(10, 1000 - (Date.now() % 1000));
+      timerId = window.setTimeout(() => {
+        if (disposed) return;
+        setLiveNow(new Date());
+        scheduleNextSecond();
+      }, delay);
+    };
+
+    const syncNow = () => {
+      setLiveNow(new Date());
+      scheduleNextSecond();
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        clearTimer();
+      } else {
+        syncNow();
+      }
+    };
+
+    const handleFocus = () => {
+      syncNow();
+    };
+
+    syncNow();
+    document.addEventListener('visibilitychange', handleVisibilityChange);
     window.addEventListener('focus', handleFocus);
 
     return () => {
-      unsubscribeTicker();
+      disposed = true;
+      clearTimer();
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
       window.removeEventListener('focus', handleFocus);
     };
-  }, [now, showSeconds]);
+  }, [now]);
 
   const effectiveNow = now ?? liveNow;
   const display = useMemo(
     () => buildClockDisplayData(effectiveNow),
     [effectiveNow]
   );
+
+  // Update SVG aria-label at most once per minute
+  const ariaRef = useRef<{ minuteKey: string; label: string }>({
+    minuteKey: '',
+    label: '',
+  });
+  if (ariaRef.current.minuteKey !== display.minuteKey) {
+    ariaRef.current = {
+      minuteKey: display.minuteKey,
+      label: `Clock ${display.hoursText}:${display.minutesText}:${display.secondsText} ${display.periodText}, ${display.ariaDateText}`,
+    };
+  }
 
   return (
     <div
@@ -83,9 +117,11 @@ export const ClockCard = React.memo(function ClockCard({
     >
       <svg
         data-testid="clock-card-svg"
+        width="100%"
         viewBox={`0 0 ${CARD_WIDTH} ${CARD_HEIGHT}`}
+        preserveAspectRatio="xMidYMid meet"
         role="img"
-        aria-label={`Clock ${display.hoursText}:${display.minutesText}:${display.secondsText} ${display.periodText}, ${display.fullDateText}`}
+        aria-label={ariaRef.current.label}
         className="w-full h-auto block aspect-[400/170]"
       >
         {/* Card container */}
@@ -202,7 +238,7 @@ export const ClockCard = React.memo(function ClockCard({
               cx={CLOCK_CENTER_X}
               cy={CLOCK_CENTER_Y}
               r={CENTER_CAP_SPEC.innerRadius}
-              fill="#FFFFFF"
+              fill={CLOCK_COLORS.WHITE}
             />
           </g>
         </g>
@@ -278,7 +314,7 @@ export const ClockCard = React.memo(function ClockCard({
             />
             <text
               data-testid="clock-period-text"
-              x={DIGITAL_LAYOUT.pillX + DIGITAL_LAYOUT.pillWidth / 2}
+              x={DIGITAL_LAYOUT.pillTextX}
               y={DIGITAL_LAYOUT.pillTextY}
               textAnchor="middle"
               dominantBaseline="central"
@@ -305,15 +341,16 @@ export const ClockCard = React.memo(function ClockCard({
             {display.secondsText}
           </text>
 
-          {/* Horizontal Divider above Date */}
+          {/* Horizontal Divider above Date (solid, round caps, no gradient) */}
           <line
             data-testid="clock-date-divider"
-            x1={DATE_ROW_LAYOUT.x1}
-            y1={DATE_ROW_LAYOUT.dividerY}
-            x2={DATE_ROW_LAYOUT.x2}
-            y2={DATE_ROW_LAYOUT.dividerY}
+            x1={HORIZONTAL_DIVIDER_SPEC.x1}
+            y1={HORIZONTAL_DIVIDER_SPEC.y}
+            x2={HORIZONTAL_DIVIDER_SPEC.x2}
+            y2={HORIZONTAL_DIVIDER_SPEC.y}
             stroke={CLOCK_COLORS.DIVIDER}
-            strokeWidth={1}
+            strokeWidth={HORIZONTAL_DIVIDER_SPEC.width}
+            strokeLinecap="round"
           />
 
           {/* Date Row */}
@@ -322,11 +359,11 @@ export const ClockCard = React.memo(function ClockCard({
             x={DATE_ROW_LAYOUT.x1}
             y={DATE_ROW_LAYOUT.baselineY}
             fontFamily={DIGIT_FONT_FAMILY}
-            fontWeight={700}
+            fontWeight={DATE_ROW_LAYOUT.fontWeight}
             fontSize={DATE_ROW_LAYOUT.fontSize}
             fill={CLOCK_COLORS.NAVY}
             textLength={DATE_ROW_LAYOUT.textLength}
-            lengthAdjust="spacingAndGlyphs"
+            lengthAdjust="spacing"
             xmlSpace="preserve"
           >
             <tspan data-testid="clock-date-weekday" fill={CLOCK_COLORS.RED}>

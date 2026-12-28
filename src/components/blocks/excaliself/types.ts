@@ -5,7 +5,10 @@ export type ExcaliTool =
   | 'hand'
   | 'select'
   | 'select_lasso'
+  | 'free_select'
   | 'select_wand'
+  | 'magnifier'
+  | 'polygon'
   | 'rectangle'
   | 'rounded_rect'
   | 'diamond'
@@ -322,6 +325,11 @@ export interface ExcaliElement {
   audioId?: string;
   audioOffsetMs?: number;
   ocrText?: string;
+  // INK-4.2 additive MS Paint transforms
+  skewX?: number;
+  skewY?: number;
+  flipX?: boolean;
+  flipY?: boolean;
 }
 
 export interface ExcaliScene {
@@ -344,6 +352,8 @@ export interface ExcaliScene {
   activePageId?: string;
   minimapOpen?: boolean;
   inputMode?: ExcaliInputMode;
+  // INK-4.2 per-block inline cardless Zen mode
+  inlineZen?: boolean;
   elements: ExcaliElement[];
 }
 
@@ -1390,6 +1400,14 @@ export function sanitizeExcaliScene(raw: unknown, fallbackTitle = 'Jeevan Draw')
             ? { audioOffsetMs: Number(el.audioOffsetMs) }
             : {}),
           ...(typeof el.ocrText === 'string' ? { ocrText: el.ocrText } : {}),
+          ...(Number.isFinite(Number(el.skewX)) && Number(el.skewX) !== 0
+            ? { skewX: Math.max(-0.9, Math.min(0.9, Number(el.skewX))) }
+            : {}),
+          ...(Number.isFinite(Number(el.skewY)) && Number(el.skewY) !== 0
+            ? { skewY: Math.max(-0.9, Math.min(0.9, Number(el.skewY))) }
+            : {}),
+          ...(el.flipX ? { flipX: true } : {}),
+          ...(el.flipY ? { flipY: true } : {}),
         }))
     : fallback.elements;
 
@@ -1475,6 +1493,7 @@ export function sanitizeExcaliScene(raw: unknown, fallbackTitle = 'Jeevan Draw')
       : {}),
     ...(typeof obj.minimapOpen === 'boolean' ? { minimapOpen: obj.minimapOpen } : {}),
     ...(obj.inputMode && validInputModes.has(obj.inputMode) ? { inputMode: obj.inputMode } : {}),
+    ...(typeof obj.inlineZen === 'boolean' ? { inlineZen: obj.inlineZen } : {}),
     elements,
   };
 }

@@ -3,20 +3,22 @@ export const CLOCK_COLORS = {
   NAVY: '#0F172A',
   GREEN: '#0F7A3A',
   SLATE: '#64748B',
-  DIVIDER: '#DCDFE8',
   FACE: '#F7F8FC',
   GREEN_TINT: '#E6F6EA',
   GREEN_BORDER: '#9FD3AE',
   CHIP: '#F1F3F9',
-  RED_TINT: '#FDE7EA',
-  CARD_BG: '#FFFFFF',
+  RED_TINT: '#FDE8EB',
+  DIVIDER: '#D3D8E4',
   CARD_BORDER: '#C9CFDD',
+  CARD_BG: '#FFFFFF',
+  WHITE: '#FFFFFF',
 } as const;
 
 export const CARD_WIDTH = 400;
 export const CARD_HEIGHT = 170;
 export const CARD_RADIUS = 22;
 export const CARD_BORDER_WIDTH = 1;
+export const CARD_PADDING_Y = 14;
 
 export const CLOCK_CENTER_X = 85;
 export const CLOCK_CENTER_Y = 85;
@@ -74,9 +76,16 @@ export const CENTER_CAP_SPEC = {
 
 export const VERTICAL_DIVIDER_SPEC = {
   x: 171,
-  y1: 23,
-  y2: 147,
-  width: 1,
+  y1: 17,
+  y2: 153,
+  width: 2,
+} as const;
+
+export const HORIZONTAL_DIVIDER_SPEC = {
+  x1: 183.5,
+  x2: 381.5,
+  y: 86,
+  width: 3,
 } as const;
 
 export const DIGITAL_SPAN = {
@@ -88,55 +97,81 @@ export const DIGITAL_SPAN = {
 export const DIGIT_FONT_FAMILY = '"Roboto Condensed", "Arial Narrow", Arial, sans-serif';
 
 export const DIGITAL_LAYOUT = {
-  topY: 20,
-  baselineY: 80,
+  topY: 14,
+  baselineY: 74,
   fontSize: 84,
   hoursX: 182,
   hoursWidth: 68,
   minutesX: 270,
   minutesWidth: 68,
   colonX: 260,
-  colonY1: 40,
-  colonY2: 60,
+  colonY1: 34,
+  colonY2: 54,
   colonRadius: 3.8,
   secondsX: 344,
   secondsWidth: 39,
   secondsFontSize: 47,
-  secondsBaselineY: 80,
+  secondsBaselineY: 74,
   pillX: 344,
-  pillY: 20,
+  pillY: 14,
   pillWidth: 39,
   pillHeight: 19,
   pillRadius: 9.5,
   pillStrokeWidth: 1.2,
   pillFontSize: 11,
-  pillTextY: 29.5,
+  pillTextX: 363.5,
+  pillTextY: 24,
 } as const;
 
 export const DATE_ROW_LAYOUT = {
-  dividerY: 92,
+  dividerY: HORIZONTAL_DIVIDER_SPEC.y,
   x1: 182,
   x2: 383,
-  baselineY: 110,
-  fontSize: 14,
+  baselineY: 111,
+  fontSize: 16,
+  fontWeight: 800,
+  capHeightRatio: 0.72,
   textLength: 201,
 } as const;
 
-/** 0 = Sunday-first week (Hotfix N+9). Change in one place if needed later. */
+/** 0 = Sunday-first week (always). */
 export const WEEK_START = 0 as const;
 
 export const WEEK_STRIP_LAYOUT = {
   columnsX: [191, 221.5, 252, 282.5, 313, 343.5, 374] as const,
-  letterY: 123,
+  letterY: 129,
   letterFontSize: 9,
-  chipY: 140,
+  chipY: 146,
   chipRadius: 10,
   chipFontSize: 10.5,
-  bottomY: 150, // chipY + chipRadius
+  bottomY: 156, // chipY + chipRadius
   weekdayLetters: ['S', 'M', 'T', 'W', 'T', 'F', 'S'] as const,
 } as const;
 
 const WEEKDAY_SHORT_UPPER = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'] as const;
+const WEEKDAY_LONG = [
+  'Sunday',
+  'Monday',
+  'Tuesday',
+  'Wednesday',
+  'Thursday',
+  'Friday',
+  'Saturday',
+] as const;
+const MONTH_LONG = [
+  'January',
+  'February',
+  'March',
+  'April',
+  'May',
+  'June',
+  'July',
+  'August',
+  'September',
+  'October',
+  'November',
+  'December',
+] as const;
 
 function superellipsePointAtPhi(halfSize: number, phi: number): [number, number] {
   const s = Math.sin(phi);
@@ -320,6 +355,8 @@ export interface ClockDisplayData {
   dayMonthText: string;
   yearText: string;
   fullDateText: string;
+  ariaDateText: string;
+  minuteKey: string;
   handAngles: HandAngles;
   weekChips: readonly WeekChipItem[];
 }
@@ -346,6 +383,8 @@ export function buildClockDisplayData(now: Date): ClockDisplayData {
   const dayMonthText = `${dd}-${mm}-`;
   const yearText = String(year);
   const fullDateText = `${weekdayText} ${dayMonthText}${yearText}`;
+  const ariaDateText = `${WEEKDAY_LONG[dow]} ${day} ${MONTH_LONG[monthIdx]} ${year}`;
+  const minuteKey = `${year}-${monthIdx}-${day}-${h24}-${m}`;
 
   const handAngles = computeHandAngles(h24, m, s);
 
@@ -361,24 +400,27 @@ export function buildClockDisplayData(now: Date): ClockDisplayData {
       cellYear === year && cellMonth === monthIdx && cellDay === day;
     const isSunday = cellDow === 0;
 
-    // Hotfix N+9 rules:
-    // Letters: Today = GREEN (wins over Sunday), Sunday = RED, others = SLATE
-    const letterColor = isToday
-      ? CLOCK_COLORS.GREEN
-      : isSunday
-        ? CLOCK_COLORS.RED
+    // Color rules:
+    // - Sunday when today: RED letter, solid RED chip, white number
+    // - Sunday (not today): RED letter, RED-TINT chip, RED number
+    // - Today (not Sunday): GREEN letter, solid GREEN chip, white number
+    // - Every other day (including Saturday): SLATE letter, CHIP fill, NAVY number
+    const letterColor = isSunday
+      ? CLOCK_COLORS.RED
+      : isToday
+        ? CLOCK_COLORS.GREEN
         : CLOCK_COLORS.SLATE;
 
-    // Chips: Today = GREEN solid fill w/ white number (only solid chip),
-    // Sunday (not today) = RED-TINT w/ RED number, Mon-Sat = CHIP w/ NAVY number
     const chipFill = isToday
-      ? CLOCK_COLORS.GREEN
+      ? isSunday
+        ? CLOCK_COLORS.RED
+        : CLOCK_COLORS.GREEN
       : isSunday
         ? CLOCK_COLORS.RED_TINT
         : CLOCK_COLORS.CHIP;
 
     const chipTextColor = isToday
-      ? '#FFFFFF'
+      ? CLOCK_COLORS.WHITE
       : isSunday
         ? CLOCK_COLORS.RED
         : CLOCK_COLORS.NAVY;
@@ -408,6 +450,8 @@ export function buildClockDisplayData(now: Date): ClockDisplayData {
     dayMonthText,
     yearText,
     fullDateText,
+    ariaDateText,
+    minuteKey,
     handAngles,
     weekChips,
   };

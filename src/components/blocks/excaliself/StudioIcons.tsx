@@ -12,9 +12,19 @@ export function SelectionToolIcon({
   mode,
   className = 'w-3.5 h-3.5',
 }: {
-  mode: 'select' | 'select_lasso' | 'select_wand';
+  mode: 'select' | 'select_lasso' | 'select_wand' | 'free_select';
   className?: string;
 }) {
+  if (mode === 'free_select') {
+    return (
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" className={className}>
+        <path d="M5 10c0-4 3.5-6.5 7.5-6s6.5 3.2 6 7c-.4 3.2-2.6 5.5-5.5 6" strokeDasharray="2.5 2.5" />
+        <path d="M4.5 14.5 10 19m-5.5 0L10 14.5" strokeWidth="1.8" />
+        <circle cx="5.5" cy="14" r="1.5" />
+        <circle cx="5.5" cy="19.5" r="1.5" />
+      </svg>
+    );
+  }
   if (mode === 'select_lasso') {
     return (
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" className={className}>

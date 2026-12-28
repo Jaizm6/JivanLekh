@@ -125,6 +125,7 @@ export interface MindMapDocument {
   version: 2;
   activeSheetId: string;
   title?: string;
+  inlineZen?: boolean;
   sheets: MindMapSheet[];
 }
 
@@ -539,6 +540,7 @@ export function parseMindMapDocument(raw: string): MindMapDocument {
           ...(typeof parsed.title === 'string' && parsed.title.trim()
             ? { title: parsed.title }
             : {}),
+          ...(parsed.inlineZen === true ? { inlineZen: true } : {}),
           sheets,
         };
       }

@@ -111,6 +111,7 @@ export interface NetworkTopologyPayload {
   showZones: boolean;
   showPortLabels: boolean;
   showIpLabels: boolean;
+  inlineZen?: boolean;
   zones: SecurityZone[];
   devices: NetworkDevice[];
   links: NetworkLink[];

@@ -15,6 +15,7 @@ import {
   Copy,
   Download,
   Eye,
+  EyeOff,
   FileText,
   Flame,
   Image as ImageIcon,
@@ -550,9 +551,11 @@ export const NetworkTopologyBlock = React.memo(function NetworkTopologyBlock({
       data-network-map-root="true"
       className={`${
         isFullscreen
-          ? 'fixed inset-0 sm:inset-3 z-[120] h-[100dvh] sm:h-auto rounded-none sm:rounded-xl shadow-2xl flex flex-col'
-          : 'my-1.5 relative flex flex-col rounded-xl'
-      } border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 overflow-hidden`}
+          ? 'fixed inset-0 sm:inset-3 z-[120] h-[100dvh] sm:h-auto rounded-none sm:rounded-xl shadow-2xl flex flex-col border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950'
+          : payload.inlineZen
+            ? 'my-1 relative flex flex-col border-0 bg-transparent shadow-none p-0'
+            : 'my-1.5 relative flex flex-col rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950'
+      } overflow-hidden`}
     >
       {/* Floating Exit Zen Button */}
       {isFullscreen && zenMode && (
@@ -567,8 +570,8 @@ export const NetworkTopologyBlock = React.memo(function NetworkTopologyBlock({
         </button>
       )}
 
-      {/* Top Toolbar: Minimal Inline Header (icon + optional custom title + Zen + Edit/Fullscreen) OR Fullscreen Studio */}
-      {!zenMode && (
+      {/* Top Toolbar (hidden in inline Zen mode) */}
+      {!zenMode && (isFullscreen || !payload.inlineZen) && (
       <div className="px-2.5 sm:px-3 py-1.5 sm:py-2 border-b border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-900/80 flex items-center justify-between gap-2 flex-wrap shrink-0">
         <div className="flex items-center gap-2 min-w-0 flex-1">
           <Shield className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0" />
@@ -606,8 +609,8 @@ export const NetworkTopologyBlock = React.memo(function NetworkTopologyBlock({
               <button
                 type="button"
                 data-testid="block-zen-btn"
-                onClick={openFullscreenZen}
-                title="Zen view (full-screen, read-only)"
+                onClick={() => commit({ ...payload, inlineZen: true }, false)}
+                title="Zen view (hide card frame inline)"
                 aria-label="Zen view"
                 className="min-w-[44px] min-h-[44px] sm:min-w-[36px] sm:min-h-[36px] rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800 inline-flex items-center justify-center transition-colors"
               >
@@ -1290,6 +1293,23 @@ export const NetworkTopologyBlock = React.memo(function NetworkTopologyBlock({
         </div>
       </div>
       </CanvasPreviewLock>
+      {!isFullscreen && payload.inlineZen && (
+        <button
+          type="button"
+          data-testid="exit-zen-btn"
+          onClick={(e) => {
+            e.stopPropagation();
+            commit({ ...payload, inlineZen: false }, false);
+          }}
+          aria-label="Show block card"
+          title="Exit Zen view"
+          className="absolute top-0 right-0 z-20 min-w-[44px] min-h-[44px] flex items-start justify-end p-1.5 bg-transparent opacity-25 hover:opacity-100 focus-visible:opacity-100 transition-opacity"
+        >
+          <span className="w-6 h-6 rounded-full bg-slate-900/70 dark:bg-slate-100/80 text-white dark:text-slate-900 flex items-center justify-center shadow-sm">
+            <EyeOff className="w-3 h-3" />
+          </span>
+        </button>
+      )}
 
       {/* Engineering Inspector Pane (Device / Link / Zone) — fullscreen edit mode only */}
       {isFullscreen && !zenMode && selectedLink && (

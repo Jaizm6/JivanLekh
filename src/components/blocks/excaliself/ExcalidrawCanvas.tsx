@@ -30,6 +30,8 @@ import {
   Eye,
   EyeOff,
   FileText,
+  FlipHorizontal2,
+  FlipVertical2,
   FolderOpen,
   Frame,
   GitBranch,
@@ -183,6 +185,7 @@ import {
   type RulerToolKind,
 } from './rulerMath';
 import { RulerOverlaySvg, RulerVisualIcon } from './RulerOverlaySvg';
+import { scanlineFloodFill, splitFreedrawByPolygon } from './freeSelectMath';
 import { recognizeDrawnShape } from './shapeRecognition';
 import {
   BrushStrokeVisualSvg,
@@ -310,7 +313,7 @@ const BINDABLE_TYPES = new Set([
   'sticker',
 ]);
 
-const SELECT_TOOLS = new Set<ExcaliTool>(['select', 'select_lasso', 'select_wand']);
+const SELECT_TOOLS = new Set<ExcaliTool>(['select', 'select_lasso', 'free_select', 'select_wand']);
 
 const BRUSH_TOOLS = new Set<ExcaliTool>([
   'freedraw',
@@ -700,9 +703,6 @@ function sortElementsForPaintOrder(
     if (a.brushKind === 'eraser_paint' || b.brushKind === 'eraser_paint') {
       return ia - ib;
     }
-    const ra = a.brushKind === 'tape' ? 2 : 1;
-    const rb = b.brushKind === 'tape' ? 2 : 1;
-    if (ra !== rb) return ra - rb;
     return ia - ib;
   });
 }
@@ -971,7 +971,8 @@ type DockMenuKind =
   | 'style'
   | 'more'
   | 'templates'
-  | 'boards';
+  | 'boards'
+  | 'ruler';
 
 const MERMAID_PRESETS: Array<{ label: string; dsl: string }> = [
   {
@@ -1072,11 +1073,12 @@ export function ExcalidrawCanvas({
   const effectiveReadOnly = readOnly && !localUnlock;
 
   const [tool, setTool] = useState<ExcaliTool>('select');
-  const [selectMode, setSelectMode] = useState<'select' | 'select_lasso' | 'select_wand'>('select');
+  const [selectMode, setSelectMode] = useState<'select' | 'select_lasso' | 'free_select' | 'select_wand'>('select');
   const [lockTool, setLockTool] = useState(false);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [fullscreen, setFullscreen] = useState(Boolean(defaultFullscreen));
   const [zenMode, setZenMode] = useState(false);
+  const inlineZen = Boolean(scene.inlineZen);
   const [stabilizer, setStabilizer] = useState<ExcaliStabilizerLevel>('basic');
 
   // Unified compact dropdown state
@@ -1177,11 +1179,33 @@ export function ExcalidrawCanvas({
     y2: number;
   } | null>(null);
   const [lassoPoints, setLassoPoints] = useState<ExcaliPoint[] | null>(null);
+  const [polygonDraftPts, setPolygonDraftPts] = useState<ExcaliPoint[] | null>(null);
+  const [magnifierBox, setMagnifierBox] = useState<{
+    x1: number;
+    y1: number;
+    x2: number;
+    y2: number;
+  } | null>(null);
+  const [topHandleFaded, setTopHandleFaded] = useState(false);
+  const topHandleFadeTimerRef = useRef<number | null>(null);
   const [spacePanning, setSpacePanning] = useState(false);
   const [holdActionMenu, setHoldActionMenu] = useState<{ x: number; y: number } | null>(null);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const elementsBufferCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const panCacheCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const panCacheMetaRef = useRef<{ vpX: number; vpY: number; zoom: number; valid: boolean }>({
+    vpX: 0,
+    vpY: 0,
+    zoom: 1,
+    valid: false,
+  });
+  const liveViewportRef = useRef<{ x: number; y: number; zoom: number }>(scene.viewport);
+  const panActiveRef = useRef(false);
+  const panRafRef = useRef<number | null>(null);
+  const wheelCommitTimerRef = useRef<number | null>(null);
+  const rulerSvgGroupRef = useRef<SVGGElement | null>(null);
+  const rulerMenuBtnRef = useRef<HTMLButtonElement | null>(null);
   const wrapperRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const cameraFileInputRef = useRef<HTMLInputElement | null>(null);
@@ -1234,11 +1258,39 @@ export function ExcalidrawCanvas({
       clearLongPressTimer();
       clearShapeHoldTimer();
       clearRulerHoldTimer();
+      if (panRafRef.current !== null) window.cancelAnimationFrame(panRafRef.current);
+      if (wheelCommitTimerRef.current !== null) window.clearTimeout(wheelCommitTimerRef.current);
+      if (topHandleFadeTimerRef.current !== null) window.clearTimeout(topHandleFadeTimerRef.current);
     };
   }, [clearLongPressTimer, clearShapeHoldTimer, clearRulerHoldTimer]);
 
+  const scheduleTopHandleFade = useCallback(() => {
+    if (topHandleFadeTimerRef.current !== null) {
+      window.clearTimeout(topHandleFadeTimerRef.current);
+    }
+    setTopHandleFaded(false);
+    topHandleFadeTimerRef.current = window.setTimeout(() => {
+      setTopHandleFaded(true);
+    }, 2000);
+  }, []);
+
+  useEffect(() => {
+    if (fullscreen && penBoxPrefs.toolbarMinimized) {
+      scheduleTopHandleFade();
+    } else {
+      if (topHandleFadeTimerRef.current !== null) {
+        window.clearTimeout(topHandleFadeTimerRef.current);
+        topHandleFadeTimerRef.current = null;
+      }
+      setTopHandleFaded(false);
+    }
+  }, [fullscreen, penBoxPrefs.toolbarMinimized, scheduleTopHandleFade]);
+
   const sceneRef = useRef(scene);
   sceneRef.current = scene;
+  if (!panActiveRef.current) {
+    liveViewportRef.current = scene.viewport;
+  }
   const onChangeSceneRef = useRef(onChangeScene);
   onChangeSceneRef.current = onChangeScene;
   const onExitFullscreenRef = useRef(onExitFullscreen);
@@ -1443,6 +1495,8 @@ export function ExcalidrawCanvas({
   );
 
   const commitViewport = useCallback((nextVp: { x: number; y: number; zoom: number }) => {
+    liveViewportRef.current = nextVp;
+    panCacheMetaRef.current.valid = false;
     onChangeSceneRef.current({ ...sceneRef.current, viewport: nextVp });
   }, []);
 
@@ -1545,7 +1599,7 @@ export function ExcalidrawCanvas({
   const screenToWorld = useCallback((clientX: number, clientY: number): ExcaliPoint => {
     const rect = wrapperRef.current?.getBoundingClientRect();
     if (!rect) return { x: 0, y: 0 };
-    const { x, y, zoom } = sceneRef.current.viewport;
+    const { x, y, zoom } = liveViewportRef.current;
     return {
       x: (clientX - rect.left - x) / zoom,
       y: (clientY - rect.top - y) / zoom,
@@ -1628,11 +1682,22 @@ export function ExcalidrawCanvas({
       const stroke = resolveDisplayColor(el.strokeColor, isDarkBoard);
       const opts = buildRoughOptions(el, isDarkBoard);
       const b = getElementBounds(el);
-      if (el.angle && el.brushKind !== 'eraser_paint') {
+      if (
+        (el.angle || el.skewX || el.skewY || el.flipX || el.flipY) &&
+        el.brushKind !== 'eraser_paint'
+      ) {
         const rcx = (b.minX + b.maxX) / 2;
         const rcy = (b.minY + b.maxY) / 2;
         ctx.translate(rcx, rcy);
-        ctx.rotate(el.angle);
+        if (el.angle) ctx.rotate(el.angle);
+        if (el.skewX || el.skewY) {
+          const sx = Math.tan(((el.skewX || 0) * Math.PI) / 180);
+          const sy = Math.tan(((el.skewY || 0) * Math.PI) / 180);
+          ctx.transform(1, sy, sx, 1, 0, 0);
+        }
+        if (el.flipX || el.flipY) {
+          ctx.scale(el.flipX ? -1 : 1, el.flipY ? -1 : 1);
+        }
         ctx.translate(-rcx, -rcy);
       }
 
@@ -2105,7 +2170,7 @@ export function ExcalidrawCanvas({
       }
     }
 
-    const { x: vpX, y: vpY, zoom } = scene.viewport;
+    const { x: vpX, y: vpY, zoom } = liveViewportRef.current;
 
     // Paper Pattern / Grid guide
     drawPaperPattern(ctx, paperPattern, width, height, vpX, vpY, zoom, isDarkBoard);
@@ -2195,18 +2260,49 @@ export function ExcalidrawCanvas({
     const ordered = sortElementsForPaintOrder(visibleEls, layerOrderMap);
 
     if (bCtx) {
-      bCtx.setTransform(1, 0, 0, 1, 0, 0);
-      bCtx.clearRect(0, 0, targetW, targetH);
-      bCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      bCtx.translate(vpX, vpY);
-      bCtx.scale(zoom, zoom);
-      for (const el of ordered) {
-        drawElementOnCtx(bCtx, rc, el, resolvedBgColor);
+      if (panActiveRef.current && panCacheMetaRef.current.valid && panCacheCanvasRef.current) {
+        // Fast-path during active pan/pinch: blit cached raster buffer transformed by delta with ZERO RoughJS rebuilds
+        const cMeta = panCacheMetaRef.current;
+        const scaleRatio = zoom / Math.max(0.01, cMeta.zoom);
+        const dx = vpX - cMeta.vpX * scaleRatio;
+        const dy = vpY - cMeta.vpY * scaleRatio;
+        ctx.save();
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        ctx.translate(dx, dy);
+        ctx.scale(scaleRatio, scaleRatio);
+        ctx.drawImage(panCacheCanvasRef.current, 0, 0, width, height);
+        ctx.restore();
+      } else {
+        bCtx.setTransform(1, 0, 0, 1, 0, 0);
+        bCtx.clearRect(0, 0, targetW, targetH);
+        bCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        bCtx.translate(vpX, vpY);
+        bCtx.scale(zoom, zoom);
+        for (const el of ordered) {
+          drawElementOnCtx(bCtx, rc, el, resolvedBgColor);
+        }
+        ctx.save();
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        ctx.drawImage(bufCanvas, 0, 0);
+        ctx.restore();
+        if (!panActiveRef.current && liveDrafts.length === 0) {
+          if (!panCacheCanvasRef.current) {
+            panCacheCanvasRef.current = document.createElement('canvas');
+          }
+          const pCache = panCacheCanvasRef.current;
+          if (pCache.width !== targetW || pCache.height !== targetH) {
+            pCache.width = targetW;
+            pCache.height = targetH;
+          }
+          const pCtx = pCache.getContext('2d');
+          if (pCtx) {
+            pCtx.setTransform(1, 0, 0, 1, 0, 0);
+            pCtx.clearRect(0, 0, targetW, targetH);
+            pCtx.drawImage(bufCanvas, 0, 0);
+            panCacheMetaRef.current = { vpX, vpY, zoom, valid: true };
+          }
+        }
       }
-      ctx.save();
-      ctx.setTransform(1, 0, 0, 1, 0, 0);
-      ctx.drawImage(bufCanvas, 0, 0);
-      ctx.restore();
     } else {
       const fallbackRc = rough.canvas(canvas);
       for (const el of ordered) {
@@ -2317,8 +2413,9 @@ export function ExcalidrawCanvas({
       ctx.restore();
     }
 
-    // Free-form Lasso selection loop
+    // Free-form Lasso / MS Paint Free Selection loop
     if (lassoPoints && lassoPoints.length > 1) {
+      const isCutMode = tool === 'free_select';
       ctx.save();
       ctx.beginPath();
       ctx.moveTo(lassoPoints[0].x, lassoPoints[0].y);
@@ -2326,12 +2423,53 @@ export function ExcalidrawCanvas({
         ctx.lineTo(lassoPoints[i].x, lassoPoints[i].y);
       }
       ctx.closePath();
-      ctx.fillStyle = 'rgba(99, 102, 241, 0.12)';
+      ctx.fillStyle = isCutMode ? 'rgba(244, 63, 94, 0.12)' : 'rgba(99, 102, 241, 0.12)';
       ctx.fill();
-      ctx.strokeStyle = '#4f46e5';
-      ctx.lineWidth = 1.5 / zoom;
+      ctx.strokeStyle = isCutMode ? '#e11d48' : '#4f46e5';
+      ctx.lineWidth = 1.6 / zoom;
       ctx.setLineDash([5 / zoom, 4 / zoom]);
       ctx.stroke();
+      ctx.restore();
+    }
+
+    // MS Paint Magnifier drag-zoom box
+    if (magnifierBox) {
+      const mx = Math.min(magnifierBox.x1, magnifierBox.x2);
+      const my = Math.min(magnifierBox.y1, magnifierBox.y2);
+      const mw = Math.abs(magnifierBox.x2 - magnifierBox.x1);
+      const mh = Math.abs(magnifierBox.y2 - magnifierBox.y1);
+      ctx.save();
+      ctx.fillStyle = 'rgba(14, 165, 233, 0.12)';
+      ctx.strokeStyle = '#0284c7';
+      ctx.lineWidth = 1.5 / zoom;
+      ctx.setLineDash([4 / zoom, 3 / zoom]);
+      ctx.fillRect(mx, my, mw, mh);
+      ctx.strokeRect(mx, my, mw, mh);
+      ctx.restore();
+    }
+
+    // MS Paint Multi-Vertex Polygon draft
+    if (polygonDraftPts && polygonDraftPts.length > 0) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.moveTo(polygonDraftPts[0].x, polygonDraftPts[0].y);
+      for (let i = 1; i < polygonDraftPts.length; i++) {
+        ctx.lineTo(polygonDraftPts[i].x, polygonDraftPts[i].y);
+      }
+      ctx.strokeStyle = resolveDisplayColor(styleDefaults.strokeColor, isDarkBoard);
+      ctx.lineWidth = Math.max(1.5, styleDefaults.strokeWidth) / zoom;
+      ctx.setLineDash([4 / zoom, 3 / zoom]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      for (let i = 0; i < polygonDraftPts.length; i++) {
+        ctx.beginPath();
+        ctx.arc(polygonDraftPts[i].x, polygonDraftPts[i].y, (i === 0 ? 5.5 : 3.5) / zoom, 0, Math.PI * 2);
+        ctx.fillStyle = i === 0 ? '#10b981' : '#ffffff';
+        ctx.strokeStyle = '#4f46e5';
+        ctx.lineWidth = 1.5 / zoom;
+        ctx.fill();
+        ctx.stroke();
+      }
       ctx.restore();
     }
 
@@ -2432,6 +2570,10 @@ export function ExcalidrawCanvas({
     selectedIds,
     marquee,
     lassoPoints,
+    polygonDraftPts,
+    magnifierBox,
+    styleDefaults.strokeColor,
+    styleDefaults.strokeWidth,
     resolvedBgColor,
     isDarkBoard,
     effectiveReadOnly,
@@ -2461,6 +2603,19 @@ export function ExcalidrawCanvas({
 
   const renderCanvasRef = useRef(renderCanvas);
   renderCanvasRef.current = renderCanvas;
+
+  const scheduleLiveRender = useCallback(() => {
+    if (panRafRef.current !== null) return;
+    panRafRef.current = window.requestAnimationFrame(() => {
+      panRafRef.current = null;
+      const g = rulerSvgGroupRef.current;
+      if (g) {
+        const vp = liveViewportRef.current;
+        g.setAttribute('transform', `translate(${vp.x}, ${vp.y}) scale(${vp.zoom})`);
+      }
+      renderCanvasRef.current();
+    });
+  }, []);
 
   useEffect(() => {
     renderCanvas();
@@ -2600,6 +2755,8 @@ export function ExcalidrawCanvas({
       }
     | { mode: 'marquee'; startWorld: ExcaliPoint }
     | { mode: 'lasso'; points: ExcaliPoint[] }
+    | { mode: 'free_select'; points: ExcaliPoint[] }
+    | { mode: 'magnifier'; startWorld: ExcaliPoint; startClientX: number; startClientY: number }
     | { mode: 'erase'; erasedIds: Set<string>; origElements: ExcaliElement[] }
     | { mode: 'paint_erase'; element: ExcaliElement }
     | { mode: 'laser' }
@@ -2898,13 +3055,73 @@ export function ExcalidrawCanvas({
     }
 
     if (activeTool === 'hand') {
+      panActiveRef.current = true;
+      liveViewportRef.current = { ...sceneRef.current.viewport };
       interactionRef.current = {
         mode: 'pan',
         startX: e.clientX,
         startY: e.clientY,
-        origVpX: scene.viewport.x,
-        origVpY: scene.viewport.y,
+        origVpX: liveViewportRef.current.x,
+        origVpY: liveViewportRef.current.y,
       };
+      return;
+    }
+
+    if (activeTool === 'magnifier') {
+      interactionRef.current = {
+        mode: 'magnifier',
+        startWorld: pt,
+        startClientX: e.clientX,
+        startClientY: e.clientY,
+      };
+      setMagnifierBox({ x1: pt.x, y1: pt.y, x2: pt.x, y2: pt.y });
+      return;
+    }
+
+    if (activeTool === 'polygon') {
+      const snapPt = { x: snapCoord(pt.x), y: snapCoord(pt.y) };
+      setPolygonDraftPts((prev) => {
+        if (!prev || prev.length === 0) return [snapPt];
+        const first = prev[0];
+        const closeTol = 18 / Math.max(0.25, liveViewportRef.current.zoom);
+        if (prev.length >= 3 && Math.hypot(snapPt.x - first.x, snapPt.y - first.y) <= closeTol) {
+          let minX = Infinity;
+          let minY = Infinity;
+          let maxX = -Infinity;
+          let maxY = -Infinity;
+          for (const p of prev) {
+            if (p.x < minX) minX = p.x;
+            if (p.y < minY) minY = p.y;
+            if (p.x > maxX) maxX = p.x;
+            if (p.y > maxY) maxY = p.y;
+          }
+          const closedPts = [...prev, prev[0]].map((p) => ({ x: p.x - minX, y: p.y - minY }));
+          const polyEl: ExcaliElement = {
+            id: makeExcaliId(),
+            type: 'freedraw',
+            x: minX,
+            y: minY,
+            width: Math.max(8, maxX - minX),
+            height: Math.max(8, maxY - minY),
+            strokeColor: styleDefaults.strokeColor,
+            backgroundColor: styleDefaults.backgroundColor,
+            fillStyle: styleDefaults.fillStyle,
+            strokeWidth: styleDefaults.strokeWidth,
+            strokeStyle: styleDefaults.strokeStyle,
+            roughness: 0,
+            opacity: styleDefaults.opacity,
+            seed: makeSeed(),
+            points: closedPts,
+            brushKind: 'pen',
+            layerId: activeLayer,
+            ...(pageMode === 'paged' ? { pageId: activePageId } : {}),
+          };
+          commitElements([...sceneRef.current.elements, polyEl]);
+          showToast('Closed polygon');
+          return null;
+        }
+        return [...prev, snapPt];
+      });
       return;
     }
 
@@ -2934,8 +3151,111 @@ export function ExcalidrawCanvas({
         );
         showToast('Filled element');
       } else {
-        commitScene({ viewBackgroundColor: bucketFillColor });
-        showToast('Filled board background');
+        // Attempt MS Paint RGBA scanline flood fill inside closed freehand/stroke boundaries
+        let didFlood = false;
+        const bufCvs = elementsBufferCanvasRef.current;
+        const wrap = wrapperRef.current;
+        if (bufCvs && wrap && bufCvs.width > 0 && bufCvs.height > 0) {
+          try {
+            const maxDim = 960;
+            const scale = Math.min(1, maxDim / Math.max(bufCvs.width, bufCvs.height));
+            const fw = Math.max(16, Math.round(bufCvs.width * scale));
+            const fh = Math.max(16, Math.round(bufCvs.height * scale));
+            const fCvs = document.createElement('canvas');
+            fCvs.width = fw;
+            fCvs.height = fh;
+            const fCtx = fCvs.getContext('2d');
+            if (fCtx) {
+              fCtx.drawImage(bufCvs, 0, 0, fw, fh);
+              const rect = wrap.getBoundingClientRect();
+              const fx = Math.floor(((e.clientX - rect.left) / Math.max(1, rect.width)) * fw);
+              const fy = Math.floor(((e.clientY - rect.top) / Math.max(1, rect.height)) * fh);
+              const hex = bucketFillColor.replace('#', '');
+              const fullHex =
+                hex.length === 3
+                  ? hex
+                      .split('')
+                      .map((c) => c + c)
+                      .join('')
+                  : hex.padEnd(6, '0').slice(0, 6);
+              const fr = parseInt(fullHex.slice(0, 2), 16) || 0;
+              const fg = parseInt(fullHex.slice(2, 4), 16) || 0;
+              const fb = parseInt(fullHex.slice(4, 6), 16) || 0;
+              const fa = Math.round(Math.max(0.1, Math.min(1, styleDefaults.opacity / 100)) * 255);
+              const imgData = fCtx.getImageData(0, 0, fw, fh);
+              // Work on alpha+RGB copy so we extract only the newly flooded pixels cleanly
+              const res = scanlineFloodFill(imgData.data, fw, fh, fx, fy, [fr, fg, fb, fa], 40);
+              const totalPx = fw * fh;
+              if (res.filled > 4 && res.filled < totalPx * 0.9) {
+                const cropW = res.maxX - res.minX + 1;
+                const cropH = res.maxY - res.minY + 1;
+                const outCvs = document.createElement('canvas');
+                outCvs.width = cropW;
+                outCvs.height = cropH;
+                const outCtx = outCvs.getContext('2d');
+                if (outCtx) {
+                  // Only keep pixels that are the newly flooded fill color inside the tight crop
+                  const src = fCtx.getImageData(res.minX, res.minY, cropW, cropH);
+                  const out = outCtx.createImageData(cropW, cropH);
+                  for (let y = 0; y < cropH; y++) {
+                    for (let x = 0; x < cropW; x++) {
+                      const gi = ((res.minY + y) * fw + (res.minX + x)) * 4;
+                      const li = (y * cropW + x) * 4;
+                      const changed =
+                        imgData.data[gi] !== src.data[li] ||
+                        imgData.data[gi + 1] !== src.data[li + 1] ||
+                        imgData.data[gi + 2] !== src.data[li + 2] ||
+                        imgData.data[gi + 3] !== src.data[li + 3];
+                      if (changed) {
+                        out.data[li] = fr;
+                        out.data[li + 1] = fg;
+                        out.data[li + 2] = fb;
+                        out.data[li + 3] = fa;
+                      }
+                    }
+                  }
+                  outCtx.putImageData(out, 0, 0);
+                  const dataUrl = outCvs.toDataURL('image/png');
+                  const vp = liveViewportRef.current;
+                  const wx = (rect.width * (res.minX / fw) - vp.x) / vp.zoom;
+                  const wy = (rect.height * (res.minY / fh) - vp.y) / vp.zoom;
+                  const ww = (rect.width * (cropW / fw)) / vp.zoom;
+                  const wh = (rect.height * (cropH / fh)) / vp.zoom;
+                  const fillImgEl: ExcaliElement = {
+                    id: makeExcaliId(),
+                    type: 'image',
+                    x: wx,
+                    y: wy,
+                    width: Math.max(4, ww),
+                    height: Math.max(4, wh),
+                    strokeColor: bucketFillColor,
+                    backgroundColor: 'transparent',
+                    fillStyle: 'solid',
+                    strokeWidth: 0,
+                    strokeStyle: 'solid',
+                    roughness: 0,
+                    opacity: 100,
+                    seed: makeSeed(),
+                    imageDataUrl: dataUrl,
+                    layerId: activeLayer,
+                    ...(pageMode === 'paged' ? { pageId: activePageId } : {}),
+                  };
+                  // Place behind top stroke so outlines stay crisp
+                  const nextEls = [fillImgEl, ...scene.elements];
+                  commitElements(nextEls);
+                  showToast('Flood filled area');
+                  didFlood = true;
+                }
+              }
+            }
+          } catch {
+            // Fall through to board background fill if canvas is tainted or unavailable (jsdom)
+          }
+        }
+        if (!didFlood) {
+          commitScene({ viewBackgroundColor: bucketFillColor });
+          showToast('Filled board background');
+        }
       }
       return;
     }
@@ -2994,10 +3314,33 @@ export function ExcalidrawCanvas({
 
     if (activeTool === 'eraser') {
       setSelectedIds([]);
-      setEraserHoverPt(pt);
       const hasErasePress =
         e.pointerType === 'pen' || (e.pressure > 0 && Math.abs(e.pressure - 0.5) > 0.01);
       const erasePress = hasErasePress ? Math.max(0.05, Math.min(1, e.pressure)) : undefined;
+      const pressMult = eraserPressure && erasePress !== undefined ? 0.45 + erasePress * 0.9 : 1;
+      const vpZoom = Math.max(0.25, liveViewportRef.current.zoom);
+      const eraseStrokeWidth = Math.max(4, (eraserSize * pressMult) / vpZoom);
+      const erasePad = Math.max(4, eraseStrokeWidth / 2);
+
+      let erasePt = pt;
+      if (rulerMode !== 'off') {
+        const rCenter = rulerPos ?? getViewportCenterWorld();
+        const begunErase = beginRulerStroke(pt, {
+          mode: rulerMode,
+          cx: rCenter.x,
+          cy: rCenter.y,
+          angle: rulerAngle,
+          radius: rulerRadius,
+          round: false,
+          padding: erasePad,
+        });
+        erasePt = begunErase.snapped;
+        rulerStrokeLockRef.current = begunErase.lock;
+      } else {
+        rulerStrokeLockRef.current = null;
+      }
+
+      setEraserHoverPt(erasePt);
       setEraserHoverPressure(eraserPressure && erasePress !== undefined ? erasePress : null);
 
       if (eraseMode === 'paint') {
@@ -3014,14 +3357,14 @@ export function ExcalidrawCanvas({
         const eraseStrokeEl: ExcaliElement = {
           id: makeExcaliId(),
           type: 'freedraw',
-          x: pt.x,
-          y: pt.y,
+          x: erasePt.x,
+          y: erasePt.y,
           width: 1,
           height: 1,
           strokeColor: '#000000',
           backgroundColor: 'transparent',
           fillStyle: 'solid',
-          strokeWidth: Math.max(4, eraserSize / scene.viewport.zoom),
+          strokeWidth: Math.max(4, eraserSize / vpZoom),
           strokeStyle: 'solid',
           roughness: 0,
           opacity: 100,
@@ -3041,11 +3384,9 @@ export function ExcalidrawCanvas({
       }
 
       const origSnapshot = scene.elements;
-      const pressMult = eraserPressure && erasePress !== undefined ? 0.45 + erasePress * 0.9 : 1;
-      const erasePad = Math.max(4, (eraserSize * pressMult) / (2 * scene.viewport.zoom));
       const hits = [...visibleEls]
         .reverse()
-        .filter((el) => !isElementLocked(el) && hitTestElement(el, pt.x, pt.y, erasePad));
+        .filter((el) => !isElementLocked(el) && hitTestElement(el, erasePt.x, erasePt.y, erasePad));
       const erased = new Set<string>();
       if (hits.length > 0) {
         hits.forEach((h) => erased.add(h.id));
@@ -3360,12 +3701,18 @@ export function ExcalidrawCanvas({
         return;
       }
 
-      // Free-form Lasso: if dragging empty canvas (or not on an already-selected item), begin lasso path
-      if (activeTool === 'select_lasso' && (!hit || !selectedIds.includes(hit.id))) {
+      // Free-form Lasso / MS Paint Free Selection: drag loop (free_select splits crossing strokes!)
+      if (
+        (activeTool === 'select_lasso' || activeTool === 'free_select') &&
+        (!hit || !selectedIds.includes(hit.id))
+      ) {
         if (!e.shiftKey) setSelectedIds([]);
         const initPts = [pt];
         setLassoPoints(initPts);
-        interactionRef.current = { mode: 'lasso', points: initPts };
+        interactionRef.current = {
+          mode: activeTool === 'free_select' ? 'free_select' : 'lasso',
+          points: initPts,
+        };
         return;
       }
 
@@ -3447,6 +3794,12 @@ export function ExcalidrawCanvas({
       : undefined;
 
     const rCenter = rulerPos ?? getViewportCenterWorld();
+    const activeDrawWidth =
+      activeTool === 'frame'
+        ? 1.5
+        : activeTool === 'tape'
+          ? Math.max(4, styleDefaults.strokeWidth)
+          : styleDefaults.strokeWidth;
     const rCfg = {
       mode: rulerMode,
       cx: rCenter.x,
@@ -3454,6 +3807,7 @@ export function ExcalidrawCanvas({
       angle: rulerAngle,
       radius: rulerRadius,
       round: false,
+      padding: Math.max(0.75, activeDrawWidth / 2),
     };
 
     // INK-4.1: Press-and-hold on the ruler body drags it
@@ -3632,7 +3986,9 @@ export function ExcalidrawCanvas({
         const midX = (pts2[0].x + pts2[1].x) / 2;
         const midY = (pts2[0].y + pts2[1].y) / 2;
         const dist = Math.hypot(pts2[1].x - pts2[0].x, pts2[1].y - pts2[0].y);
-        commitViewport(computePinchTransform(pinchRef.current, midX, midY, dist));
+        panActiveRef.current = true;
+        liveViewportRef.current = computePinchTransform(pinchRef.current, midX, midY, dist);
+        scheduleLiveRender();
         return;
       }
     }
@@ -3661,11 +4017,18 @@ export function ExcalidrawCanvas({
     }
 
     if (inter.mode === 'pan') {
-      commitViewport({
-        ...sceneRef.current.viewport,
+      panActiveRef.current = true;
+      liveViewportRef.current = {
+        ...liveViewportRef.current,
         x: Math.round(inter.origVpX + (e.clientX - inter.startX)),
         y: Math.round(inter.origVpY + (e.clientY - inter.startY)),
-      });
+      };
+      scheduleLiveRender();
+      return;
+    }
+
+    if (inter.mode === 'magnifier') {
+      setMagnifierBox({ x1: inter.startWorld.x, y1: inter.startWorld.y, x2: pt.x, y2: pt.y });
       return;
     }
 
@@ -3677,10 +4040,27 @@ export function ExcalidrawCanvas({
 
     if (inter.mode === 'paint_erase') {
       const el = inter.element;
+      let erasePt = pt;
+      if (rulerMode !== 'off') {
+        const rCenter = rulerPos ?? getViewportCenterWorld();
+        erasePt = snapPointWithRulerLock(
+          pt,
+          {
+            mode: rulerMode,
+            cx: rCenter.x,
+            cy: rCenter.y,
+            angle: rulerAngle,
+            radius: rulerRadius,
+            round: false,
+            padding: Math.max(2, (el.strokeWidth || eraserSize) / 2),
+          },
+          rulerStrokeLockRef.current
+        );
+      }
       const prevPts = el.points || [{ x: 0, y: 0 }];
       const last = prevPts[prevPts.length - 1];
-      const relX = pt.x - el.x;
-      const relY = pt.y - el.y;
+      const relX = erasePt.x - el.x;
+      const relY = erasePt.y - el.y;
       if (Math.hypot(relX - last.x, relY - last.y) >= 1.8) {
         const hasPress =
           e.pointerType === 'pen' || (e.pressure > 0 && Math.abs(e.pressure - 0.5) > 0.01);
@@ -3744,14 +4124,31 @@ export function ExcalidrawCanvas({
         e.pointerType === 'pen' || (e.pressure > 0 && Math.abs(e.pressure - 0.5) > 0.01);
       const pressMult =
         eraserPressure && hasPress ? 0.45 + Math.max(0.05, Math.min(1, e.pressure)) * 0.9 : 1;
-      const erasePad = Math.max(4, (eraserSize * pressMult) / (2 * sceneRef.current.viewport.zoom));
+      const erasePad = Math.max(4, (eraserSize * pressMult) / (2 * Math.max(0.25, liveViewportRef.current.zoom)));
+      let erasePt = pt;
+      if (rulerMode !== 'off') {
+        const rCenter = rulerPos ?? getViewportCenterWorld();
+        erasePt = snapPointWithRulerLock(
+          pt,
+          {
+            mode: rulerMode,
+            cx: rCenter.x,
+            cy: rCenter.y,
+            angle: rulerAngle,
+            radius: rulerRadius,
+            round: false,
+            padding: erasePad,
+          },
+          rulerStrokeLockRef.current
+        );
+      }
       const hits = [...sceneRef.current.elements]
         .reverse()
         .filter(
           (el) =>
             !isElementLocked(el) &&
             !inter.erasedIds.has(el.id) &&
-            hitTestElement(el, pt.x, pt.y, erasePad)
+            hitTestElement(el, erasePt.x, erasePt.y, erasePad)
         );
       if (hits.length > 0) {
         hits.forEach((h) => inter.erasedIds.add(h.id));
@@ -3768,7 +4165,7 @@ export function ExcalidrawCanvas({
       return;
     }
 
-    if (inter.mode === 'lasso') {
+    if (inter.mode === 'lasso' || inter.mode === 'free_select') {
       const prev = inter.points[inter.points.length - 1];
       if (!prev || Math.hypot(pt.x - prev.x, pt.y - prev.y) >= 3) {
         const nextPts = [...inter.points, pt];
@@ -3976,6 +4373,7 @@ export function ExcalidrawCanvas({
           angle: rulerAngle,
           radius: rulerRadius,
           round: false,
+          padding: Math.max(0.75, (el.strokeWidth || 2) / 2),
         };
 
         for (const sample of samples) {
@@ -4039,6 +4437,7 @@ export function ExcalidrawCanvas({
               angle: rulerAngle,
               radius: rulerRadius,
               round: false,
+              padding: Math.max(0.75, (el.strokeWidth || 2) / 2),
             },
             rulerStrokeLockRef.current
           );
@@ -4147,6 +4546,10 @@ export function ExcalidrawCanvas({
     if (e.pointerType === 'touch') {
       touchPointersRef.current.delete(e.pointerId);
       if (touchPointersRef.current.size < 2) {
+        if (pinchRef.current && panActiveRef.current) {
+          panActiveRef.current = false;
+          commitViewport(liveViewportRef.current);
+        }
         pinchRef.current = null;
         rulerPinchRef.current = null;
       }
@@ -4155,6 +4558,52 @@ export function ExcalidrawCanvas({
     interactionRef.current = null;
     setIsActivelyDrawing(false);
     if (!inter || inter.mode === 'drag_ruler') return;
+
+    if (inter.mode === 'pan') {
+      panActiveRef.current = false;
+      commitViewport(liveViewportRef.current);
+      return;
+    }
+
+    if (inter.mode === 'magnifier') {
+      const endPt = screenToWorld(e.clientX, e.clientY);
+      setMagnifierBox(null);
+      const wrap = wrapperRef.current;
+      const rect = wrap?.getBoundingClientRect();
+      if (!rect) return;
+      const dragDist = Math.hypot(e.clientX - inter.startClientX, e.clientY - inter.startClientY);
+      const curVp = liveViewportRef.current;
+      if (dragDist > 12) {
+        const minX = Math.min(inter.startWorld.x, endPt.x);
+        const maxX = Math.max(inter.startWorld.x, endPt.x);
+        const minY = Math.min(inter.startWorld.y, endPt.y);
+        const maxY = Math.max(inter.startWorld.y, endPt.y);
+        const bw = Math.max(20, maxX - minX);
+        const bh = Math.max(20, maxY - minY);
+        const nextZoom = Math.max(0.25, Math.min(3, Number(Math.min(rect.width / bw, rect.height / bh).toFixed(2))));
+        const cx = (minX + maxX) / 2;
+        const cy = (minY + maxY) / 2;
+        commitViewport({
+          x: Math.round(rect.width / 2 - cx * nextZoom),
+          y: Math.round(rect.height / 2 - cy * nextZoom),
+          zoom: nextZoom,
+        });
+      } else {
+        const zoomOut = e.shiftKey || e.altKey || e.button === 2;
+        const factor = zoomOut ? 0.74 : 1.35;
+        const nextZoom = Math.max(0.25, Math.min(3, Number((curVp.zoom * factor).toFixed(2))));
+        const mx = e.clientX - rect.left;
+        const my = e.clientY - rect.top;
+        const wx = (mx - curVp.x) / curVp.zoom;
+        const wy = (my - curVp.y) / curVp.zoom;
+        commitViewport({
+          x: Math.round(mx - wx * nextZoom),
+          y: Math.round(my - wy * nextZoom),
+          zoom: nextZoom,
+        });
+      }
+      return;
+    }
 
     if (inter.mode === 'crop') {
       renderCanvas();
@@ -4250,6 +4699,50 @@ export function ExcalidrawCanvas({
           })
           .map((el) => el.id);
         setSelectedIds(picked);
+      }
+      return;
+    }
+
+    if (inter.mode === 'free_select') {
+      const poly = inter.points;
+      setLassoPoints(null);
+      if (poly.length >= 3) {
+        const nextEls: ExcaliElement[] = [];
+        const pickedIds: string[] = [];
+        let splitCount = 0;
+        for (const el of sceneRef.current.elements) {
+          if (
+            hiddenLayersSet.has(el.layerId ?? 2) ||
+            isElementLocked(el) ||
+            el.brushKind === 'eraser_paint'
+          ) {
+            nextEls.push(el);
+            continue;
+          }
+          if (el.type === 'freedraw') {
+            const res = splitFreedrawByPolygon(el, poly);
+            if (res.didSplit) splitCount++;
+            nextEls.push(...res.outside, ...res.inside);
+            for (const cutEl of res.inside) pickedIds.push(cutEl.id);
+          } else {
+            const b = getElementBounds(el);
+            const cx = (b.minX + b.maxX) / 2;
+            const cy = (b.minY + b.maxY) / 2;
+            nextEls.push(el);
+            if (isPointInPolygon(cx, cy, poly)) pickedIds.push(el.id);
+          }
+        }
+        if (splitCount > 0) {
+          commitElements(nextEls);
+        }
+        setSelectedIds(pickedIds);
+        if (pickedIds.length > 0) {
+          showToast(
+            splitCount > 0
+              ? `Cut ${pickedIds.length} piece(s) inside loop`
+              : `Selected ${pickedIds.length} item(s) inside loop`
+          );
+        }
       }
       return;
     }
@@ -4364,6 +4857,46 @@ export function ExcalidrawCanvas({
 
   const handleDoubleClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
     if (effectiveReadOnly) return;
+    if (tool === 'polygon' && polygonDraftPts && polygonDraftPts.length >= 3) {
+      let minX = Infinity;
+      let minY = Infinity;
+      let maxX = -Infinity;
+      let maxY = -Infinity;
+      for (const p of polygonDraftPts) {
+        if (p.x < minX) minX = p.x;
+        if (p.y < minY) minY = p.y;
+        if (p.x > maxX) maxX = p.x;
+        if (p.y > maxY) maxY = p.y;
+      }
+      const closedPts = [...polygonDraftPts, polygonDraftPts[0]].map((p) => ({
+        x: p.x - minX,
+        y: p.y - minY,
+      }));
+      const polyEl: ExcaliElement = {
+        id: makeExcaliId(),
+        type: 'freedraw',
+        x: minX,
+        y: minY,
+        width: Math.max(8, maxX - minX),
+        height: Math.max(8, maxY - minY),
+        strokeColor: styleDefaults.strokeColor,
+        backgroundColor: styleDefaults.backgroundColor,
+        fillStyle: styleDefaults.fillStyle,
+        strokeWidth: styleDefaults.strokeWidth,
+        strokeStyle: styleDefaults.strokeStyle,
+        roughness: 0,
+        opacity: styleDefaults.opacity,
+        seed: makeSeed(),
+        points: closedPts,
+        brushKind: 'pen',
+        layerId: activeLayer,
+        ...(pageMode === 'paged' ? { pageId: activePageId } : {}),
+      };
+      commitElements([...sceneRef.current.elements, polyEl]);
+      setPolygonDraftPts(null);
+      showToast('Closed polygon');
+      return;
+    }
     const pt = screenToWorld(e.clientX, e.clientY);
     const visibleEls = scene.elements.filter((el) => !hiddenLayersSet.has(el.layerId ?? 2));
     const hit = [...sortElementsForPaintOrder(visibleEls, layerOrderMap)]
@@ -4430,29 +4963,47 @@ export function ExcalidrawCanvas({
   };
 
   const handleWheel = (e: React.WheelEvent<HTMLCanvasElement>) => {
+    const commitWheelDebounced = () => {
+      if (wheelCommitTimerRef.current !== null) {
+        window.clearTimeout(wheelCommitTimerRef.current);
+      }
+      wheelCommitTimerRef.current = window.setTimeout(() => {
+        wheelCommitTimerRef.current = null;
+        panActiveRef.current = false;
+        commitViewport(liveViewportRef.current);
+      }, 120);
+    };
     if (e.ctrlKey || e.metaKey) {
       e.preventDefault();
       const rect = wrapperRef.current?.getBoundingClientRect();
       if (!rect) return;
-      const oldZoom = scene.viewport.zoom;
+      const cur = liveViewportRef.current;
+      const oldZoom = cur.zoom;
       const factor = e.deltaY < 0 ? 1.1 : 0.91;
       const newZoom = Math.max(0.25, Math.min(3, Number((oldZoom * factor).toFixed(2))));
       const mx = e.clientX - rect.left;
       const my = e.clientY - rect.top;
-      const wx = (mx - scene.viewport.x) / oldZoom;
-      const wy = (my - scene.viewport.y) / oldZoom;
-      commitViewport({
+      const wx = (mx - cur.x) / oldZoom;
+      const wy = (my - cur.y) / oldZoom;
+      panActiveRef.current = true;
+      liveViewportRef.current = {
         x: Math.round(mx - wx * newZoom),
         y: Math.round(my - wy * newZoom),
         zoom: newZoom,
-      });
+      };
+      scheduleLiveRender();
+      commitWheelDebounced();
     } else if (fullscreen) {
       e.preventDefault();
-      commitViewport({
-        ...scene.viewport,
-        x: Math.round(scene.viewport.x - e.deltaX),
-        y: Math.round(scene.viewport.y - e.deltaY),
-      });
+      const cur = liveViewportRef.current;
+      panActiveRef.current = true;
+      liveViewportRef.current = {
+        ...cur,
+        x: Math.round(cur.x - e.deltaX),
+        y: Math.round(cur.y - e.deltaY),
+      };
+      scheduleLiveRender();
+      commitWheelDebounced();
     }
   };
 
@@ -5362,8 +5913,52 @@ export function ExcalidrawCanvas({
       });
       return;
     }
+    if (e.key === 'Enter' && tool === 'polygon' && polygonDraftPts && polygonDraftPts.length >= 3) {
+      e.preventDefault();
+      e.stopPropagation();
+      let minX = Infinity;
+      let minY = Infinity;
+      let maxX = -Infinity;
+      let maxY = -Infinity;
+      for (const p of polygonDraftPts) {
+        if (p.x < minX) minX = p.x;
+        if (p.y < minY) minY = p.y;
+        if (p.x > maxX) maxX = p.x;
+        if (p.y > maxY) maxY = p.y;
+      }
+      const closedPts = [...polygonDraftPts, polygonDraftPts[0]].map((p) => ({
+        x: p.x - minX,
+        y: p.y - minY,
+      }));
+      const polyEl: ExcaliElement = {
+        id: makeExcaliId(),
+        type: 'freedraw',
+        x: minX,
+        y: minY,
+        width: Math.max(8, maxX - minX),
+        height: Math.max(8, maxY - minY),
+        strokeColor: styleDefaults.strokeColor,
+        backgroundColor: styleDefaults.backgroundColor,
+        fillStyle: styleDefaults.fillStyle,
+        strokeWidth: styleDefaults.strokeWidth,
+        strokeStyle: styleDefaults.strokeStyle,
+        roughness: 0,
+        opacity: styleDefaults.opacity,
+        seed: makeSeed(),
+        points: closedPts,
+        brushKind: 'pen',
+        layerId: activeLayer,
+        ...(pageMode === 'paged' ? { pageId: activePageId } : {}),
+      };
+      commitElements([...sceneRef.current.elements, polyEl]);
+      setPolygonDraftPts(null);
+      showToast('Closed polygon');
+      return;
+    }
     if (e.key === 'Escape') {
-      if (editingTableId) {
+      if (polygonDraftPts) {
+        setPolygonDraftPts(null);
+      } else if (editingTableId) {
         setEditingTableId(null);
       } else if (croppingElementId) {
         setCroppingElementId(null);
@@ -5838,12 +6433,19 @@ export function ExcalidrawCanvas({
         }
       }
       if (node) {
-        if (el.angle) {
-          const deg = ((el.angle * 180) / Math.PI).toFixed(2);
-          node.setAttribute(
-            'transform',
-            `rotate(${deg} ${(b.minX + b.maxX) / 2} ${(b.minY + b.maxY) / 2})`
-          );
+        const transforms: string[] = [];
+        const rcx = (b.minX + b.maxX) / 2;
+        const rcy = (b.minY + b.maxY) / 2;
+        if (el.angle || el.skewX || el.skewY || el.flipX || el.flipY) {
+          transforms.push(`translate(${rcx} ${rcy})`);
+          if (el.angle) transforms.push(`rotate(${((el.angle * 180) / Math.PI).toFixed(2)})`);
+          if (el.skewX) transforms.push(`skewX(${el.skewX})`);
+          if (el.skewY) transforms.push(`skewY(${el.skewY})`);
+          if (el.flipX || el.flipY) {
+            transforms.push(`scale(${el.flipX ? -1 : 1} ${el.flipY ? -1 : 1})`);
+          }
+          transforms.push(`translate(${-rcx} ${-rcy})`);
+          node.setAttribute('transform', transforms.join(' '));
         }
         svg.appendChild(node);
       }
@@ -5955,7 +6557,9 @@ export function ExcalidrawCanvas({
 
   const containerCls = fullscreen
     ? 'fixed inset-0 sm:inset-3 z-[120] h-[100dvh] sm:h-auto rounded-none sm:rounded-2xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-2xl flex flex-col overflow-hidden outline-none'
-    : 'my-1.5 rounded-2xl border border-slate-200 dark:border-slate-700/90 bg-white dark:bg-slate-900/95 shadow-2xs flex flex-col overflow-hidden outline-none';
+    : inlineZen
+      ? 'relative my-1 border-0 bg-transparent shadow-none p-0 flex flex-col overflow-hidden outline-none'
+      : 'my-1.5 rounded-2xl border border-slate-200 dark:border-slate-700/90 bg-white dark:bg-slate-900/95 shadow-2xs flex flex-col overflow-hidden outline-none';
 
   const selectionMenuActive = SELECT_TOOLS.has(tool) || openMenu === 'selection';
   const shapeMenuActive = SHAPE_TOOLS.has(tool) || openMenu === 'shapes';
@@ -6036,8 +6640,8 @@ export function ExcalidrawCanvas({
         }}
       />
 
-      {/* Compact Single-Row Jeevan Draw Header */}
-      {!zenMode && (
+      {/* Compact Single-Row Jeevan Draw Header (hidden in inline Zen mode) */}
+      {!zenMode && (fullscreen || !inlineZen) && (
         <div
           style={{
             paddingTop: fullscreen ? 'max(0.375rem, var(--jl-safe-top, 0px))' : undefined,
@@ -6082,11 +6686,9 @@ export function ExcalidrawCanvas({
                   type="button"
                   data-testid="block-zen-btn"
                   onClick={() => {
-                    zenEnteredFromInlineRef.current = true;
-                    setZenMode(true);
-                    setFullscreen(true);
+                    commitScene({ inlineZen: true }, false);
                   }}
-                  title="Zen view (full screen, view only)"
+                  title="Zen view (hide card frame inline)"
                   aria-label="Zen view"
                   className="min-w-[36px] min-h-[36px] px-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 inline-flex items-center justify-center gap-1 shrink-0"
                 >
@@ -6599,6 +7201,10 @@ export function ExcalidrawCanvas({
             clearRulerHoldTimer();
             rulerStrokeLockRef.current = null;
             smartAlignRef.current = null;
+            if (panActiveRef.current) {
+              panActiveRef.current = false;
+              commitViewport(liveViewportRef.current);
+            }
             interactionRef.current = null;
             setIsActivelyDrawing(false);
             if (e.pointerType === 'pen' && activePenPointerIdRef.current === e.pointerId) {
@@ -6662,7 +7268,10 @@ export function ExcalidrawCanvas({
               data-testid="canvas-ruler-overlay"
               className="pointer-events-none absolute inset-0 w-full h-full overflow-visible z-10"
             >
-              <g transform={`translate(${scene.viewport.x}, ${scene.viewport.y}) scale(${scene.viewport.zoom})`}>
+              <g
+                ref={rulerSvgGroupRef}
+                transform={`translate(${liveViewportRef.current.x}, ${liveViewportRef.current.y}) scale(${liveViewportRef.current.zoom})`}
+              >
                 <RulerOverlaySvg
                   mode={rulerMode}
                   cx={rCenter.x}
@@ -6806,20 +7415,27 @@ export function ExcalidrawCanvas({
                 data-excalidraw="true"
                 data-no-drawer-swipe="true"
                 data-testid="floating-top-toolbar-handle"
+                data-faded={topHandleFaded ? 'true' : 'false'}
                 aria-label="Expand toolbar"
                 title="Expand floating toolbar"
+                onPointerEnter={scheduleTopHandleFade}
+                onPointerDown={scheduleTopHandleFade}
+                onTouchStart={scheduleTopHandleFade}
+                onFocus={scheduleTopHandleFade}
                 onClick={() =>
                   handleUpdatePenBoxPrefs({ ...penBoxPrefs, toolbarMinimized: false })
                 }
-                style={{
-                  backgroundColor: 'var(--jl-surface, #ffffff)',
-                  borderColor: 'var(--jl-border, #cbd5e1)',
-                  color: 'var(--jl-text, #0f172a)',
-                }}
-                className="pointer-events-auto min-w-[44px] min-h-[44px] px-3 rounded-full border shadow-lg inline-flex items-center justify-center gap-1.5 text-[11px] font-semibold"
+                className={`pointer-events-auto min-w-[64px] min-h-[44px] flex items-start justify-center pt-1.5 bg-transparent border-0 transition-opacity duration-300 ${
+                  topHandleFaded ? 'opacity-20' : 'opacity-100'
+                }`}
               >
-                <ChevronDown className="w-4 h-4 shrink-0" />
-                <span>Tools</span>
+                <span
+                  aria-hidden="true"
+                  style={{
+                    backgroundColor: 'var(--jl-text, #334155)',
+                  }}
+                  className="block w-14 h-1.5 rounded-full shadow-sm"
+                />
               </button>
             ) : (
             <div
@@ -7016,6 +7632,75 @@ export function ExcalidrawCanvas({
                 />
               </button>
 
+              {/* Ruler & Templates (show/hide & choose type directly from top toolbar) */}
+              <button
+                ref={rulerMenuBtnRef}
+                type="button"
+                data-testid="toolbar-ruler-btn"
+                onClick={() => {
+                  setPenBoxPopoverOpen(false);
+                  setOpenMenu(openMenu === 'ruler' ? null : 'ruler');
+                }}
+                title="Ruler & Stencils (show/hide & pick type)"
+                aria-label="Ruler & Stencils"
+                aria-pressed={rulerMode !== 'off'}
+                className={`min-w-[44px] min-h-[44px] rounded-full flex items-center justify-center shrink-0 transition-colors ${
+                  rulerMode !== 'off' || openMenu === 'ruler'
+                    ? 'bg-amber-500 text-white'
+                    : 'hover:bg-slate-500/10'
+                }`}
+              >
+                <Ruler className="w-4 h-4" />
+              </button>
+              <FloatingPortalMenu
+                open={openMenu === 'ruler'}
+                anchorRef={rulerMenuBtnRef}
+                onClose={() => setOpenMenu(null)}
+                align="center"
+                className="w-60 p-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-2xl space-y-1.5"
+              >
+                <div className="flex items-center justify-between px-1">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                    Ruler &amp; Stencils
+                  </span>
+                  {rulerMode !== 'off' && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setRulerMode('off');
+                        setOpenMenu(null);
+                      }}
+                      className="text-[10px] font-bold text-rose-600 dark:text-rose-400 px-1.5 py-0.5 rounded hover:bg-rose-50 dark:hover:bg-rose-950/40"
+                    >
+                      Hide
+                    </button>
+                  )}
+                </div>
+                <div className="grid grid-cols-2 gap-1">
+                  {RULER_PRESETS.filter((p) => p.id !== 'off').map((preset) => {
+                    const active = rulerMode === preset.id;
+                    return (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        onClick={() => {
+                          activateRulerMode(active ? 'off' : preset.id);
+                          setOpenMenu(null);
+                        }}
+                        className={`min-h-[40px] px-2 rounded-lg border text-[10.5px] font-semibold flex items-center gap-1.5 text-left transition-colors ${
+                          active
+                            ? 'border-amber-500 bg-amber-500 text-white'
+                            : 'border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/60 text-slate-700 dark:text-slate-200 hover:bg-amber-50 dark:hover:bg-amber-950/40'
+                        }`}
+                      >
+                        <RulerVisualIcon kind={preset.id} className="w-4 h-4 shrink-0" />
+                        <span className="truncate">{preset.shortLabel}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </FloatingPortalMenu>
+
               {/* Inspector, Paper Templates, Paged Mode & Minimap */}
               <button
                 type="button"
@@ -7179,8 +7864,8 @@ export function ExcalidrawCanvas({
               </div>
             </div>
 
-            <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-2">
-              <div data-testid="shapes-panel-grid" className="grid grid-cols-2 gap-1">
+            <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-1.5 sm:p-2">
+              <div data-testid="shapes-panel-grid" className="grid grid-cols-2 gap-1.5">
                 {(
                   [
                     { id: 'line', label: 'Line' },
@@ -7225,7 +7910,7 @@ export function ExcalidrawCanvas({
                       }`}
                     >
                       <div className="px-0.5 mb-1">
-                        <span className="block text-[9.5px] font-bold text-slate-800 dark:text-slate-100 truncate">
+                        <span className="block text-[10.5px] font-bold text-slate-800 dark:text-slate-100 truncate">
                           {item.label}
                         </span>
                       </div>
@@ -7264,7 +7949,7 @@ export function ExcalidrawCanvas({
                                 setTool(item.id);
                                 setOpenMenu(null);
                               }}
-                              className={`py-1 px-0.5 rounded-md border flex flex-col items-center justify-center gap-0.5 min-w-0 transition-colors ${
+                              className={`py-1.5 px-0.5 rounded-md border flex flex-col items-center justify-center gap-0.5 min-w-0 transition-colors ${
                                 isPicked
                                   ? 'border-indigo-600 bg-indigo-600 text-white shadow-xs'
                                   : 'border-slate-200/80 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:border-indigo-400 hover:bg-indigo-50/60 dark:hover:bg-indigo-950/40'
@@ -7273,9 +7958,9 @@ export function ExcalidrawCanvas({
                               <ShapeVariantPreviewSvg
                                 shapeId={item.id}
                                 roughness={variant.v}
-                                className="w-5 h-3.5 shrink-0"
+                                className="w-6 h-4 shrink-0"
                               />
-                              <span className="text-[8px] font-semibold leading-none truncate max-w-full">
+                              <span className="text-[9px] font-semibold leading-none truncate max-w-full">
                                 {variant.label}
                               </span>
                             </button>
@@ -7318,6 +8003,11 @@ export function ExcalidrawCanvas({
                     id: 'select_lasso',
                     label: 'Free-Form Lasso',
                     desc: 'Draw any freehand loop around items to select them',
+                  },
+                  {
+                    id: 'free_select',
+                    label: 'Free Selection (Cutout)',
+                    desc: 'Draw a loop & cut only the part inside (splits strokes)',
                   },
                   {
                     id: 'select_wand',
@@ -7526,7 +8216,7 @@ export function ExcalidrawCanvas({
               );
             })}
 
-            {/* Utility Tools: Fill, Color Picker (Eyedropper), Laser */}
+            {/* Utility Tools: Fill, Color Picker (Eyedropper), Laser, Magnifier, Polygon */}
             <div className="grid grid-cols-3 gap-1 pt-1 border-t border-slate-100 dark:border-slate-800">
               {(
                 [
@@ -7555,6 +8245,41 @@ export function ExcalidrawCanvas({
                   </button>
                 );
               })}
+            </div>
+            <div className="grid grid-cols-2 gap-1">
+              <button
+                type="button"
+                data-testid="tool-magnifier-btn"
+                onClick={() => {
+                  setTool('magnifier');
+                  setOpenMenu(null);
+                }}
+                className={`py-1.5 px-2 rounded-lg flex items-center justify-center gap-1.5 text-[10.5px] font-semibold transition-colors ${
+                  tool === 'magnifier'
+                    ? 'bg-sky-600 text-white'
+                    : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-sky-50 dark:hover:bg-sky-950/40'
+                }`}
+              >
+                <ZoomIn className="w-3.5 h-3.5" />
+                <span>Magnifier</span>
+              </button>
+              <button
+                type="button"
+                data-testid="tool-polygon-btn"
+                onClick={() => {
+                  setPolygonDraftPts(null);
+                  setTool('polygon');
+                  setOpenMenu(null);
+                }}
+                className={`py-1.5 px-2 rounded-lg flex items-center justify-center gap-1.5 text-[10.5px] font-semibold transition-colors ${
+                  tool === 'polygon'
+                    ? 'bg-indigo-600 text-white'
+                    : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-indigo-50 dark:hover:bg-indigo-950/40'
+                }`}
+              >
+                <Hexagon className="w-3.5 h-3.5" />
+                <span>Polygon</span>
+              </button>
             </div>
 
             {/* Study Tape Colors */}
@@ -9921,6 +10646,69 @@ export function ExcalidrawCanvas({
               </div>
             )}
 
+            {/* MS Paint Flip & Skew Transforms (when item selected) */}
+            {primarySelected && (
+              <div className="space-y-1.5 pt-1 border-t border-slate-100 dark:border-slate-800">
+                <div className="text-[9.5px] font-bold uppercase tracking-wider text-slate-500">
+                  Flip &amp; Skew
+                </div>
+                <div className="grid grid-cols-2 gap-1.5">
+                  <button
+                    type="button"
+                    data-testid="transform-flip-x"
+                    onClick={() => updateSelectedProps({ flipX: !primarySelected.flipX })}
+                    className={`h-7 px-2 rounded-md border text-[10px] font-semibold inline-flex items-center justify-center gap-1 ${
+                      primarySelected.flipX
+                        ? 'border-indigo-500 bg-indigo-50 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-200'
+                        : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200'
+                    }`}
+                  >
+                    <FlipHorizontal2 className="w-3.5 h-3.5" />
+                    <span>Flip H</span>
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="transform-flip-y"
+                    onClick={() => updateSelectedProps({ flipY: !primarySelected.flipY })}
+                    className={`h-7 px-2 rounded-md border text-[10px] font-semibold inline-flex items-center justify-center gap-1 ${
+                      primarySelected.flipY
+                        ? 'border-indigo-500 bg-indigo-50 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-200'
+                        : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200'
+                    }`}
+                  >
+                    <FlipVertical2 className="w-3.5 h-3.5" />
+                    <span>Flip V</span>
+                  </button>
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <label className="text-[9.5px] font-semibold text-slate-500 space-y-0.5">
+                    <span>Skew X: {Math.round(primarySelected.skewX ?? 0)}°</span>
+                    <input
+                      type="range"
+                      min={-45}
+                      max={45}
+                      step={1}
+                      value={Math.round(primarySelected.skewX ?? 0)}
+                      onChange={(e) => updateSelectedProps({ skewX: Number(e.target.value) })}
+                      className="w-full accent-indigo-600 h-1.5"
+                    />
+                  </label>
+                  <label className="text-[9.5px] font-semibold text-slate-500 space-y-0.5">
+                    <span>Skew Y: {Math.round(primarySelected.skewY ?? 0)}°</span>
+                    <input
+                      type="range"
+                      min={-45}
+                      max={45}
+                      step={1}
+                      value={Math.round(primarySelected.skewY ?? 0)}
+                      onChange={(e) => updateSelectedProps({ skewY: Number(e.target.value) })}
+                      className="w-full accent-indigo-600 h-1.5"
+                    />
+                  </label>
+                </div>
+              </div>
+            )}
+
             {/* Static Non-Shifting Corners, Blend Mode & Opacity */}
             <div className="space-y-1.5">
               <div className="grid grid-cols-2 gap-2.5">
@@ -10878,7 +11666,7 @@ export function ExcalidrawCanvas({
           </div>
         )}
 
-        {/* Exit Zen Mode */}
+        {/* Exit Fullscreen Zen Mode */}
         {zenMode && (
           <button
             type="button"
@@ -11130,6 +11918,24 @@ export function ExcalidrawCanvas({
         )}
       </div>
       </CanvasPreviewLock>
+      {/* Inline cardless Zen restore control (small faint button with invisible 44px touch target) */}
+      {!fullscreen && inlineZen && (
+        <button
+          type="button"
+          data-testid="exit-zen-btn"
+          onClick={(e) => {
+            e.stopPropagation();
+            commitScene({ inlineZen: false }, false);
+          }}
+          aria-label="Show block card"
+          title="Exit Zen view"
+          className="absolute top-0 right-0 z-20 min-w-[44px] min-h-[44px] flex items-start justify-end p-1.5 bg-transparent opacity-25 hover:opacity-100 focus-visible:opacity-100 transition-opacity"
+        >
+          <span className="w-6 h-6 rounded-full bg-slate-900/70 dark:bg-slate-100/80 text-white dark:text-slate-900 flex items-center justify-center shadow-sm">
+            <EyeOff className="w-3 h-3" />
+          </span>
+        </button>
+      )}
     </div>
   );
 

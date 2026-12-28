@@ -9,6 +9,7 @@ import {
   Code2,
   ExternalLink,
   Eye,
+  EyeOff,
   FileText,
   GitBranch,
   Globe,
@@ -33,23 +34,48 @@ import { CanvasPreviewLock } from './CanvasPreviewLock';
 import { FloatingPortalMenu } from '../ui/FloatingPortalMenu';
 
 const MERMAID_TITLE_RE = /^%%\s*title:\s*(.+)$/i;
+const MERMAID_INLINE_ZEN_RE = /^%%\s*inlineZen:\s*true$/i;
+
+function extractMermaidMeta(raw: string): { title: string; inlineZen: boolean; body: string } {
+  const lines = (raw || '').split('\n');
+  let title = '';
+  let inlineZen = false;
+  let i = 0;
+  while (i < lines.length && i < 3) {
+    const trimmed = lines[i].trim();
+    const tm = trimmed.match(MERMAID_TITLE_RE);
+    if (tm) {
+      title = tm[1].trim();
+      i++;
+      continue;
+    }
+    if (MERMAID_INLINE_ZEN_RE.test(trimmed)) {
+      inlineZen = true;
+      i++;
+      continue;
+    }
+    break;
+  }
+  return { title, inlineZen, body: lines.slice(i).join('\n') };
+}
+
+function withMermaidMeta(bodyOrRaw: string, nextTitle: string, inlineZen: boolean): string {
+  const { body } = extractMermaidMeta(bodyOrRaw);
+  const headers: string[] = [];
+  const cleanTitle = nextTitle.trim();
+  if (cleanTitle) headers.push(`%% title: ${cleanTitle}`);
+  if (inlineZen) headers.push('%% inlineZen: true');
+  return headers.length > 0 ? `${headers.join('\n')}\n${body}` : body;
+}
 
 function extractMermaidCustomTitle(raw: string): { title: string; body: string } {
-  const lines = (raw || '').split('\n');
-  if (lines.length > 0) {
-    const m = lines[0].trim().match(MERMAID_TITLE_RE);
-    if (m) {
-      return { title: m[1].trim(), body: lines.slice(1).join('\n') };
-    }
-  }
-  return { title: '', body: raw };
+  const { title, body } = extractMermaidMeta(raw);
+  return { title, body };
 }
 
 function withMermaidCustomTitle(raw: string, nextTitle: string): string {
-  const { body } = extractMermaidCustomTitle(raw);
-  const clean = nextTitle.trim();
-  if (!clean) return body;
-  return `%% title: ${clean}\n${body}`;
+  const { inlineZen } = extractMermaidMeta(raw);
+  return withMermaidMeta(raw, nextTitle, inlineZen);
 }
 
 // ============================================================================
@@ -1001,8 +1027,8 @@ export function MermaidDiagramBlock({
 }) {
   const defaultCode =
     rawPayload.trim() || DIAGRAM_STYLE_PRESETS[0].code;
-  const { title: customTitle, body: diagramBody } = useMemo(
-    () => extractMermaidCustomTitle(defaultCode),
+  const { title: customTitle, inlineZen, body: diagramBody } = useMemo(
+    () => extractMermaidMeta(defaultCode),
     [defaultCode]
   );
   // By default, keep the diagram edit-locked inline; full controls open in fullscreen
@@ -1080,7 +1106,9 @@ export function MermaidDiagramBlock({
       className={
         isFullscreen
           ? 'fixed inset-0 sm:inset-4 z-[120] rounded-none sm:rounded-2xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-2xl overflow-y-auto flex flex-col'
-          : 'my-1.5 rounded-2xl border border-slate-200/90 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xs overflow-hidden'
+          : inlineZen
+            ? 'relative my-1 border-0 bg-transparent shadow-none p-0 overflow-hidden'
+            : 'my-1.5 rounded-2xl border border-slate-200/90 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xs overflow-hidden'
       }
     >
       {/* Floating Exit Zen Button in Zen Mode */}
@@ -1096,8 +1124,8 @@ export function MermaidDiagramBlock({
         </button>
       )}
 
-      {/* Row 1: Minimal Inline Header (icon + optional custom title + Zen + Edit/Fullscreen) OR Fullscreen Studio Header */}
-      {!zenMode && (
+      {/* Row 1: Minimal Inline Header (hidden in inline Zen mode) */}
+      {!zenMode && (isFullscreen || !inlineZen) && (
       <div className="px-2.5 sm:px-3.5 py-1.5 border-b border-slate-100 dark:border-slate-800/80 flex items-center justify-between gap-2 bg-slate-50/70 dark:bg-slate-900/50 text-xs">
         <div className="flex items-center gap-2 min-w-0 flex-1">
           <span className="w-7 h-7 rounded-lg bg-teal-500/10 text-teal-600 dark:text-teal-400 flex items-center justify-center shrink-0">
@@ -1133,8 +1161,8 @@ export function MermaidDiagramBlock({
               <button
                 type="button"
                 data-testid="block-zen-btn"
-                onClick={openFullscreenZen}
-                title="Zen view (full-screen, read-only)"
+                onClick={() => onChangePayload(withMermaidMeta(defaultCode, customTitle, true))}
+                title="Zen view (hide card frame inline)"
                 aria-label="Zen view"
                 className="min-w-[44px] min-h-[44px] sm:min-w-[36px] sm:min-h-[36px] rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800 inline-flex items-center justify-center transition-colors"
               >
@@ -1621,6 +1649,23 @@ export function MermaidDiagramBlock({
         )}
       </div>
       </CanvasPreviewLock>
+      {!isFullscreen && inlineZen && (
+        <button
+          type="button"
+          data-testid="exit-zen-btn"
+          onClick={(e) => {
+            e.stopPropagation();
+            onChangePayload(withMermaidMeta(defaultCode, customTitle, false));
+          }}
+          aria-label="Show block card"
+          title="Exit Zen view"
+          className="absolute top-0 right-0 z-20 min-w-[44px] min-h-[44px] flex items-start justify-end p-1.5 bg-transparent opacity-25 hover:opacity-100 focus-visible:opacity-100 transition-opacity"
+        >
+          <span className="w-6 h-6 rounded-full bg-slate-900/70 dark:bg-slate-100/80 text-white dark:text-slate-900 flex items-center justify-center shadow-sm">
+            <EyeOff className="w-3 h-3" />
+          </span>
+        </button>
+      )}
     </div>
   );
 

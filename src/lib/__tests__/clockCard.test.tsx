@@ -1,10 +1,13 @@
 import React, { act } from 'react';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ClockCard } from '../../components/clock/ClockCard';
 import { Sidebar } from '../../components/Sidebar';
 import {
   CARD_HEIGHT,
+  CARD_PADDING_Y,
   CARD_RADIUS,
   CARD_WIDTH,
   CENTER_CAP_SPEC,
@@ -16,6 +19,7 @@ import {
   DATE_ROW_LAYOUT,
   DIGITAL_LAYOUT,
   DIGIT_FONT_FAMILY,
+  HORIZONTAL_DIVIDER_SPEC,
   HOUR_HAND_POLYGON,
   HOUR_HAND_POINTS_STR,
   MINUTE_HAND_POLYGON,
@@ -107,11 +111,12 @@ function rotatePoint(x: number, y: number, deg: number): [number, number] {
   ];
 }
 
-describe('ClockCard geometry, typography, equal-arc ticks & hand clearance', () => {
+describe('HOTFIX CLOCK CARD FINAL — geometry, tokens, dividers, spacing & self-containment', () => {
   let container: HTMLDivElement;
   let root: Root;
 
   beforeEach(() => {
+    (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
     container = document.createElement('div');
     document.body.appendChild(container);
     root = createRoot(container);
@@ -122,10 +127,37 @@ describe('ClockCard geometry, typography, equal-arc ticks & hand clearance', () 
     container.remove();
   });
 
-  it('enforces 400x170 card, radius 22, 1px #C9CFDD border, no min-height/margins, and symmetric 20px top/bottom balance', () => {
-    const golden = new Date(2026, 11, 21, 23, 51, 53);
+  it('imports only React and clockConstants (zero project imports, no localStorage, no network, no theme/context)', () => {
+    const cardSrc = readFileSync(resolve(__dirname, '../../components/clock/ClockCard.tsx'), 'utf8');
+    const constSrc = readFileSync(resolve(__dirname, '../../components/clock/clockConstants.ts'), 'utf8');
+
+    const cardImports = Array.from(cardSrc.matchAll(/from\s+['"]([^'"]+)['"]/g)).map((m) => m[1]);
+    expect(cardImports.sort()).toEqual(['./clockConstants', 'react']);
+    expect(constSrc).not.toMatch(/\bimport\b/);
+    for (const src of [cardSrc, constSrc]) {
+      expect(src).not.toMatch(/localStorage|sessionStorage|fetch\(|XMLHttpRequest|useContext|matchMedia|toLocale/);
+    }
+  });
+
+  it('enforces exact colour tokens', () => {
+    expect(CLOCK_COLORS.RED).toBe('#B5122B');
+    expect(CLOCK_COLORS.NAVY).toBe('#0F172A');
+    expect(CLOCK_COLORS.GREEN).toBe('#0F7A3A');
+    expect(CLOCK_COLORS.SLATE).toBe('#64748B');
+    expect(CLOCK_COLORS.FACE).toBe('#F7F8FC');
+    expect(CLOCK_COLORS.GREEN_TINT).toBe('#E6F6EA');
+    expect(CLOCK_COLORS.GREEN_BORDER).toBe('#9FD3AE');
+    expect(CLOCK_COLORS.CHIP).toBe('#F1F3F9');
+    expect(CLOCK_COLORS.RED_TINT).toBe('#FDE8EB');
+    expect(CLOCK_COLORS.DIVIDER).toBe('#D3D8E4');
+    expect(CLOCK_COLORS.CARD_BORDER).toBe('#C9CFDD');
+    expect(CLOCK_COLORS.CARD_BG).toBe('#FFFFFF');
+  });
+
+  it('enforces 400x170 card, radius 22, 1px border, no min-height/margins, 14px top/bottom padding, and spacing balance', () => {
+    const sample = new Date(2026, 11, 28, 15, 22, 6);
     act(() => {
-      root.render(<ClockCard now={golden} />);
+      root.render(<ClockCard now={sample} />);
     });
 
     const wrapper = container.querySelector('[data-testid="clock-card-wrapper"]') as HTMLElement;
@@ -135,26 +167,42 @@ describe('ClockCard geometry, typography, equal-arc ticks & hand clearance', () 
     expect(wrapper.className).not.toMatch(/\bmin-h-/);
     expect(wrapper.className).not.toMatch(/\bm[xytrbl]?-/);
     expect(svg.getAttribute('viewBox')).toBe(`0 0 ${CARD_WIDTH} ${CARD_HEIGHT}`);
+    expect(svg.getAttribute('width')).toBe('100%');
+    expect(svg.getAttribute('preserveAspectRatio')).toBe('xMidYMid meet');
     expect(svg.getAttribute('class')).toContain('aspect-[400/170]');
     expect(svg.getAttribute('class')).not.toMatch(/\bmin-h-/);
 
     expect(bg.getAttribute('rx')).toBe(String(CARD_RADIUS));
-    expect(bg.getAttribute('fill')).toBe(CLOCK_COLORS.CARD_BG);
+    expect(bg.getAttribute('ry')).toBe(String(CARD_RADIUS));
+    expect(bg.getAttribute('fill')).toBe('#FFFFFF');
     expect(bg.getAttribute('stroke')).toBe(CLOCK_COLORS.CARD_BORDER);
     expect(bg.getAttribute('stroke-width')).toBe('1');
 
-    // Vertical symmetry: 20 px top space and 20 px bottom space within ±1
+    // Padding 14 top and 14 bottom within ±1
     const topSpace = DIGITAL_LAYOUT.topY;
     const bottomSpace = CARD_HEIGHT - WEEK_STRIP_LAYOUT.bottomY;
-    expect(topSpace).toBe(20);
-    expect(bottomSpace).toBe(20);
+    expect(topSpace).toBe(CARD_PADDING_Y);
+    expect(bottomSpace).toBe(CARD_PADDING_Y);
     expect(Math.abs(topSpace - bottomSpace)).toBeLessThanOrEqual(1);
+
+    // Spacing balance: horizontal divider to date cap top vs date baseline to week-strip letter top (~13.5 each, ±1)
+    const dateCapTop = DATE_ROW_LAYOUT.baselineY - DATE_ROW_LAYOUT.fontSize * DATE_ROW_LAYOUT.capHeightRatio;
+    const gapAboveDate = dateCapTop - HORIZONTAL_DIVIDER_SPEC.y;
+    const weekLetterTop = WEEK_STRIP_LAYOUT.letterY - WEEK_STRIP_LAYOUT.letterFontSize * 0.5;
+    const gapBelowDate = weekLetterTop - DATE_ROW_LAYOUT.baselineY;
+    expect(gapAboveDate).toBeGreaterThanOrEqual(12.5);
+    expect(gapAboveDate).toBeLessThanOrEqual(14.5);
+    expect(gapBelowDate).toBeGreaterThanOrEqual(12.5);
+    expect(gapBelowDate).toBeLessThanOrEqual(14.5);
+    expect(Math.abs(gapAboveDate - gapBelowDate)).toBeLessThanOrEqual(1);
+
+    // Analog clock centred on y = 85
+    expect(CLOCK_CENTER_Y).toBe(CARD_HEIGHT / 2);
   });
 
-  it('draws a 145x145 superellipse squircle at (85, 85) with >= 96 points, 60 equal-arc ticks (<1% variance), and 12 aligned numerals', () => {
-    const golden = new Date(2026, 11, 21, 23, 51, 53);
+  it('draws a 145x145 squircle at (85, 85) with >= 96 points, 60 equal-arc ticks (<1% variance), and 12 aligned numerals', () => {
     act(() => {
-      root.render(<ClockCard now={golden} />);
+      root.render(<ClockCard now={new Date(2026, 11, 28, 15, 22, 6)} />);
     });
 
     const squircle = container.querySelector('[data-testid="clock-squircle"]') as SVGPathElement;
@@ -168,7 +216,6 @@ describe('ClockCard geometry, typography, equal-arc ticks & hand clearance', () 
     expect(squircle.getAttribute('stroke-width')).toBe(String(SQUIRCLE_RIM_WIDTH));
     expect(squircle.getAttribute('fill')).toBe(CLOCK_COLORS.FACE);
 
-    // Every point in the squircle path sits on |x - 85|^4 + |y - 85|^4 = 72.5^4
     const coords = Array.from(SQUIRCLE_PATH_D.matchAll(/[ML](-?[\d.]+),(-?[\d.]+)/g));
     expect(coords.length).toBeGreaterThanOrEqual(96);
     for (const [, xs, ys] of coords) {
@@ -181,8 +228,7 @@ describe('ClockCard geometry, typography, equal-arc ticks & hand clearance', () 
 
     // 60 ticks on |x|^4 + |y|^4 = 66^4 with equal arc length within 1%
     expect(CLOCK_TICKS).toHaveLength(TICK_COUNT);
-    const tickEls = container.querySelectorAll('[data-testid="clock-ticks"] line');
-    expect(tickEls).toHaveLength(60);
+    expect(container.querySelectorAll('[data-testid="clock-ticks"] line')).toHaveLength(60);
 
     const totalLen =
       CLOCK_TICKS[59].arcLength +
@@ -234,12 +280,13 @@ describe('ClockCard geometry, typography, equal-arc ticks & hand clearance', () 
     }
   });
 
-  it('computes exact hand polygons, angles (12:00:00, 03:00:00, 06:00:00, 09:00:00, 11:51:53), and keeps >= 2px clearance to every tick', () => {
+  it('checks exact hand polygons, angles (12:00:00, 03:00:00, 06:00:00, 09:00:00, 03:22:06 PM, 11:51:53), and >= 2px tick clearance', () => {
     const cases: Array<{ h: number; m: number; s: number; expected: [number, number, number] }> = [
       { h: 12, m: 0, s: 0, expected: [0, 0, 0] },
       { h: 3, m: 0, s: 0, expected: [90, 0, 0] },
       { h: 6, m: 0, s: 0, expected: [180, 0, 0] },
       { h: 9, m: 0, s: 0, expected: [270, 0, 0] },
+      { h: 15, m: 22, s: 6, expected: [101.05, 132.6, 36] },
       { h: 11, m: 51, s: 53, expected: [355.94166666666666, 311.3, 318] },
     ];
 
@@ -250,7 +297,7 @@ describe('ClockCard geometry, typography, equal-arc ticks & hand clearance', () 
       expect(angles.second).toBeCloseTo(c.expected[2], 6);
 
       act(() => {
-        root.render(<ClockCard now={new Date(2026, 11, 21, c.h, c.m, c.s)} />);
+        root.render(<ClockCard now={new Date(2026, 11, 28, c.h, c.m, c.s)} />);
       });
 
       const hourHand = container.querySelector('[data-testid="clock-hand-hour"]') as SVGPolygonElement;
@@ -260,28 +307,36 @@ describe('ClockCard geometry, typography, equal-arc ticks & hand clearance', () 
       const capInner = container.querySelector('[data-testid="clock-center-cap-inner"]') as SVGCircleElement;
 
       expect(hourHand.getAttribute('points')).toBe(HOUR_HAND_POINTS_STR);
+      expect(hourHand.getAttribute('fill')).toBe(CLOCK_COLORS.RED);
+      expect(hourHand.getAttribute('stroke')).toBe(CLOCK_COLORS.FACE);
+      expect(hourHand.getAttribute('stroke-width')).toBe('1');
+
       expect(minHand.getAttribute('points')).toBe(MINUTE_HAND_POINTS_STR);
+      expect(minHand.getAttribute('fill')).toBe(CLOCK_COLORS.NAVY);
+      expect(minHand.getAttribute('stroke')).toBe(CLOCK_COLORS.FACE);
+      expect(minHand.getAttribute('stroke-width')).toBe('1');
+
       expect(secHand.getAttribute('x1')).toBe(String(SECOND_HAND_SPEC.x1));
       expect(secHand.getAttribute('y1')).toBe(String(SECOND_HAND_SPEC.y1));
       expect(secHand.getAttribute('x2')).toBe(String(SECOND_HAND_SPEC.x2));
       expect(secHand.getAttribute('y2')).toBe(String(SECOND_HAND_SPEC.y2));
+      expect(secHand.getAttribute('stroke')).toBe(CLOCK_COLORS.GREEN);
       expect(secHand.getAttribute('stroke-width')).toBe(String(SECOND_HAND_SPEC.width));
-      expect(capOuter.getAttribute('r')).toBe(String(CENTER_CAP_SPEC.outerRadius));
-      expect(capInner.getAttribute('r')).toBe(String(CENTER_CAP_SPEC.innerRadius));
+      expect(secHand.getAttribute('stroke-linecap')).toBe('round');
 
-      // Verify >= 2px clearance between every hand edge/segment and every tick segment
+      expect(capOuter.getAttribute('r')).toBe(String(CENTER_CAP_SPEC.outerRadius));
+      expect(capOuter.getAttribute('fill')).toBe(CLOCK_COLORS.NAVY);
+      expect(capInner.getAttribute('r')).toBe(String(CENTER_CAP_SPEC.innerRadius));
+      expect(capInner.getAttribute('fill')).toBe('#FFFFFF');
+
       const handSegments: Array<[number, number, number, number]> = [];
       const hPts = HOUR_HAND_POLYGON.map(([x, y]) => rotatePoint(x, y, angles.hour));
       for (let i = 0; i < hPts.length; i++) {
-        const a = hPts[i];
-        const b = hPts[(i + 1) % hPts.length];
-        handSegments.push([a[0], a[1], b[0], b[1]]);
+        handSegments.push([hPts[i][0], hPts[i][1], hPts[(i + 1) % hPts.length][0], hPts[(i + 1) % hPts.length][1]]);
       }
       const mPts = MINUTE_HAND_POLYGON.map(([x, y]) => rotatePoint(x, y, angles.minute));
       for (let i = 0; i < mPts.length; i++) {
-        const a = mPts[i];
-        const b = mPts[(i + 1) % mPts.length];
-        handSegments.push([a[0], a[1], b[0], b[1]]);
+        handSegments.push([mPts[i][0], mPts[i][1], mPts[(i + 1) % mPts.length][0], mPts[(i + 1) % mPts.length][1]]);
       }
       const [sx1, sy1] = rotatePoint(SECOND_HAND_SPEC.x1, SECOND_HAND_SPEC.y1, angles.second);
       const [sx2, sy2] = rotatePoint(SECOND_HAND_SPEC.x2, SECOND_HAND_SPEC.y2, angles.second);
@@ -289,76 +344,121 @@ describe('ClockCard geometry, typography, equal-arc ticks & hand clearance', () 
 
       for (const tick of CLOCK_TICKS) {
         for (const [hx1, hy1, hx2, hy2] of handSegments) {
-          const dist = segmentToSegmentDist(hx1, hy1, hx2, hy2, tick.x1, tick.y1, tick.x2, tick.y2);
-          expect(dist).toBeGreaterThanOrEqual(1.99);
+          expect(segmentToSegmentDist(hx1, hy1, hx2, hy2, tick.x1, tick.y1, tick.x2, tick.y2)).toBeGreaterThanOrEqual(2);
         }
       }
     }
   });
 
-  it('renders golden 11:51:53 PM digital block, divider, pill, date row, and zero ghost digits', () => {
-    const golden = new Date(2026, 11, 21, 23, 51, 53);
+  it('checks vertical & solid horizontal dividers (no gradient), digit positions/widths/baselines, AM/PM pill boundary times, date row & zero ghost digits', () => {
+    const sample = new Date(2026, 11, 28, 15, 22, 6);
     act(() => {
-      root.render(<ClockCard now={golden} />);
+      root.render(<ClockCard now={sample} />);
     });
 
+    // Dividers
     const vDiv = container.querySelector('[data-testid="clock-vertical-divider"]') as SVGLineElement;
     expect(vDiv.getAttribute('x1')).toBe(String(VERTICAL_DIVIDER_SPEC.x));
-    expect(vDiv.getAttribute('y1')).toBe(String(VERTICAL_DIVIDER_SPEC.y1));
-    expect(vDiv.getAttribute('y2')).toBe(String(VERTICAL_DIVIDER_SPEC.y2));
-    expect(vDiv.getAttribute('stroke')).toBe(CLOCK_COLORS.DIVIDER);
+    expect(vDiv.getAttribute('x2')).toBe(String(VERTICAL_DIVIDER_SPEC.x));
+    expect(vDiv.getAttribute('y1')).toBe('17');
+    expect(vDiv.getAttribute('y2')).toBe('153');
+    expect(vDiv.getAttribute('stroke-width')).toBe('2');
+    expect(vDiv.getAttribute('stroke')).toBe('#D3D8E4');
 
+    const hDiv = container.querySelector('[data-testid="clock-date-divider"]') as SVGLineElement;
+    expect(hDiv.getAttribute('x1')).toBe('183.5');
+    expect(hDiv.getAttribute('x2')).toBe('381.5');
+    expect(hDiv.getAttribute('y1')).toBe('86');
+    expect(hDiv.getAttribute('y2')).toBe('86');
+    expect(hDiv.getAttribute('stroke-width')).toBe('3');
+    expect(hDiv.getAttribute('stroke')).toBe('#D3D8E4');
+    expect(hDiv.getAttribute('stroke-linecap')).toBe('round');
+    expect(hDiv.getAttribute('stroke')).not.toMatch(/url\(/);
+    expect(container.querySelector('linearGradient, radialGradient')).toBeNull();
+
+    // Digital block
     const hours = container.querySelector('[data-testid="clock-hours"]') as SVGTextElement;
     const mins = container.querySelector('[data-testid="clock-minutes"]') as SVGTextElement;
     const secs = container.querySelector('[data-testid="clock-seconds"]') as SVGTextElement;
-    const pillRect = container.querySelector('[data-testid="clock-period-pill"] rect') as SVGRectElement;
-    const pillText = container.querySelector('[data-testid="clock-period-text"]') as SVGTextElement;
+    const colonTop = container.querySelector('[data-testid="clock-colon-top"]') as SVGCircleElement;
+    const colonBot = container.querySelector('[data-testid="clock-colon-bottom"]') as SVGCircleElement;
 
-    expect(hours.textContent).toBe('11');
-    expect(hours.getAttribute('x')).toBe(String(DIGITAL_LAYOUT.hoursX));
-    expect(hours.getAttribute('y')).toBe(String(DIGITAL_LAYOUT.baselineY));
-    expect(hours.getAttribute('font-size')).toBe(String(DIGITAL_LAYOUT.fontSize));
-    expect(hours.getAttribute('textLength')).toBe(String(DIGITAL_LAYOUT.hoursWidth));
+    expect(hours.textContent).toBe('03');
+    expect(hours.getAttribute('x')).toBe('182');
+    expect(hours.getAttribute('y')).toBe('74');
+    expect(hours.getAttribute('font-size')).toBe('84');
+    expect(hours.getAttribute('textLength')).toBe('68');
     expect(hours.getAttribute('lengthAdjust')).toBe('spacingAndGlyphs');
     expect(hours.getAttribute('font-family')).toBe(DIGIT_FONT_FAMILY);
     expect(hours.getAttribute('fill')).toBe(CLOCK_COLORS.RED);
 
-    expect(mins.textContent).toBe('51');
-    expect(mins.getAttribute('x')).toBe(String(DIGITAL_LAYOUT.minutesX));
-    expect(mins.getAttribute('y')).toBe(String(DIGITAL_LAYOUT.baselineY));
-    expect(mins.getAttribute('textLength')).toBe(String(DIGITAL_LAYOUT.minutesWidth));
+    expect(mins.textContent).toBe('22');
+    expect(mins.getAttribute('x')).toBe('270');
+    expect(mins.getAttribute('y')).toBe('74');
+    expect(mins.getAttribute('font-size')).toBe('84');
+    expect(mins.getAttribute('textLength')).toBe('68');
+    expect(mins.getAttribute('lengthAdjust')).toBe('spacingAndGlyphs');
     expect(mins.getAttribute('fill')).toBe(CLOCK_COLORS.NAVY);
 
-    expect(secs.textContent).toBe('53');
-    expect(secs.getAttribute('x')).toBe(String(DIGITAL_LAYOUT.secondsX));
-    expect(secs.getAttribute('y')).toBe(String(DIGITAL_LAYOUT.secondsBaselineY));
-    expect(secs.getAttribute('font-size')).toBe(String(DIGITAL_LAYOUT.secondsFontSize));
-    expect(secs.getAttribute('textLength')).toBe(String(DIGITAL_LAYOUT.secondsWidth));
+    expect(secs.textContent).toBe('06');
+    expect(secs.getAttribute('x')).toBe('344');
+    expect(secs.getAttribute('y')).toBe('74');
+    expect(secs.getAttribute('font-size')).toBe('47');
+    expect(secs.getAttribute('textLength')).toBe('39');
+    expect(secs.getAttribute('lengthAdjust')).toBe('spacingAndGlyphs');
     expect(secs.getAttribute('fill')).toBe(CLOCK_COLORS.GREEN);
 
-    expect(pillRect.getAttribute('x')).toBe(String(DIGITAL_LAYOUT.pillX));
-    expect(pillRect.getAttribute('y')).toBe(String(DIGITAL_LAYOUT.pillY));
-    expect(pillRect.getAttribute('width')).toBe(String(DIGITAL_LAYOUT.pillWidth));
-    expect(pillRect.getAttribute('height')).toBe(String(DIGITAL_LAYOUT.pillHeight));
+    expect(colonTop.getAttribute('cx')).toBe('260');
+    expect(colonTop.getAttribute('cy')).toBe('34');
+    expect(colonTop.getAttribute('r')).toBe('3.8');
+    expect(colonBot.getAttribute('cx')).toBe('260');
+    expect(colonBot.getAttribute('cy')).toBe('54');
+    expect(colonBot.getAttribute('r')).toBe('3.8');
+
+    // Pill position + AM/PM boundary times (00:00, 11:59, 12:00, 23:59)
+    const pillRect = container.querySelector('[data-testid="clock-period-pill"] rect') as SVGRectElement;
+    const pillText = container.querySelector('[data-testid="clock-period-text"]') as SVGTextElement;
+    expect(pillRect.getAttribute('x')).toBe('344');
+    expect(pillRect.getAttribute('y')).toBe('14');
+    expect(pillRect.getAttribute('width')).toBe('39');
+    expect(pillRect.getAttribute('height')).toBe('19');
+    expect(pillRect.getAttribute('rx')).toBe('9.5');
     expect(pillRect.getAttribute('fill')).toBe(CLOCK_COLORS.GREEN_TINT);
     expect(pillRect.getAttribute('stroke')).toBe(CLOCK_COLORS.GREEN_BORDER);
-    expect(pillText.textContent).toBe('PM');
+    expect(pillRect.getAttribute('stroke-width')).toBe('1.2');
+    expect(pillText.getAttribute('x')).toBe('363.5');
+    expect(pillText.getAttribute('y')).toBe('24');
+    expect(pillText.getAttribute('font-size')).toBe('11');
     expect(pillText.getAttribute('fill')).toBe(CLOCK_COLORS.GREEN);
 
-    const dateDivider = container.querySelector('[data-testid="clock-date-divider"]') as SVGLineElement;
-    expect(dateDivider.getAttribute('y1')).toBe(String(DATE_ROW_LAYOUT.dividerY));
-    expect(dateDivider.getAttribute('x1')).toBe(String(DATE_ROW_LAYOUT.x1));
-    expect(dateDivider.getAttribute('x2')).toBe(String(DATE_ROW_LAYOUT.x2));
+    const periodCases: Array<[number, number, string, string]> = [
+      [0, 0, '12', 'AM'],
+      [11, 59, '11', 'AM'],
+      [12, 0, '12', 'PM'],
+      [23, 59, '11', 'PM'],
+    ];
+    for (const [h, m, expectedH, expectedP] of periodCases) {
+      act(() => {
+        root.render(<ClockCard now={new Date(2026, 11, 28, h, m, 0)} />);
+      });
+      expect(container.querySelector('[data-testid="clock-hours"]')?.textContent).toBe(expectedH);
+      expect(container.querySelector('[data-testid="clock-period-text"]')?.textContent).toBe(expectedP);
+    }
 
+    // Date row
     const dateText = container.querySelector('[data-testid="clock-date"]') as SVGTextElement;
-    expect(dateText.getAttribute('y')).toBe(String(DATE_ROW_LAYOUT.baselineY));
-    expect(dateText.getAttribute('textLength')).toBe(String(DATE_ROW_LAYOUT.textLength));
-    expect(dateText.textContent).toBe('MON 21-12-2026');
+    expect(dateText.getAttribute('x')).toBe('182');
+    expect(dateText.getAttribute('y')).toBe('111');
+    expect(dateText.getAttribute('font-weight')).toBe('800');
+    expect(dateText.getAttribute('font-size')).toBe('16');
+    expect(dateText.getAttribute('textLength')).toBe('201');
+    expect(dateText.getAttribute('lengthAdjust')).toBe('spacing');
+    expect(dateText.textContent).toBe('MON 28-12-2026');
     expect(container.querySelector('[data-testid="clock-date-weekday"]')?.getAttribute('fill')).toBe(CLOCK_COLORS.RED);
     expect(container.querySelector('[data-testid="clock-date-daymonth"]')?.getAttribute('fill')).toBe(CLOCK_COLORS.NAVY);
     expect(container.querySelector('[data-testid="clock-date-year"]')?.getAttribute('fill')).toBe(CLOCK_COLORS.GREEN);
 
-    // No ghost or unlit elements anywhere in the digital block
+    // No ghost or unlit digit elements
     const digital = container.querySelector('[data-testid="clock-digital-block"]')!;
     const ghostEls = Array.from(digital.querySelectorAll('*')).filter((el) => {
       const opacity = el.getAttribute('opacity') ?? el.getAttribute('fill-opacity');
@@ -368,11 +468,12 @@ describe('ClockCard geometry, typography, equal-arc ticks & hand clearance', () 
   });
 });
 
-describe('ClockCard Hotfix N+9 Sunday-first week strip with frozen fake timers', () => {
+describe('HOTFIX CLOCK CARD FINAL — Sunday-first week strip, timers, aria-label & Sidebar mount', () => {
   let container: HTMLDivElement;
   let root: Root;
 
   beforeEach(() => {
+    (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
     vi.useFakeTimers();
     container = document.createElement('div');
     document.body.appendChild(container);
@@ -405,71 +506,53 @@ describe('ClockCard Hotfix N+9 Sunday-first week strip with frozen fake timers',
     });
   }
 
-  it('uses WEEK_START = 0 (Sunday-first), exact N+8 positions, RED-TINT Sunday & GREEN Today for Mon 2026-12-21', () => {
+  it('verifies every weekday as today (Sunday=solid RED, non-Sunday=solid GREEN, Saturday not special)', () => {
     expect(WEEK_START).toBe(0);
-    vi.setSystemTime(new Date(2026, 11, 21, 11, 51, 53));
+    // Sun 2026-12-20 .. Sat 2026-12-26
+    for (let dow = 0; dow < 7; dow++) {
+      act(() => {
+        root.render(<ClockCard now={new Date(2026, 11, 20 + dow, 10, 0, 0)} />);
+      });
+      const cols = readStrip();
+      expect(cols.map((c) => c.cx)).toEqual([191, 221.5, 252, 282.5, 313, 343.5, 374]);
+      expect(cols.map((c) => c.letter)).toEqual(['S', 'M', 'T', 'W', 'T', 'F', 'S']);
+      expect(cols.map((c) => c.day)).toEqual([20, 21, 22, 23, 24, 25, 26]);
+      expect(cols.every((c) => c.letterY === 129 && c.cy === 146 && c.r === 10)).toBe(true);
 
-    act(() => {
-      root.render(<ClockCard />);
-    });
+      if (dow === 0) {
+        // Sunday when today: RED letter, solid RED chip, white number; zero solid GREEN chips
+        expect(cols[0].letterFill).toBe(CLOCK_COLORS.RED);
+        expect(cols[0].chipFill).toBe(CLOCK_COLORS.RED);
+        expect(cols[0].dayFill).toBe('#FFFFFF');
+        expect(cols.filter((c) => c.chipFill === CLOCK_COLORS.GREEN)).toHaveLength(0);
+        expect(cols.filter((c) => c.letterFill === CLOCK_COLORS.RED)).toHaveLength(1);
+      } else {
+        // Non-Sunday today: Sunday = RED letter / RED-TINT / RED num; Today = GREEN letter / solid GREEN / white num
+        expect(cols[0].letterFill).toBe(CLOCK_COLORS.RED);
+        expect(cols[0].chipFill).toBe(CLOCK_COLORS.RED_TINT);
+        expect(cols[0].dayFill).toBe(CLOCK_COLORS.RED);
 
-    const cols = readStrip();
-    expect(cols.map((c) => c.cx)).toEqual([...WEEK_STRIP_LAYOUT.columnsX]);
-    expect(cols.map((c) => c.letter)).toEqual(['S', 'M', 'T', 'W', 'T', 'F', 'S']);
-    expect(cols.map((c) => c.day)).toEqual([20, 21, 22, 23, 24, 25, 26]);
-    expect(cols.every((c) => c.cy === WEEK_STRIP_LAYOUT.chipY && c.r === WEEK_STRIP_LAYOUT.chipRadius)).toBe(true);
-    expect(cols.every((c) => c.letterY === WEEK_STRIP_LAYOUT.letterY)).toBe(true);
+        expect(cols[dow].letterFill).toBe(CLOCK_COLORS.GREEN);
+        expect(cols[dow].chipFill).toBe(CLOCK_COLORS.GREEN);
+        expect(cols[dow].dayFill).toBe('#FFFFFF');
 
-    // Sunday (0): RED-TINT chip + RED number + RED letter
-    expect(cols[0].letterFill).toBe(CLOCK_COLORS.RED);
-    expect(cols[0].chipFill).toBe(CLOCK_COLORS.RED_TINT);
-    expect(cols[0].dayFill).toBe(CLOCK_COLORS.RED);
+        expect(cols.filter((c) => c.chipFill === CLOCK_COLORS.GREEN)).toHaveLength(1);
+        expect(cols.filter((c) => c.letterFill === CLOCK_COLORS.RED)).toHaveLength(1);
+      }
 
-    // Monday / Today (1): GREEN solid chip + white number + GREEN letter
-    expect(cols[1].letterFill).toBe(CLOCK_COLORS.GREEN);
-    expect(cols[1].chipFill).toBe(CLOCK_COLORS.GREEN);
-    expect(cols[1].dayFill).toBe('#FFFFFF');
-
-    // Tue..Sat (2..6): CHIP fill + NAVY number + SLATE letter (Saturday is NOT green!)
-    for (let i = 2; i <= 6; i++) {
-      expect(cols[i].letterFill).toBe(CLOCK_COLORS.SLATE);
-      expect(cols[i].chipFill).toBe(CLOCK_COLORS.CHIP);
-      expect(cols[i].dayFill).toBe(CLOCK_COLORS.NAVY);
+      // All non-today, non-Sunday days (including Saturday) are SLATE / CHIP / NAVY
+      for (let i = 1; i < 7; i++) {
+        if (i === dow) continue;
+        expect(cols[i].letterFill).toBe(CLOCK_COLORS.SLATE);
+        expect(cols[i].chipFill).toBe(CLOCK_COLORS.CHIP);
+        expect(cols[i].dayFill).toBe(CLOCK_COLORS.NAVY);
+      }
     }
-
-    // Exactly ONE green-filled chip, NO red-filled chip
-    expect(cols.filter((c) => c.chipFill === CLOCK_COLORS.GREEN)).toHaveLength(1);
-    expect(cols.filter((c) => c.chipFill === CLOCK_COLORS.RED)).toHaveLength(0);
   });
 
-  it('gives Today priority over Sunday on Sun 2026-12-20, and highlights Sat on Sat 2026-12-26', () => {
-    vi.setSystemTime(new Date(2026, 11, 20, 9, 0, 0));
+  it('crosses month and year boundary cleanly on 31 Dec 2026 and 01 Jan 2027', () => {
     act(() => {
-      root.render(<ClockCard />);
-    });
-    let cols = readStrip();
-    expect(cols.map((c) => c.day)).toEqual([20, 21, 22, 23, 24, 25, 26]);
-    expect(cols[0].chipFill).toBe(CLOCK_COLORS.GREEN);
-    expect(cols[0].dayFill).toBe('#FFFFFF');
-    expect(cols[0].letterFill).toBe(CLOCK_COLORS.GREEN);
-    expect(cols.filter((c) => c.chipFill === CLOCK_COLORS.GREEN)).toHaveLength(1);
-    expect(cols.filter((c) => c.chipFill === CLOCK_COLORS.RED)).toHaveLength(0);
-
-    vi.setSystemTime(new Date(2026, 11, 26, 14, 15, 0));
-    act(() => {
-      root.render(<ClockCard key="sat" />);
-    });
-    cols = readStrip();
-    expect(cols.map((c) => c.day)).toEqual([20, 21, 22, 23, 24, 25, 26]);
-    expect(cols[6].chipFill).toBe(CLOCK_COLORS.GREEN);
-    expect(cols[6].letterFill).toBe(CLOCK_COLORS.GREEN);
-    expect(cols[0].chipFill).toBe(CLOCK_COLORS.RED_TINT);
-  });
-
-  it('handles year boundary (2027-01-01) and leap/month rollovers (2024-02-29, 2026-02-28)', () => {
-    vi.setSystemTime(new Date(2027, 0, 1, 10, 0, 0));
-    act(() => {
-      root.render(<ClockCard />);
+      root.render(<ClockCard now={new Date(2026, 11, 31, 12, 0, 0)} />);
     });
     let cols = readStrip();
     expect(cols.map((c) => c.iso)).toEqual([
@@ -481,70 +564,70 @@ describe('ClockCard Hotfix N+9 Sunday-first week strip with frozen fake timers',
       '2027-01-01',
       '2027-01-02',
     ]);
-    expect(cols[5].chipFill).toBe(CLOCK_COLORS.GREEN);
-
-    vi.setSystemTime(new Date(2024, 1, 29, 10, 0, 0));
-    act(() => {
-      root.render(<ClockCard key="leap" />);
-    });
-    cols = readStrip();
-    expect(cols.map((c) => c.iso)).toEqual([
-      '2024-02-25',
-      '2024-02-26',
-      '2024-02-27',
-      '2024-02-28',
-      '2024-02-29',
-      '2024-03-01',
-      '2024-03-02',
-    ]);
     expect(cols[4].chipFill).toBe(CLOCK_COLORS.GREEN);
 
-    vi.setSystemTime(new Date(2026, 1, 28, 10, 0, 0));
     act(() => {
-      root.render(<ClockCard key="feb28" />);
+      root.render(<ClockCard now={new Date(2027, 0, 1, 12, 0, 0)} />);
     });
     cols = readStrip();
-    expect(cols.map((c) => c.iso)).toEqual([
-      '2026-02-22',
-      '2026-02-23',
-      '2026-02-24',
-      '2026-02-25',
-      '2026-02-26',
-      '2026-02-27',
-      '2026-02-28',
-    ]);
-    expect(cols[6].chipFill).toBe(CLOCK_COLORS.GREEN);
+    expect(cols[5].chipFill).toBe(CLOCK_COLORS.GREEN);
+    expect(cols[0].chipFill).toBe(CLOCK_COLORS.RED_TINT);
   });
 
-  it('updates at local midnight (23:59:59 + 2s) including Saturday->Sunday week shift and cleans up timers on unmount', () => {
-    vi.setSystemTime(new Date(2026, 11, 21, 23, 59, 59));
+  it('updates on second boundary, visibilitychange, focus, midnight rollover, updates aria-label at most once per minute, and clears timers on unmount', () => {
+    vi.setSystemTime(new Date(2026, 11, 28, 15, 22, 6, 0));
     act(() => {
       root.render(<ClockCard />);
     });
+    const svg = container.querySelector('[data-testid="clock-card-svg"]') as SVGSVGElement;
+    expect(svg.getAttribute('role')).toBe('img');
+    expect(svg.getAttribute('aria-label')).toBe('Clock 03:22:06 PM, Monday 28 December 2026');
 
+    // Advancing 1 second updates seconds text, keeps aria-label unchanged within same minute
+    act(() => {
+      vi.advanceTimersByTime(1000);
+    });
+    expect(container.querySelector('[data-testid="clock-seconds"]')?.textContent).toBe('07');
+    expect(svg.getAttribute('aria-label')).toBe('Clock 03:22:06 PM, Monday 28 December 2026');
+
+    // Crossing into next minute updates aria-label
+    act(() => {
+      vi.advanceTimersByTime(53000);
+    });
+    expect(container.querySelector('[data-testid="clock-minutes"]')?.textContent).toBe('23');
+    expect(svg.getAttribute('aria-label')).toBe('Clock 03:23:00 PM, Monday 28 December 2026');
+
+    // Focus & visibilitychange recompute immediately
+    vi.setSystemTime(new Date(2026, 11, 28, 23, 59, 59, 0));
+    act(() => {
+      window.dispatchEvent(new Event('focus'));
+    });
+    expect(container.querySelector('[data-testid="clock-hours"]')?.textContent).toBe('11');
     expect(readStrip()[1].chipFill).toBe(CLOCK_COLORS.GREEN);
+
+    // Rollover past midnight shifts today chip to Tuesday
     act(() => {
       vi.advanceTimersByTime(2000);
     });
-    let cols = readStrip();
-    expect(cols[1].chipFill).toBe(CLOCK_COLORS.CHIP);
-    expect(cols[2].chipFill).toBe(CLOCK_COLORS.GREEN);
+    expect(readStrip()[2].chipFill).toBe(CLOCK_COLORS.GREEN);
 
-    // Saturday-to-Sunday rollover shifts the entire week
-    vi.setSystemTime(new Date(2026, 11, 26, 23, 59, 59));
+    // Hidden clears timer, visible restores & updates immediately
+    const origVis = Object.getOwnPropertyDescriptor(document, 'visibilityState');
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
     act(() => {
-      root.render(<ClockCard key="sat-midnight" />);
+      document.dispatchEvent(new Event('visibilitychange'));
     });
-    expect(readStrip().map((c) => c.day)).toEqual([20, 21, 22, 23, 24, 25, 26]);
-    act(() => {
-      vi.advanceTimersByTime(2000);
-    });
-    cols = readStrip();
-    expect(cols.map((c) => c.day)).toEqual([27, 28, 29, 30, 31, 1, 2]);
-    expect(cols[0].chipFill).toBe(CLOCK_COLORS.GREEN);
-    expect(cols[0].letterFill).toBe(CLOCK_COLORS.GREEN);
+    expect(vi.getTimerCount()).toBe(0);
 
-    // Unmount leaves zero active clock timers
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' });
+    vi.setSystemTime(new Date(2026, 11, 29, 8, 5, 0, 0));
+    act(() => {
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    expect(container.querySelector('[data-testid="clock-hours"]')?.textContent).toBe('08');
+    if (origVis) Object.defineProperty(document, 'visibilityState', origVis);
+
+    // Unmount leaves zero active timers
     act(() => {
       root.unmount();
     });

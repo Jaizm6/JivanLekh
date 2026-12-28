@@ -128,6 +128,7 @@ export interface SketchStroke {
   bgOpacity?: number;
   canvasBgColor?: string;
   canvasTitle?: string;
+  canvasZen?: boolean;
   isBgCarrier?: boolean;
 }
 
@@ -809,6 +810,7 @@ export function sanitizeSketchStrokes(raw: unknown): SketchStroke[] {
       typeof rec.canvasTitle === 'string' && rec.canvasTitle.trim()
         ? rec.canvasTitle.trim().slice(0, 140)
         : undefined;
+    const rawCanvasZen = rec.canvasZen === true;
     const isBgCarrier = Boolean(rec.isBgCarrier);
 
     const rawPoints = rec.points;
@@ -906,6 +908,7 @@ export function sanitizeSketchStrokes(raw: unknown): SketchStroke[] {
       ...(bgOpacity !== undefined ? { bgOpacity } : {}),
       ...(rawCanvasBgColor ? { canvasBgColor: rawCanvasBgColor } : {}),
       ...(rawCanvasTitle ? { canvasTitle: rawCanvasTitle } : {}),
+      ...(rawCanvasZen ? { canvasZen: true } : {}),
       ...(isBgCarrier ? { isBgCarrier: true } : {}),
     });
   }
@@ -1586,13 +1589,14 @@ export function SketchpadBlock({
   );
   const bgMeta = useMemo(() => {
     const found = safeStrokes.find(
-      (s) => Boolean(s.bgImage) || Boolean(s.canvasBgColor) || Boolean(s.canvasTitle)
+      (s) => Boolean(s.bgImage) || Boolean(s.canvasBgColor) || Boolean(s.canvasTitle) || Boolean(s.canvasZen)
     );
     return {
       url: found?.bgImage ?? '',
       opacity: found?.bgOpacity ?? 0.85,
       canvasBgColor: found?.canvasBgColor ?? '',
       canvasTitle: found?.canvasTitle ?? '',
+      canvasZen: Boolean(found?.canvasZen),
     };
   }, [safeStrokes]);
 
@@ -1852,17 +1856,18 @@ export function SketchpadBlock({
       nextBgOpacity = bgMeta.opacity,
       recordHistory = true,
       nextCanvasBgColor = bgMeta.canvasBgColor,
-      nextCanvasTitle = bgMeta.canvasTitle
+      nextCanvasTitle = bgMeta.canvasTitle,
+      nextCanvasZen = bgMeta.canvasZen
     ) => {
       if (recordHistory) {
         setHistoryPast((prev) => [...prev.slice(-40), drawnStrokes]);
         setHistoryFuture([]);
       }
       const cleanDrawn = nextDrawn.map(
-        ({ bgImage, bgOpacity, canvasBgColor, canvasTitle, isBgCarrier, ...rest }) => rest
+        ({ bgImage, bgOpacity, canvasBgColor, canvasTitle, canvasZen, isBgCarrier, ...rest }) => rest
       );
       const trimmedTitle = nextCanvasTitle.trim();
-      if (!nextBgUrl && !nextCanvasBgColor && !trimmedTitle) {
+      if (!nextBgUrl && !nextCanvasBgColor && !trimmedTitle && !nextCanvasZen) {
         onChange(cleanDrawn);
         return;
       }
@@ -1875,6 +1880,7 @@ export function SketchpadBlock({
             ...(nextBgUrl ? { bgImage: nextBgUrl, bgOpacity: nextBgOpacity } : {}),
             ...(nextCanvasBgColor ? { canvasBgColor: nextCanvasBgColor } : {}),
             ...(trimmedTitle ? { canvasTitle: trimmedTitle } : {}),
+            ...(nextCanvasZen ? { canvasZen: true } : {}),
             isBgCarrier: true,
           },
         ]);
@@ -1887,11 +1893,12 @@ export function SketchpadBlock({
           ...(nextBgUrl ? { bgImage: nextBgUrl, bgOpacity: nextBgOpacity } : {}),
           ...(nextCanvasBgColor ? { canvasBgColor: nextCanvasBgColor } : {}),
           ...(trimmedTitle ? { canvasTitle: trimmedTitle } : {}),
+          ...(nextCanvasZen ? { canvasZen: true } : {}),
         },
         ...rest,
       ]);
     },
-    [bgMeta.canvasBgColor, bgMeta.canvasTitle, bgMeta.opacity, bgMeta.url, drawnStrokes, onChange]
+    [bgMeta.canvasBgColor, bgMeta.canvasTitle, bgMeta.canvasZen, bgMeta.opacity, bgMeta.url, drawnStrokes, onChange]
   );
 
   const handleUndo = useCallback(() => {
@@ -2011,6 +2018,7 @@ export function SketchpadBlock({
         angle: rulerAngle,
         radius: rulerRadius,
         round: true,
+        padding: Math.max(0.75, brush / 2),
       });
     }
 
@@ -2509,9 +2517,11 @@ export function SketchpadBlock({
       data-sketchpad-root="true"
       className={`${
         isFullscreen
-          ? 'fixed inset-0 sm:inset-3 z-[120] h-[100dvh] sm:h-auto rounded-none sm:rounded-xl bg-slate-50 dark:bg-slate-900 shadow-2xl flex flex-col p-2 sm:p-2.5 gap-1.5 sm:gap-2'
-          : 'my-1.5 relative flex flex-col rounded-xl bg-slate-50 dark:bg-slate-900 p-2.5 gap-2'
-      } border border-slate-200 dark:border-slate-800 outline-none overflow-visible`}
+          ? 'fixed inset-0 sm:inset-3 z-[120] h-[100dvh] sm:h-auto rounded-none sm:rounded-xl bg-slate-50 dark:bg-slate-900 shadow-2xl flex flex-col p-2 sm:p-2.5 gap-1.5 sm:gap-2 border border-slate-200 dark:border-slate-800'
+          : bgMeta.canvasZen
+            ? 'my-1 relative flex flex-col border-0 bg-transparent shadow-none p-0 gap-0'
+            : 'my-1.5 relative flex flex-col rounded-xl bg-slate-50 dark:bg-slate-900 p-2.5 gap-2 border border-slate-200 dark:border-slate-800'
+      } outline-none overflow-visible`}
     >
       {/* Zen Exit Floating Button */}
       {isFullscreen && zenMode && (
@@ -2528,8 +2538,8 @@ export function SketchpadBlock({
         </button>
       )}
 
-      {/* Top Studio Header & Ribbon Toolbar */}
-      {!zenMode && (
+      {/* Top Studio Header & Ribbon Toolbar (hidden in inline Zen mode) */}
+      {!zenMode && (isFullscreen || !bgMeta.canvasZen) && (
       <div className="flex flex-wrap items-center justify-between gap-1.5 sm:gap-2 shrink-0">
         {/* Left: Minimal type icon inline (+ user title if set) / Editable title & stats in Fullscreen */}
         <div className="flex items-center gap-1.5 min-w-0 flex-1">
@@ -2602,9 +2612,19 @@ export function SketchpadBlock({
             <button
               type="button"
               data-testid="block-zen-btn"
-              onClick={openFullscreenZen}
-              aria-label="Open in Zen view-only mode"
-              title="Zen view-only mode"
+              onClick={() =>
+                commitWithBg(
+                  drawnStrokes,
+                  bgMeta.url,
+                  bgMeta.opacity,
+                  false,
+                  bgMeta.canvasBgColor,
+                  bgMeta.canvasTitle,
+                  true
+                )
+              }
+              aria-label="Zen view (hide card frame inline)"
+              title="Zen view (hide card frame inline)"
               className="min-h-[44px] min-w-[44px] rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800 inline-flex items-center justify-center transition-colors"
             >
               <Eye className="w-4 h-4" />
@@ -5104,6 +5124,31 @@ export function SketchpadBlock({
         )}
       </div>
       </CanvasPreviewLock>
+      {!isFullscreen && bgMeta.canvasZen && (
+        <button
+          type="button"
+          data-testid="exit-zen-btn"
+          onClick={(e) => {
+            e.stopPropagation();
+            commitWithBg(
+              drawnStrokes,
+              bgMeta.url,
+              bgMeta.opacity,
+              false,
+              bgMeta.canvasBgColor,
+              bgMeta.canvasTitle,
+              false
+            );
+          }}
+          aria-label="Show block card"
+          title="Exit Zen view"
+          className="absolute top-0 right-0 z-20 min-w-[44px] min-h-[44px] flex items-start justify-end p-1.5 bg-transparent opacity-25 hover:opacity-100 focus-visible:opacity-100 transition-opacity"
+        >
+          <span className="w-6 h-6 rounded-full bg-slate-900/70 dark:bg-slate-100/80 text-white dark:text-slate-900 flex items-center justify-center shadow-sm">
+            <EyeOff className="w-3 h-3" />
+          </span>
+        </button>
+      )}
 
       {/* Bottom Status Bar (Full screen editor only) */}
       {isFullscreen && !zenMode && (

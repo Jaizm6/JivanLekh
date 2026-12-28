@@ -19,3 +19,11 @@
 - **Live browser / PWA round trip with JivanOS**: Send a task/event from a real note to the deployed/local JivanOS app, save it in JivanOS, tap the source chip back in JivanOS, and verify JivanLekh opens to the exact note and scrolls/highlights the linked block (also verify while App Lock is enabled).
 - **Android APK/AAB deep link (`jivanlekh://open`)**: Build via CI workflow, install on an Android device alongside JivanOS, and test tapping `"Back to note"` from JivanOS on cold start, background resume, and foreground.
 - **Electron desktop shells (Windows / Linux / macOS)**: Build desktop installers and verify `jivanlekh://` OS protocol registration (single-instance `second-instance` on Windows/Linux and `open-url` on macOS) plus `shell.openExternal` handoff to JivanOS.
+
+## HOTFIX CLOCK CARD FINAL — Device-Only Unverified Items (`28-12-2026`)
+- **Real-phone visual check at `360px` and `412px` widths**:
+  - Final rendered height and exact `400:170` aspect ratio scaling with zero clipping, wrapping, or margins.
+  - Vertical spacing balance (`14px` top/bottom padding; `~13.5px` above and below the date row).
+  - Visual evenness of the 60 equal-arc ticks along the squircle and alignment of numerals `1..12`.
+  - Visibility and crispness of the `2px` vertical divider and `3px` solid rounded horizontal divider (`#D3D8E4`) in both light and dark host themes (card stays white).
+  - Local `Roboto Condensed` Bold (`700`) font rendering and `textLength` digit/date alignment on Android WebView / iOS Safari.

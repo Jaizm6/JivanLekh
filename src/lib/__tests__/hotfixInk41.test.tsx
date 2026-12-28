@@ -70,6 +70,22 @@ function StatefulExcaliHarness({
   );
 }
 
+function StatefulSketchHarness(props: Omit<React.ComponentProps<typeof SketchpadBlock>, 'onChange'>) {
+  const [strokes, setStrokes] = useState(props.strokes);
+  return <SketchpadBlock {...props} strokes={strokes} onChange={setStrokes} />;
+}
+
+function StatefulPayloadHarness({
+  initial,
+  render,
+}: {
+  initial: string;
+  render: (val: string, setVal: (next: string) => void) => React.ReactElement;
+}) {
+  const [val, setVal] = useState(initial);
+  return render(val, setVal);
+}
+
 describe('HOTFIX INK-4.1', () => {
   let host: HTMLDivElement;
   let root: Root | null = null;
@@ -350,7 +366,7 @@ describe('HOTFIX INK-4.1', () => {
         name: 'ExcalidrawCanvas',
         spy: unlockSpies.excali,
         defaultTitlePattern: /Jeevan Draw/i,
-        node: <ExcalidrawCanvas scene={createDefaultExcaliScene()} readOnly onRequestUnlockEdit={unlockSpies.excali} onChangeScene={vi.fn()} />,
+        node: <StatefulExcaliHarness initialScene={createDefaultExcaliScene()} defaultFullscreen={false} readOnly onRequestUnlockEdit={unlockSpies.excali} />,
         titledNode: <ExcalidrawCanvas scene={{ ...createDefaultExcaliScene(), title: 'System Flow' }} onChangeScene={vi.fn()} />,
         expectedTitle: 'System Flow',
       },
@@ -358,7 +374,7 @@ describe('HOTFIX INK-4.1', () => {
         name: 'SketchpadBlock',
         spy: unlockSpies.sketch,
         defaultTitlePattern: /Paint & Krita|Art Studio/i,
-        node: <SketchpadBlock strokes={[]} readOnly onRequestUnlockEdit={unlockSpies.sketch} onChange={vi.fn()} />,
+        node: <StatefulSketchHarness strokes={[]} readOnly onRequestUnlockEdit={unlockSpies.sketch} />,
         titledNode: <SketchpadBlock strokes={[{ color: '#000', width: 1, points: [{ x: 0, y: 0 }], canvasTitle: 'Draft Sketch', isBgCarrier: true }]} onChange={vi.fn()} />,
         expectedTitle: 'Draft Sketch',
       },
@@ -366,7 +382,7 @@ describe('HOTFIX INK-4.1', () => {
         name: 'NetworkTopologyBlock',
         spy: unlockSpies.net,
         defaultTitlePattern: /Network Topology/i,
-        node: <NetworkTopologyBlock rawPayload="" readOnly onRequestUnlockEdit={unlockSpies.net} onChangePayload={vi.fn()} />,
+        node: <StatefulPayloadHarness initial="" render={(v, setV) => <NetworkTopologyBlock rawPayload={v} readOnly onRequestUnlockEdit={unlockSpies.net} onChangePayload={setV} />} />,
         titledNode: <NetworkTopologyBlock rawPayload={JSON.stringify({ title: 'Home LAN', devices: [], links: [], zones: [] })} onChangePayload={vi.fn()} />,
         expectedTitle: 'Home LAN',
       },
@@ -374,7 +390,7 @@ describe('HOTFIX INK-4.1', () => {
         name: 'MindMapBlock',
         spy: unlockSpies.mind,
         defaultTitlePattern: /Mind Map/i,
-        node: <MindMapBlock rawPayload="" readOnly onRequestUnlockEdit={unlockSpies.mind} onChangePayload={vi.fn()} />,
+        node: <StatefulPayloadHarness initial="" render={(v, setV) => <MindMapBlock rawPayload={v} readOnly onRequestUnlockEdit={unlockSpies.mind} onChangePayload={setV} />} />,
         titledNode: (
           <MindMapBlock
             rawPayload={JSON.stringify({
@@ -399,7 +415,7 @@ describe('HOTFIX INK-4.1', () => {
         name: 'ChartBlock',
         spy: unlockSpies.chart,
         defaultTitlePattern: /Chart Studio|Interactive Chart/i,
-        node: <ChartBlock rawPayload="" readOnly onRequestUnlockEdit={unlockSpies.chart} onChangePayload={vi.fn()} />,
+        node: <StatefulPayloadHarness initial="" render={(v, setV) => <ChartBlock rawPayload={v} readOnly onRequestUnlockEdit={unlockSpies.chart} onChangePayload={setV} />} />,
         titledNode: <ChartBlock rawPayload={JSON.stringify({ title: 'Monthly Revenue', type: 'bar', rows: [{ label: 'Jan', values: [10] }], series: ['Sales'] })} onChangePayload={vi.fn()} />,
         expectedTitle: 'Monthly Revenue',
       },
@@ -407,7 +423,7 @@ describe('HOTFIX INK-4.1', () => {
         name: 'MermaidDiagramBlock',
         spy: unlockSpies.mermaid,
         defaultTitlePattern: /Mermaid Diagram/i,
-        node: <MermaidDiagramBlock rawPayload="graph LR\nA-->B" readOnly onRequestUnlockEdit={unlockSpies.mermaid} onChangePayload={vi.fn()} />,
+        node: <StatefulPayloadHarness initial={'graph LR\nA-->B'} render={(v, setV) => <MermaidDiagramBlock rawPayload={v} readOnly onRequestUnlockEdit={unlockSpies.mermaid} onChangePayload={setV} />} />,
         titledNode: <MermaidDiagramBlock rawPayload={'%% title: Login Flow\ngraph LR\nA-->B'} onChangePayload={vi.fn()} />,
         expectedTitle: 'Login Flow',
       },
@@ -426,14 +442,15 @@ describe('HOTFIX INK-4.1', () => {
       expect(host.textContent || '').not.toMatch(/\bPreview\b/);
       expect(host.textContent || '').not.toMatch(blk.defaultTitlePattern);
 
-      // Zen button opens view-only fullscreen with no toolbars and an Exit Zen button
+      // Zen button toggles inline cardless Zen (does NOT open fullscreen) with faint Exit Zen button
       const zenBtn = host.querySelector('[data-testid="block-zen-btn"]') as HTMLButtonElement | null;
       expect(zenBtn, `${blk.name} missing Zen button`).not.toBeNull();
       act(() => {
         zenBtn!.click();
       });
-      const exitZenBtn = document.body.querySelector('[data-testid="exit-zen-btn"]') as HTMLButtonElement | null;
-      expect(exitZenBtn, `${blk.name} missing Exit Zen button`).not.toBeNull();
+      expect(host.querySelector('[data-canvas-preview-lock="true"]'), `${blk.name} must stay locked inline in Zen`).not.toBeNull();
+      const exitZenBtn = host.querySelector('[data-testid="exit-zen-btn"]') as HTMLButtonElement | null;
+      expect(exitZenBtn, `${blk.name} missing inline Exit Zen button`).not.toBeNull();
       act(() => {
         exitZenBtn!.click();
       });

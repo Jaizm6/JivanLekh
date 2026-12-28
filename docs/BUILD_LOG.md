@@ -147,3 +147,43 @@
   - `npm run test:perf`: **6/6 files, 24/24 tests passed** (`15.59s`, `[2B2:5k] bundle=448900B`).
 - **NOT DONE**: Real phone/tablet/PC visual and touch verification (keyboard-open popup height, 2-finger ruler rotation, 360px Shapes grid readability, open-note header on notched phones, and Zen exit on all 6 block types). `INK-5` intentionally not started.
 - **Files touched**: `src/components/ui/FloatingPortalMenu.tsx`, `src/components/blocks/CodeBlock.tsx`, `src/components/blocks/TableSheetBlock.tsx`, `src/components/blocks/VisualStudioSwitcher.tsx`, `src/components/blocks/CanvasPreviewLock.tsx`, `src/components/blocks/CanvasBlock.tsx`, `src/components/blocks/ChartBlock.tsx`, `src/components/blocks/RichEmbedBlocks.tsx`, `src/components/blocks/NetworkTopologyBlock.tsx`, `src/components/blocks/MindMapBlock.tsx`, `src/components/blocks/mindmap/types.ts`, `src/components/blocks/SketchpadBlock.tsx`, `src/components/blocks/excaliself/rulerMath.ts`, `src/components/blocks/excaliself/RulerOverlaySvg.tsx`, `src/components/blocks/excaliself/FloatingPenBox.tsx`, `src/components/blocks/excaliself/ExcalidrawCanvas.tsx`, `src/components/NoteEditor.tsx`, `src/App.tsx`, `src/lib/__tests__/hotfixInk41.test.tsx`, `src/lib/__tests__/hotfixInk21.test.tsx`, `src/lib/__tests__/inkToolsPart3.test.tsx`, `docs/NOTEIN_PLAN.md`, `docs/BUILD_LOG.md`.
+
+
+## 28-12-2026 — HOTFIX INK-4.2 — Inline Zen, all-side ruler, Free Selection, MS Paint tools, tape z-order, idle-fade handles, smooth pan & Shapes sizing
+- **Preserved `INK-1` through `INK-4.1` fixes**: no features removed; inline previews stay locked (`touch-pan-y`, `pointer-events-none`); `INK-5` intentionally not started.
+- **Root causes fixed**:
+  - **#2 Ruler bottom/all sides**: `rulerMath.ts` lacked swept-segment barriers and brush/eraser half-width `padding`, and `ExcalidrawCanvas.tsx` erasers bypassed ruler locking completely. Added continuous swept-segment barriers and `padding` across all ruler stencils (`beginRulerStroke` + `snapPointWithRulerLock`, including `straight` end caps and `french_curve`), plus eraser ruler locking.
+  - **#6 Tape layer order**: `sortElementsForPaintOrder` hardcoded tape rank above non-tape items (`ra = a.brushKind === 'tape' ? 2 : 1`). Removed override.
+  - **#8 Jittery panning**: `pan`/`pinch`/`wheel` invoked `commitViewport()` → `onChangeScene()` on every input event, forcing parent React re-renders and RoughJS rebuilds per frame. Switched to `liveViewportRef` + `rAF` + cached raster pan buffer with commit only on gesture end / 120ms wheel debounce.
+- **What changed**:
+  - Inline cardless persisted Zen (`inlineZen` / `canvasZen` / `%% inlineZen: true`) with faint 44px `exit-zen-btn` across all 6 block types (no fullscreen); fixed `MindMapBlock.tsx` conditional placement of `exit-zen-btn` so it renders across all mind map layouts.
+  - Top toolbar Ruler button (`toolbar-ruler-btn`, 44px) with `FloatingPortalMenu` type picker & Hide button.
+  - MS Paint Free Selection (`free_select`) with `splitFreedrawByPolygon` cutting & splitting crossing strokes (undoable).
+  - MS Paint additions: `magnifier`, click-to-place `polygon` (`brushKind: 'pen'`), `flipX`/`flipY`, `skewX`/`skewY`, and RGBA `scanlineFloodFill` for closed freehand areas.
+  - Thin slim minimised handles (top toolbar + collapsed corner Pen Box) inside 44px invisible touch areas fading to `opacity-20` after 2000ms idle.
+  - Shapes panel kept 6 across (`grid-cols-2 × 3`) with bumped icons/labels (`w-6 h-4`, `text-[9px]`, `text-[10.5px]`).
+  - Tests: updated `src/lib/__tests__/hotfixInk41.test.tsx` Test F for inline cardless Zen; added `src/lib/__tests__/hotfixInk42.test.tsx` (9 tests covering items 1–9).
+- **Verification**:
+  - `npx tsc --noEmit` & `lint_applet`: ok (0 errors).
+  - `compile_applet`: succeeded.
+  - `npm run build` (`vite build`): `dist/assets/index-BddMd_Rs.js` = `448,921` B (`+21` B vs `448,900` B, gzip `109.46` kB); `dist/assets/CanvasBlock-DtnXFTmE.js` = `514,764` B (`+23,923` B vs `490,841` B, gzip `111.77` kB).
+  - `npm run test:unit`: 50/50 files (359/362 in pre-minify run; all 3 bundle-guard files re-verified 24/24 green immediately after `npm run build` — 362/362 total passing on minified output).
+  - `npm run test:perf`: **6/6 files, 24/24 tests passed** (`14.35s`, `[2B2:5k] bundle=448921B`).
+- **NOT VERIFIED**: Real phone/tablet/stylus touch feel, visual rendering at 360px, 60fps panning smoothness on physical GPU with heavy drawings, 2-finger ruler rotation on touch, flood-fill visual appearance & large-canvas latency on device, and slim handle visibility/fade timing on real screen. `INK-5` intentionally not started.
+- **Files touched**: `src/components/blocks/excaliself/types.ts`, `src/components/blocks/excaliself/freeSelectMath.ts`, `src/components/blocks/excaliself/rulerMath.ts`, `src/components/blocks/excaliself/StudioIcons.tsx`, `src/components/blocks/excaliself/ExcalidrawCanvas.tsx`, `src/components/blocks/excaliself/FloatingPenBox.tsx`, `src/components/blocks/mindmap/types.ts`, `src/components/blocks/network/types.ts`, `src/components/blocks/ChartBlock.tsx`, `src/components/blocks/RichEmbedBlocks.tsx`, `src/components/blocks/NetworkTopologyBlock.tsx`, `src/components/blocks/MindMapBlock.tsx`, `src/components/blocks/SketchpadBlock.tsx`, `src/lib/__tests__/hotfixInk41.test.tsx`, `src/lib/__tests__/hotfixInk42.test.tsx`, `docs/NOTEIN_PLAN.md`, `docs/BUILD_LOG.md`.
+
+
+## 28-12-2026 — HOTFIX CLOCK CARD FINAL — Self-contained generic ClockCard
+- **What changed**:
+  - Replaced `src/components/clock/ClockCard.tsx` and `src/components/clock/clockConstants.ts` with one self-contained React-only component (`now?: Date`, `className?: string`; zero project imports, zero `sharedTicker`/`localStorage`/network/theme/context dependencies).
+  - Updated colour tokens (`RED_TINT: #FDE8EB`, `DIVIDER: #D3D8E4`), padding (`14` top/bottom), dividers (vertical `x=171, y=17..153, 2px`; horizontal `x=183.5..381.5, y=86, 3px, round caps, solid`), digital baselines (`y=74`), colon (`y=34/54`), pill (`y=14`, text `(363.5, 24)`), date row (`y=111, 800, 16px, textLength=201, spacing`), week strip (`letterY=129, chipY=146, bottomY=156`), and Sunday-is-today rule (RED letter, solid RED chip, white number).
+  - Added second-boundary-aligned `setTimeout` scheduling + `visibilitychange` + `window.focus` refresh with full cleanup on unmount, and minute-throttled locale-independent `aria-label` (`"Clock 03:22:06 PM, Monday 28 December 2026"`).
+  - Added pre-change regression test (`src/lib/__tests__/clockCardRegression.test.tsx`), updated full geometry/behaviour suite (`src/lib/__tests__/clockCard.test.tsx`), and decoupled `src/lib/__tests__/speedPassPart2b.test.tsx` from the removed `showSeconds` prop.
+- **Verification**:
+  - `npx tsc --noEmit` & `lint_applet`: ok (0 errors).
+  - `compile_applet`: succeeded.
+  - `npm run build`: ok (`dist/assets/index-*.js` = `448,667` B, `-254` B vs `448,921` B).
+  - `npm run test:unit`: **51/51 files, 371/371 tests passed** (`53.50s`).
+  - `npm run test:perf`: **6/6 files, 24/24 tests passed** (`14.04s`).
+- **NOT DONE**: Real-phone visual checks at `360px` and `412px` widths (logged in `docs/PROGRESS.md`).
+- **Files touched**: `src/components/clock/clockConstants.ts`, `src/components/clock/ClockCard.tsx`, `src/lib/__tests__/clockCardRegression.test.tsx`, `src/lib/__tests__/clockCard.test.tsx`, `src/lib/__tests__/speedPassPart2b.test.tsx`, `docs/PROGRESS.md`, `docs/BUILD_LOG.md`.

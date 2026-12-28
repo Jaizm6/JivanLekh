@@ -1,8 +1,6 @@
 // @vitest-environment jsdom
 import fs from 'node:fs';
 import path from 'node:path';
-import React, { act } from 'react';
-import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { NoteItem } from '../../types/jivanlekh';
 import { stripInlineFormatting } from '../stripInlineFormatting';
@@ -37,7 +35,6 @@ import {
   scheduleIdlePrefetch,
 } from '../idlePrefetch';
 import { clearImageCacheForTests, isImageCachedSync, markImageCached } from '../../utils/motion';
-import { ClockCard } from '../../components/clock/ClockCard';
 
 function makeNote(overrides: Partial<NoteItem>): NoteItem {
   const now = '2026-12-22T10:00:00.000Z';
@@ -248,20 +245,13 @@ describe('PART 2B — Typing path, big-note mode, metadata batching, workers, ti
       unsubB();
       expect(getSharedTickerCounts().secondListeners).toBe(0);
 
-      // ClockCard with showSeconds={false} subscribes to minute cadence only
-      const host = document.createElement('div');
-      document.body.appendChild(host);
-      const root: Root = createRoot(host);
+      // Minute cadence listener subscribes independently and cleans up cleanly
+      const minListener = vi.fn();
       setVis('visible');
-      act(() => {
-        root.render(<ClockCard showSeconds={false} />);
-      });
+      const unsubMin = subscribeSharedTicker('minute', minListener);
       expect(getSharedTickerCounts().minuteListeners).toBe(1);
       expect(getSharedTickerCounts().secondListeners).toBe(0);
-      act(() => {
-        root.unmount();
-      });
-      host.remove();
+      unsubMin();
       expect(getSharedTickerCounts().minuteListeners).toBe(0);
     } finally {
       if (origVis) Object.defineProperty(document, 'visibilityState', origVis);

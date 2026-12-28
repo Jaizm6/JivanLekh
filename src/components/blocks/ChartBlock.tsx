@@ -8,6 +8,7 @@ import {
   Copy,
   Download,
   Eye,
+  EyeOff,
   LineChart,
   Lock,
   Maximize2,
@@ -190,6 +191,7 @@ export interface ChartBlockPayload {
   showDualSeries?: boolean;
   showValues?: boolean;
   showLegend?: boolean;
+  inlineZen?: boolean;
   data: ChartDataPoint[];
 }
 
@@ -284,6 +286,7 @@ export function parseChartPayload(raw: string): ChartBlockPayload {
       showDualSeries: Boolean(parsed.showDualSeries),
       showValues: parsed.showValues !== false,
       showLegend: parsed.showLegend !== false,
+      ...(parsed.inlineZen ? { inlineZen: true } : {}),
       data: data.length > 0 ? data : fallback.data,
     };
   } catch {
@@ -2292,7 +2295,9 @@ export const ChartBlock = React.memo(function ChartBlock({
       className={
         isFullscreen
           ? 'fixed inset-0 sm:inset-4 z-[120] rounded-none sm:rounded-2xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-2xl overflow-y-auto flex flex-col'
-          : 'my-2 rounded-2xl border border-slate-200/90 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xs overflow-hidden'
+          : payload.inlineZen
+            ? 'relative my-1 border-0 bg-transparent shadow-none p-0 overflow-hidden'
+            : 'my-2 rounded-2xl border border-slate-200/90 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xs overflow-hidden'
       }
       onClick={(e) => e.stopPropagation()}
     >
@@ -2309,8 +2314,8 @@ export const ChartBlock = React.memo(function ChartBlock({
         </button>
       )}
 
-      {/* Row 1: Minimal Inline Header (icon + optional custom title + Zen + Edit/Fullscreen) OR Fullscreen Studio Header */}
-      {!zenMode && (
+      {/* Row 1: Minimal Inline Header (hidden in inline Zen mode) */}
+      {!zenMode && (isFullscreen || !payload.inlineZen) && (
       <div className="px-2.5 sm:px-3.5 py-1.5 border-b border-slate-100 dark:border-slate-800/80 flex items-center justify-between gap-2 bg-slate-50/60 dark:bg-slate-900/50">
         <div className="flex items-center gap-2 min-w-0 flex-1">
           <span className="w-7 h-7 rounded-lg bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
@@ -2355,8 +2360,8 @@ export const ChartBlock = React.memo(function ChartBlock({
               <button
                 type="button"
                 data-testid="block-zen-btn"
-                onClick={openFullscreenZen}
-                title="Zen view (full-screen, read-only)"
+                onClick={() => commit({ inlineZen: true })}
+                title="Zen view (hide card frame inline)"
                 aria-label="Zen view"
                 className="min-w-[44px] min-h-[44px] sm:min-w-[36px] sm:min-h-[36px] rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800 inline-flex items-center justify-center transition-colors"
               >
@@ -2662,6 +2667,23 @@ export const ChartBlock = React.memo(function ChartBlock({
           )}
       </div>
       </CanvasPreviewLock>
+      {!isFullscreen && payload.inlineZen && (
+        <button
+          type="button"
+          data-testid="exit-zen-btn"
+          onClick={(e) => {
+            e.stopPropagation();
+            commit({ inlineZen: false });
+          }}
+          aria-label="Show block card"
+          title="Exit Zen view"
+          className="absolute top-0 right-0 z-20 min-w-[44px] min-h-[44px] flex items-start justify-end p-1.5 bg-transparent opacity-25 hover:opacity-100 focus-visible:opacity-100 transition-opacity"
+        >
+          <span className="w-6 h-6 rounded-full bg-slate-900/70 dark:bg-slate-100/80 text-white dark:text-slate-900 flex items-center justify-center shadow-sm">
+            <EyeOff className="w-3 h-3" />
+          </span>
+        </button>
+      )}
 
       {/* Collapsible Interactive Data Editor Drawer */}
       {isFullscreen && !zenMode && editingData && !effectiveReadOnly && !controlsMinimized && (

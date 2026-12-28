@@ -53,6 +53,35 @@ export function FloatingPenBox({
   } | null>(null);
   const lastTapRef = useRef<number>(0);
   const [viewportTick, setViewportTick] = useState(0);
+  const [collapsedFaded, setCollapsedFaded] = useState(false);
+  const collapsedFadeTimerRef = useRef<number | null>(null);
+
+  const scheduleCollapsedFade = useCallback(() => {
+    if (collapsedFadeTimerRef.current !== null) {
+      window.clearTimeout(collapsedFadeTimerRef.current);
+    }
+    setCollapsedFaded(false);
+    collapsedFadeTimerRef.current = window.setTimeout(() => {
+      setCollapsedFaded(true);
+    }, 2000);
+  }, []);
+
+  useEffect(() => {
+    if (prefs.collapsedCorner && !isDragging) {
+      scheduleCollapsedFade();
+    } else {
+      if (collapsedFadeTimerRef.current !== null) {
+        window.clearTimeout(collapsedFadeTimerRef.current);
+        collapsedFadeTimerRef.current = null;
+      }
+      setCollapsedFaded(false);
+    }
+    return () => {
+      if (collapsedFadeTimerRef.current !== null) {
+        window.clearTimeout(collapsedFadeTimerRef.current);
+      }
+    };
+  }, [prefs.collapsedCorner, isDragging, scheduleCollapsedFade]);
 
   // Re-clamp safely on rotate / resize / mobile virtual keyboard
   useEffect(() => {
@@ -594,44 +623,49 @@ export function FloatingPenBox({
         </div>
       )}
 
-      {/* Movable Pen Box — Collapsed Corner Pill */}
+      {/* Movable Pen Box — Collapsed Slim Corner Handle (fades after 2s idle, 44px touch area) */}
       {prefs.collapsedCorner ? (
         <div
           data-excalidraw="true"
           data-no-drawer-swipe="true"
           data-testid="floating-pen-box"
           data-collapsed-corner={prefs.collapsedCorner}
-          onPointerDown={handleDockPointerDown}
+          data-faded={collapsedFaded && !isDragging ? 'true' : 'false'}
+          onPointerEnter={scheduleCollapsedFade}
+          onTouchStart={scheduleCollapsedFade}
+          onFocus={scheduleCollapsedFade}
+          onPointerDown={(e) => {
+            scheduleCollapsedFade();
+            handleDockPointerDown(e);
+          }}
           onPointerMove={handleDockPointerMove}
           onPointerUp={handleDockPointerUp}
           onPointerCancel={handleDockPointerUp}
           onDoubleClick={handleExpandFromCorner}
+          tabIndex={0}
+          role="button"
           style={{
             ...getCornerStyle(prefs.collapsedCorner),
             transform: dragOffset ? `translate3d(${dragOffset.x}px, ${dragOffset.y}px, 0)` : undefined,
-            backgroundColor: 'var(--jl-surface, #ffffff)',
-            borderColor: 'var(--jl-border, #cbd5e1)',
-            color: 'var(--jl-text, #0f172a)',
           }}
           title="Drag to move · Double-tap to expand Pen Box"
           aria-label="Collapsed Pen Box (double-tap to expand)"
-          className={`absolute z-20 rounded-full border shadow-xl px-2 py-1 flex items-center gap-1.5 touch-none select-none cursor-grab active:cursor-grabbing ${
-            isDragging ? 'opacity-90' : ''
+          className={`absolute z-20 min-w-[44px] min-h-[44px] flex items-center justify-center bg-transparent touch-none select-none cursor-grab active:cursor-grabbing transition-opacity duration-300 ${
+            collapsedFaded && !isDragging ? 'opacity-20' : 'opacity-100'
           }`}
         >
-          <PenBoxToolSvg toolId={activeBoxToolId} color={activeSettings.color} className="w-5 h-7" />
-          <div className="flex flex-col items-center leading-none pr-1">
+          <span
+            style={{
+              backgroundColor: 'var(--jl-surface, #ffffff)',
+              borderColor: 'var(--jl-border, #cbd5e1)',
+            }}
+            className="w-11 h-2.5 rounded-full border shadow-md flex items-center justify-center px-1"
+          >
             <span
-              className="w-2.5 h-2.5 rounded-full border mb-0.5"
-              style={{
-                backgroundColor: activeSettings.color,
-                borderColor: 'var(--jl-border, #94a3b8)',
-              }}
+              className="w-full h-1 rounded-full"
+              style={{ backgroundColor: activeSettings.color }}
             />
-            <span className="text-[9.5px] font-mono tabular-nums font-bold">
-              {activeSettings.widthMm.toFixed(1)}
-            </span>
-          </div>
+          </span>
         </div>
       ) : (
         /* Movable Pen Box — Expanded Edge Pill */
