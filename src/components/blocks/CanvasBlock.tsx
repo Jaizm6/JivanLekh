@@ -403,7 +403,10 @@ export function CanvasBlock({
           JSON.stringify({
             ...data,
             visualMode: 'excaliself',
-            title: nextScene.title || data.title || 'Jeevan Draw',
+            title:
+              typeof nextScene.title === 'string'
+                ? nextScene.title
+                : data.title || 'Jeevan Draw',
             excaliScene: nextScene,
           })
         )

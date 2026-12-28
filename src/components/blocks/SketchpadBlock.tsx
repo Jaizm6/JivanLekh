@@ -127,6 +127,7 @@ export interface SketchStroke {
   bgImage?: string;
   bgOpacity?: number;
   canvasBgColor?: string;
+  canvasTitle?: string;
   isBgCarrier?: boolean;
 }
 
@@ -804,6 +805,10 @@ export function sanitizeSketchStrokes(raw: unknown): SketchStroke[] {
       typeof rec.canvasBgColor === 'string' && rec.canvasBgColor.trim()
         ? rec.canvasBgColor.trim()
         : undefined;
+    const rawCanvasTitle =
+      typeof rec.canvasTitle === 'string' && rec.canvasTitle.trim()
+        ? rec.canvasTitle.trim().slice(0, 140)
+        : undefined;
     const isBgCarrier = Boolean(rec.isBgCarrier);
 
     const rawPoints = rec.points;
@@ -834,7 +839,13 @@ export function sanitizeSketchStrokes(raw: unknown): SketchStroke[] {
         ? rec.text.slice(0, 260)
         : undefined;
 
-    if (cleanPoints.length === 0 && !rawBgImage && !rawCanvasBgColor && !rawText) {
+    if (
+      cleanPoints.length === 0 &&
+      !rawBgImage &&
+      !rawCanvasBgColor &&
+      !rawCanvasTitle &&
+      !rawText
+    ) {
       continue;
     }
 
@@ -894,6 +905,7 @@ export function sanitizeSketchStrokes(raw: unknown): SketchStroke[] {
       ...(rawBgImage ? { bgImage: rawBgImage } : {}),
       ...(bgOpacity !== undefined ? { bgOpacity } : {}),
       ...(rawCanvasBgColor ? { canvasBgColor: rawCanvasBgColor } : {}),
+      ...(rawCanvasTitle ? { canvasTitle: rawCanvasTitle } : {}),
       ...(isBgCarrier ? { isBgCarrier: true } : {}),
     });
   }
@@ -1559,7 +1571,7 @@ interface Props {
 }
 
 const STUDIO_DROPDOWN_CLS =
-  'fixed inset-x-2.5 bottom-2.5 sm:inset-x-auto sm:bottom-auto sm:absolute sm:top-full sm:mt-1.5 z-[140] max-h-[60dvh] sm:max-h-[75vh] overflow-y-auto rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-2xl';
+  'fixed inset-x-2.5 bottom-[max(0.625rem,var(--jl-safe-bottom,0px))] sm:inset-x-auto sm:bottom-auto sm:absolute sm:top-full sm:mt-1.5 z-[240] max-h-[55dvh] sm:max-h-[75vh] overflow-y-auto rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-2xl';
 
 export function SketchpadBlock({
   strokes,
@@ -1574,26 +1586,51 @@ export function SketchpadBlock({
   );
   const bgMeta = useMemo(() => {
     const found = safeStrokes.find(
-      (s) => Boolean(s.bgImage) || Boolean(s.canvasBgColor)
+      (s) => Boolean(s.bgImage) || Boolean(s.canvasBgColor) || Boolean(s.canvasTitle)
     );
     return {
       url: found?.bgImage ?? '',
       opacity: found?.bgOpacity ?? 0.85,
       canvasBgColor: found?.canvasBgColor ?? '',
+      canvasTitle: found?.canvasTitle ?? '',
     };
   }, [safeStrokes]);
 
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [zenMode, setZenMode] = useState(false);
   const [localUnlock, setLocalUnlock] = useState(false);
-  const effectiveReadOnly = Boolean(readOnly && !localUnlock);
+  const effectiveReadOnly = Boolean((readOnly && !localUnlock) || zenMode);
 
   const openFullscreenToEdit = useCallback(() => {
+    setZenMode(false);
     setLocalUnlock(true);
     if (readOnly) {
       onRequestUnlockEdit?.();
     }
     setIsFullscreen(true);
   }, [readOnly, onRequestUnlockEdit]);
+
+  const openFullscreenZen = useCallback(() => {
+    setZenMode(true);
+    setSelectedIdx(null);
+    setOpenDropdown(null);
+    setKritaPopupPalette(null);
+    setShowBgModal(false);
+    setTextDraftModal(null);
+    setRulerMode('off');
+    setIsFullscreen(true);
+  }, []);
+
+  const exitFullscreen = useCallback(() => {
+    setZenMode(false);
+    setSelectedIdx(null);
+    setOpenDropdown(null);
+    setKritaPopupPalette(null);
+    setShowBgModal(false);
+    setTextDraftModal(null);
+    setRulerMode('off');
+    setIsFullscreen(false);
+  }, []);
 
   const [inlineHeight, setInlineHeight] = useState<InlineCanvasHeight>('original');
   const [zoom, setZoom] = useState(1);
@@ -1800,6 +1837,7 @@ export function SketchpadBlock({
           setShowBgModal(false);
           return;
         }
+        setZenMode(false);
         setIsFullscreen(false);
       }
     };
@@ -1813,16 +1851,18 @@ export function SketchpadBlock({
       nextBgUrl = bgMeta.url,
       nextBgOpacity = bgMeta.opacity,
       recordHistory = true,
-      nextCanvasBgColor = bgMeta.canvasBgColor
+      nextCanvasBgColor = bgMeta.canvasBgColor,
+      nextCanvasTitle = bgMeta.canvasTitle
     ) => {
       if (recordHistory) {
         setHistoryPast((prev) => [...prev.slice(-40), drawnStrokes]);
         setHistoryFuture([]);
       }
       const cleanDrawn = nextDrawn.map(
-        ({ bgImage, bgOpacity, canvasBgColor, isBgCarrier, ...rest }) => rest
+        ({ bgImage, bgOpacity, canvasBgColor, canvasTitle, isBgCarrier, ...rest }) => rest
       );
-      if (!nextBgUrl && !nextCanvasBgColor) {
+      const trimmedTitle = nextCanvasTitle.trim();
+      if (!nextBgUrl && !nextCanvasBgColor && !trimmedTitle) {
         onChange(cleanDrawn);
         return;
       }
@@ -1834,6 +1874,7 @@ export function SketchpadBlock({
             points: [{ x: 0, y: 0 }],
             ...(nextBgUrl ? { bgImage: nextBgUrl, bgOpacity: nextBgOpacity } : {}),
             ...(nextCanvasBgColor ? { canvasBgColor: nextCanvasBgColor } : {}),
+            ...(trimmedTitle ? { canvasTitle: trimmedTitle } : {}),
             isBgCarrier: true,
           },
         ]);
@@ -1845,11 +1886,12 @@ export function SketchpadBlock({
           ...first,
           ...(nextBgUrl ? { bgImage: nextBgUrl, bgOpacity: nextBgOpacity } : {}),
           ...(nextCanvasBgColor ? { canvasBgColor: nextCanvasBgColor } : {}),
+          ...(trimmedTitle ? { canvasTitle: trimmedTitle } : {}),
         },
         ...rest,
       ]);
     },
-    [bgMeta.canvasBgColor, bgMeta.opacity, bgMeta.url, drawnStrokes, onChange]
+    [bgMeta.canvasBgColor, bgMeta.canvasTitle, bgMeta.opacity, bgMeta.url, drawnStrokes, onChange]
   );
 
   const handleUndo = useCallback(() => {
@@ -2471,50 +2513,115 @@ export function SketchpadBlock({
           : 'my-1.5 relative flex flex-col rounded-xl bg-slate-50 dark:bg-slate-900 p-2.5 gap-2'
       } border border-slate-200 dark:border-slate-800 outline-none overflow-visible`}
     >
+      {/* Zen Exit Floating Button */}
+      {isFullscreen && zenMode && (
+        <button
+          type="button"
+          data-testid="exit-zen-btn"
+          onClick={exitFullscreen}
+          className="fixed top-[max(0.75rem,var(--jl-safe-top,0px))] right-[max(0.75rem,var(--jl-safe-right,0px))] z-[220] min-h-[44px] min-w-[44px] px-3.5 rounded-full bg-slate-900/90 text-white text-xs font-semibold inline-flex items-center gap-1.5 shadow-xl hover:bg-slate-800 transition-colors"
+          aria-label="Exit Zen mode"
+          title="Exit Zen mode (Esc)"
+        >
+          <Minimize2 className="w-4 h-4" />
+          <span>Exit Zen</span>
+        </button>
+      )}
+
       {/* Top Studio Header & Ribbon Toolbar */}
+      {!zenMode && (
       <div className="flex flex-wrap items-center justify-between gap-1.5 sm:gap-2 shrink-0">
-        {/* Left: Studio Brand Title / Switcher Dropdown + Stats */}
-        <div className="flex items-center gap-1.5 min-w-0">
+        {/* Left: Minimal type icon inline (+ user title if set) / Editable title & stats in Fullscreen */}
+        <div className="flex items-center gap-1.5 min-w-0 flex-1">
           <Palette className="w-4 h-4 text-purple-600 dark:text-purple-400 shrink-0" />
-          <span className="text-xs font-bold text-slate-800 dark:text-slate-100 whitespace-nowrap">
-            <span className="sm:hidden">Art Studio</span>
-            <span className="hidden sm:inline">Paint & Krita Art Studio</span>
-          </span>
-          <span className="text-[10.5px] font-medium text-slate-400 dark:text-slate-500 tabular-nums whitespace-nowrap">
-            · {stats.total} {stats.total === 1 ? 'element' : 'elements'}
-            {symmetryMode !== 'off' ? ` · Symmetry: ${symmetryMode}` : ''}
-          </span>
-          {hasTapeStrokes && (
-            <button
-              type="button"
-              onClick={() => {
-                const anyHidden = drawnStrokes.some(
-                  (s, idx) => s.tool === 'tape' && !revealedTapeSet[idx]
-                );
-                if (anyHidden) {
-                  const next: Record<number, boolean> = {};
-                  drawnStrokes.forEach((s, idx) => {
-                    if (s.tool === 'tape') next[idx] = true;
-                  });
-                  setRevealedTapeSet(next);
-                } else {
-                  setRevealedTapeSet({});
+          {!isFullscreen ? (
+            bgMeta.canvasTitle.trim() ? (
+              <span className="text-xs font-semibold text-slate-800 dark:text-slate-100 truncate">
+                {bgMeta.canvasTitle.trim()}
+              </span>
+            ) : null
+          ) : (
+            <>
+              <input
+                type="text"
+                data-testid="block-title-input"
+                value={bgMeta.canvasTitle}
+                onChange={(e) =>
+                  commitWithBg(
+                    drawnStrokes,
+                    bgMeta.url,
+                    bgMeta.opacity,
+                    false,
+                    bgMeta.canvasBgColor,
+                    e.target.value
+                  )
                 }
-              }}
-              className="h-5 px-1.5 rounded bg-purple-100 dark:bg-purple-950/70 text-[10px] font-semibold text-purple-700 dark:text-purple-300 inline-flex items-center gap-1"
-            >
-              <Eye className="w-2.5 h-2.5" />
-              <span>Peek Tape</span>
-            </button>
-          )}
-          {statusFeedback && (
-            <span className="text-[10.5px] font-semibold text-emerald-600 dark:text-emerald-400 whitespace-nowrap">
-              · {statusFeedback}
-            </span>
+                placeholder="Sketch title…"
+                aria-label="Sketch title"
+                className="h-7 min-w-[110px] max-w-[200px] px-2 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs font-semibold text-slate-800 dark:text-slate-100 outline-none focus:border-purple-500"
+              />
+              <span className="text-[10.5px] font-medium text-slate-400 dark:text-slate-500 tabular-nums whitespace-nowrap hidden sm:inline">
+                · {stats.total} {stats.total === 1 ? 'element' : 'elements'}
+                {symmetryMode !== 'off' ? ` · Symmetry: ${symmetryMode}` : ''}
+              </span>
+              {hasTapeStrokes && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const anyHidden = drawnStrokes.some(
+                      (s, idx) => s.tool === 'tape' && !revealedTapeSet[idx]
+                    );
+                    if (anyHidden) {
+                      const next: Record<number, boolean> = {};
+                      drawnStrokes.forEach((s, idx) => {
+                        if (s.tool === 'tape') next[idx] = true;
+                      });
+                      setRevealedTapeSet(next);
+                    } else {
+                      setRevealedTapeSet({});
+                    }
+                  }}
+                  className="h-5 px-1.5 rounded bg-purple-100 dark:bg-purple-950/70 text-[10px] font-semibold text-purple-700 dark:text-purple-300 inline-flex items-center gap-1"
+                >
+                  <Eye className="w-2.5 h-2.5" />
+                  <span>Peek Tape</span>
+                </button>
+              )}
+              {statusFeedback && (
+                <span className="text-[10.5px] font-semibold text-emerald-600 dark:text-emerald-400 whitespace-nowrap">
+                  · {statusFeedback}
+                </span>
+              )}
+            </>
           )}
         </div>
 
-        {/* Right: Inline View Controls OR Full Screen Paint + Krita Ribbon */}
+        {/* Right: Minimal inline actions (Zen + Edit/Full screen) OR Full Screen Paint + Krita Ribbon */}
+        {!isFullscreen ? (
+          <div className="flex items-center gap-1 shrink-0">
+            <button
+              type="button"
+              data-testid="block-zen-btn"
+              onClick={openFullscreenZen}
+              aria-label="Open in Zen view-only mode"
+              title="Zen view-only mode"
+              className="min-h-[44px] min-w-[44px] rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800 inline-flex items-center justify-center transition-colors"
+            >
+              <Eye className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              data-testid="block-edit-fullscreen-btn"
+              onClick={openFullscreenToEdit}
+              aria-label="Edit in full screen"
+              title="Edit in full screen"
+              className="min-h-[44px] px-2.5 rounded-lg border border-purple-300 dark:border-purple-800 bg-purple-50 dark:bg-purple-950/60 text-purple-700 dark:text-purple-300 hover:bg-purple-100 dark:hover:bg-purple-900/60 inline-flex items-center gap-1 transition-colors"
+            >
+              <Pencil className="w-3.5 h-3.5" />
+              <Maximize2 className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        ) : (
         <div className="flex flex-wrap items-center gap-1.5">
           {!effectiveReadOnly && (
             <>
@@ -3200,7 +3307,7 @@ export function SketchpadBlock({
                   <div className={`${STUDIO_DROPDOWN_CLS} sm:right-0 sm:w-76 p-2 space-y-1`}>
                     <div className="px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-slate-400 flex items-center justify-between">
                       <span>Drafting Rulers & Stencils</span>
-                      <span>5 Tools</span>
+                      <span>{RULER_PRESETS.filter((r) => r.id !== 'off').length} Tools</span>
                     </div>
                     {RULER_PRESETS.map((rl) => {
                       const active = rulerMode === rl.id;
@@ -3694,6 +3801,27 @@ export function SketchpadBlock({
                   >
                     Export Vector SVG
                   </button>
+                  <div className="pt-1 mt-1 border-t border-slate-200 dark:border-slate-700">
+                    <div className="px-2 pb-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                      Note preview height
+                    </div>
+                    <div className="grid grid-cols-3 gap-1 px-1 pb-1">
+                      {(['compact', 'original', 'tall'] as const).map((h) => (
+                        <button
+                          key={h}
+                          type="button"
+                          onClick={() => setInlineHeight(h)}
+                          className={`h-7 rounded-md text-[10.5px] font-semibold capitalize transition-colors ${
+                            inlineHeight === h
+                              ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900'
+                              : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
+                          }`}
+                        >
+                          {h}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
                 </div>
               )}
             </div>
@@ -3714,49 +3842,33 @@ export function SketchpadBlock({
 
             <button
               type="button"
-              title={
-                isFullscreen
-                  ? 'Exit Full Screen Studio (Esc)'
-                  : 'Open Full Screen Studio'
-              }
-              onClick={() => {
-                if (!isFullscreen) {
-                  openFullscreenToEdit();
-                  return;
-                }
-                setSelectedIdx(null);
-                setOpenDropdown(null);
-                setKritaPopupPalette(null);
-                setShowBgModal(false);
-                setTextDraftModal(null);
-                setRulerMode('off');
-                setIsFullscreen(false);
-              }}
-              className={`h-7 px-2.5 rounded-lg border text-[11px] font-semibold inline-flex items-center gap-1.5 transition-colors ${
-                isFullscreen
-                  ? 'border-purple-500 bg-purple-600 text-white shadow-xs'
-                  : 'border-purple-300 dark:border-purple-800 bg-purple-50 dark:bg-purple-950/60 text-purple-700 dark:text-purple-300 hover:bg-purple-100 dark:hover:bg-purple-900/60'
-              }`}
+              onClick={openFullscreenZen}
+              title="Zen view-only mode"
+              aria-label="Open in Zen view-only mode"
+              className="h-7 px-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 text-[11px] font-semibold inline-flex items-center gap-1"
             >
-              {isFullscreen ? (
-                <>
-                  <Minimize2 className="w-3.5 h-3.5" />
-                  <span className="sm:hidden">Done</span>
-                  <span className="hidden sm:inline">Done / Exit Full Screen</span>
-                </>
-              ) : (
-                <>
-                  <Maximize2 className="w-3.5 h-3.5" />
-                  <span>Full Screen</span>
-                </>
-              )}
+              <Eye className="w-3 h-3" />
+              <span className="hidden sm:inline">Zen</span>
+            </button>
+
+            <button
+              type="button"
+              title="Exit Full Screen Studio (Esc)"
+              onClick={exitFullscreen}
+              className="h-7 px-2.5 rounded-lg border border-purple-500 bg-purple-600 text-white shadow-xs text-[11px] font-semibold inline-flex items-center gap-1.5 transition-colors"
+            >
+              <Minimize2 className="w-3.5 h-3.5" />
+              <span className="sm:hidden">Done</span>
+              <span className="hidden sm:inline">Done / Exit Full Screen</span>
             </button>
           </div>
         </div>
+        )}
       </div>
+      )}
 
       {/* Selected Element Contextual Inspector Bar */}
-      {selectedStroke && !effectiveReadOnly && (
+      {isFullscreen && !zenMode && selectedStroke && !effectiveReadOnly && (
         <div className="px-2.5 py-1.5 rounded-lg border border-sky-200 dark:border-sky-900/70 bg-sky-50/80 dark:bg-sky-950/40 flex flex-wrap items-center justify-between gap-2 text-xs shrink-0">
           <div className="flex items-center gap-2 flex-wrap">
             <span className="text-[10.5px] font-bold uppercase tracking-wider text-sky-700 dark:text-sky-300">
@@ -3834,7 +3946,7 @@ export function SketchpadBlock({
       )}
 
       {/* Active Ruler / Stencil Controls Bar */}
-      {rulerMode !== 'off' && !effectiveReadOnly && (
+      {isFullscreen && !zenMode && rulerMode !== 'off' && !effectiveReadOnly && (
         <div className="px-2.5 py-1 rounded-lg border border-amber-200 dark:border-amber-900/70 bg-amber-50/70 dark:bg-amber-950/30 flex flex-wrap items-center justify-between gap-2 text-[11px] shrink-0">
           <div className="flex items-center gap-2">
             <RulerVisualIcon kind={rulerMode} />
@@ -3900,7 +4012,7 @@ export function SketchpadBlock({
       )}
 
       {/* Slide / Image Overlay Configuration Bar */}
-      {showBgModal && !effectiveReadOnly && (
+      {isFullscreen && !zenMode && showBgModal && !effectiveReadOnly && (
         <div className="p-2 rounded-lg border border-indigo-200 dark:border-indigo-900/70 bg-white dark:bg-slate-900 flex flex-wrap items-center gap-2 text-xs shrink-0">
           <label className="h-7 px-2.5 rounded-md bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-semibold inline-flex items-center gap-1.5 cursor-pointer shrink-0">
             <ImagePlus className="w-3 h-3" />
@@ -3974,7 +4086,7 @@ export function SketchpadBlock({
       )}
 
       {/* Text Label Input Bar */}
-      {textDraftModal && !effectiveReadOnly && (
+      {isFullscreen && !zenMode && textDraftModal && !effectiveReadOnly && (
         <form
           onSubmit={(e) => {
             e.preventDefault();
@@ -4993,7 +5105,8 @@ export function SketchpadBlock({
       </div>
       </CanvasPreviewLock>
 
-      {/* Bottom Status Bar */}
+      {/* Bottom Status Bar (Full screen editor only) */}
+      {isFullscreen && !zenMode && (
       <div className="pt-0.5 flex flex-wrap items-center justify-between gap-2 text-[10.5px] text-slate-500 dark:text-slate-400 shrink-0">
         <div className="flex items-center gap-2 flex-wrap">
           {!effectiveReadOnly ? (
@@ -5015,32 +5128,12 @@ export function SketchpadBlock({
             </>
           ) : (
             <span className="text-slate-400">
-              Read-only · Tap <strong className="text-purple-600 dark:text-purple-400">Edit</strong> to draw inline
+              View-only
             </span>
           )}
         </div>
-
-        <div className="flex items-center gap-1.5 ml-auto">
-          {!isFullscreen && (
-            <div className="inline-flex items-center rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 p-0.5">
-              {(['compact', 'original', 'tall'] as const).map((h) => (
-                <button
-                  key={h}
-                  type="button"
-                  onClick={() => setInlineHeight(h)}
-                  className={`h-5 px-1.5 rounded text-[10px] font-semibold capitalize transition-colors ${
-                    inlineHeight === h
-                      ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900'
-                      : 'text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
-                  }`}
-                >
-                  {h}
-                </button>
-              ))}
-            </div>
-          )}
-        </div>
       </div>
+      )}
     </div>
   );
 

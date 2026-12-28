@@ -9,6 +9,7 @@ import {
   WrapText,
 } from 'lucide-react';
 import { detectCodeLanguage } from './blockHelpers';
+import { FloatingPortalMenu } from '../ui/FloatingPortalMenu';
 
 export interface CodeLanguageOption {
   id: string;
@@ -346,7 +347,7 @@ export function CodeBlock({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const localTextareaRef = useRef<HTMLTextAreaElement | null>(null);
   const highlightPreRef = useRef<HTMLPreElement | null>(null);
-  const langMenuRef = useRef<HTMLDivElement | null>(null);
+  const langBtnRef = useRef<HTMLButtonElement | null>(null);
 
   const detectedLang = useMemo(
     () => (normalizedLang === 'auto' ? detectCodeLanguage(code) : normalizedLang),
@@ -381,33 +382,6 @@ export function CodeBlock({
   );
 
   const lines = useMemo(() => code.split('\n'), [code]);
-
-  // Close language popover & context menu on outside click or Escape
-  useEffect(() => {
-    if (!langMenuOpen && !contextMenu) return;
-    const handlePointerDown = (e: MouseEvent) => {
-      const target = e.target as Node;
-      if (langMenuOpen && langMenuRef.current && !langMenuRef.current.contains(target)) {
-        setLangMenuOpen(false);
-        setLangSearch('');
-      }
-      if (contextMenu) {
-        setContextMenu(null);
-      }
-    };
-    const handleKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        setLangMenuOpen(false);
-        setContextMenu(null);
-      }
-    };
-    document.addEventListener('mousedown', handlePointerDown);
-    document.addEventListener('keydown', handleKey);
-    return () => {
-      document.removeEventListener('mousedown', handlePointerDown);
-      document.removeEventListener('keydown', handleKey);
-    };
-  }, [langMenuOpen, contextMenu]);
 
   const handleCopy = () => {
     void navigator.clipboard.writeText(code);
@@ -499,12 +473,10 @@ export function CodeBlock({
       ref={containerRef}
       onContextMenu={(e) => {
         if (readOnly) return;
-        const rect = containerRef.current?.getBoundingClientRect();
-        if (!rect) return;
         e.preventDefault();
         setContextMenu({
-          x: Math.min(e.clientX - rect.left, Math.max(8, rect.width - 190)),
-          y: Math.min(e.clientY - rect.top, Math.max(8, rect.height - 150)),
+          x: e.clientX,
+          y: e.clientY,
         });
       }}
       className="group/code relative my-2 rounded-xl border border-slate-200/75 dark:border-slate-800/90 bg-[#f7f6f3] dark:bg-[#171a21] focus-within:border-sky-300/80 dark:focus-within:border-sky-500/40 focus-within:ring-1 focus-within:ring-sky-400/35 transition-colors"
@@ -529,8 +501,9 @@ export function CodeBlock({
               : 'opacity-75 sm:opacity-60 group-hover/code:opacity-100 group-focus-within/code:opacity-100'
           }`}
         >
-          <div ref={langMenuRef} className="relative">
+          <div className="relative">
             <button
+              ref={langBtnRef}
               type="button"
               disabled={readOnly}
               onClick={() => {
@@ -544,52 +517,61 @@ export function CodeBlock({
               {!readOnly && <ChevronDown className="w-3 h-3 opacity-65" />}
             </button>
 
-            {langMenuOpen && !readOnly && (
-              <div className="absolute right-0 top-full mt-1.5 w-64 sm:w-72 max-w-[calc(100vw-2.5rem)] rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-xl z-50 overflow-hidden">
-                <div className="p-1.5 border-b border-slate-100 dark:border-slate-800">
-                  <div className="relative">
-                    <Search className="w-3 h-3 text-slate-400 absolute left-2 top-1/2 -translate-y-1/2 pointer-events-none" />
-                    <input
-                      type="text"
-                      autoFocus
-                      value={langSearch}
-                      onChange={(e) => setLangSearch(e.target.value)}
-                      placeholder="Select language…"
-                      className="w-full h-6.5 pl-6.5 pr-2 rounded-md bg-slate-50 dark:bg-slate-800 border border-slate-200/80 dark:border-slate-700 text-[11px] text-slate-800 dark:text-slate-100 outline-none focus:border-sky-400"
-                    />
-                  </div>
-                </div>
-                <div className="max-h-56 overflow-y-auto p-1 grid grid-cols-2 gap-0.5">
-                  {filteredLanguages.map((lang) => {
-                    const active = normalizedLang === lang.id;
-                    return (
-                      <button
-                        key={lang.id}
-                        type="button"
-                        onClick={() => {
-                          onChangeLanguage(lang.id);
-                          setLangMenuOpen(false);
-                          setLangSearch('');
-                        }}
-                        className={`w-full px-2 py-1.5 rounded-md text-left text-[11.5px] flex items-center justify-between gap-1 min-w-0 transition-colors ${
-                          active
-                            ? 'bg-sky-50 dark:bg-sky-950/50 text-sky-700 dark:text-sky-300 font-semibold'
-                            : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
-                        }`}
-                      >
-                        <span className="truncate">{lang.label}</span>
-                        {active && <Check className="w-3 h-3 shrink-0" />}
-                      </button>
-                    );
-                  })}
-                  {filteredLanguages.length === 0 && (
-                    <p className="col-span-2 px-3 py-2 text-[11px] text-slate-400">
-                      No matching language
-                    </p>
-                  )}
+            <FloatingPortalMenu
+              open={langMenuOpen && !readOnly}
+              onClose={() => {
+                setLangMenuOpen(false);
+                setLangSearch('');
+              }}
+              anchorRef={langBtnRef}
+              width={284}
+              mobileSheet
+              title="Select Language"
+              testId="code-lang-menu"
+            >
+              <div className="sticky top-0 z-10 p-2 border-b border-slate-100 dark:border-slate-800 bg-white dark:bg-slate-900">
+                <div className="relative">
+                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="text"
+                    autoFocus
+                    value={langSearch}
+                    onChange={(e) => setLangSearch(e.target.value)}
+                    placeholder="Select language…"
+                    className="w-full h-8 pl-8 pr-2.5 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-200/80 dark:border-slate-700 text-xs text-slate-800 dark:text-slate-100 outline-none focus:border-sky-400"
+                  />
                 </div>
               </div>
-            )}
+              <div className="p-2 grid grid-cols-2 gap-1">
+                {filteredLanguages.map((lang) => {
+                  const active = normalizedLang === lang.id;
+                  return (
+                    <button
+                      key={lang.id}
+                      type="button"
+                      onClick={() => {
+                        onChangeLanguage(lang.id);
+                        setLangMenuOpen(false);
+                        setLangSearch('');
+                      }}
+                      className={`w-full min-h-[36px] px-2.5 py-1.5 rounded-lg text-left text-xs flex items-center justify-between gap-1 min-w-0 transition-colors ${
+                        active
+                          ? 'bg-sky-50 dark:bg-sky-950/50 text-sky-700 dark:text-sky-300 font-semibold'
+                          : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
+                      }`}
+                    >
+                      <span className="truncate">{lang.label}</span>
+                      {active && <Check className="w-3.5 h-3.5 shrink-0" />}
+                    </button>
+                  );
+                })}
+                {filteredLanguages.length === 0 && (
+                  <p className="col-span-2 px-3 py-3 text-xs text-slate-400 text-center">
+                    No matching language
+                  </p>
+                )}
+              </div>
+            </FloatingPortalMenu>
           </div>
 
           <span className="w-px h-3.5 bg-slate-200 dark:bg-slate-700" aria-hidden="true" />
@@ -731,13 +713,15 @@ export function CodeBlock({
         </div>
       </div>
 
-      {/* UpNote-style Right-Click Context Menu */}
-      {contextMenu && !readOnly && (
-        <div
-          style={{ left: `${contextMenu.x}px`, top: `${contextMenu.y}px` }}
-          onMouseDown={(e) => e.stopPropagation()}
-          className="absolute z-50 w-44 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-2xl py-1 text-xs"
-        >
+      {/* UpNote-style Right-Click Context Menu (portaled cleanly above card boundaries) */}
+      <FloatingPortalMenu
+        open={Boolean(contextMenu && !readOnly)}
+        onClose={() => setContextMenu(null)}
+        point={contextMenu}
+        width={184}
+        testId="code-context-menu"
+      >
+        <div className="py-1.5 text-xs">
           <button
             type="button"
             onClick={() => {
@@ -792,7 +776,7 @@ export function CodeBlock({
             {showLineNumbers && <Check className="w-3.5 h-3.5 text-sky-600" />}
           </button>
         </div>
-      )}
+      </FloatingPortalMenu>
     </div>
   );
 }

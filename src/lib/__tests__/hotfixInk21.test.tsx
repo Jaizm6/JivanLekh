@@ -105,12 +105,7 @@ describe('HOTFIX INK-2.1 — Restore, Eraser, Phone Layout, Toolbar, Lock & Call
     const surface = host.querySelector('[data-canvas-preview-surface="true"]') as HTMLElement;
     expect(surface.className).toContain('pointer-events-none');
 
-    const unlockBtn = host.querySelector('[data-canvas-preview-unlock="true"]') as HTMLButtonElement;
-    expect(unlockBtn).not.toBeNull();
-    act(() => {
-      unlockBtn.click();
-    });
-    expect(onOpenFullscreen).toHaveBeenCalledTimes(1);
+    expect(host.querySelector('[data-canvas-preview-unlock="true"]')).toBeNull();
     expect(innerClick).not.toHaveBeenCalled();
 
     // Unlocked mode passes children straight through with zero lock wrapper
@@ -182,7 +177,8 @@ describe('HOTFIX INK-2.1 — Restore, Eraser, Phone Layout, Toolbar, Lock & Call
       const lockEl = host.querySelector('[data-canvas-preview-lock="true"]') as HTMLElement | null;
       expect(lockEl, `${blk.name} must render locked preview in note mode`).not.toBeNull();
       expect(lockEl!.style.touchAction).toBe('pan-y');
-      expect(host.querySelector('[data-canvas-preview-unlock="true"]')).not.toBeNull();
+      expect(host.querySelector('[data-canvas-preview-unlock="true"]')).toBeNull();
+      expect(host.querySelector('[data-testid="block-edit-fullscreen-btn"]')).not.toBeNull();
     }
   });
 

@@ -39,6 +39,7 @@ import {
 import { TooltipHint } from '../TooltipHint';
 import { markdownInlineToSafeHtml } from '../../lib/inlineRichText';
 import { CustomColorCodeButton } from '../ui/CustomColorCodeButton';
+import { FloatingPortalMenu } from '../ui/FloatingPortalMenu';
 
 import {
   CELL_BG_CLASS_MAP,
@@ -131,7 +132,7 @@ const SheetGridSizePicker = React.memo(function SheetGridSizePicker({
           c: Math.min(20, colCount),
         })
       }
-      className="absolute right-0 top-full mt-1.5 w-max max-w-[calc(100vw-24px)] p-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-2xl space-y-2 z-50"
+      className="w-full p-2.5 space-y-2"
     >
       <div className="flex items-center justify-between gap-3">
         <span className="text-[11px] font-semibold text-slate-600 dark:text-slate-300 whitespace-nowrap shrink-0">
@@ -246,7 +247,7 @@ const SheetColorMenuPopover = React.memo(function SheetColorMenuPopover({
   onApplyText,
 }: SheetColorMenuPopoverProps) {
   return (
-    <div className="absolute left-0 sm:right-0 sm:left-auto top-full mt-1 w-52 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-xl p-2.5 space-y-2.5 z-50">
+    <div className="w-full p-2.5 space-y-2.5">
       <div className="grid grid-cols-3 gap-1 p-0.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-[10px] font-bold">
         {(
           [
@@ -389,7 +390,7 @@ const SheetMoreOptionsPopover = React.memo(function SheetMoreOptionsPopover({
   onClose,
 }: SheetMoreOptionsPopoverProps) {
   return (
-    <div className="absolute right-0 top-full mt-1 w-72 sm:w-80 max-w-[calc(100vw-24px)] max-h-[65vh] overflow-y-auto rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-2xl p-2 z-50 text-xs space-y-1.5">
+    <div className="w-full p-2 text-xs space-y-1.5">
       <div className="px-1 pt-0.5 text-[9.5px] font-bold uppercase tracking-wider text-slate-400">
         Rows & Columns
       </div>
@@ -1140,9 +1141,18 @@ function TableSheetBlockInner({
     startWidth: number;
   } | null>(null);
 
+  const colorBtnRef = useRef<HTMLButtonElement | null>(null);
+  const gridBtnRef = useRef<HTMLButtonElement | null>(null);
+  const moreBtnRef = useRef<HTMLButtonElement | null>(null);
+  const moreMinBtnRef = useRef<HTMLButtonElement | null>(null);
+
   useEffect(() => {
     const onPointerDown = (e: PointerEvent) => {
-      if ((e.target as HTMLElement | null)?.closest('[data-custom-color-popover="true"]')) {
+      if (
+        (e.target as HTMLElement | null)?.closest(
+          '[data-custom-color-popover="true"], [data-floating-portal="true"]'
+        )
+      ) {
         return;
       }
       if (rootRef.current && !rootRef.current.contains(e.target as Node)) {
@@ -2348,35 +2358,44 @@ function TableSheetBlockInner({
   }, [isEditingFormula, activeCell, activeCellValue, normalizedRows]);
 
   const renderMoreOptions = () => {
-    if (!optionsMenuOpen) return null;
     return (
-      <SheetMoreOptionsPopover
-        activeCell={activeCell}
-        rowCount={rowCount}
-        colCount={colCount}
-        hasHeaderRow={Boolean(meta.hasHeaderRow)}
-        hasHeaderCol={Boolean(meta.hasHeaderCol)}
-        striped={Boolean(meta.striped)}
-        sheetMode={Boolean(meta.sheetMode)}
-        hasAnySummary={hasAnySummary}
-        toolbarMinimized={Boolean(meta.toolbarMinimized)}
-        hasCustomColWidths={(meta.colWidths?.length ?? 0) > 0}
-        onInsertRowAt={insertRowAt}
-        onInsertColAt={insertColAt}
-        onMoveRow={moveRow}
-        onMoveCol={moveCol}
-        onSortCol={sortColumn}
-        onDuplicateRowAt={duplicateRowAt}
-        onDeleteRowAt={deleteRowAt}
-        onDeleteColAt={deleteColAt}
-        onInsertSumAt={handleInsertSumAt}
-        onToggleMetaBool={handleToggleMetaBool}
-        onToggleSummary={handleToggleSummary}
-        onEqualizeColWidths={handleEqualizeColWidths}
-        onCopyAs={copyTableAs}
-        onDownloadCsv={downloadCsv}
+      <FloatingPortalMenu
+        open={optionsMenuOpen}
         onClose={handleCloseOptionsMenu}
-      />
+        anchorRef={meta.toolbarMinimized ? moreMinBtnRef : moreBtnRef}
+        width={308}
+        mobileSheet
+        title="Table & Sheet Options"
+        testId="table-more-menu"
+      >
+        <SheetMoreOptionsPopover
+          activeCell={activeCell}
+          rowCount={rowCount}
+          colCount={colCount}
+          hasHeaderRow={Boolean(meta.hasHeaderRow)}
+          hasHeaderCol={Boolean(meta.hasHeaderCol)}
+          striped={Boolean(meta.striped)}
+          sheetMode={Boolean(meta.sheetMode)}
+          hasAnySummary={hasAnySummary}
+          toolbarMinimized={Boolean(meta.toolbarMinimized)}
+          hasCustomColWidths={(meta.colWidths?.length ?? 0) > 0}
+          onInsertRowAt={insertRowAt}
+          onInsertColAt={insertColAt}
+          onMoveRow={moveRow}
+          onMoveCol={moveCol}
+          onSortCol={sortColumn}
+          onDuplicateRowAt={duplicateRowAt}
+          onDeleteRowAt={deleteRowAt}
+          onDeleteColAt={deleteColAt}
+          onInsertSumAt={handleInsertSumAt}
+          onToggleMetaBool={handleToggleMetaBool}
+          onToggleSummary={handleToggleSummary}
+          onEqualizeColWidths={handleEqualizeColWidths}
+          onCopyAs={copyTableAs}
+          onDownloadCsv={downloadCsv}
+          onClose={handleCloseOptionsMenu}
+        />
+      </FloatingPortalMenu>
     );
   };
 
@@ -2422,6 +2441,7 @@ function TableSheetBlockInner({
               <div className="relative">
                 <TooltipHint label="More Table & Sheet Options" side="top">
                   <button
+                    ref={moreMinBtnRef}
                     type="button"
                     aria-label="More table options"
                     onClick={() => {
@@ -2543,6 +2563,7 @@ function TableSheetBlockInner({
                   <div className="relative">
                     <TooltipHint label="Cell / Row / Column Color" side="top">
                       <button
+                        ref={colorBtnRef}
                         type="button"
                         onClick={() => {
                           setColorMenuOpen((v) => !v);
@@ -2559,7 +2580,15 @@ function TableSheetBlockInner({
                       </button>
                     </TooltipHint>
 
-                    {colorMenuOpen && (
+                    <FloatingPortalMenu
+                      open={colorMenuOpen}
+                      onClose={() => setColorMenuOpen(false)}
+                      anchorRef={colorBtnRef}
+                      width={220}
+                      mobileSheet
+                      title="Cell / Row / Column Color"
+                      testId="table-color-menu"
+                    >
                       <SheetColorMenuPopover
                         colorScope={colorScope}
                         currentBgId={
@@ -2572,7 +2601,7 @@ function TableSheetBlockInner({
                         onApplyBg={applyBgColor}
                         onApplyText={applyTextColor}
                       />
-                    )}
+                    </FloatingPortalMenu>
                   </div>
                 </>
               )}
@@ -2602,6 +2631,7 @@ function TableSheetBlockInner({
               <div className="relative">
                 <TooltipHint label="Resize Grid (Rows × Columns)" side="top">
                   <button
+                    ref={gridBtnRef}
                     type="button"
                     onClick={() => {
                       setGridPickerOpen((v) => !v);
@@ -2618,13 +2648,21 @@ function TableSheetBlockInner({
                   </button>
                 </TooltipHint>
 
-                {gridPickerOpen && (
+                <FloatingPortalMenu
+                  open={gridPickerOpen}
+                  onClose={() => setGridPickerOpen(false)}
+                  anchorRef={gridBtnRef}
+                  width={264}
+                  mobileSheet
+                  title="Resize Table Grid"
+                  testId="table-grid-menu"
+                >
                   <SheetGridSizePicker
                     rowCount={rowCount}
                     colCount={colCount}
                     onResizeGrid={resizeTableGrid}
                   />
-                )}
+                </FloatingPortalMenu>
               </div>
 
               <div className="h-4 w-px bg-slate-200 dark:bg-slate-700 mx-0.5" />
@@ -2648,6 +2686,7 @@ function TableSheetBlockInner({
               <div className="relative">
                 <TooltipHint label="More Table & Sheet Options" side="top">
                   <button
+                    ref={moreBtnRef}
                     type="button"
                     aria-label="More table options"
                     onClick={() => {

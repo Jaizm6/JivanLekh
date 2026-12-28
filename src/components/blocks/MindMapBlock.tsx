@@ -10,6 +10,7 @@ import { createPortal } from 'react-dom';
 import { isImageCachedSync, markImageCached } from '../../utils/motion';
 import { DateInputDDMMYYYY } from '../ui/DateInputDDMMYYYY';
 import { CanvasPreviewLock } from './CanvasPreviewLock';
+import { FloatingPortalMenu } from '../ui/FloatingPortalMenu';
 import {
   AlertCircle,
   ArrowDown,
@@ -31,6 +32,7 @@ import {
   Copy,
   Download,
   ExternalLink,
+  Eye,
   FileText,
   Flag,
   FolderTree,
@@ -50,6 +52,7 @@ import {
   Minimize2,
   Network,
   Palette,
+  Pencil,
   Plus,
   Presentation,
   Redo2,
@@ -273,19 +276,57 @@ export const MindMapBlock = React.memo(function MindMapBlock({
   const [richDrawerOpen, setRichDrawerOpen] = useState<boolean>(false);
   const [richTab, setRichTab] = useState<'note' | 'link' | 'style' | 'media' | 'annotations'>('note');
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
+  const [zenMode, setZenMode] = useState<boolean>(false);
   const [localUnlock, setLocalUnlock] = useState<boolean>(false);
   const [pitchModeOpen, setPitchModeOpen] = useState<boolean>(false);
   const [canvasLocked, setCanvasLocked] = useState<boolean>(false);
   const effectiveReadOnly = Boolean(readOnly && !localUnlock);
-  const isCanvasLocked = Boolean(effectiveReadOnly || canvasLocked);
+  const isCanvasLocked = Boolean(effectiveReadOnly || canvasLocked || zenMode);
   const [searchOpen, setSearchOpen] = useState<boolean>(false);
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [copiedMsg, setCopiedMsg] = useState<string | null>(null);
 
-  // Popover toggles
+  // Popover toggles & portal refs
   const [templatesMenuOpen, setTemplatesMenuOpen] = useState<boolean>(false);
   const [themeMenuOpen, setThemeMenuOpen] = useState<boolean>(false);
   const [exportMenuOpen, setExportMenuOpen] = useState<boolean>(false);
+  const templatesBtnRef = useRef<HTMLButtonElement | null>(null);
+  const themeBtnRef = useRef<HTMLButtonElement | null>(null);
+  const exportBtnRef = useRef<HTMLButtonElement | null>(null);
+
+  const customTitle = (doc.title || '').trim();
+
+  const openFullscreenEdit = () => {
+    setZenMode(false);
+    setLocalUnlock(true);
+    if (readOnly) onRequestUnlockEdit?.();
+    setIsFullscreen(true);
+  };
+
+  const openFullscreenZen = () => {
+    setZenMode(true);
+    setTemplatesMenuOpen(false);
+    setThemeMenuOpen(false);
+    setExportMenuOpen(false);
+    setBranchAddMenu(null);
+    setEditingId(null);
+    setRichDrawerOpen(false);
+    setRelatingFromId(null);
+    setSearchOpen(false);
+    setIsFullscreen(true);
+  };
+
+  const exitFullscreen = () => {
+    setZenMode(false);
+    setTemplatesMenuOpen(false);
+    setThemeMenuOpen(false);
+    setExportMenuOpen(false);
+    setBranchAddMenu(null);
+    setEditingId(null);
+    setRichDrawerOpen(false);
+    setRelatingFromId(null);
+    setIsFullscreen(false);
+  };
   const [relatingFromId, setRelatingFromId] = useState<string | null>(null);
   const [editingRelId, setEditingRelId] = useState<string | null>(null);
   const [editingBoundaryId, setEditingBoundaryId] = useState<string | null>(null);
@@ -2195,213 +2236,261 @@ export const MindMapBlock = React.memo(function MindMapBlock({
           : 'my-1.5 relative flex flex-col rounded-xl'
       } border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 overflow-hidden outline-none`}
     >
-      {/* Top Toolbar */}
-      <div className="px-3 py-2 border-b border-slate-200 dark:border-slate-800 bg-slate-50/75 dark:bg-slate-900/75 flex items-center justify-between gap-2 flex-wrap shrink-0">
-        {/* Left: Brand Title / All-in-One Studio Switcher + Quiet Typographic Stats */}
-        <div className="flex items-center gap-2 min-w-0">
+      {/* Floating Exit Zen Button */}
+      {isFullscreen && zenMode && (
+        <button
+          type="button"
+          data-testid="exit-zen-btn"
+          onClick={exitFullscreen}
+          className="fixed top-3 right-3 z-[150] min-h-[44px] px-3.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 shadow-lg text-xs font-semibold inline-flex items-center gap-1.5"
+        >
+          <Minimize2 className="w-4 h-4" />
+          <span>Exit Zen</span>
+        </button>
+      )}
+
+      {/* Top Toolbar: Minimal Inline Header (icon + optional custom title + Zen + Edit/Fullscreen) OR Fullscreen Studio */}
+      {!zenMode && (
+      <div className="px-2.5 sm:px-3 py-1.5 sm:py-2 border-b border-slate-200 dark:border-slate-800 bg-slate-50/75 dark:bg-slate-900/75 flex items-center justify-between gap-2 flex-wrap shrink-0">
+        {/* Left: Minimal icon inline (+ optional custom title), editable title + stats in fullscreen */}
+        <div className="flex items-center gap-2 min-w-0 flex-1">
           <GitFork className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
-          <span className="text-xs font-semibold text-slate-900 dark:text-slate-100 whitespace-nowrap">
-            Mind Map
-          </span>
-          <span className="text-slate-300 dark:text-slate-700" aria-hidden="true">·</span>
-          <span className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums whitespace-nowrap">
-            {stats.nodes} nodes
-            {stats.tasks > 0 ? ` · ${stats.done}/${stats.tasks} tasks` : ''}
-          </span>
-          {copiedMsg && (
-            <span className="text-[11px] font-medium text-emerald-600 dark:text-emerald-400 whitespace-nowrap">
-              · {copiedMsg}
+          {isFullscreen ? (
+            <>
+              {effectiveReadOnly ? (
+                customTitle ? (
+                  <span className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
+                    {customTitle}
+                  </span>
+                ) : null
+              ) : (
+                <input
+                  type="text"
+                  data-testid="block-title-input"
+                  value={doc.title || ''}
+                  onChange={(e) => commitDoc({ ...doc, title: e.target.value }, false)}
+                  placeholder="Mind map title…"
+                  className="bg-transparent outline-none text-xs font-semibold text-slate-900 dark:text-slate-100 w-36 sm:w-52 truncate border-b border-transparent focus:border-slate-300 dark:focus:border-slate-600"
+                />
+              )}
+              <span className="text-slate-300 dark:text-slate-700 hidden sm:inline" aria-hidden="true">·</span>
+              <span className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums whitespace-nowrap hidden sm:inline">
+                {stats.nodes} nodes
+                {stats.tasks > 0 ? ` · ${stats.done}/${stats.tasks} tasks` : ''}
+              </span>
+              {copiedMsg && (
+                <span className="text-[11px] font-medium text-emerald-600 dark:text-emerald-400 whitespace-nowrap">
+                  · {copiedMsg}
+                </span>
+              )}
+            </>
+          ) : customTitle ? (
+            <span className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate min-w-0 flex-1">
+              {customTitle}
             </span>
-          )}
+          ) : null}
         </div>
 
         {/* Center / Right Controls */}
-        <div className="flex items-center gap-1.5 flex-wrap relative">
-          {/* Structure Switcher */}
-          <div className="inline-flex items-center gap-0.5 p-0.5 rounded-lg bg-slate-200/70 dark:bg-slate-800">
-            {(
-              [
-                { id: 'balanced', label: 'Radial', icon: Network },
-                { id: 'right', label: 'Tree', icon: Workflow },
-                { id: 'down', label: 'Org', icon: GitFork },
-                { id: 'timeline', label: 'Timeline', icon: Calendar },
-                { id: 'fishbone', label: 'Fishbone', icon: GitBranch },
-                { id: 'brace', label: 'Brace', icon: Compass },
-                { id: 'matrix', label: 'Matrix', icon: Table2 },
-                { id: 'outline', label: 'Outline', icon: ListTree },
-              ] as const
-            ).map((opt) => {
-              const IconComp = opt.icon;
-              const active = layoutMode === opt.id;
-              return (
-                <button
-                  key={opt.id}
-                  type="button"
-                  title={opt.label}
-                  onClick={() => setLayoutMode(opt.id)}
-                  className={`h-6 px-1.5 sm:px-2 rounded-md text-[11px] font-medium inline-flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors ${
-                    active
-                      ? 'bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 shadow-2xs'
-                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
-                  }`}
-                >
-                  <IconComp className="w-3 h-3" />
-                  <span className="hidden lg:inline">{opt.label}</span>
-                </button>
-              );
-            })}
-          </div>
-
-          {/* Pitch Presentation Mode */}
-          <button
-            type="button"
-            title="Start fullscreen Pitch presentation slideshow"
-            onClick={() => setPitchModeOpen(true)}
-            className="h-7 px-2 rounded-lg text-[11px] font-semibold bg-emerald-600 hover:bg-emerald-500 text-white inline-flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors"
-          >
-            <Presentation className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">Present</span>
-          </button>
-
-          {/* Templates Picker */}
-          {!effectiveReadOnly && (
-            <div className="relative">
+        <div className="flex items-center gap-1 sm:gap-1.5 flex-wrap relative">
+          {!isFullscreen ? (
+            <>
               <button
                 type="button"
-                title="Load starter Xmind template"
+                data-testid="block-zen-btn"
+                onClick={openFullscreenZen}
+                title="Zen view (full-screen, read-only)"
+                aria-label="Zen view"
+                className="min-w-[44px] min-h-[44px] sm:min-w-[36px] sm:min-h-[36px] rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800 inline-flex items-center justify-center transition-colors"
+              >
+                <Eye className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                data-testid="block-edit-fullscreen-btn"
+                onClick={openFullscreenEdit}
+                title="Edit mind map in full screen"
+                aria-label="Edit in full screen"
+                className="min-w-[44px] min-h-[44px] sm:min-h-[36px] px-2.5 rounded-lg border border-emerald-500/40 bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 inline-flex items-center justify-center gap-1.5 shrink-0 transition-colors"
+              >
+                <Pencil className="w-3.5 h-3.5" />
+                <Maximize2 className="w-3.5 h-3.5" />
+              </button>
+            </>
+          ) : (
+            <>
+              {/* Structure Switcher */}
+              <div className="inline-flex items-center gap-0.5 p-0.5 rounded-lg bg-slate-200/70 dark:bg-slate-800">
+                {(
+                  [
+                    { id: 'balanced', label: 'Radial', icon: Network },
+                    { id: 'right', label: 'Tree', icon: Workflow },
+                    { id: 'down', label: 'Org', icon: GitFork },
+                    { id: 'timeline', label: 'Timeline', icon: Calendar },
+                    { id: 'fishbone', label: 'Fishbone', icon: GitBranch },
+                    { id: 'brace', label: 'Brace', icon: Compass },
+                    { id: 'matrix', label: 'Matrix', icon: Table2 },
+                    { id: 'outline', label: 'Outline', icon: ListTree },
+                  ] as const
+                ).map((opt) => {
+                  const IconComp = opt.icon;
+                  const active = layoutMode === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      title={opt.label}
+                      onClick={() => setLayoutMode(opt.id)}
+                      className={`h-6 px-1.5 sm:px-2 rounded-md text-[11px] font-medium inline-flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors ${
+                        active
+                          ? 'bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 shadow-2xs'
+                          : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                      }`}
+                    >
+                      <IconComp className="w-3 h-3" />
+                      <span className="hidden lg:inline">{opt.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Pitch Presentation Mode */}
+              <button
+                type="button"
+                title="Start fullscreen Pitch presentation slideshow"
+                onClick={() => setPitchModeOpen(true)}
+                className="h-7 px-2 rounded-lg text-[11px] font-semibold bg-emerald-600 hover:bg-emerald-500 text-white inline-flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors"
+              >
+                <Presentation className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">Present</span>
+              </button>
+
+              {/* Templates Picker */}
+              {!effectiveReadOnly && (
+                <>
+                  <button
+                    ref={templatesBtnRef}
+                    type="button"
+                    title="Load starter Xmind template"
+                    onClick={() => {
+                      setTemplatesMenuOpen((v) => !v);
+                      setThemeMenuOpen(false);
+                      setExportMenuOpen(false);
+                    }}
+                    className={`h-7 px-2 rounded-lg text-[11px] font-medium inline-flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors ${
+                      templatesMenuOpen
+                        ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300'
+                        : 'text-slate-600 dark:text-slate-300 hover:bg-slate-200/60 dark:hover:bg-slate-800'
+                    }`}
+                  >
+                    <LayoutTemplate className="w-3.5 h-3.5" />
+                    <span className="hidden md:inline">Templates</span>
+                  </button>
+                  <FloatingPortalMenu
+                    open={templatesMenuOpen}
+                    onClose={() => setTemplatesMenuOpen(false)}
+                    anchorRef={templatesBtnRef}
+                    align="right"
+                    width={288}
+                    mobileSheet
+                    title="Mind Map Templates"
+                    className="p-2 flex flex-col gap-1"
+                  >
+                    {noteMarkdown && noteMarkdown.trim() && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const rootNode = convertMarkdownToMindMapTree(
+                            noteMarkdown,
+                            noteTitle || 'Current Note'
+                          );
+                          updateActiveSheet(
+                            (sh) => ({
+                              ...sh,
+                              root: rootNode,
+                              floatingTopics: [],
+                              relationships: [],
+                              boundaries: [],
+                              summaries: [],
+                            }),
+                            true
+                          );
+                          setDrillRootId(null);
+                          setSelectedId(rootNode.id);
+                          setTemplatesMenuOpen(false);
+                          hasAutoFittedRef.current = false;
+                          showToast('Imported headings & lists from current note');
+                        }}
+                        className="text-left px-2.5 py-2 rounded-lg border border-emerald-200 dark:border-emerald-800/70 bg-emerald-50/70 dark:bg-emerald-950/40 hover:bg-emerald-100/80 dark:hover:bg-emerald-900/50 transition-colors mb-1"
+                      >
+                        <div className="text-xs font-semibold text-emerald-800 dark:text-emerald-200 flex items-center justify-between">
+                          <span>Import Current Note Structure</span>
+                          <span className="text-[10px] font-medium text-emerald-600 dark:text-emerald-400">
+                            Note → Map
+                          </span>
+                        </div>
+                        <div className="text-[10.5px] text-emerald-700/80 dark:text-emerald-300/80">
+                          Convert note headings, bullets & checklists into branches
+                        </div>
+                      </button>
+                    )}
+                    {MIND_MAP_TEMPLATES.map((tpl) => (
+                      <button
+                        key={tpl.id}
+                        type="button"
+                        onClick={() => {
+                          const sh = tpl.createSheet();
+                          updateActiveSheet(() => ({ ...sh, id: activeSheet.id }), true);
+                          setDrillRootId(null);
+                          setSelectedId(sh.root.id);
+                          setTemplatesMenuOpen(false);
+                          hasAutoFittedRef.current = false;
+                          showToast(`Loaded: ${tpl.name}`);
+                        }}
+                        className="text-left px-2.5 py-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+                      >
+                        <div className="text-xs font-semibold text-slate-800 dark:text-slate-100 flex items-center justify-between">
+                          <span>{tpl.name}</span>
+                          <span className="text-[10px] font-normal text-slate-400">{tpl.category}</span>
+                        </div>
+                        <div className="text-[10.5px] text-slate-500 dark:text-slate-400">
+                          {tpl.description}
+                        </div>
+                      </button>
+                    ))}
+                  </FloatingPortalMenu>
+                </>
+              )}
+
+              {/* Theme / Edge Style / Auto-Numbering / Mini-Map Menu */}
+              <button
+                ref={themeBtnRef}
+                type="button"
+                title="Themes, edge style, auto-numbering & mini-map"
                 onClick={() => {
-                  setTemplatesMenuOpen((v) => !v);
-                  setThemeMenuOpen(false);
+                  setThemeMenuOpen((v) => !v);
+                  setTemplatesMenuOpen(false);
                   setExportMenuOpen(false);
                 }}
                 className={`h-7 px-2 rounded-lg text-[11px] font-medium inline-flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors ${
-                  templatesMenuOpen
+                  themeMenuOpen
                     ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300'
                     : 'text-slate-600 dark:text-slate-300 hover:bg-slate-200/60 dark:hover:bg-slate-800'
                 }`}
               >
-                <LayoutTemplate className="w-3.5 h-3.5" />
-                <span className="hidden md:inline">Templates</span>
+                <Palette className="w-3.5 h-3.5" />
+                <span className="hidden xl:inline">Style</span>
               </button>
-              {templatesMenuOpen && (
-                <div
-                  onPointerDown={(e) => e.stopPropagation()}
-                  className="absolute right-0 top-8 z-50 w-72 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-xl p-2 flex flex-col gap-1"
-                >
-                  <div className="px-2 py-1 text-[11px] font-semibold text-slate-500 flex items-center justify-between">
-                    <span>Mind Map Templates</span>
-                    <button
-                      type="button"
-                      onClick={() => setTemplatesMenuOpen(false)}
-                      className="text-slate-400 hover:text-slate-700"
-                    >
-                      <X className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                  {noteMarkdown && noteMarkdown.trim() && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const rootNode = convertMarkdownToMindMapTree(
-                          noteMarkdown,
-                          noteTitle || 'Current Note'
-                        );
-                        updateActiveSheet(
-                          (sh) => ({
-                            ...sh,
-                            root: rootNode,
-                            floatingTopics: [],
-                            relationships: [],
-                            boundaries: [],
-                            summaries: [],
-                          }),
-                          true
-                        );
-                        setDrillRootId(null);
-                        setSelectedId(rootNode.id);
-                        setTemplatesMenuOpen(false);
-                        hasAutoFittedRef.current = false;
-                        showToast('Imported headings & lists from current note');
-                      }}
-                      className="text-left px-2.5 py-2 rounded-lg border border-emerald-200 dark:border-emerald-800/70 bg-emerald-50/70 dark:bg-emerald-950/40 hover:bg-emerald-100/80 dark:hover:bg-emerald-900/50 transition-colors mb-1"
-                    >
-                      <div className="text-xs font-semibold text-emerald-800 dark:text-emerald-200 flex items-center justify-between">
-                        <span>Import Current Note Structure</span>
-                        <span className="text-[10px] font-medium text-emerald-600 dark:text-emerald-400">
-                          Note → Map
-                        </span>
-                      </div>
-                      <div className="text-[10.5px] text-emerald-700/80 dark:text-emerald-300/80">
-                        Convert note headings, bullets & checklists into branches
-                      </div>
-                    </button>
-                  )}
-                  {MIND_MAP_TEMPLATES.map((tpl) => (
-                    <button
-                      key={tpl.id}
-                      type="button"
-                      onClick={() => {
-                        const sh = tpl.createSheet();
-                        updateActiveSheet(() => ({ ...sh, id: activeSheet.id }), true);
-                        setDrillRootId(null);
-                        setSelectedId(sh.root.id);
-                        setTemplatesMenuOpen(false);
-                        hasAutoFittedRef.current = false;
-                        showToast(`Loaded: ${tpl.name}`);
-                      }}
-                      className="text-left px-2.5 py-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
-                    >
-                      <div className="text-xs font-semibold text-slate-800 dark:text-slate-100 flex items-center justify-between">
-                        <span>{tpl.name}</span>
-                        <span className="text-[10px] font-normal text-slate-400">{tpl.category}</span>
-                      </div>
-                      <div className="text-[10.5px] text-slate-500 dark:text-slate-400">
-                        {tpl.description}
-                      </div>
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* Theme / Edge Style / Auto-Numbering / Mini-Map Menu */}
-          <div className="relative">
-            <button
-              type="button"
-              title="Themes, edge style, auto-numbering & mini-map"
-              onClick={() => {
-                setThemeMenuOpen((v) => !v);
-                setTemplatesMenuOpen(false);
-                setExportMenuOpen(false);
-              }}
-              className={`h-7 px-2 rounded-lg text-[11px] font-medium inline-flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors ${
-                themeMenuOpen
-                  ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300'
-                  : 'text-slate-600 dark:text-slate-300 hover:bg-slate-200/60 dark:hover:bg-slate-800'
-              }`}
-            >
-              <Palette className="w-3.5 h-3.5" />
-              <span className="hidden xl:inline">Style</span>
-            </button>
-            {themeMenuOpen && (
-              <div
-                onPointerDown={(e) => e.stopPropagation()}
-                className="absolute right-0 top-8 z-50 w-72 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-xl p-3 flex flex-col gap-3"
+              <FloatingPortalMenu
+                open={themeMenuOpen}
+                onClose={() => setThemeMenuOpen(false)}
+                anchorRef={themeBtnRef}
+                align="right"
+                width={288}
+                mobileSheet
+                title="Map Theme & Style"
+                className="p-3 flex flex-col gap-3"
               >
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-semibold text-slate-800 dark:text-slate-100">
-                    Map Theme & Style
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => setThemeMenuOpen(false)}
-                    className="text-slate-400 hover:text-slate-700"
-                  >
-                    <X className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-
                 {!effectiveReadOnly && (
                   <>
                     <div>
@@ -2505,129 +2594,132 @@ export const MindMapBlock = React.memo(function MindMapBlock({
                     />
                   </label>
                 </div>
-              </div>
-            )}
-          </div>
+              </FloatingPortalMenu>
 
-          {/* Search Toggle */}
-          <button
-            type="button"
-            title="Search nodes, notes & labels"
-            onClick={() => setSearchOpen((v) => !v)}
-            className={`h-7 px-2 rounded-lg text-[11px] font-medium inline-flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors ${
-              searchOpen
-                ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300'
-                : 'text-slate-600 dark:text-slate-300 hover:bg-slate-200/60 dark:hover:bg-slate-800'
-            }`}
-          >
-            <Search className="w-3.5 h-3.5" />
-          </button>
-
-          {/* Expand / Collapse All */}
-          <button
-            type="button"
-            title="Expand all branches"
-            onClick={() => toggleCollapseAll(false)}
-            className="w-7 h-7 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-200/60 dark:hover:bg-slate-800 flex items-center justify-center shrink-0"
-          >
-            <ChevronsUpDown className="w-3.5 h-3.5" />
-          </button>
-          <button
-            type="button"
-            title="Collapse sub-branches"
-            onClick={() => toggleCollapseAll(true)}
-            className="w-7 h-7 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-200/60 dark:hover:bg-slate-800 flex items-center justify-center shrink-0"
-          >
-            <ChevronsDownUp className="w-3.5 h-3.5" />
-          </button>
-
-          {/* Undo / Redo */}
-          {!effectiveReadOnly && (
-            <div className="inline-flex items-center gap-0.5 border-l border-slate-200 dark:border-slate-800 pl-1">
+              {/* Search Toggle */}
               <button
                 type="button"
-                disabled={historyPast.length === 0}
-                title="Undo (Ctrl+Z)"
-                onClick={handleUndo}
-                className="w-7 h-7 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-200/60 dark:hover:bg-slate-800 disabled:opacity-30 flex items-center justify-center shrink-0"
+                title="Search nodes, notes & labels"
+                onClick={() => setSearchOpen((v) => !v)}
+                className={`h-7 px-2 rounded-lg text-[11px] font-medium inline-flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors ${
+                  searchOpen
+                    ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300'
+                    : 'text-slate-600 dark:text-slate-300 hover:bg-slate-200/60 dark:hover:bg-slate-800'
+                }`}
               >
-                <Undo2 className="w-3.5 h-3.5" />
+                <Search className="w-3.5 h-3.5" />
               </button>
-              <button
-                type="button"
-                disabled={historyFuture.length === 0}
-                title="Redo (Ctrl+Y)"
-                onClick={handleRedo}
-                className="w-7 h-7 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-200/60 dark:hover:bg-slate-800 disabled:opacity-30 flex items-center justify-center shrink-0"
-              >
-                <Redo2 className="w-3.5 h-3.5" />
-              </button>
-            </div>
-          )}
 
-          {/* Zoom & Fit Controls */}
-          {layoutMode !== 'outline' && layoutMode !== 'matrix' && (
-            <div className="inline-flex items-center gap-0.5 border-l border-slate-200 dark:border-slate-800 pl-1">
+              {/* Expand / Collapse All */}
               <button
                 type="button"
-                title="Zoom out"
-                onClick={() => setZoom((z) => Math.max(0.4, Number((z - 0.15).toFixed(2))))}
+                title="Expand all branches"
+                onClick={() => toggleCollapseAll(false)}
                 className="w-7 h-7 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-200/60 dark:hover:bg-slate-800 flex items-center justify-center shrink-0"
               >
-                <ZoomOut className="w-3.5 h-3.5" />
+                <ChevronsUpDown className="w-3.5 h-3.5" />
               </button>
               <button
                 type="button"
-                title="Reset zoom to 100%"
-                onClick={() => setZoom(1)}
-                className="h-7 px-1 rounded-lg text-[11px] font-mono tabular-nums text-slate-600 dark:text-slate-300 hover:bg-slate-200/60 dark:hover:bg-slate-800 whitespace-nowrap shrink-0"
-              >
-                {Math.round(zoom * 100)}%
-              </button>
-              <button
-                type="button"
-                title="Zoom in"
-                onClick={() => setZoom((z) => Math.min(1.8, Number((z + 0.15).toFixed(2))))}
+                title="Collapse sub-branches"
+                onClick={() => toggleCollapseAll(true)}
                 className="w-7 h-7 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-200/60 dark:hover:bg-slate-800 flex items-center justify-center shrink-0"
               >
-                <ZoomIn className="w-3.5 h-3.5" />
+                <ChevronsDownUp className="w-3.5 h-3.5" />
               </button>
-              <button
-                type="button"
-                title="Fit entire mind map"
-                onClick={() => fitView(layout)}
-                className="h-7 px-1.5 rounded-lg text-[11px] font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-200/60 dark:hover:bg-slate-800 inline-flex items-center gap-1 whitespace-nowrap shrink-0"
-              >
-                <ScanSearch className="w-3.5 h-3.5" />
-              </button>
-            </div>
-          )}
 
-          {/* Export / Convert / Fullscreen / Lock */}
-          <div className="inline-flex items-center gap-1 border-l border-slate-200 dark:border-slate-800 pl-1 relative">
-            <div className="relative">
-              <button
-                type="button"
-                title="Export PNG, PDF, SVG, Markdown or Convert to Note"
-                onClick={() => {
-                  setExportMenuOpen((v) => !v);
-                  setTemplatesMenuOpen(false);
-                  setThemeMenuOpen(false);
-                }}
-                className="h-7 px-2 rounded-lg text-[11px] font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-200/60 dark:hover:bg-slate-800 inline-flex items-center gap-1 whitespace-nowrap shrink-0"
-              >
-                <Download className="w-3.5 h-3.5" />
-                <span className="hidden md:inline">Export</span>
-              </button>
-              {exportMenuOpen && (
-                <div
-                  onPointerDown={(e) => e.stopPropagation()}
-                  className="absolute right-0 top-8 z-50 w-56 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-xl p-1.5 flex flex-col gap-0.5 text-xs"
+              {/* Undo / Redo */}
+              {!effectiveReadOnly && (
+                <div className="inline-flex items-center gap-0.5 border-l border-slate-200 dark:border-slate-800 pl-1">
+                  <button
+                    type="button"
+                    disabled={historyPast.length === 0}
+                    title="Undo (Ctrl+Z)"
+                    onClick={handleUndo}
+                    className="w-7 h-7 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-200/60 dark:hover:bg-slate-800 disabled:opacity-30 flex items-center justify-center shrink-0"
+                  >
+                    <Undo2 className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    disabled={historyFuture.length === 0}
+                    title="Redo (Ctrl+Y)"
+                    onClick={handleRedo}
+                    className="w-7 h-7 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-200/60 dark:hover:bg-slate-800 disabled:opacity-30 flex items-center justify-center shrink-0"
+                  >
+                    <Redo2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              )}
+
+              {/* Zoom & Fit Controls */}
+              {layoutMode !== 'outline' && layoutMode !== 'matrix' && (
+                <div className="inline-flex items-center gap-0.5 border-l border-slate-200 dark:border-slate-800 pl-1">
+                  <button
+                    type="button"
+                    title="Zoom out"
+                    onClick={() => setZoom((z) => Math.max(0.4, Number((z - 0.15).toFixed(2))))}
+                    className="w-7 h-7 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-200/60 dark:hover:bg-slate-800 flex items-center justify-center shrink-0"
+                  >
+                    <ZoomOut className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    title="Reset zoom to 100%"
+                    onClick={() => setZoom(1)}
+                    className="h-7 px-1 rounded-lg text-[11px] font-mono tabular-nums text-slate-600 dark:text-slate-300 hover:bg-slate-200/60 dark:hover:bg-slate-800 whitespace-nowrap shrink-0"
+                  >
+                    {Math.round(zoom * 100)}%
+                  </button>
+                  <button
+                    type="button"
+                    title="Zoom in"
+                    onClick={() => setZoom((z) => Math.min(1.8, Number((z + 0.15).toFixed(2))))}
+                    className="w-7 h-7 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-200/60 dark:hover:bg-slate-800 flex items-center justify-center shrink-0"
+                  >
+                    <ZoomIn className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    title="Fit entire mind map"
+                    onClick={() => fitView(layout)}
+                    className="h-7 px-1.5 rounded-lg text-[11px] font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-200/60 dark:hover:bg-slate-800 inline-flex items-center gap-1 whitespace-nowrap shrink-0"
+                  >
+                    <ScanSearch className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              )}
+
+              {/* Export / Convert / Zen / Lock / Done */}
+              <div className="inline-flex items-center gap-1 border-l border-slate-200 dark:border-slate-800 pl-1 relative">
+                <button
+                  ref={exportBtnRef}
+                  type="button"
+                  title="Export PNG, PDF, SVG, Markdown or Convert to Note"
+                  onClick={() => {
+                    setExportMenuOpen((v) => !v);
+                    setTemplatesMenuOpen(false);
+                    setThemeMenuOpen(false);
+                  }}
+                  className="h-7 px-2 rounded-lg text-[11px] font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-200/60 dark:hover:bg-slate-800 inline-flex items-center gap-1 whitespace-nowrap shrink-0"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span className="hidden md:inline">Export</span>
+                </button>
+                <FloatingPortalMenu
+                  open={exportMenuOpen}
+                  onClose={() => setExportMenuOpen(false)}
+                  anchorRef={exportBtnRef}
+                  align="right"
+                  width={236}
+                  mobileSheet
+                  title="Export Mind Map"
+                  className="p-1.5 flex flex-col gap-0.5 text-xs"
                 >
                   <button
                     type="button"
                     onClick={handleExportPng}
-                    className="px-2.5 py-1.5 rounded-lg text-left hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2 text-slate-700 dark:text-slate-200"
+                    className="px-2.5 py-2 rounded-lg text-left hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2 text-slate-700 dark:text-slate-200 min-h-[44px]"
                   >
                     <ImageIcon className="w-3.5 h-3.5 text-emerald-600" />
                     <span>Download PNG Image (2x)</span>
@@ -2635,7 +2727,7 @@ export const MindMapBlock = React.memo(function MindMapBlock({
                   <button
                     type="button"
                     onClick={handleExportPdf}
-                    className="px-2.5 py-1.5 rounded-lg text-left hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2 text-slate-700 dark:text-slate-200"
+                    className="px-2.5 py-2 rounded-lg text-left hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2 text-slate-700 dark:text-slate-200 min-h-[44px]"
                   >
                     <FileText className="w-3.5 h-3.5 text-rose-600" />
                     <span>Print / Save as PDF</span>
@@ -2643,7 +2735,7 @@ export const MindMapBlock = React.memo(function MindMapBlock({
                   <button
                     type="button"
                     onClick={handleExportSvg}
-                    className="px-2.5 py-1.5 rounded-lg text-left hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2 text-slate-700 dark:text-slate-200"
+                    className="px-2.5 py-2 rounded-lg text-left hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2 text-slate-700 dark:text-slate-200 min-h-[44px]"
                   >
                     <Download className="w-3.5 h-3.5 text-sky-600" />
                     <span>Download SVG Vector</span>
@@ -2654,7 +2746,7 @@ export const MindMapBlock = React.memo(function MindMapBlock({
                       handleCopyMarkdown();
                       setExportMenuOpen(false);
                     }}
-                    className="px-2.5 py-1.5 rounded-lg text-left hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2 text-slate-700 dark:text-slate-200"
+                    className="px-2.5 py-2 rounded-lg text-left hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2 text-slate-700 dark:text-slate-200 min-h-[44px]"
                   >
                     <Copy className="w-3.5 h-3.5 text-slate-500" />
                     <span>Copy Markdown Outline</span>
@@ -2667,123 +2759,109 @@ export const MindMapBlock = React.memo(function MindMapBlock({
                         setExportMenuOpen(false);
                         showToast('Inserted note outline below');
                       }}
-                      className="mt-1 pt-1.5 border-t border-slate-100 dark:border-slate-800 px-2.5 py-1.5 rounded-lg text-left hover:bg-emerald-50 dark:hover:bg-emerald-950/50 flex items-center gap-2 text-emerald-700 dark:text-emerald-300 font-medium"
+                      className="mt-1 pt-1.5 border-t border-slate-100 dark:border-slate-800 px-2.5 py-2 rounded-lg text-left hover:bg-emerald-50 dark:hover:bg-emerald-950/50 flex items-center gap-2 text-emerald-700 dark:text-emerald-300 font-medium min-h-[44px]"
                     >
                       <BookOpen className="w-3.5 h-3.5" />
                       <span>Convert Map → Note Blocks</span>
                     </button>
                   )}
-                </div>
-              )}
-            </div>
+                </FloatingPortalMenu>
 
-            {!effectiveReadOnly && (
-              <button
-                type="button"
-                title="Reset active sheet"
-                onClick={() => {
-                  setBranchAddMenu(null);
-                  const fresh = createDefaultSheet(activeSheet.name);
-                  updateActiveSheet(() => ({ ...fresh, id: activeSheet.id }), true);
-                  setDrillRootId(null);
-                  setSelectedId(fresh.root.id);
-                  setEditingId(null);
-                  window.requestAnimationFrame(() =>
-                    fitView(
-                      computeMindMapLayout(
-                        fresh.root,
-                        layoutMode === 'outline' || layoutMode === 'matrix' ? 'balanced' : layoutMode,
-                        fresh
-                      )
-                    )
-                  );
-                }}
-                className="w-7 h-7 rounded-lg text-slate-500 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 flex items-center justify-center shrink-0"
-              >
-                <RotateCcw className="w-3.5 h-3.5" />
-              </button>
-            )}
+                <button
+                  type="button"
+                  onClick={openFullscreenZen}
+                  title="Zen view (read-only)"
+                  aria-label="Zen view"
+                  className="w-7 h-7 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-200/60 dark:hover:bg-slate-800 flex items-center justify-center shrink-0"
+                >
+                  <Eye className="w-3.5 h-3.5" />
+                </button>
 
-            {!effectiveReadOnly && (
-              <button
-                type="button"
-                title={
-                  canvasLocked
-                    ? 'Canvas pan locked — tap to unlock panning & zooming'
-                    : 'Lock canvas position to prevent accidental panning'
-                }
-                aria-label={canvasLocked ? 'Unlock canvas panning' : 'Lock canvas panning'}
-                onClick={() => setCanvasLocked((v) => !v)}
-                className={`h-7 px-2 rounded-lg border text-[11px] font-semibold inline-flex items-center gap-1 shrink-0 transition-colors ${
-                  canvasLocked
-                    ? 'border-amber-400/70 bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-300'
-                    : 'border-slate-200 dark:border-slate-700 text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
-                }`}
-              >
-                {canvasLocked ? (
-                  <Lock className="w-3.5 h-3.5" />
-                ) : (
-                  <Unlock className="w-3.5 h-3.5" />
+                {!effectiveReadOnly && (
+                  <button
+                    type="button"
+                    title="Reset active sheet"
+                    onClick={() => {
+                      setBranchAddMenu(null);
+                      const fresh = createDefaultSheet(activeSheet.name);
+                      updateActiveSheet(() => ({ ...fresh, id: activeSheet.id }), true);
+                      setDrillRootId(null);
+                      setSelectedId(fresh.root.id);
+                      setEditingId(null);
+                      window.requestAnimationFrame(() =>
+                        fitView(
+                          computeMindMapLayout(
+                            fresh.root,
+                            layoutMode === 'outline' || layoutMode === 'matrix' ? 'balanced' : layoutMode,
+                            fresh
+                          )
+                        )
+                      );
+                    }}
+                    className="w-7 h-7 rounded-lg text-slate-500 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 flex items-center justify-center shrink-0"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                  </button>
                 )}
-                <span className="hidden sm:inline">{canvasLocked ? 'Locked' : 'Lock'}</span>
-              </button>
-            )}
 
-            {effectiveReadOnly && (
-              <button
-                type="button"
-                onClick={() => {
-                  setLocalUnlock(true);
-                  onRequestUnlockEdit?.();
-                }}
-                className="h-7 px-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold inline-flex items-center gap-1 shrink-0"
-              >
-                <Unlock className="w-3 h-3" />
-                <span>Edit</span>
-              </button>
-            )}
+                {!effectiveReadOnly && (
+                  <button
+                    type="button"
+                    title={
+                      canvasLocked
+                        ? 'Canvas pan locked — tap to unlock panning & zooming'
+                        : 'Lock canvas position to prevent accidental panning'
+                    }
+                    aria-label={canvasLocked ? 'Unlock canvas panning' : 'Lock canvas panning'}
+                    onClick={() => setCanvasLocked((v) => !v)}
+                    className={`h-7 px-2 rounded-lg border text-[11px] font-semibold inline-flex items-center gap-1 shrink-0 transition-colors ${
+                      canvasLocked
+                        ? 'border-amber-400/70 bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-300'
+                        : 'border-slate-200 dark:border-slate-700 text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
+                    }`}
+                  >
+                    {canvasLocked ? (
+                      <Lock className="w-3.5 h-3.5" />
+                    ) : (
+                      <Unlock className="w-3.5 h-3.5" />
+                    )}
+                    <span className="hidden sm:inline">{canvasLocked ? 'Locked' : 'Lock'}</span>
+                  </button>
+                )}
 
-            <button
-              type="button"
-              title={isFullscreen ? 'Exit Full Screen (Esc)' : 'Open Full Screen Mind Map'}
-              onClick={() => {
-                if (!isFullscreen) {
-                  setLocalUnlock(true);
-                  if (readOnly) onRequestUnlockEdit?.();
-                  setIsFullscreen(true);
-                  return;
-                }
-                setBranchAddMenu(null);
-                setEditingId(null);
-                setRichDrawerOpen(false);
-                setRelatingFromId(null);
-                setIsFullscreen(false);
-              }}
-              className={`h-7 px-2.5 rounded-lg border text-[11px] font-semibold inline-flex items-center gap-1.5 shrink-0 transition-colors ${
-                isFullscreen
-                  ? 'border-emerald-500/50 bg-emerald-600 text-white hover:bg-emerald-700'
-                  : 'border-emerald-500/40 bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100'
-              }`}
-            >
-              {isFullscreen ? (
-                <>
+                {effectiveReadOnly && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setLocalUnlock(true);
+                      onRequestUnlockEdit?.();
+                    }}
+                    className="h-7 px-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold inline-flex items-center gap-1 shrink-0"
+                  >
+                    <Unlock className="w-3 h-3" />
+                    <span>Edit</span>
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  title="Exit Full Screen (Esc)"
+                  onClick={exitFullscreen}
+                  className="h-7 px-2.5 rounded-lg border border-emerald-500/50 bg-emerald-600 text-white hover:bg-emerald-700 text-[11px] font-semibold inline-flex items-center gap-1.5 shrink-0 transition-colors"
+                >
                   <Minimize2 className="w-3.5 h-3.5" />
                   <span className="sm:hidden">Done</span>
                   <span className="hidden sm:inline">Done / Exit Full Screen</span>
-                </>
-              ) : (
-                <>
-                  <Maximize2 className="w-3.5 h-3.5" />
-                  <span>Full Screen</span>
-                </>
-              )}
-            </button>
-          </div>
+                </button>
+              </div>
+            </>
+          )}
         </div>
       </div>
+      )}
 
       {/* Drill-Down Focus Breadcrumb Bar */}
-      {breadcrumbTrail.length > 1 && (
+      {isFullscreen && !zenMode && breadcrumbTrail.length > 1 && (
         <div className="px-3 py-1.5 border-b border-slate-200 dark:border-slate-800 bg-amber-50/60 dark:bg-amber-950/30 flex items-center justify-between gap-2 text-xs shrink-0">
           <div className="flex items-center gap-1.5 flex-wrap">
             <span className="font-semibold text-amber-700 dark:text-amber-300">Drill Down:</span>
@@ -2823,7 +2901,7 @@ export const MindMapBlock = React.memo(function MindMapBlock({
       )}
 
       {/* Relating Mode Banner */}
-      {relatingFromId && (
+      {isFullscreen && !zenMode && relatingFromId && (
         <div className="px-3 py-1.5 border-b border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/60 flex items-center justify-between text-xs text-amber-900 dark:text-amber-200 shrink-0">
           <span className="font-medium">
             Click any destination node to draw a cross-topic Relationship arrow…
@@ -2839,7 +2917,7 @@ export const MindMapBlock = React.memo(function MindMapBlock({
       )}
 
       {/* Search Strip */}
-      {searchOpen && (
+      {isFullscreen && !zenMode && searchOpen && (
         <div className="px-3 py-1.5 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 flex items-center gap-2 shrink-0">
           <Search className="w-3.5 h-3.5 text-slate-400 shrink-0" />
           <input
@@ -3690,7 +3768,7 @@ export const MindMapBlock = React.memo(function MindMapBlock({
       )}
 
       {/* Selected Relationship / Boundary / Summary Inline Editors */}
-      {!effectiveReadOnly && activeRel && (
+      {isFullscreen && !zenMode && !effectiveReadOnly && activeRel && (
         <div className="px-3 py-1.5 border-t border-amber-200 dark:border-amber-800 bg-amber-50/70 dark:bg-amber-950/40 flex items-center gap-2 flex-wrap text-xs shrink-0">
           <span className="font-semibold text-amber-800 dark:text-amber-200">Relationship:</span>
           <input
@@ -3758,7 +3836,7 @@ export const MindMapBlock = React.memo(function MindMapBlock({
         </div>
       )}
 
-      {!effectiveReadOnly && activeBoundary && (
+      {isFullscreen && !zenMode && !effectiveReadOnly && activeBoundary && (
         <div className="px-3 py-1.5 border-t border-sky-200 dark:border-sky-800 bg-sky-50/70 dark:bg-sky-950/40 flex items-center gap-2 flex-wrap text-xs shrink-0">
           <span className="font-semibold text-sky-800 dark:text-sky-200">Boundary:</span>
           <input
@@ -3825,7 +3903,7 @@ export const MindMapBlock = React.memo(function MindMapBlock({
         </div>
       )}
 
-      {!effectiveReadOnly && activeSummary && (
+      {isFullscreen && !zenMode && !effectiveReadOnly && activeSummary && (
         <div className="px-3 py-1.5 border-t border-violet-200 dark:border-violet-800 bg-violet-50/70 dark:bg-violet-950/40 flex items-center gap-2 flex-wrap text-xs shrink-0">
           <span className="font-semibold text-violet-800 dark:text-violet-200">Summary Bracket:</span>
           <input
@@ -3872,8 +3950,8 @@ export const MindMapBlock = React.memo(function MindMapBlock({
         </div>
       )}
 
-      {/* Contextual Selected Node Inspector Strip (when unlocked) */}
-      {!effectiveReadOnly && (
+      {/* Contextual Selected Node Inspector Strip (when fullscreen & unlocked) */}
+      {isFullscreen && !zenMode && !effectiveReadOnly && (
         <div className="px-3 py-1.5 border-t border-slate-200 dark:border-slate-800 bg-slate-50/75 dark:bg-slate-900/75 flex items-center justify-between gap-2 flex-wrap shrink-0">
           <div className="flex items-center gap-1.5 flex-wrap">
             {!selectedFloating && (
@@ -4170,7 +4248,7 @@ export const MindMapBlock = React.memo(function MindMapBlock({
       )}
 
       {/* Rich Node Properties Drawer (Note, Links, Tags/Stickers, Shapes, Image/Math/Voice, Callout) */}
-      {!effectiveReadOnly && richDrawerOpen && (
+      {isFullscreen && !zenMode && !effectiveReadOnly && richDrawerOpen && (
         <div className="px-3 py-2.5 border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 flex flex-col gap-2 shrink-0 text-xs">
           <div className="flex items-center justify-between gap-2 flex-wrap">
             <div className="inline-flex items-center gap-1 p-0.5 rounded-lg bg-slate-100 dark:bg-slate-800">
@@ -4516,7 +4594,8 @@ export const MindMapBlock = React.memo(function MindMapBlock({
         </div>
       )}
 
-      {/* Multi-Sheet Tabs Strip (Bottom) */}
+      {/* Multi-Sheet Tabs Strip (Bottom — fullscreen non-zen only) */}
+      {isFullscreen && !zenMode && (
       <div className="px-3 py-1.5 border-t border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/70 flex items-center justify-between gap-2 overflow-x-auto shrink-0">
         <div className="flex items-center gap-1">
           {doc.sheets.map((sh) => {
@@ -4594,6 +4673,7 @@ export const MindMapBlock = React.memo(function MindMapBlock({
           Double-click sheet to rename · Ctrl+Wheel to zoom
         </span>
       </div>
+      )}
 
       {/* Pitch Presentation Overlay */}
       {pitchModeOpen && (

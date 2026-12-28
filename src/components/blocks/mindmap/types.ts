@@ -124,6 +124,7 @@ export interface MindMapSheet {
 export interface MindMapDocument {
   version: 2;
   activeSheetId: string;
+  title?: string;
   sheets: MindMapSheet[];
 }
 
@@ -535,6 +536,9 @@ export function parseMindMapDocument(raw: string): MindMapDocument {
         return {
           version: 2,
           activeSheetId: activeId,
+          ...(typeof parsed.title === 'string' && parsed.title.trim()
+            ? { title: parsed.title }
+            : {}),
           sheets,
         };
       }

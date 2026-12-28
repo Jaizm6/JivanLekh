@@ -54,14 +54,19 @@ export function FloatingPenBox({
   const lastTapRef = useRef<number>(0);
   const [viewportTick, setViewportTick] = useState(0);
 
-  // Re-clamp safely on rotate / resize
+  // Re-clamp safely on rotate / resize / mobile virtual keyboard
   useEffect(() => {
     const bump = () => setViewportTick((v) => v + 1);
     window.addEventListener('resize', bump);
     window.addEventListener('orientationchange', bump);
+    const vv = window.visualViewport;
+    vv?.addEventListener('resize', bump);
+    vv?.addEventListener('scroll', bump);
     return () => {
       window.removeEventListener('resize', bump);
       window.removeEventListener('orientationchange', bump);
+      vv?.removeEventListener('resize', bump);
+      vv?.removeEventListener('scroll', bump);
     };
   }, []);
 
@@ -284,9 +289,13 @@ export function FloatingPenBox({
   };
 
   const getPopoverStyle = (): React.CSSProperties => {
+    const vvHeight = typeof window !== 'undefined' ? window.visualViewport?.height : undefined;
     const base: React.CSSProperties = {
       width: 'min(292px, calc(100% - 1rem))',
-      maxHeight: 'calc(100% - 5.5rem)',
+      maxHeight:
+        vvHeight && vvHeight > 0
+          ? `min(calc(100% - 5.5rem), ${Math.max(160, Math.floor(vvHeight - 88))}px)`
+          : 'calc(100% - 5.5rem)',
     };
     if (prefs.collapsedCorner) {
       const isTop = prefs.collapsedCorner === 'tl' || prefs.collapsedCorner === 'tr';

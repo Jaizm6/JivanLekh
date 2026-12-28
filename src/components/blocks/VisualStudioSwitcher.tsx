@@ -154,9 +154,10 @@ export function VisualStudioSwitcher({
   const [open, setOpen] = useState(false);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
-  const [coords, setCoords] = useState<{ left: number; top: number }>({
+  const [coords, setCoords] = useState<{ left: number; top: number; maxHeight: number }>({
     left: -9999,
     top: -9999,
+    maxHeight: 380,
   });
 
   const activeMeta = VISUAL_STUDIO_MAP[activeStudio] ?? VISUAL_STUDIO_MAP.excaliself;
@@ -167,28 +168,43 @@ export function VisualStudioSwitcher({
     const updatePosition = () => {
       const rect = triggerRef.current?.getBoundingClientRect();
       if (!rect) return;
-      const menuW = Math.min(288, window.innerWidth - 16);
-      const menuH = 380;
-      const left = Math.max(8, Math.min(rect.left, window.innerWidth - menuW - 8));
-      const spaceBelow = window.innerHeight - rect.bottom;
-      const top =
-        spaceBelow < menuH && rect.top > spaceBelow
-          ? Math.max(8, rect.top - Math.min(menuH, rect.top - 12))
-          : rect.bottom + 6;
+      const vv = window.visualViewport;
+      const vw = vv?.width ?? window.innerWidth;
+      const vh = vv?.height ?? window.innerHeight;
+      const offsetTop = vv?.offsetTop ?? 0;
+      const offsetLeft = vv?.offsetLeft ?? 0;
+      const menuW = Math.min(288, vw - 16);
+      const preferredH = 380;
+      const minTop = offsetTop + 8;
+      const maxBottom = offsetTop + vh - 8;
+      const left = Math.max(offsetLeft + 8, Math.min(rect.left, offsetLeft + vw - menuW - 8));
+      const spaceBelow = Math.max(0, maxBottom - (rect.bottom + 6));
+      const spaceAbove = Math.max(0, rect.top - 6 - minTop);
+      const openAbove = spaceBelow < Math.min(preferredH, 240) && spaceAbove > spaceBelow;
+      const availableH = Math.max(140, Math.min(preferredH, openAbove ? spaceAbove : spaceBelow));
+      const top = openAbove
+        ? Math.max(minTop, rect.top - 6 - availableH)
+        : Math.max(minTop, Math.min(rect.bottom + 6, maxBottom - availableH));
       const nextLeft = Math.round(left);
       const nextTop = Math.round(top);
+      const nextMaxH = Math.round(availableH);
       setCoords((prev) =>
-        prev.left === nextLeft && prev.top === nextTop
+        prev.left === nextLeft && prev.top === nextTop && prev.maxHeight === nextMaxH
           ? prev
-          : { left: nextLeft, top: nextTop }
+          : { left: nextLeft, top: nextTop, maxHeight: nextMaxH }
       );
     };
     updatePosition();
+    const vv = window.visualViewport;
     window.addEventListener('resize', updatePosition);
     window.addEventListener('scroll', updatePosition, true);
+    vv?.addEventListener('resize', updatePosition);
+    vv?.addEventListener('scroll', updatePosition);
     return () => {
       window.removeEventListener('resize', updatePosition);
       window.removeEventListener('scroll', updatePosition, true);
+      vv?.removeEventListener('resize', updatePosition);
+      vv?.removeEventListener('scroll', updatePosition);
     };
   }, [open]);
 
@@ -229,8 +245,8 @@ export function VisualStudioSwitcher({
     <div
       ref={menuRef}
       data-no-drawer-swipe="true"
-      style={{ left: `${coords.left}px`, top: `${coords.top}px` }}
-      className="fixed z-[220] w-[288px] max-w-[calc(100vw-16px)] max-h-[75dvh] overflow-y-auto rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-2xl p-1.5 space-y-2"
+      style={{ left: `${coords.left}px`, top: `${coords.top}px`, maxHeight: `${coords.maxHeight}px` }}
+      className="fixed z-[240] w-[288px] max-w-[calc(100vw-16px)] overflow-y-auto rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-2xl p-1.5 space-y-2"
     >
       <div className="px-2 pt-0.5 flex items-center justify-between gap-2">
         <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">

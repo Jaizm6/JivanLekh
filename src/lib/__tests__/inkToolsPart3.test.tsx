@@ -160,8 +160,8 @@ describe('INK-3 — Eraser, Lasso, Shapes, Ruler & Undo/Redo', () => {
     expect(recognizeDrawnShape(triPts, SHAPE_TEMPLATE)?.kind).toBe('triangle');
   });
 
-  it('snaps coordinates cleanly across all 5 shared ruler modes and passes through when off', () => {
-    expect(RULER_PRESETS.filter((p) => p.id !== 'off')).toHaveLength(5);
+  it('snaps coordinates cleanly across all 9 shared ruler modes and passes through when off', () => {
+    expect(RULER_PRESETS.filter((p) => p.id !== 'off')).toHaveLength(9);
 
     const offPt = snapPointToRuler({ x: 123, y: 77 }, {
       mode: 'off',

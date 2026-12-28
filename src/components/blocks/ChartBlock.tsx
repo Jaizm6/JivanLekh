@@ -7,6 +7,7 @@ import {
   ChevronUp,
   Copy,
   Download,
+  Eye,
   LineChart,
   Lock,
   Maximize2,
@@ -21,6 +22,12 @@ import {
 } from 'lucide-react';
 import { CustomColorCodeButton } from '../ui/CustomColorCodeButton';
 import { CanvasPreviewLock } from './CanvasPreviewLock';
+
+const DEFAULT_CHART_TITLES = new Set(['', 'Quarterly Performance Breakdown']);
+
+function isDefaultChartTitle(title: string | undefined): boolean {
+  return DEFAULT_CHART_TITLES.has((title || '').trim());
+}
 
 export type ChartKind = 'bar' | 'line' | 'pie' | 'donut' | 'area' | 'radar';
 
@@ -836,28 +843,61 @@ function VariantMiniPreview({
 interface ChartBlockProps {
   rawPayload: string;
   readOnly?: boolean;
+  onRequestUnlockEdit?: () => void;
   onChangePayload: (nextRaw: string) => void;
 }
 
 export const ChartBlock = React.memo(function ChartBlock({
   rawPayload,
   readOnly = false,
+  onRequestUnlockEdit,
   onChangePayload,
 }: ChartBlockProps) {
   const payload = useMemo(() => parseChartPayload(rawPayload), [rawPayload]);
   const activeVariant: ChartVariant =
     payload.variant || getDefaultVariantForKind(payload.kind);
 
-  // By default, keep the chart edit-locked so scrolling on mobile shows a clean chart + full title without toolbar clutter
+  // By default, keep the chart edit-locked so scrolling on mobile shows a clean chart without toolbar clutter
   const [showStylePicker, setShowStylePicker] = useState(false);
   const [controlsMinimized, setControlsMinimized] = useState(true);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [zenMode, setZenMode] = useState(false);
+  const [localUnlock, setLocalUnlock] = useState(false);
+  const effectiveReadOnly = Boolean(readOnly && !localUnlock);
   const [editingData, setEditingData] = useState(false);
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
   const [csvDraft, setCsvDraft] = useState('');
   const [showCsvPaste, setShowCsvPaste] = useState(false);
   const [copiedSvg, setCopiedSvg] = useState(false);
   const svgRef = React.useRef<SVGSVGElement | null>(null);
+
+  const hasCustomTitle = !isDefaultChartTitle(payload.title);
+
+  const openFullscreenEdit = () => {
+    setZenMode(false);
+    if (readOnly) {
+      setLocalUnlock(true);
+      onRequestUnlockEdit?.();
+    }
+    setControlsMinimized(false);
+    setIsFullscreen(true);
+  };
+
+  const openFullscreenZen = () => {
+    setZenMode(true);
+    setControlsMinimized(true);
+    setShowStylePicker(false);
+    setEditingData(false);
+    setIsFullscreen(true);
+  };
+
+  const exitFullscreen = () => {
+    setZenMode(false);
+    setControlsMinimized(true);
+    setShowStylePicker(false);
+    setEditingData(false);
+    setIsFullscreen(false);
+  };
 
   const commit = (patch: Partial<ChartBlockPayload>) => {
     const next: ChartBlockPayload = { ...payload, ...patch };
@@ -2256,10 +2296,24 @@ export const ChartBlock = React.memo(function ChartBlock({
       }
       onClick={(e) => e.stopPropagation()}
     >
-      {/* Row 1: Full Readable Title + Copy/Export Icons + Edit-Lock Toggle Icon */}
-      <div className="px-3.5 py-2 border-b border-slate-100 dark:border-slate-800/80 flex items-center justify-between gap-2 bg-slate-50/60 dark:bg-slate-900/50">
+      {/* Floating Exit Zen Button in Zen Mode */}
+      {isFullscreen && zenMode && (
+        <button
+          type="button"
+          data-testid="exit-zen-btn"
+          onClick={exitFullscreen}
+          className="fixed top-3 right-3 z-[150] min-h-[44px] px-3.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 shadow-lg text-xs font-semibold inline-flex items-center gap-1.5"
+        >
+          <Minimize2 className="w-4 h-4" />
+          <span>Exit Zen</span>
+        </button>
+      )}
+
+      {/* Row 1: Minimal Inline Header (icon + optional custom title + Zen + Edit/Fullscreen) OR Fullscreen Studio Header */}
+      {!zenMode && (
+      <div className="px-2.5 sm:px-3.5 py-1.5 border-b border-slate-100 dark:border-slate-800/80 flex items-center justify-between gap-2 bg-slate-50/60 dark:bg-slate-900/50">
         <div className="flex items-center gap-2 min-w-0 flex-1">
-          <span className="w-6 h-6 rounded-lg bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
+          <span className="w-7 h-7 rounded-lg bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
             {payload.kind === 'pie' || payload.kind === 'donut' ? (
               <PieChart className="w-3.5 h-3.5" />
             ) : payload.kind === 'radar' ? (
@@ -2270,116 +2324,146 @@ export const ChartBlock = React.memo(function ChartBlock({
               <BarChart3 className="w-3.5 h-3.5" />
             )}
           </span>
-          {readOnly || controlsMinimized ? (
-            <h4 className="text-xs sm:text-sm font-bold text-slate-800 dark:text-slate-100 leading-snug break-words min-w-0 flex-1">
+          {isFullscreen ? (
+            effectiveReadOnly ? (
+              hasCustomTitle ? (
+                <h4 className="text-xs sm:text-sm font-bold text-slate-800 dark:text-slate-100 leading-snug break-words min-w-0 flex-1">
+                  {payload.title}
+                </h4>
+              ) : null
+            ) : (
+              <input
+                type="text"
+                data-testid="block-title-input"
+                value={isDefaultChartTitle(payload.title) ? '' : payload.title}
+                onChange={(e) => commit({ title: e.target.value })}
+                placeholder="Chart title…"
+                className="text-xs sm:text-sm font-bold text-slate-800 dark:text-slate-100 bg-white dark:bg-slate-800/90 border border-slate-200 dark:border-slate-700 focus:outline-none focus:ring-1 focus:ring-emerald-500/40 rounded-lg px-2 py-1 min-w-0 flex-1"
+              />
+            )
+          ) : hasCustomTitle ? (
+            <h4 className="text-xs font-semibold text-slate-800 dark:text-slate-100 truncate min-w-0 flex-1">
               {payload.title}
             </h4>
-          ) : (
-            <input
-              type="text"
-              value={payload.title}
-              onChange={(e) => commit({ title: e.target.value })}
-              placeholder="Chart title…"
-              className="text-xs sm:text-sm font-bold text-slate-800 dark:text-slate-100 bg-white dark:bg-slate-800/90 border border-slate-200 dark:border-slate-700 focus:outline-none focus:ring-1 focus:ring-emerald-500/40 rounded-lg px-2 py-1 min-w-0 flex-1"
-            />
-          )}
+          ) : null}
         </div>
 
-        {/* Right Side: Quick Action Icons + Edit Lock / Unlock Icon Button */}
+        {/* Right Side: Inline = Zen + Merged Edit/Fullscreen | Fullscreen = Copy, Export, Lock, Done */}
         <div className="flex items-center gap-1 shrink-0">
-          <button
-            type="button"
-            onClick={handleCopyCsv}
-            title="Copy chart data as CSV"
-            className="p-1.5 rounded-lg text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
-          >
-            {copiedSvg ? (
-              <Check className="w-3.5 h-3.5 text-emerald-500" />
-            ) : (
-              <Copy className="w-3.5 h-3.5" />
-            )}
-          </button>
+          {!isFullscreen ? (
+            <>
+              <button
+                type="button"
+                data-testid="block-zen-btn"
+                onClick={openFullscreenZen}
+                title="Zen view (full-screen, read-only)"
+                aria-label="Zen view"
+                className="min-w-[44px] min-h-[44px] sm:min-w-[36px] sm:min-h-[36px] rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800 inline-flex items-center justify-center transition-colors"
+              >
+                <Eye className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                data-testid="block-edit-fullscreen-btn"
+                onClick={openFullscreenEdit}
+                title="Edit chart in full screen"
+                aria-label="Edit in full screen"
+                className="min-w-[44px] min-h-[44px] sm:min-h-[36px] px-2.5 rounded-lg border border-emerald-500/35 bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/50 inline-flex items-center justify-center gap-1.5 transition-colors"
+              >
+                <Pencil className="w-3.5 h-3.5" />
+                <Maximize2 className="w-3.5 h-3.5" />
+              </button>
+            </>
+          ) : (
+            <>
+              <button
+                type="button"
+                onClick={handleCopyCsv}
+                title="Copy chart data as CSV"
+                className="min-w-[44px] min-h-[44px] sm:min-w-[32px] sm:min-h-[32px] rounded-lg text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center justify-center"
+              >
+                {copiedSvg ? (
+                  <Check className="w-3.5 h-3.5 text-emerald-500" />
+                ) : (
+                  <Copy className="w-3.5 h-3.5" />
+                )}
+              </button>
 
-          {svgRef.current && (
-            <button
-              type="button"
-              onClick={handleExportSvg}
-              title="Download chart as SVG"
-              className="p-1.5 rounded-lg text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
-            >
-              <Download className="w-3.5 h-3.5" />
-            </button>
-          )}
+              <button
+                type="button"
+                onClick={handleExportSvg}
+                title="Download chart as SVG"
+                className="min-w-[44px] min-h-[44px] sm:min-w-[32px] sm:min-h-[32px] rounded-lg text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center justify-center"
+              >
+                <Download className="w-3.5 h-3.5" />
+              </button>
 
-          <button
-            type="button"
-            onClick={() => {
-              setIsFullscreen((prev) => {
-                const next = !prev;
-                if (!next) {
-                  setControlsMinimized(true);
-                  setShowStylePicker(false);
-                  setEditingData(false);
-                }
-                return next;
-              });
-            }}
-            title={isFullscreen ? 'Exit Full Screen Chart' : 'Open Full Screen Chart'}
-            aria-label={isFullscreen ? 'Exit Full Screen Chart' : 'Open Full Screen Chart'}
-            className="h-7 px-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-100 text-[11px] font-semibold inline-flex items-center gap-1"
-          >
-            {isFullscreen ? (
-              <>
+              <button
+                type="button"
+                onClick={openFullscreenZen}
+                title="Zen view (read-only)"
+                aria-label="Zen view"
+                className="min-w-[44px] min-h-[44px] sm:min-w-[32px] sm:min-h-[32px] rounded-lg text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center justify-center"
+              >
+                <Eye className="w-3.5 h-3.5" />
+              </button>
+
+              {!effectiveReadOnly && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setControlsMinimized((prev) => {
+                      const next = !prev;
+                      if (next) {
+                        setShowStylePicker(false);
+                        setEditingData(false);
+                      }
+                      return next;
+                    });
+                  }}
+                  title={
+                    controlsMinimized
+                      ? 'Chart is edit-locked — tap to unlock chart types, styles & data editor'
+                      : 'Lock chart editing controls'
+                  }
+                  className={`min-h-[44px] sm:min-h-[32px] px-2 rounded-lg border text-[11px] font-semibold inline-flex items-center gap-1 transition-colors ${
+                    controlsMinimized
+                      ? 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-100'
+                      : 'border-emerald-500/40 bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300'
+                  }`}
+                >
+                  {controlsMinimized ? (
+                    <>
+                      <Lock className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
+                      <span className="hidden sm:inline">Locked</span>
+                    </>
+                  ) : (
+                    <>
+                      <Unlock className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                      <span className="hidden sm:inline">Unlocked</span>
+                    </>
+                  )}
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={exitFullscreen}
+                title="Exit Full Screen Chart"
+                aria-label="Exit Full Screen Chart"
+                className="min-h-[44px] sm:min-h-[32px] px-2.5 rounded-lg border border-emerald-500/50 bg-emerald-600 text-white hover:bg-emerald-700 text-[11px] font-semibold inline-flex items-center gap-1"
+              >
                 <Minimize2 className="w-3.5 h-3.5" />
                 <span>Done</span>
-              </>
-            ) : (
-              <Maximize2 className="w-3.5 h-3.5" />
-            )}
-          </button>
-
-          {!readOnly && isFullscreen && (
-            <button
-              type="button"
-              onClick={() => {
-                setControlsMinimized((prev) => {
-                  const next = !prev;
-                  if (next) {
-                    setShowStylePicker(false);
-                    setEditingData(false);
-                  }
-                  return next;
-                });
-              }}
-              title={
-                controlsMinimized
-                  ? 'Chart is edit-locked — tap to unlock chart types, styles & data editor'
-                  : 'Lock chart editing controls'
-              }
-              className={`h-7 px-2 rounded-lg border text-[11px] font-semibold inline-flex items-center gap-1 transition-colors ${
-                controlsMinimized
-                  ? 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-100'
-                  : 'border-emerald-500/40 bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300'
-              }`}
-            >
-              {controlsMinimized ? (
-                <>
-                  <Lock className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
-                  <span className="hidden sm:inline">Locked</span>
-                </>
-              ) : (
-                <>
-                  <Unlock className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
-                  <span className="hidden sm:inline">Unlocked</span>
-                </>
-              )}
-            </button>
+              </button>
+            </>
           )}
         </div>
       </div>
+      )}
 
       {/* Row 2: Split-Button Chart Type Strip ([Pie | ▾] [Donut | ▾] [Bar | ▾] [Line | ▾] [Area | ▾] [Radar | ▾]) + Edit Data */}
-      {!readOnly && !controlsMinimized && (
+      {isFullscreen && !zenMode && !effectiveReadOnly && !controlsMinimized && (
         <div className="px-3 py-1.5 border-b border-slate-100 dark:border-slate-800/70 bg-white dark:bg-slate-900 flex items-center justify-between gap-1.5 flex-wrap">
           <div className="flex items-center gap-1 flex-wrap">
             {(['pie', 'donut', 'bar', 'line', 'area', 'radar'] as ChartKind[]).map(
@@ -2471,7 +2555,7 @@ export const ChartBlock = React.memo(function ChartBlock({
       )}
 
       {/* Collapsible Visual Sub-Option Gallery Strip: 4 columns on mobile (2 rows of 4), 8 columns on desktop */}
-      {!readOnly && !controlsMinimized && showStylePicker && (
+      {isFullscreen && !zenMode && !effectiveReadOnly && !controlsMinimized && showStylePicker && (
         <div className="px-2.5 sm:px-3.5 py-2 border-b border-slate-100 dark:border-slate-800/70 bg-slate-50/50 dark:bg-slate-950/40">
           <div className="flex items-center justify-between gap-2 mb-1.5">
             <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 inline-flex items-center gap-1">
@@ -2580,7 +2664,7 @@ export const ChartBlock = React.memo(function ChartBlock({
       </CanvasPreviewLock>
 
       {/* Collapsible Interactive Data Editor Drawer */}
-      {editingData && !readOnly && !controlsMinimized && (
+      {isFullscreen && !zenMode && editingData && !effectiveReadOnly && !controlsMinimized && (
         <div className="border-t border-slate-100 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/50 p-3.5 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
             <div className="flex items-center gap-3 flex-wrap">

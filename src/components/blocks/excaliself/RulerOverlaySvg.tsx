@@ -1,5 +1,5 @@
 import React from 'react';
-import type { RulerToolKind } from './rulerMath';
+import { getFrenchCurvePolygon, type RulerToolKind } from './rulerMath';
 
 /**
  * Shared visual icon for each Ruler tool in Rulers selectors & strips.
@@ -47,6 +47,28 @@ export function RulerVisualIcon({
         <>
           <polygon points="2.5 2.5 13.5 13.5 2.5 13.5" />
           <polygon points="4.8 8.2 8.5 11.8 4.8 11.8" strokeWidth="1.1" />
+        </>
+      )}
+      {kind === 'triangle_30_60' && (
+        <>
+          <polygon points="3.5 2 12 14 3.5 14" />
+          <polygon points="5.4 7.6 8.8 12.4 5.4 12.4" strokeWidth="1.05" />
+        </>
+      )}
+      {kind === 'l_square' && (
+        <>
+          <polygon points="2.5 2.5 13.5 2.5 13.5 5.3 5.3 5.3 5.3 13.5 2.5 13.5" />
+        </>
+      )}
+      {kind === 'french_curve' && (
+        <>
+          <path d="M3 5 C4.5 2 11 2 13 5.5 C14.5 8 11 10.5 9 9.5 C7 8.5 7 13 4.2 13 C2 13 2 7.5 3 5 Z" />
+        </>
+      )}
+      {kind === 'ellipse_template' && (
+        <>
+          <ellipse cx="8" cy="8" rx="6.2" ry="3.7" />
+          <ellipse cx="8" cy="8" rx="3.4" ry="2" strokeDasharray="1.8 1.3" />
         </>
       )}
       {kind === 'circle_stencil' && (
@@ -130,7 +152,7 @@ export function RulerOverlaySvg({
 
   if (mode === 'protractor') {
     return (
-      <g transform={`translate(${cx}, ${cy})`} pointerEvents="none">
+      <g transform={`translate(${cx}, ${cy}) rotate(${angle})`} pointerEvents="none">
         <path
           d={`M ${-radius} 0 A ${radius} ${radius} 0 0 1 ${radius} 0 Z`}
           fill="rgba(254, 243, 199, 0.55)"
@@ -165,7 +187,7 @@ export function RulerOverlaySvg({
           fontWeight="700"
           fontFamily="monospace"
         >
-          180° PROTRACTOR (15° SNAP)
+          180° PROTRACTOR · {angle}°
         </text>
       </g>
     );
@@ -195,8 +217,144 @@ export function RulerOverlaySvg({
           fontWeight="700"
           fontFamily="monospace"
         >
-          45°/90° SET SQUARE
+          45°/90° SET SQUARE · {angle}°
         </text>
+      </g>
+    );
+  }
+
+  if (mode === 'triangle_30_60') {
+    return (
+      <g transform={`translate(${cx}, ${cy}) rotate(${angle})`} pointerEvents="none">
+        <polygon
+          points="-75,-125 46.2,85 -75,85"
+          fill="rgba(254, 243, 199, 0.64)"
+          stroke="rgba(217, 119, 6, 0.85)"
+          strokeWidth="1.6"
+        />
+        <polygon
+          points="-57,-65 18,65 -57,65"
+          fill="rgba(255, 255, 255, 0.55)"
+          stroke="rgba(217, 119, 6, 0.6)"
+          strokeWidth="1.2"
+        />
+        <text
+          x={-34}
+          y={79}
+          textAnchor="middle"
+          fill="rgba(146, 64, 14, 0.92)"
+          fontSize="9.5"
+          fontWeight="700"
+          fontFamily="monospace"
+        >
+          30°/60° TRI · {angle}°
+        </text>
+      </g>
+    );
+  }
+
+  if (mode === 'l_square') {
+    return (
+      <g transform={`translate(${cx}, ${cy}) rotate(${angle})`} pointerEvents="none">
+        <polygon
+          points="-105,-95 105,-95 105,-67 -77,-67 -77,105 -105,105"
+          fill="rgba(254, 243, 199, 0.72)"
+          stroke="rgba(217, 119, 6, 0.86)"
+          strokeWidth="1.6"
+        />
+        {Array.from({ length: 8 }, (_, i) => (
+          <line
+            key={`hx_${i}`}
+            x1={-75 + i * 24}
+            y1={-95}
+            x2={-75 + i * 24}
+            y2={-85}
+            stroke="rgba(180, 83, 9, 0.75)"
+            strokeWidth="1"
+          />
+        ))}
+        {Array.from({ length: 7 }, (_, i) => (
+          <line
+            key={`vy_${i}`}
+            x1={-105}
+            y1={-55 + i * 24}
+            x2={-95}
+            y2={-55 + i * 24}
+            stroke="rgba(180, 83, 9, 0.75)"
+            strokeWidth="1"
+          />
+        ))}
+        <text
+          x={14}
+          y={-77}
+          textAnchor="middle"
+          fill="rgba(146, 64, 14, 0.92)"
+          fontSize="10"
+          fontWeight="700"
+          fontFamily="monospace"
+        >
+          L-SQUARE · {angle}°
+        </text>
+      </g>
+    );
+  }
+
+  if (mode === 'french_curve') {
+    const pts = getFrenchCurvePolygon();
+    const d = pts
+      .map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x} ${p.y}`)
+      .join(' ') + ' Z';
+    return (
+      <g transform={`translate(${cx}, ${cy}) rotate(${angle})`} pointerEvents="none">
+        <path
+          d={d}
+          fill="rgba(254, 243, 199, 0.62)"
+          stroke="rgba(217, 119, 6, 0.88)"
+          strokeWidth="1.7"
+        />
+        <text
+          x={-6}
+          y={-18}
+          textAnchor="middle"
+          fill="rgba(146, 64, 14, 0.92)"
+          fontSize="10"
+          fontWeight="700"
+          fontFamily="monospace"
+        >
+          FRENCH CURVE · {angle}°
+        </text>
+      </g>
+    );
+  }
+
+  if (mode === 'ellipse_template') {
+    const rxOuter = Math.max(12, radius);
+    const ryOuter = Math.max(8, Math.round(radius * 0.56));
+    const rxInner = Math.max(8, Math.round(rxOuter * 0.62));
+    const ryInner = Math.max(5, Math.round(ryOuter * 0.62));
+    return (
+      <g transform={`translate(${cx}, ${cy}) rotate(${angle})`} pointerEvents="none">
+        <ellipse
+          cx={0}
+          cy={0}
+          rx={rxOuter}
+          ry={ryOuter}
+          fill="rgba(254, 243, 199, 0.25)"
+          stroke="rgba(217, 119, 6, 0.82)"
+          strokeWidth="1.6"
+        />
+        <ellipse
+          cx={0}
+          cy={0}
+          rx={rxInner}
+          ry={ryInner}
+          fill="none"
+          stroke="rgba(217, 119, 6, 0.68)"
+          strokeWidth="1.2"
+          strokeDasharray="5 3"
+        />
+        <line x1={-12} y1={0} x2={12} y2={0} stroke="rgba(217, 119, 6, 0.78)" />
+        <line x1={0} y1={-10} x2={0} y2={10} stroke="rgba(217, 119, 6, 0.78)" />
       </g>
     );
   }

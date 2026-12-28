@@ -14,6 +14,7 @@ import {
   Cloud,
   Copy,
   Download,
+  Eye,
   FileText,
   Flame,
   Image as ImageIcon,
@@ -23,6 +24,7 @@ import {
   Maximize2,
   Minimize2,
   Network,
+  Pencil,
   Phone,
   Play,
   Plus,
@@ -44,6 +46,21 @@ import {
 } from 'lucide-react';
 import { CustomColorCodeButton } from '../ui/CustomColorCodeButton';
 import { CanvasPreviewLock } from './CanvasPreviewLock';
+import { FloatingPortalMenu } from '../ui/FloatingPortalMenu';
+
+const DEFAULT_NETWORK_TITLES = new Set([
+  '',
+  'Office Network & Firewall Topology',
+  'Branch Office · Firewall & VLAN Architecture',
+  'HA Perimeter + Dual-ISP + IPsec VPN',
+  'Custom Network Topology',
+  'Home / Lab Network Topology',
+  'Untitled Network',
+]);
+
+function isDefaultNetworkTitle(title: string | undefined): boolean {
+  return DEFAULT_NETWORK_TITLES.has((title || '').trim());
+}
 import {
   CABLE_CATALOG,
   type CableType,
@@ -153,8 +170,42 @@ export const NetworkTopologyBlock = React.memo(function NetworkTopologyBlock({
   }, []);
 
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
+  const [zenMode, setZenMode] = useState<boolean>(false);
   const [localUnlock, setLocalUnlock] = useState<boolean>(false);
   const effectiveReadOnly = Boolean(readOnly && !localUnlock);
+  const templatesBtnRef = useRef<HTMLButtonElement | null>(null);
+  const exportBtnRef = useRef<HTMLButtonElement | null>(null);
+  const hasCustomTitle = !isDefaultNetworkTitle(payload.title);
+
+  const openFullscreenEdit = useCallback(() => {
+    setZenMode(false);
+    setLocalUnlock(true);
+    if (readOnly) onRequestUnlockEdit?.();
+    setConnectCableMode(false);
+    setConnectFromDeviceId(null);
+    setIsFullscreen(true);
+  }, [readOnly, onRequestUnlockEdit]);
+
+  const openFullscreenZen = useCallback(() => {
+    setZenMode(true);
+    setTemplatesOpen(false);
+    setExportOpen(false);
+    setSimOpen(false);
+    setCalcOpen(false);
+    setConnectCableMode(false);
+    setConnectFromDeviceId(null);
+    setIsFullscreen(true);
+  }, []);
+
+  const exitFullscreen = useCallback(() => {
+    setZenMode(false);
+    setTemplatesOpen(false);
+    setExportOpen(false);
+    setConnectCableMode(false);
+    setConnectFromDeviceId(null);
+    setIsFullscreen(false);
+  }, []);
+
   const [zoom, setZoom] = useState<number>(0.92);
   const [pan, setPan] = useState<{ x: number; y: number }>({ x: 24, y: 20 });
   const panRef = useRef(pan);
@@ -503,287 +554,345 @@ export const NetworkTopologyBlock = React.memo(function NetworkTopologyBlock({
           : 'my-1.5 relative flex flex-col rounded-xl'
       } border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 overflow-hidden`}
     >
-      {/* Top Toolbar */}
-      <div className="px-3 py-2 border-b border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-900/80 flex items-center justify-between gap-2 flex-wrap shrink-0">
-        <div className="flex items-center gap-2 min-w-0">
+      {/* Floating Exit Zen Button */}
+      {isFullscreen && zenMode && (
+        <button
+          type="button"
+          data-testid="exit-zen-btn"
+          onClick={exitFullscreen}
+          className="fixed top-3 right-3 z-[150] min-h-[44px] px-3.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 shadow-lg text-xs font-semibold inline-flex items-center gap-1.5"
+        >
+          <Minimize2 className="w-4 h-4" />
+          <span>Exit Zen</span>
+        </button>
+      )}
+
+      {/* Top Toolbar: Minimal Inline Header (icon + optional custom title + Zen + Edit/Fullscreen) OR Fullscreen Studio */}
+      {!zenMode && (
+      <div className="px-2.5 sm:px-3 py-1.5 sm:py-2 border-b border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-900/80 flex items-center justify-between gap-2 flex-wrap shrink-0">
+        <div className="flex items-center gap-2 min-w-0 flex-1">
           <Shield className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0" />
-          <input
-            type="text"
-            readOnly={effectiveReadOnly}
-            value={payload.title}
-            onChange={(e) => commit({ ...payload, title: e.target.value }, false)}
-            className="bg-transparent outline-none text-xs font-semibold text-slate-900 dark:text-slate-100 w-44 sm:w-60 truncate"
-          />
-          <span className="text-slate-300 dark:text-slate-700" aria-hidden="true">·</span>
-          <span className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums whitespace-nowrap">
-            {payload.devices.length} devices · {payload.links.length} links · {totalRules} rules
-          </span>
-          {toast && (
-            <span className="text-[11px] font-medium text-emerald-600 dark:text-emerald-400 whitespace-nowrap">
-              · {toast}
+          {isFullscreen ? (
+            <>
+              <input
+                type="text"
+                data-testid="block-title-input"
+                readOnly={effectiveReadOnly}
+                value={isDefaultNetworkTitle(payload.title) ? '' : payload.title}
+                onChange={(e) => commit({ ...payload, title: e.target.value }, false)}
+                placeholder="Network diagram title…"
+                className="bg-transparent outline-none text-xs font-semibold text-slate-900 dark:text-slate-100 w-44 sm:w-60 truncate border-b border-transparent focus:border-slate-300 dark:focus:border-slate-600"
+              />
+              <span className="text-slate-300 dark:text-slate-700 hidden sm:inline" aria-hidden="true">·</span>
+              <span className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums whitespace-nowrap hidden sm:inline">
+                {payload.devices.length} devices · {payload.links.length} links · {totalRules} rules
+              </span>
+              {toast && (
+                <span className="text-[11px] font-medium text-emerald-600 dark:text-emerald-400 whitespace-nowrap">
+                  · {toast}
+                </span>
+              )}
+            </>
+          ) : hasCustomTitle ? (
+            <span className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate min-w-0 flex-1">
+              {payload.title}
             </span>
-          )}
+          ) : null}
         </div>
 
-        <div className="flex items-center gap-1.5 flex-wrap relative">
-          {/* Templates */}
-          {!effectiveReadOnly && (
-            <div className="relative">
+        <div className="flex items-center gap-1 sm:gap-1.5 flex-wrap relative">
+          {!isFullscreen ? (
+            <>
               <button
                 type="button"
-                onClick={() => {
-                  setTemplatesOpen((v) => !v);
-                  setExportOpen(false);
-                }}
-                className="h-7 px-2 rounded-lg text-[11px] font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-200/60 dark:hover:bg-slate-800 inline-flex items-center gap-1"
+                data-testid="block-zen-btn"
+                onClick={openFullscreenZen}
+                title="Zen view (full-screen, read-only)"
+                aria-label="Zen view"
+                className="min-w-[44px] min-h-[44px] sm:min-w-[36px] sm:min-h-[36px] rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800 inline-flex items-center justify-center transition-colors"
               >
-                <LayoutTemplate className="w-3.5 h-3.5" />
-                <span className="hidden md:inline">Templates</span>
+                <Eye className="w-4 h-4" />
               </button>
-              {templatesOpen && (
-                <div className="absolute right-0 top-8 z-50 w-72 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-xl p-2 flex flex-col gap-1">
-                  {NETWORK_TEMPLATES.map((tpl) => (
-                    <button
-                      key={tpl.id}
-                      type="button"
-                      onClick={() => {
-                        const next = tpl.create();
-                        commit(next, true);
-                        setSelectedDeviceId(next.devices[0]?.id ?? null);
-                        setSelectedLinkId(null);
-                        setTraceResult(null);
-                        setTemplatesOpen(false);
-                        window.requestAnimationFrame(() => fitView(next));
-                        showToast(`Loaded: ${tpl.name}`);
-                      }}
-                      className="text-left px-2.5 py-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800"
-                    >
-                      <div className="text-xs font-semibold text-slate-800 dark:text-slate-100">
-                        {tpl.name}
-                      </div>
-                      <div className="text-[10.5px] text-slate-500">{tpl.description}</div>
-                    </button>
-                  ))}
+              <button
+                type="button"
+                data-testid="block-edit-fullscreen-btn"
+                onClick={openFullscreenEdit}
+                title="Edit network diagram in full screen"
+                aria-label="Edit in full screen"
+                className="min-w-[44px] min-h-[44px] sm:min-h-[36px] px-2.5 rounded-lg border border-emerald-500/40 bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 inline-flex items-center justify-center gap-1.5 shrink-0 transition-colors"
+              >
+                <Pencil className="w-3.5 h-3.5" />
+                <Maximize2 className="w-3.5 h-3.5" />
+              </button>
+            </>
+          ) : (
+            <>
+              {/* Templates */}
+              {!effectiveReadOnly && (
+                <>
+                  <button
+                    ref={templatesBtnRef}
+                    type="button"
+                    onClick={() => {
+                      setTemplatesOpen((v) => !v);
+                      setExportOpen(false);
+                    }}
+                    className="h-7 px-2 rounded-lg text-[11px] font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-200/60 dark:hover:bg-slate-800 inline-flex items-center gap-1"
+                  >
+                    <LayoutTemplate className="w-3.5 h-3.5" />
+                    <span className="hidden md:inline">Templates</span>
+                  </button>
+                  <FloatingPortalMenu
+                    open={templatesOpen}
+                    onClose={() => setTemplatesOpen(false)}
+                    anchorRef={templatesBtnRef}
+                    align="right"
+                    width={288}
+                    mobileSheet
+                    title="Network Templates"
+                    className="p-2 flex flex-col gap-1"
+                  >
+                    {NETWORK_TEMPLATES.map((tpl) => (
+                      <button
+                        key={tpl.id}
+                        type="button"
+                        onClick={() => {
+                          const next = tpl.create();
+                          commit(next, true);
+                          setSelectedDeviceId(next.devices[0]?.id ?? null);
+                          setSelectedLinkId(null);
+                          setTraceResult(null);
+                          setTemplatesOpen(false);
+                          window.requestAnimationFrame(() => fitView(next));
+                          showToast(`Loaded: ${tpl.name}`);
+                        }}
+                        className="text-left px-2.5 py-2 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 min-h-[44px]"
+                      >
+                        <div className="text-xs font-semibold text-slate-800 dark:text-slate-100">
+                          {tpl.name}
+                        </div>
+                        <div className="text-[10.5px] text-slate-500">{tpl.description}</div>
+                      </button>
+                    ))}
+                  </FloatingPortalMenu>
+                </>
+              )}
+
+              {/* Simulate Packet Button */}
+              <button
+                type="button"
+                onClick={() => setSimOpen((v) => !v)}
+                className={`h-7 px-2 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 transition-colors ${
+                  simOpen
+                    ? 'bg-emerald-600 text-white'
+                    : 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-300/60 dark:border-emerald-700/60 hover:bg-emerald-100'
+                }`}
+              >
+                <Activity className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">Simulate Packet</span>
+              </button>
+
+              {/* CIDR Subnet Calculator Toggle */}
+              <button
+                type="button"
+                onClick={() => setCalcOpen((v) => !v)}
+                title="IPv4 CIDR Subnet Calculator"
+                className={`h-7 px-2 rounded-lg text-[11px] font-medium inline-flex items-center gap-1 ${
+                  calcOpen
+                    ? 'bg-sky-600 text-white'
+                    : 'text-slate-700 dark:text-slate-200 hover:bg-slate-200/60 dark:hover:bg-slate-800'
+                }`}
+              >
+                <Calculator className="w-3.5 h-3.5" />
+                <span className="hidden lg:inline">CIDR</span>
+              </button>
+
+              {/* Undo / Redo */}
+              {!effectiveReadOnly && (
+                <div className="inline-flex items-center gap-0.5 border-l border-slate-200 dark:border-slate-800 pl-1">
+                  <button
+                    type="button"
+                    disabled={historyPast.length === 0}
+                    onClick={handleUndo}
+                    className="w-7 h-7 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-200/60 disabled:opacity-30 flex items-center justify-center"
+                  >
+                    <Undo2 className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    disabled={historyFuture.length === 0}
+                    onClick={handleRedo}
+                    className="w-7 h-7 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-200/60 disabled:opacity-30 flex items-center justify-center"
+                  >
+                    <Redo2 className="w-3.5 h-3.5" />
+                  </button>
                 </div>
               )}
-            </div>
-          )}
 
-          {/* Simulate Packet Button */}
-          <button
-            type="button"
-            onClick={() => setSimOpen((v) => !v)}
-            className={`h-7 px-2 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 transition-colors ${
-              simOpen
-                ? 'bg-emerald-600 text-white'
-                : 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-300/60 dark:border-emerald-700/60 hover:bg-emerald-100'
-            }`}
-          >
-            <Activity className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">Simulate Packet</span>
-          </button>
-
-          {/* CIDR Subnet Calculator Toggle */}
-          <button
-            type="button"
-            onClick={() => setCalcOpen((v) => !v)}
-            title="IPv4 CIDR Subnet Calculator"
-            className={`h-7 px-2 rounded-lg text-[11px] font-medium inline-flex items-center gap-1 ${
-              calcOpen
-                ? 'bg-sky-600 text-white'
-                : 'text-slate-700 dark:text-slate-200 hover:bg-slate-200/60 dark:hover:bg-slate-800'
-            }`}
-          >
-            <Calculator className="w-3.5 h-3.5" />
-            <span className="hidden lg:inline">CIDR</span>
-          </button>
-
-          {/* Undo / Redo */}
-          {!effectiveReadOnly && (
-            <div className="inline-flex items-center gap-0.5 border-l border-slate-200 dark:border-slate-800 pl-1">
-              <button
-                type="button"
-                disabled={historyPast.length === 0}
-                onClick={handleUndo}
-                className="w-7 h-7 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-200/60 disabled:opacity-30 flex items-center justify-center"
-              >
-                <Undo2 className="w-3.5 h-3.5" />
-              </button>
-              <button
-                type="button"
-                disabled={historyFuture.length === 0}
-                onClick={handleRedo}
-                className="w-7 h-7 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-200/60 disabled:opacity-30 flex items-center justify-center"
-              >
-                <Redo2 className="w-3.5 h-3.5" />
-              </button>
-            </div>
-          )}
-
-          {/* Zoom Controls */}
-          <div className="inline-flex items-center gap-0.5 border-l border-slate-200 dark:border-slate-800 pl-1">
-            <button
-              type="button"
-              onClick={() => setZoom((z) => Math.max(0.4, Number((z - 0.12).toFixed(2))))}
-              className="w-7 h-7 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-200/60 flex items-center justify-center"
-            >
-              <ZoomOut className="w-3.5 h-3.5" />
-            </button>
-            <span className="text-[11px] font-mono tabular-nums text-slate-500 w-9 text-center">
-              {Math.round(zoom * 100)}%
-            </span>
-            <button
-              type="button"
-              onClick={() => setZoom((z) => Math.min(1.6, Number((z + 0.12).toFixed(2))))}
-              className="w-7 h-7 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-200/60 flex items-center justify-center"
-            >
-              <ZoomIn className="w-3.5 h-3.5" />
-            </button>
-            <button
-              type="button"
-              title="Fit topology to view"
-              onClick={() => fitView(payload)}
-              className="w-7 h-7 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-200/60 flex items-center justify-center"
-            >
-              <ScanSearch className="w-3.5 h-3.5" />
-            </button>
-          </div>
-
-          {/* Export Menu */}
-          <div className="relative border-l border-slate-200 dark:border-slate-800 pl-1">
-            <button
-              type="button"
-              onClick={() => {
-                setExportOpen((v) => !v);
-                setTemplatesOpen(false);
-              }}
-              className="h-7 px-2 rounded-lg text-[11px] font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-200/60 inline-flex items-center gap-1"
-            >
-              <Download className="w-3.5 h-3.5" />
-              <span className="hidden md:inline">Export</span>
-            </button>
-            {exportOpen && (
-              <div className="absolute right-0 top-8 z-50 w-56 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-xl p-1.5 flex flex-col gap-0.5 text-xs">
+              {/* Zoom Controls */}
+              <div className="inline-flex items-center gap-0.5 border-l border-slate-200 dark:border-slate-800 pl-1">
                 <button
                   type="button"
-                  onClick={async () => {
-                    const svg = buildNetworkSvgString(payload);
-                    const ok = await downloadPngFromSvg(svg, 'network-topology');
-                    setExportOpen(false);
-                    showToast(ok ? 'PNG downloaded' : 'PNG failed');
-                  }}
-                  className="px-2.5 py-1.5 rounded-lg text-left hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2"
+                  onClick={() => setZoom((z) => Math.max(0.4, Number((z - 0.12).toFixed(2))))}
+                  className="w-7 h-7 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-200/60 flex items-center justify-center"
                 >
-                  <ImageIcon className="w-3.5 h-3.5 text-emerald-600" />
-                  <span>Export PNG Image</span>
+                  <ZoomOut className="w-3.5 h-3.5" />
+                </button>
+                <span className="text-[11px] font-mono tabular-nums text-slate-500 w-9 text-center">
+                  {Math.round(zoom * 100)}%
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setZoom((z) => Math.min(1.6, Number((z + 0.12).toFixed(2))))}
+                  className="w-7 h-7 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-200/60 flex items-center justify-center"
+                >
+                  <ZoomIn className="w-3.5 h-3.5" />
                 </button>
                 <button
+                  type="button"
+                  title="Fit topology to view"
+                  onClick={() => fitView(payload)}
+                  className="w-7 h-7 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-200/60 flex items-center justify-center"
+                >
+                  <ScanSearch className="w-3.5 h-3.5" />
+                </button>
+              </div>
+
+              {/* Export Menu */}
+              <div className="relative border-l border-slate-200 dark:border-slate-800 pl-1">
+                <button
+                  ref={exportBtnRef}
                   type="button"
                   onClick={() => {
-                    printSvgAsPdf(buildNetworkSvgString(payload), payload.title);
-                    setExportOpen(false);
+                    setExportOpen((v) => !v);
+                    setTemplatesOpen(false);
                   }}
-                  className="px-2.5 py-1.5 rounded-lg text-left hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2"
+                  className="h-7 px-2 rounded-lg text-[11px] font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-200/60 inline-flex items-center gap-1"
                 >
-                  <FileText className="w-3.5 h-3.5 text-rose-600" />
-                  <span>Print / Save as PDF</span>
+                  <Download className="w-3.5 h-3.5" />
+                  <span className="hidden md:inline">Export</span>
                 </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    downloadSvgFile(buildNetworkSvgString(payload), 'network-topology');
-                    setExportOpen(false);
-                    showToast('SVG downloaded');
-                  }}
-                  className="px-2.5 py-1.5 rounded-lg text-left hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2"
+                <FloatingPortalMenu
+                  open={exportOpen}
+                  onClose={() => setExportOpen(false)}
+                  anchorRef={exportBtnRef}
+                  align="right"
+                  width={236}
+                  mobileSheet
+                  title="Export Network Diagram"
+                  className="p-1.5 flex flex-col gap-0.5 text-xs"
                 >
-                  <Download className="w-3.5 h-3.5 text-sky-600" />
-                  <span>Download SVG</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={async () => {
-                    try {
-                      await navigator.clipboard.writeText(serializeNetworkToMarkdown(payload));
-                      showToast('Runbook copied');
-                    } catch {
-                      // ignore
-                    }
-                    setExportOpen(false);
-                  }}
-                  className="px-2.5 py-1.5 rounded-lg text-left hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2"
-                >
-                  <Copy className="w-3.5 h-3.5 text-slate-500" />
-                  <span>Copy Runbook Tables</span>
-                </button>
-                {onInsertRunbookBlocks && (
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const svg = buildNetworkSvgString(payload);
+                      const ok = await downloadPngFromSvg(svg, 'network-topology');
+                      setExportOpen(false);
+                      showToast(ok ? 'PNG downloaded' : 'PNG failed');
+                    }}
+                    className="px-2.5 py-2 rounded-lg text-left hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2 min-h-[44px]"
+                  >
+                    <ImageIcon className="w-3.5 h-3.5 text-emerald-600" />
+                    <span>Export PNG Image</span>
+                  </button>
                   <button
                     type="button"
                     onClick={() => {
-                      onInsertRunbookBlocks(serializeNetworkToMarkdown(payload));
+                      printSvgAsPdf(buildNetworkSvgString(payload), payload.title);
                       setExportOpen(false);
-                      showToast('Runbook inserted below');
                     }}
-                    className="mt-1 pt-1.5 border-t border-slate-100 dark:border-slate-800 px-2.5 py-1.5 rounded-lg text-left hover:bg-emerald-50 dark:hover:bg-emerald-950/50 flex items-center gap-2 text-emerald-700 dark:text-emerald-300 font-medium"
+                    className="px-2.5 py-2 rounded-lg text-left hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2 min-h-[44px]"
                   >
-                    <BookOpen className="w-3.5 h-3.5" />
-                    <span>Insert Spec Tables in Note</span>
+                    <FileText className="w-3.5 h-3.5 text-rose-600" />
+                    <span>Print / Save as PDF</span>
                   </button>
-                )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      downloadSvgFile(buildNetworkSvgString(payload), 'network-topology');
+                      setExportOpen(false);
+                      showToast('SVG downloaded');
+                    }}
+                    className="px-2.5 py-2 rounded-lg text-left hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2 min-h-[44px]"
+                  >
+                    <Download className="w-3.5 h-3.5 text-sky-600" />
+                    <span>Download SVG</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      try {
+                        await navigator.clipboard.writeText(serializeNetworkToMarkdown(payload));
+                        showToast('Runbook copied');
+                      } catch {
+                        // ignore
+                      }
+                      setExportOpen(false);
+                    }}
+                    className="px-2.5 py-2 rounded-lg text-left hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2 min-h-[44px]"
+                  >
+                    <Copy className="w-3.5 h-3.5 text-slate-500" />
+                    <span>Copy Runbook Tables</span>
+                  </button>
+                  {onInsertRunbookBlocks && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onInsertRunbookBlocks(serializeNetworkToMarkdown(payload));
+                        setExportOpen(false);
+                        showToast('Runbook inserted below');
+                      }}
+                      className="mt-1 pt-1.5 border-t border-slate-100 dark:border-slate-800 px-2.5 py-2 rounded-lg text-left hover:bg-emerald-50 dark:hover:bg-emerald-950/50 flex items-center gap-2 text-emerald-700 dark:text-emerald-300 font-medium min-h-[44px]"
+                    >
+                      <BookOpen className="w-3.5 h-3.5" />
+                      <span>Insert Spec Tables in Note</span>
+                    </button>
+                  )}
+                </FloatingPortalMenu>
               </div>
-            )}
-          </div>
 
-          {effectiveReadOnly && (
-            <button
-              type="button"
-              onClick={() => {
-                setLocalUnlock(true);
-                onRequestUnlockEdit?.();
-              }}
-              className="h-7 px-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold inline-flex items-center gap-1 shrink-0"
-            >
-              <Unlock className="w-3 h-3" />
-              <span>Edit</span>
-            </button>
-          )}
+              <button
+                type="button"
+                onClick={openFullscreenZen}
+                title="Zen view (read-only)"
+                aria-label="Zen view"
+                className="w-7 h-7 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-200/60 flex items-center justify-center"
+              >
+                <Eye className="w-3.5 h-3.5" />
+              </button>
 
-          <button
-            type="button"
-            onClick={() => {
-              if (!isFullscreen) {
-                setLocalUnlock(true);
-                if (readOnly) onRequestUnlockEdit?.();
-              }
-              setIsFullscreen((v) => !v);
-              setConnectCableMode(false);
-              setConnectFromDeviceId(null);
-            }}
-            title={isFullscreen ? 'Exit Full Screen' : 'Open Full Screen Network Lab'}
-            className={`h-7 px-2.5 rounded-lg border text-[11px] font-semibold inline-flex items-center gap-1.5 shrink-0 transition-colors ${
-              isFullscreen
-                ? 'border-emerald-500/50 bg-emerald-600 text-white hover:bg-emerald-700'
-                : 'border-emerald-500/40 bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100'
-            }`}
-          >
-            {isFullscreen ? (
-              <>
+              {effectiveReadOnly && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLocalUnlock(true);
+                    onRequestUnlockEdit?.();
+                  }}
+                  className="h-7 px-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold inline-flex items-center gap-1 shrink-0"
+                >
+                  <Unlock className="w-3 h-3" />
+                  <span>Edit</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={exitFullscreen}
+                title="Exit Full Screen"
+                className="h-7 px-2.5 rounded-lg border border-emerald-500/50 bg-emerald-600 text-white hover:bg-emerald-700 text-[11px] font-semibold inline-flex items-center gap-1.5 shrink-0 transition-colors"
+              >
                 <Minimize2 className="w-3.5 h-3.5" />
                 <span className="sm:hidden">Done</span>
                 <span className="hidden sm:inline">Done / Exit Full Screen</span>
-              </>
-            ) : (
-              <>
-                <Maximize2 className="w-3.5 h-3.5" />
-                <span>Full Screen</span>
-              </>
-            )}
-          </button>
+              </button>
+            </>
+          )}
         </div>
       </div>
+      )}
 
-      {/* Packet Tracer Device & Cable Palette (when unlocked) */}
-      {!effectiveReadOnly && (
+      {/* Packet Tracer Device & Cable Palette (when fullscreen & unlocked) */}
+      {isFullscreen && !zenMode && !effectiveReadOnly && (
         <div className="px-3 py-1.5 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 flex items-center gap-1.5 flex-wrap shrink-0">
           <span className="text-[10.5px] font-semibold text-slate-500 mr-0.5">Add:</span>
           {DEVICE_CATALOG.map((dev) => (
@@ -840,7 +949,7 @@ export const NetworkTopologyBlock = React.memo(function NetworkTopologyBlock({
       )}
 
       {/* Optional CIDR Subnet Calculator Strip */}
-      {calcOpen && (
+      {isFullscreen && !zenMode && calcOpen && (
         <div className="px-3 py-2 border-b border-sky-200 dark:border-sky-800 bg-sky-50/60 dark:bg-sky-950/30 flex items-center gap-3 flex-wrap text-xs shrink-0">
           <div className="flex items-center gap-1.5">
             <Calculator className="w-3.5 h-3.5 text-sky-600" />
@@ -871,7 +980,7 @@ export const NetworkTopologyBlock = React.memo(function NetworkTopologyBlock({
       )}
 
       {/* Interactive Packet / Firewall Path Simulator Strip */}
-      {simOpen && (
+      {isFullscreen && !zenMode && simOpen && (
         <div className="px-3 py-2 border-b border-emerald-200 dark:border-emerald-800 bg-emerald-50/50 dark:bg-emerald-950/30 flex flex-col gap-2 text-xs shrink-0">
           <div className="flex items-center gap-2 flex-wrap">
             <span className="font-semibold text-emerald-800 dark:text-emerald-200 inline-flex items-center gap-1">
@@ -1182,8 +1291,8 @@ export const NetworkTopologyBlock = React.memo(function NetworkTopologyBlock({
       </div>
       </CanvasPreviewLock>
 
-      {/* Engineering Inspector Pane (Device / Link / Zone) */}
-      {selectedLink && (
+      {/* Engineering Inspector Pane (Device / Link / Zone) — fullscreen edit mode only */}
+      {isFullscreen && !zenMode && selectedLink && (
         <div className="px-3 py-2 border-t border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-900/80 flex items-center gap-2 flex-wrap text-xs shrink-0">
           <span className="font-semibold text-slate-800 dark:text-slate-100">Link Config:</span>
           <input
@@ -1280,7 +1389,7 @@ export const NetworkTopologyBlock = React.memo(function NetworkTopologyBlock({
         </div>
       )}
 
-      {selectedZone && (
+      {isFullscreen && !zenMode && selectedZone && (
         <div className="px-3 py-2 border-t border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-900/80 flex items-center gap-2 flex-wrap text-xs shrink-0">
           <span className="font-semibold">Zone:</span>
           <input
@@ -1353,7 +1462,7 @@ export const NetworkTopologyBlock = React.memo(function NetworkTopologyBlock({
         </div>
       )}
 
-      {selectedDevice && (
+      {isFullscreen && !zenMode && selectedDevice && (
         <div className="border-t border-slate-200 dark:border-slate-800 bg-slate-50/75 dark:bg-slate-900/75 flex flex-col shrink-0">
           {/* Inspector Header + Subtabs */}
           <div className="px-3 py-1.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2 flex-wrap">

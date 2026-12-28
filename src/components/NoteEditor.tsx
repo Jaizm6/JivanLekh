@@ -39,6 +39,7 @@ import {
   ListTree,
   Lock,
   Maximize2,
+  Menu,
   Mic,
   Minimize2,
   Minus,
@@ -101,6 +102,7 @@ import type {
   WorkspaceSettings,
 } from '../types/jivanlekh';
 import type { ShareCardThemeId } from './FloatingPopupNote';
+import { FloatingPortalMenu } from './ui/FloatingPortalMenu';
 import { DateInputDDMMYYYY } from './ui/DateInputDDMMYYYY';
 import {
   resolveJournalDateTimePatch,
@@ -307,6 +309,7 @@ interface Props {
   pdfOpenMode?: 'ask' | 'system_default' | 'android_intent' | 'google_viewer';
   onToggleFocusMode: () => void;
   onBackMobile: () => void;
+  onOpenSidebar?: () => void;
   onOpenLinkedNote?: (noteId: string) => void;
   onCreateNote?: () => void;
   autoFullscreenCanvas?: boolean;
@@ -575,6 +578,7 @@ export const NoteEditor = React.memo(function NoteEditor({
   pdfOpenMode = 'ask',
   onToggleFocusMode,
   onBackMobile,
+  onOpenSidebar,
   onOpenLinkedNote,
   onCreateNote,
   autoFullscreenCanvas = false,
@@ -682,7 +686,11 @@ export const NoteEditor = React.memo(function NoteEditor({
       | 'bulletStyle'
       | 'drawStudio';
     left: number;
+    anchorEl?: HTMLElement | null;
+    width?: number;
   } | null>(null);
+  const activeToolbarAnchorRef = useRef<HTMLElement | null>(null);
+  activeToolbarAnchorRef.current = activeToolbarMenu?.anchorEl ?? null;
   const [lastTextColor, setLastTextColor] = useState<EditorColorId | null>(null);
   const [lastHighlightColor, setLastHighlightColor] =
     useState<EditorColorId | null>('yellow');
@@ -719,7 +727,9 @@ export const NoteEditor = React.memo(function NoteEditor({
     Record<string, boolean>
   >({});
   const moreMenuRef = useRef<HTMLDivElement | null>(null);
+  const moreMenuBtnRef = useRef<HTMLButtonElement | null>(null);
   const colorMenuRef = useRef<HTMLDivElement | null>(null);
+  const colorBtnRef = useRef<HTMLButtonElement | null>(null);
   const attachFileInputRef = useRef<HTMLInputElement | null>(null);
 
   // Per-note undo/redo stacks kept in ref (no per-keystroke React state clones)
@@ -850,11 +860,14 @@ export const NoteEditor = React.memo(function NoteEditor({
     }
   }, [showMoreMenu]);
 
-  // Close toolbar & header popovers on outside click
+  // Close toolbar & header popovers on outside click (ignoring portaled menus)
   useEffect(() => {
     if (!activeToolbarMenu && !showMoreMenu && !showColors) return;
     const handleClickOutside = (e: MouseEvent) => {
       const target = e.target as Node;
+      if ((target as Element | null)?.closest?.('[data-floating-portal="true"]')) {
+        return;
+      }
       if (
         activeToolbarMenu &&
         toolbarWrapperRef.current &&
@@ -901,11 +914,11 @@ export const NoteEditor = React.memo(function NoteEditor({
       if (cur?.kind === kind) return null;
       const wrapperRect = toolbarWrapperRef.current?.getBoundingClientRect();
       const triggerRect = triggerEl.getBoundingClientRect();
-      if (!wrapperRect) return { kind, left: 12 };
+      if (!wrapperRect) return { kind, left: 12, anchorEl: triggerEl, width: menuWidth };
       const rawLeft = triggerRect.left - wrapperRect.left;
       const maxLeft = Math.max(8, wrapperRect.width - menuWidth - 8);
       const clampedLeft = Math.min(Math.max(8, rawLeft), maxLeft);
-      return { kind, left: clampedLeft };
+      return { kind, left: clampedLeft, anchorEl: triggerEl, width: menuWidth };
     });
   };
 
@@ -1600,7 +1613,12 @@ export const NoteEditor = React.memo(function NoteEditor({
         const maxLeft = Math.max(8, wrapperRect.width - menuWidth - 8);
         clampedLeft = Math.min(Math.max(8, rawLeft), maxLeft);
       }
-      setActiveToolbarMenu({ kind: 'link', left: clampedLeft });
+      setActiveToolbarMenu({
+        kind: 'link',
+        left: clampedLeft,
+        anchorEl: anchor ?? null,
+        width: menuWidth,
+      });
     },
     [editorMode, isReadOnly]
   );
@@ -2732,6 +2750,18 @@ export const NoteEditor = React.memo(function NoteEditor({
   const editorActionBarContent = (
     <>
       <div className="flex items-center gap-1.5 min-w-0 flex-1">
+          {onOpenSidebar && (
+            <button
+              type="button"
+              onClick={onOpenSidebar}
+              data-testid="open-note-menu-btn"
+              aria-label="Open navigation menu"
+              title="Open navigation menu"
+              className="md:hidden relative w-8 h-8 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center justify-center shrink-0 transition-colors before:content-[''] before:absolute before:-inset-1.5"
+            >
+              <Menu className="w-4 h-4" />
+            </button>
+          )}
           <TooltipHint
             label="Back to Notes"
             description="Return to note list"
@@ -2740,7 +2770,7 @@ export const NoteEditor = React.memo(function NoteEditor({
               type="button"
               onClick={onBackMobile}
               aria-label="Back to notes list"
-              className="md:hidden w-8 h-8 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center justify-center shrink-0 transition-colors"
+              className="md:hidden relative w-8 h-8 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center justify-center shrink-0 transition-colors before:content-[''] before:absolute before:-inset-1.5"
             >
               <ArrowLeft className="w-4 h-4" />
             </button>
@@ -2769,6 +2799,7 @@ export const NoteEditor = React.memo(function NoteEditor({
               description="Assign a color bar to organize this note"
             >
               <button
+                ref={colorBtnRef}
                 type="button"
                 onClick={() => setShowColors((v) => !v)}
                 aria-label="Set note color"
@@ -2782,8 +2813,15 @@ export const NoteEditor = React.memo(function NoteEditor({
                 />
               </button>
             </TooltipHint>
-            {showColors && (
-              <div className="absolute left-0 mt-1.5 p-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-lg flex items-center gap-1.5 z-30">
+            <FloatingPortalMenu
+              open={showColors}
+              onClose={() => setShowColors(false)}
+              anchorRef={colorBtnRef}
+              align="left"
+              width={216}
+              title="Note Color"
+            >
+              <div className="p-2 flex items-center justify-between gap-1.5">
                 {NOTE_COLORS.map((c) => {
                   const isActiveColor = (note.color || 'gray') === c.id;
                   return (
@@ -2804,7 +2842,7 @@ export const NoteEditor = React.memo(function NoteEditor({
                   );
                 })}
               </div>
-            )}
+            </FloatingPortalMenu>
           </div>
 
           <SwipeableToast
@@ -2986,6 +3024,7 @@ export const NoteEditor = React.memo(function NoteEditor({
               description="Study Masking Tape, Templates, Pin Notification, TOC, Vault & Export"
             >
               <button
+                ref={moreMenuBtnRef}
                 type="button"
                 onClick={() => setShowMoreMenu((v) => !v)}
                 aria-label="More note options"
@@ -3008,8 +3047,16 @@ export const NoteEditor = React.memo(function NoteEditor({
               </button>
             </TooltipHint>
 
-            {showMoreMenu && (
-              <div className="absolute right-0 top-full mt-1.5 w-80 sm:w-88 max-w-[calc(100vw-16px)] max-h-[calc(100vh-5rem)] overflow-y-auto rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-2xl p-2 z-50 text-xs space-y-1.5">
+            <FloatingPortalMenu
+              open={showMoreMenu}
+              onClose={() => setShowMoreMenu(false)}
+              anchorRef={moreMenuBtnRef}
+              align="right"
+              width={352}
+              mobileSheet
+              title="Note options"
+            >
+              <div className="p-2 text-xs space-y-1.5">
                 {/* Created & Edited Metadata + Live Stats Header */}
                 <div className="px-2.5 py-2 rounded-xl bg-slate-50/90 dark:bg-slate-800/70 border border-slate-200/70 dark:border-slate-700/70 space-y-1">
                   <div className="grid grid-cols-2 gap-2 text-[10.5px]">
@@ -3754,7 +3801,7 @@ export const NoteEditor = React.memo(function NoteEditor({
                   </button>
                 </div>
               </div>
-            )}
+            </FloatingPortalMenu>
           </div>
         </div>
     </>
@@ -4595,11 +4642,16 @@ export const NoteEditor = React.memo(function NoteEditor({
           </div>
 
           {/* Floating + Insert Block 2-Column Popover */}
-          {activeToolbarMenu?.kind === 'insert' && !isReadOnly && (
-            <div
-              style={{ left: `${activeToolbarMenu.left}px` }}
-              className="absolute top-full mt-1 w-80 sm:w-[360px] max-w-[calc(100vw-16px)] max-h-96 overflow-y-auto rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-xl z-40 p-2 space-y-2.5"
-            >
+          <FloatingPortalMenu
+            open={activeToolbarMenu?.kind === 'insert' && !isReadOnly}
+            onClose={() => setActiveToolbarMenu(null)}
+            anchorRef={activeToolbarAnchorRef}
+            align="left"
+            width={360}
+            mobileSheet
+            title="Insert block"
+          >
+            <div className="p-2 space-y-2.5">
               {INSERT_BLOCK_GROUPS.map((group) => (
                 <div key={group.label} className="space-y-1">
                   <div className="px-1.5 pt-0.5 text-[10px] font-bold uppercase tracking-wider text-slate-400">
@@ -4647,14 +4699,19 @@ export const NoteEditor = React.memo(function NoteEditor({
                 </div>
               ))}
             </div>
-          )}
+          </FloatingPortalMenu>
 
           {/* Floating Date & Time Quick Insert Popover */}
-          {activeToolbarMenu?.kind === 'dateTime' && !isReadOnly && (
+          <FloatingPortalMenu
+            open={activeToolbarMenu?.kind === 'dateTime' && !isReadOnly}
+            onClose={() => setActiveToolbarMenu(null)}
+            anchorRef={activeToolbarAnchorRef}
+            align="left"
+            width={224}
+          >
             <div
               onMouseDown={(e) => e.preventDefault()}
-              style={{ left: `${activeToolbarMenu.left}px` }}
-              className="absolute top-full mt-1 w-56 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-xl z-40 p-1.5 space-y-0.5 text-xs"
+              className="p-1.5 space-y-0.5 text-xs"
             >
               <div className="px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-slate-400">
                 Insert Date / Time
@@ -4696,14 +4753,17 @@ export const NoteEditor = React.memo(function NoteEditor({
                 ));
               })()}
             </div>
-          )}
+          </FloatingPortalMenu>
 
           {/* Floating Headings Dropdown Popover */}
-          {activeToolbarMenu?.kind === 'heading' && !isReadOnly && (
-            <div
-              style={{ left: `${activeToolbarMenu.left}px` }}
-              className="absolute top-full mt-1 w-56 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-xl z-40 p-1.5 space-y-0.5"
-            >
+          <FloatingPortalMenu
+            open={activeToolbarMenu?.kind === 'heading' && !isReadOnly}
+            onClose={() => setActiveToolbarMenu(null)}
+            anchorRef={activeToolbarAnchorRef}
+            align="left"
+            width={224}
+          >
+            <div className="p-1.5 space-y-0.5">
               <button
                 type="button"
                 onClick={() => triggerInsertBlock('paragraph')}
@@ -4753,14 +4813,17 @@ export const NoteEditor = React.memo(function NoteEditor({
                 </button>
               ))}
             </div>
-          )}
+          </FloatingPortalMenu>
 
           {/* Floating Compact Font Family Popover */}
-          {activeToolbarMenu?.kind === 'fontFamily' && (
-            <div
-              style={{ left: `${activeToolbarMenu.left}px` }}
-              className="absolute top-full mt-1 w-44 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-xl z-40 p-1.5 space-y-0.5"
-            >
+          <FloatingPortalMenu
+            open={activeToolbarMenu?.kind === 'fontFamily'}
+            onClose={() => setActiveToolbarMenu(null)}
+            anchorRef={activeToolbarAnchorRef}
+            align="left"
+            width={184}
+          >
+            <div className="p-1.5 space-y-0.5">
               <div className="px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-slate-400">
                 Font Family
               </div>
@@ -4788,14 +4851,19 @@ export const NoteEditor = React.memo(function NoteEditor({
                 );
               })}
             </div>
-          )}
+          </FloatingPortalMenu>
 
           {/* Floating Compact 3-Column Font Size Grid + Custom Typed Size Popover */}
-          {activeToolbarMenu?.kind === 'fontSize' && !isReadOnly && (
+          <FloatingPortalMenu
+            open={activeToolbarMenu?.kind === 'fontSize' && !isReadOnly}
+            onClose={() => setActiveToolbarMenu(null)}
+            anchorRef={activeToolbarAnchorRef}
+            align="left"
+            width={176}
+          >
             <div
               onMouseDown={(e) => e.preventDefault()}
-              style={{ left: `${activeToolbarMenu.left}px` }}
-              className="absolute top-full mt-1 w-[160px] rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-xl z-40 p-2 space-y-1.5"
+              className="p-2 space-y-1.5"
             >
               <div className="flex items-center justify-between px-0.5">
                 <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
@@ -4888,14 +4956,19 @@ export const NoteEditor = React.memo(function NoteEditor({
                 Set Default ({Math.min(32, Math.max(10, activeToolbarFontSize))}px)
               </button>
             </div>
-          )}
+          </FloatingPortalMenu>
 
           {/* Floating Font Color Picker Popover */}
-          {activeToolbarMenu?.kind === 'textColor' && !isReadOnly && (
+          <FloatingPortalMenu
+            open={activeToolbarMenu?.kind === 'textColor' && !isReadOnly}
+            onClose={() => setActiveToolbarMenu(null)}
+            anchorRef={activeToolbarAnchorRef}
+            align="left"
+            width={224}
+          >
             <div
               onMouseDown={(e) => e.preventDefault()}
-              style={{ left: `${activeToolbarMenu.left}px` }}
-              className="absolute top-full mt-1.5 w-[224px] rounded-xl border border-slate-200/90 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-xl z-40 p-2.5 space-y-2"
+              className="p-2.5 space-y-2"
             >
               <div className="flex items-center justify-between px-0.5">
                 <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
@@ -4958,14 +5031,19 @@ export const NoteEditor = React.memo(function NoteEditor({
                 })}
               </div>
             </div>
-          )}
+          </FloatingPortalMenu>
 
           {/* Floating Highlight Color Picker Popover */}
-          {activeToolbarMenu?.kind === 'highlightColor' && !isReadOnly && (
+          <FloatingPortalMenu
+            open={activeToolbarMenu?.kind === 'highlightColor' && !isReadOnly}
+            onClose={() => setActiveToolbarMenu(null)}
+            anchorRef={activeToolbarAnchorRef}
+            align="left"
+            width={224}
+          >
             <div
               onMouseDown={(e) => e.preventDefault()}
-              style={{ left: `${activeToolbarMenu.left}px` }}
-              className="absolute top-full mt-1.5 w-[224px] rounded-xl border border-slate-200/90 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-xl z-40 p-2.5 space-y-2"
+              className="p-2.5 space-y-2"
             >
               <div className="flex items-center justify-between px-0.5">
                 <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
@@ -5033,14 +5111,19 @@ export const NoteEditor = React.memo(function NoteEditor({
                 })}
               </div>
             </div>
-          )}
+          </FloatingPortalMenu>
 
           {/* Web Link & Link-to-Note Popover */}
-          {activeToolbarMenu?.kind === 'link' && !isReadOnly && (
-            <div
-              style={{ left: `${activeToolbarMenu.left}px` }}
-              className="absolute top-full mt-1.5 w-[288px] max-w-[calc(100vw-24px)] rounded-xl border border-slate-200/90 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-xl z-40 p-2.5 space-y-2.5"
-            >
+          <FloatingPortalMenu
+            open={activeToolbarMenu?.kind === 'link' && !isReadOnly}
+            onClose={() => setActiveToolbarMenu(null)}
+            anchorRef={activeToolbarAnchorRef}
+            align="left"
+            width={288}
+            mobileSheet
+            title="Insert link"
+          >
+            <div className="p-2.5 space-y-2.5">
               {/* Mode Switcher: Web Link vs Link Note */}
               <div className="grid grid-cols-2 gap-1 p-0.5 rounded-lg bg-slate-100 dark:bg-slate-800/90">
                 <button
@@ -5268,14 +5351,19 @@ export const NoteEditor = React.memo(function NoteEditor({
                   )}
               </div>
             </div>
-          )}
+          </FloatingPortalMenu>
 
           {/* Floating Compact 3x2 Numbered List Style Preview Dropdown */}
-          {activeToolbarMenu?.kind === 'numberedStyle' && !isReadOnly && (
+          <FloatingPortalMenu
+            open={activeToolbarMenu?.kind === 'numberedStyle' && !isReadOnly}
+            onClose={() => setActiveToolbarMenu(null)}
+            anchorRef={activeToolbarAnchorRef}
+            align="left"
+            width={248}
+          >
             <div
               onMouseDown={(e) => e.preventDefault()}
-              style={{ left: `${activeToolbarMenu.left}px` }}
-              className="absolute top-full mt-1.5 w-[248px] rounded-xl border border-slate-200/90 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-xl z-40 p-2"
+              className="p-2"
             >
               <div className="grid grid-cols-3 gap-1">
                 {NUMBERED_LIST_STYLES.map((opt) => {
@@ -5325,14 +5413,19 @@ export const NoteEditor = React.memo(function NoteEditor({
                 })}
               </div>
             </div>
-          )}
+          </FloatingPortalMenu>
 
           {/* Floating Compact 3x2 Bullet Pointer Style Preview Dropdown */}
-          {activeToolbarMenu?.kind === 'bulletStyle' && !isReadOnly && (
+          <FloatingPortalMenu
+            open={activeToolbarMenu?.kind === 'bulletStyle' && !isReadOnly}
+            onClose={() => setActiveToolbarMenu(null)}
+            anchorRef={activeToolbarAnchorRef}
+            align="left"
+            width={232}
+          >
             <div
               onMouseDown={(e) => e.preventDefault()}
-              style={{ left: `${activeToolbarMenu.left}px` }}
-              className="absolute top-full mt-1.5 w-[232px] rounded-xl border border-slate-200/90 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-xl z-40 p-2"
+              className="p-2"
             >
               <div className="grid grid-cols-3 gap-1">
                 {BULLET_LIST_STYLES.map((opt) => {
@@ -5382,14 +5475,21 @@ export const NoteEditor = React.memo(function NoteEditor({
                 })}
               </div>
             </div>
-          )}
+          </FloatingPortalMenu>
 
           {/* Floating Compact Unified Jeevan Draw Dropdown */}
-          {activeToolbarMenu?.kind === 'drawStudio' && !isReadOnly && (
+          <FloatingPortalMenu
+            open={activeToolbarMenu?.kind === 'drawStudio' && !isReadOnly}
+            onClose={() => setActiveToolbarMenu(null)}
+            anchorRef={activeToolbarAnchorRef}
+            align="left"
+            width={320}
+            mobileSheet
+            title="Jeevan Draw"
+          >
             <div
               onMouseDown={(e) => e.preventDefault()}
-              style={{ left: `${activeToolbarMenu.left}px` }}
-              className="absolute top-full mt-1.5 w-[320px] max-w-[calc(100vw-16px)] rounded-xl border border-slate-200/90 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-xl z-40 p-2 space-y-1.5"
+              className="p-2 space-y-1.5"
             >
               <div className="px-1 flex items-center justify-between gap-2">
                 <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
@@ -5437,7 +5537,7 @@ export const NoteEditor = React.memo(function NoteEditor({
                 })}
               </div>
             </div>
-          )}
+          </FloatingPortalMenu>
         </div>
       )}
 

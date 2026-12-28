@@ -5176,9 +5176,14 @@ function AppWorkspace({
         </div>
       )}
 
-      {/* Unified Compact Top Navbar (mobile & desktop; hidden in Focus Mode) */}
+      {/* Unified Compact Top Navbar (mobile & desktop; hidden in Focus Mode, and hidden on phone when a note is open) */}
       {!focusMode && (
-        <header className="sticky top-0 z-40 w-full max-w-full pt-[var(--jl-safe-top)] pl-[var(--jl-safe-left)] pr-[var(--jl-safe-right)] border-b border-slate-200/75 dark:border-zinc-800/85 jl-border bg-[var(--jl-surface-container)] transition-colors shrink-0">
+        <header
+          data-testid="app-shell-header"
+          className={`sticky top-0 z-40 w-full max-w-full pt-[var(--jl-safe-top)] pl-[var(--jl-safe-left)] pr-[var(--jl-safe-right)] border-b border-slate-200/75 dark:border-zinc-800/85 jl-border bg-[var(--jl-surface-container)] transition-colors shrink-0 ${
+            isNotesView && mobileShowEditor ? 'hidden md:block' : ''
+          }`}
+        >
           <div
             data-testid="app-shell-header-bar"
             className={`min-h-12 h-12 flex items-center justify-between min-w-0 ${
@@ -5935,6 +5940,7 @@ function AppWorkspace({
                     maxRevisionHistory={workspace.settings?.maxRevisionHistory ?? 50}
                     pdfOpenMode={workspace.settings?.pdfOpenMode ?? 'ask'}
                     onToggleFocusMode={() => setFocusMode((f) => !f)}
+                    onOpenSidebar={() => setSidebarOpen(true)}
                     onBackMobile={() => {
                       discardDraftIfActive();
                       setMobileShowEditor(false);
