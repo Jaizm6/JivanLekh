@@ -27,7 +27,7 @@ interface FloatingPenBoxProps {
   onChangePopoverOpen: (open: boolean) => void;
   onChangePrefs: (next: InkBoxPreferences) => void;
   onSelectPenTool: (toolId: PenBoxToolId, settings: PerToolBrushSettings, isSecondTap: boolean) => void;
-  onOpenToolOptions?: (toolId: 'eraser' | 'select_lasso') => void;
+  onOpenToolOptions?: (toolId: 'eraser' | 'select_lasso', openOnly?: boolean) => void;
   containerRef: React.RefObject<HTMLDivElement | null>;
   onToast?: (msg: string) => void;
 }
@@ -110,6 +110,7 @@ export function FloatingPenBox({
   const activeMeta = getPenBoxToolMeta(activeBoxToolId);
   const holdTimerRef = useRef<number | null>(null);
   const holdFiredRef = useRef(false);
+  const lastHoldOpenAtRef = useRef(0);
   const clearHoldTimer = useCallback(() => {
     if (holdTimerRef.current !== null) {
       window.clearTimeout(holdTimerRef.current);
@@ -1220,9 +1221,9 @@ export function FloatingPenBox({
                   activeTool === 'free_select' ||
                   activeTool === 'select_wand'
                 : activeTool === meta.id;
-            const openSettings = () => {
+            const openSettings = (openOnly = false) => {
               if (meta.id === 'eraser' || meta.id === 'select_lasso') {
-                onOpenToolOptions?.(meta.id);
+                onOpenToolOptions?.(meta.id, openOnly);
               } else if (meta.supportsColor) {
                 if (!isSelected) {
                   onSelectPenTool(meta.id, toolSettings, false);
@@ -1245,8 +1246,9 @@ export function FloatingPenBox({
                     clearHoldTimer();
                     holdTimerRef.current = window.setTimeout(() => {
                       holdFiredRef.current = true;
+                      lastHoldOpenAtRef.current = Date.now();
                       holdTimerRef.current = null;
-                      openSettings();
+                      openSettings(true);
                     }, 420);
                   }}
                   onPointerUp={clearHoldTimer}
@@ -1257,7 +1259,12 @@ export function FloatingPenBox({
                     e.preventDefault();
                     e.stopPropagation();
                     clearHoldTimer();
-                    openSettings();
+                    // Guard against mobile browsers firing native contextmenu right after our 420ms press-hold timer
+                    if (holdFiredRef.current || Date.now() - lastHoldOpenAtRef.current < 900) {
+                      return;
+                    }
+                    lastHoldOpenAtRef.current = Date.now();
+                    openSettings(true);
                   }}
                   onClick={(e) => {
                     e.stopPropagation();
@@ -1267,7 +1274,7 @@ export function FloatingPenBox({
                     }
                     onSelectPenTool(meta.id, toolSettings, isSelected);
                   }}
-                  className={`relative min-w-[26px] w-[26px] sm:w-auto sm:min-w-[44px] min-h-[44px] rounded-xl flex items-end justify-center pb-0.5 shrink-0 transition-transform duration-150 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-indigo-500 ${getRaisedClass(
+                  className={`relative select-none touch-manipulation min-w-[26px] w-[26px] sm:w-auto sm:min-w-[44px] min-h-[44px] rounded-xl flex items-end justify-center pb-0.5 shrink-0 transition-transform duration-150 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-indigo-500 ${getRaisedClass(
                     isSelected
                   )}`}
                 >

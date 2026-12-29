@@ -1,6 +1,7 @@
 import React from 'react';
 import {
   getFrenchCurvePolygon,
+  getRulerResizeHandleLocalPos,
   getRulerRotateHandleLocalPos,
   type RulerToolKind,
 } from './rulerMath';
@@ -153,6 +154,28 @@ export function RulerOverlaySvg({
       </g>
     ) : null;
 
+  const resizeHandle = getRulerResizeHandleLocalPos(mode, radius);
+  const renderResizeHandle = () =>
+    resizeHandle ? (
+      <g
+        data-testid="ruler-resize-handle"
+        transform={`translate(${resizeHandle.x}, ${resizeHandle.y})`}
+        pointerEvents="none"
+      >
+        <circle
+          cx={0}
+          cy={0}
+          r={13}
+          fill="#ffffff"
+          stroke="#0284c7"
+          strokeWidth={2}
+        />
+        <line x1={-5} y1={0} x2={5} y2={0} stroke="#0369a1" strokeWidth={1.8} strokeLinecap="round" />
+        <polyline points="-2.5,-3 -5.5,0 -2.5,3" fill="none" stroke="#0369a1" strokeWidth={1.6} strokeLinecap="round" strokeLinejoin="round" />
+        <polyline points="2.5,-3 5.5,0 2.5,3" fill="none" stroke="#0369a1" strokeWidth={1.6} strokeLinecap="round" strokeLinejoin="round" />
+      </g>
+    ) : null;
+
   if (mode === 'straight') {
     const unitStep = unit === 'in' ? 64 : 25;
     const tickCount = Math.floor(900 / unitStep);
@@ -163,11 +186,11 @@ export function RulerOverlaySvg({
       <g transform={`translate(${cx}, ${cy}) rotate(${angle})`} pointerEvents="none">
         <rect
           x={-460}
-          y={-22}
+          y={-18}
           width={920}
-          height={44}
-          rx={6}
-          fill={measuringAngle ? 'rgba(219, 234, 254, 0.88)' : 'rgba(254, 243, 199, 0.82)'}
+          height={36}
+          rx={5}
+          fill={measuringAngle ? 'rgba(219, 234, 254, 0.88)' : 'rgba(254, 243, 199, 0.84)'}
           stroke={
             measuringAngle
               ? 'rgba(37, 99, 235, 0.9)'
@@ -180,17 +203,17 @@ export function RulerOverlaySvg({
         {/* Crisp Notein-style frosted edge highlight line */}
         <line
           x1={-454}
-          y1={-20}
+          y1={-16.5}
           x2={454}
-          y2={-20}
+          y2={-16.5}
           stroke="rgba(255,255,255,0.72)"
           strokeWidth="1"
         />
         <line
           x1={-454}
-          y1={20}
+          y1={16.5}
           x2={454}
-          y2={20}
+          y2={16.5}
           stroke="rgba(255,255,255,0.5)"
           strokeWidth="1"
         />
@@ -202,16 +225,16 @@ export function RulerOverlaySvg({
             <g key={i}>
               <line
                 x1={tickX}
-                y1={-22}
+                y1={-18}
                 x2={tickX}
-                y2={major ? -9 : -15}
+                y2={major ? -7 : -12}
                 stroke={measuringAngle ? 'rgba(30, 64, 175, 0.82)' : 'rgba(180, 83, 9, 0.78)'}
                 strokeWidth={major ? 1.4 : 0.9}
               />
               {!hideDigits && major && Math.abs(tickX) > 28 && (
                 <text
                   x={tickX}
-                  y={-1}
+                  y={2}
                   textAnchor="middle"
                   fill={measuringAngle ? 'rgba(30, 58, 138, 0.85)' : 'rgba(146, 64, 14, 0.85)'}
                   fontSize="8.5"
@@ -222,9 +245,9 @@ export function RulerOverlaySvg({
               )}
               <line
                 x1={tickX}
-                y1={22}
+                y1={18}
                 x2={tickX}
-                y2={major ? 12 : 16}
+                y2={major ? 9 : 13}
                 stroke={measuringAngle ? 'rgba(30, 64, 175, 0.72)' : 'rgba(180, 83, 9, 0.65)'}
                 strokeWidth={major ? 1.2 : 0.8}
               />
@@ -320,6 +343,7 @@ export function RulerOverlaySvg({
           180° PROTRACTOR · {angle}°
         </text>
         {renderRotateHandle()}
+        {renderResizeHandle()}
       </g>
     );
   }
@@ -491,6 +515,7 @@ export function RulerOverlaySvg({
         <line x1={-12} y1={0} x2={12} y2={0} stroke="rgba(217, 119, 6, 0.78)" />
         <line x1={0} y1={-10} x2={0} y2={10} stroke="rgba(217, 119, 6, 0.78)" />
         {renderRotateHandle()}
+        {renderResizeHandle()}
       </g>
     );
   }
@@ -510,8 +535,10 @@ export function RulerOverlaySvg({
             strokeDasharray={i === 0 ? undefined : '5 3'}
           />
         ))}
-        <line x1={-12} y1={0} x2={12} y2={0} stroke="rgba(217, 119, 6, 0.8)" />
-        <line x1={0} y1={-12} x2={0} y2={12} stroke="rgba(217, 119, 6, 0.8)" />
+        <circle cx={0} cy={0} r={16} fill="rgba(255,255,255,0.88)" stroke="rgba(217, 119, 6, 0.85)" strokeWidth="1.5" />
+        <line x1={-7} y1={0} x2={7} y2={0} stroke="rgba(180, 83, 9, 0.9)" strokeWidth="1.5" />
+        <line x1={0} y1={-7} x2={0} y2={7} stroke="rgba(180, 83, 9, 0.9)" strokeWidth="1.5" />
+        {renderResizeHandle()}
       </g>
     );
   }

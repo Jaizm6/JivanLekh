@@ -14,6 +14,10 @@ import { drawFreedrawBrush, get3DShapeSvgData } from '../../components/blocks/ex
 import { ExcalidrawCanvas } from '../../components/blocks/excaliself/ExcalidrawCanvas';
 import { FloatingPenBox } from '../../components/blocks/excaliself/FloatingPenBox';
 import { RulerOverlaySvg } from '../../components/blocks/excaliself/RulerOverlaySvg';
+import {
+  getRulerResizeHandleLocalPos,
+  hitTestRulerResizeHandle,
+} from '../../components/blocks/excaliself/rulerMath';
 import { computeSlashMenuPlacement } from '../mobileKeyboard';
 
 describe('Draw UX enhancements (compact dock, tape/3D shapes, ruler menu, text bar)', () => {
@@ -472,4 +476,66 @@ describe('Draw UX enhancements (compact dock, tape/3D shapes, ruler menu, text b
     Object.defineProperty(window, 'innerHeight', { configurable: true, value: origInnerH });
     Object.defineProperty(window, 'visualViewport', { configurable: true, value: origVV });
   });
+
+  it('aligns straight ruler height to math edge, exposes resize handles on scalable rulers, and guards eraser long-press double-fire', () => {
+    expect(getRulerResizeHandleLocalPos('circle_stencil', 160)).toEqual({ x: 160, y: 0 });
+    expect(getRulerResizeHandleLocalPos('ellipse_template', 100)).toEqual({ x: 0, y: 56 });
+    expect(getRulerResizeHandleLocalPos('protractor', 120)).toEqual({ x: 0, y: -120 });
+    expect(
+      hitTestRulerResizeHandle(
+        { x: 360, y: 200 },
+        { mode: 'circle_stencil', cx: 200, cy: 200, angle: 0, radius: 160 },
+        1
+      )
+    ).toBe(true);
+
+    root = createRoot(host);
+    act(() => {
+      root!.render(
+        <svg>
+          <RulerOverlaySvg mode="straight" cx={200} cy={200} angle={0} radius={160} />
+        </svg>
+      );
+    });
+    const straightRect = host.querySelector('rect') as SVGRectElement;
+    expect(straightRect.getAttribute('y')).toBe('-18');
+    expect(straightRect.getAttribute('height')).toBe('36');
+
+    act(() => {
+      root!.render(
+        <svg>
+          <RulerOverlaySvg mode="circle_stencil" cx={200} cy={200} angle={0} radius={160} />
+        </svg>
+      );
+    });
+    expect(host.querySelector('[data-testid="ruler-resize-handle"]')).not.toBeNull();
+
+    vi.useFakeTimers();
+    const onOpenToolOptions = vi.fn();
+    const prefs = createDefaultInkBoxPreferences();
+    act(() => {
+      root!.render(
+        <FloatingPenBox
+          prefs={prefs}
+          activeTool="eraser"
+          popoverOpen={false}
+          onChangePopoverOpen={vi.fn()}
+          onChangePrefs={vi.fn()}
+          onSelectPenTool={vi.fn()}
+          onOpenToolOptions={onOpenToolOptions}
+          containerRef={{ current: host }}
+        />
+      );
+    });
+    const eraserBtn = host.querySelector('[data-testid="pen-box-tool-eraser"]') as HTMLButtonElement;
+    act(() => {
+      eraserBtn.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+      vi.advanceTimersByTime(450);
+      eraserBtn.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+    });
+    expect(onOpenToolOptions).toHaveBeenCalledTimes(1);
+    expect(onOpenToolOptions).toHaveBeenCalledWith('eraser', true);
+    vi.useRealTimers();
+  });
 });
+

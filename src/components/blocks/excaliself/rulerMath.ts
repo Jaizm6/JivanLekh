@@ -1059,3 +1059,51 @@ export function hitTestRulerRotateHandle(
   return Math.hypot(pt.x - handle.x, pt.y - handle.y) <= tol;
 }
 
+/**
+ * Local-space coordinates for the single-finger drag resize handle on scalable rulers.
+ */
+export function getRulerResizeHandleLocalPos(
+  mode: RulerToolKind,
+  radius: number
+): LocalPoint | null {
+  switch (mode) {
+    case 'circle_stencil':
+      return { x: radius, y: 0 };
+    case 'ellipse_template':
+      return { x: 0, y: Math.max(8, Math.round(radius * 0.56)) };
+    case 'protractor':
+      return { x: 0, y: -radius };
+    default:
+      return null;
+  }
+}
+
+export function getRulerResizeHandlePos(cfg: {
+  mode: RulerToolKind;
+  cx: number;
+  cy: number;
+  angle: number;
+  radius: number;
+}): { x: number; y: number } | null {
+  const local = getRulerResizeHandleLocalPos(cfg.mode, cfg.radius);
+  if (!local) return null;
+  const rad = (cfg.angle * Math.PI) / 180;
+  return toWorld(local.x, local.y, cfg.cx, cfg.cy, rad, false);
+}
+
+export function hitTestRulerResizeHandle(
+  pt: { x: number; y: number },
+  cfg: {
+    mode: RulerToolKind;
+    cx: number;
+    cy: number;
+    angle: number;
+    radius: number;
+  },
+  zoom = 1
+): boolean {
+  const handle = getRulerResizeHandlePos(cfg);
+  if (!handle) return false;
+  const tol = 24 / Math.max(0.25, zoom);
+  return Math.hypot(pt.x - handle.x, pt.y - handle.y) <= tol;
+}

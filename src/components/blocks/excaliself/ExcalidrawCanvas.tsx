@@ -181,6 +181,7 @@ import {
   RULER_PRESETS,
   beginRulerStroke,
   hitTestRulerBody,
+  hitTestRulerResizeHandle,
   hitTestRulerRotateHandle,
   isRotatableRuler,
   isScalableRuler,
@@ -493,6 +494,16 @@ function getElementBounds(el: ExcaliElement): BoundsBox {
   const w = Math.max(8, x2 - x1);
   const h = Math.max(8, y2 - y1);
   return { minX: x1, minY: y1, maxX: x1 + w, maxY: y1 + h, w, h };
+}
+
+function getEffectiveRulerDrawPadding(
+  kind: string | undefined,
+  strokeWidth: number
+): number {
+  if (kind === 'frame') return 0.75;
+  if (kind === 'highlighter') return Math.max(12, strokeWidth * 4) / 2;
+  if (kind === 'tape') return Math.max(8, Math.min(64, Math.round(strokeWidth * 2.95))) / 2;
+  return Math.max(0.75, strokeWidth / 2);
 }
 
 function getUnionBounds(els: ExcaliElement[]): BoundsBox | null {
@@ -1390,8 +1401,10 @@ export function ExcalidrawCanvas({
     startMidClientX: number;
     startMidClientY: number;
     startAngleRad: number;
+    startDist: number;
     origPos: { x: number; y: number };
     origAngle: number;
+    origRadius: number;
   } | null>(null);
   const rulerHoldTimerRef = useRef<number | null>(null);
   const rulerPendingHoldRef = useRef<{ startClientX: number; startClientY: number } | null>(null);
@@ -3598,9 +3611,15 @@ export function ExcalidrawCanvas({
         startAngleRad: number;
         origAngle: number;
       }
+    | {
+        mode: 'resize_ruler';
+        center: { x: number; y: number };
+        rulerKind: RulerToolKind;
+      }
   >(null);
 
   const trySnapCurrentStrokeToShape = useCallback(() => {
+    if (rulerMode !== 'off') return;
     const inter = interactionRef.current;
     if (
       !inter ||
@@ -3673,6 +3692,7 @@ export function ExcalidrawCanvas({
     eraseTapeOnly,
     commitElements,
     showToast,
+    rulerMode,
   ]);
 
   const activateRulerMode = useCallback(
@@ -3794,8 +3814,10 @@ export function ExcalidrawCanvas({
               startMidClientX: midX,
               startMidClientY: midY,
               startAngleRad: Math.atan2(pts2[1].y - pts2[0].y, pts2[1].x - pts2[0].x),
+              startDist: Math.max(20, dist),
               origPos: { ...rCenter },
               origAngle: rulerAngle,
+              origRadius: rulerRadius,
             };
             try {
               (e.currentTarget as HTMLCanvasElement).setPointerCapture(e.pointerId);
@@ -3921,6 +3943,65 @@ export function ExcalidrawCanvas({
       (e.currentTarget as HTMLCanvasElement).setPointerCapture(e.pointerId);
     } catch {
       // ignore synthetic events
+    }
+
+    // Single-finger direct manipulation on visible ruler works regardless of active tool (including Select & Hand)
+    if (rulerMode !== 'off' && !rulerHidden && !effectiveReadOnly && !spacePanning && e.button !== 1) {
+      const rCenterPre = rulerPos ?? getViewportCenterWorld();
+      const vpZoomPre = Math.max(0.25, sceneRef.current.viewport.zoom);
+      const rCfgPre = {
+        mode: rulerMode,
+        cx: rCenterPre.x,
+        cy: rCenterPre.y,
+        angle: rulerAngle,
+        radius: rulerRadius,
+        round: false,
+        padding: 0,
+      };
+      if (isRotatableRuler(rulerMode) && hitTestRulerRotateHandle(pt, rCfgPre, vpZoomPre)) {
+        clearRulerHoldTimer();
+        rulerStrokeLockRef.current = null;
+        clearShapeHoldTimer();
+        clearLiveStrokeOverlay();
+        setIsActivelyDrawing(false);
+        interactionRef.current = {
+          mode: 'rotate_ruler',
+          center: { ...rCenterPre },
+          startAngleRad: Math.atan2(pt.y - rCenterPre.y, pt.x - rCenterPre.x),
+          origAngle: rulerAngle,
+        };
+        return;
+      }
+      if (isScalableRuler(rulerMode) && hitTestRulerResizeHandle(pt, rCfgPre, vpZoomPre)) {
+        clearRulerHoldTimer();
+        rulerStrokeLockRef.current = null;
+        clearShapeHoldTimer();
+        clearLiveStrokeOverlay();
+        setIsActivelyDrawing(false);
+        interactionRef.current = {
+          mode: 'resize_ruler',
+          center: { ...rCenterPre },
+          rulerKind: rulerMode,
+        };
+        return;
+      }
+      const dragMarginPre =
+        SELECT_TOOLS.has(activeTool) || activeTool === 'hand' ? 10 / vpZoomPre : 0;
+      if (hitTestRulerBody(pt, rCfgPre, dragMarginPre)) {
+        clearRulerHoldTimer();
+        rulerStrokeLockRef.current = null;
+        clearShapeHoldTimer();
+        clearLiveStrokeOverlay();
+        setIsActivelyDrawing(false);
+        interactionRef.current = {
+          mode: 'drag_ruler',
+          startWorld: { ...pt },
+          startClientX: e.clientX,
+          startClientY: e.clientY,
+          origPos: { ...rCenterPre },
+        };
+        return;
+      }
     }
 
     if (activeTool === 'hand') {
@@ -4757,12 +4838,6 @@ export function ExcalidrawCanvas({
       : undefined;
 
     const rCenter = rulerPos ?? getViewportCenterWorld();
-    const activeDrawWidth =
-      activeTool === 'frame'
-        ? 1.5
-        : activeTool === 'tape'
-          ? Math.max(4, styleDefaults.strokeWidth)
-          : styleDefaults.strokeWidth;
     const rCfg = {
       mode: rulerMode,
       cx: rCenter.x,
@@ -4770,45 +4845,8 @@ export function ExcalidrawCanvas({
       angle: rulerAngle,
       radius: rulerRadius,
       round: false,
-      padding: Math.max(0.75, activeDrawWidth / 2),
+      padding: getEffectiveRulerDrawPadding(activeTool, styleDefaults.strokeWidth),
     };
-
-    // HOTFIX INK-4.4: Drag starting on ruler ROTATE HANDLE immediately rotates;
-    // drag starting INSIDE the ruler body immediately moves it and NEVER draws.
-    if (rulerMode !== 'off') {
-      if (
-        isRotatableRuler(rulerMode) &&
-        hitTestRulerRotateHandle(pt, rCfg, sceneRef.current.viewport.zoom)
-      ) {
-        clearRulerHoldTimer();
-        rulerStrokeLockRef.current = null;
-        clearShapeHoldTimer();
-        clearLiveStrokeOverlay();
-        setIsActivelyDrawing(false);
-        interactionRef.current = {
-          mode: 'rotate_ruler',
-          center: { ...rCenter },
-          startAngleRad: Math.atan2(pt.y - rCenter.y, pt.x - rCenter.x),
-          origAngle: rulerAngle,
-        };
-        return;
-      }
-      if (hitTestRulerBody(pt, rCfg, 0)) {
-        clearRulerHoldTimer();
-        rulerStrokeLockRef.current = null;
-        clearShapeHoldTimer();
-        clearLiveStrokeOverlay();
-        setIsActivelyDrawing(false);
-        interactionRef.current = {
-          mode: 'drag_ruler',
-          startWorld: { ...pt },
-          startClientX: e.clientX,
-          startClientY: e.clientY,
-          origPos: { ...rCenter },
-        };
-        return;
-      }
-    }
 
     const usesRulerSnap =
       rulerMode !== 'off' && activeTool !== 'frame';
@@ -4924,7 +4962,7 @@ export function ExcalidrawCanvas({
     renderLiveStrokeOverlay();
     setIsActivelyDrawing(true);
     interactionRef.current = { mode: 'draw', startWorld: { x: sx, y: sy }, element: created };
-    if (isBrush && (shapeRecognition || holdToErase) && activeTool !== 'tape') {
+    if (isBrush && rulerMode === 'off' && (shapeRecognition || holdToErase) && activeTool !== 'tape') {
       clearShapeHoldTimer();
       shapeHoldTimerRef.current = window.setTimeout(trySnapCurrentStrokeToShape, 520);
     }
@@ -4960,6 +4998,11 @@ export function ExcalidrawCanvas({
           const snapTargets = [0, 30, 45, 60, 90, 120, 135, 150, 180, 210, 225, 240, 270, 300, 315, 330, 360];
           const near = snapTargets.find((t) => Math.abs(rawDeg - t) <= 2.2);
           setRulerAngle(near !== undefined ? near % 360 : Math.round(rawDeg));
+        }
+        if (isScalableRuler(rulerMode) && rp.startDist >= 20) {
+          const curDist = Math.hypot(pts2[1].x - pts2[0].x, pts2[1].y - pts2[0].y);
+          const scaledR = Math.round(rp.origRadius * (curDist / rp.startDist));
+          setRulerRadius(Math.max(40, Math.min(340, scaledR)));
         }
         return;
       }
@@ -5011,7 +5054,7 @@ export function ExcalidrawCanvas({
                     : 1)) /
                   (2 * Math.max(0.25, liveViewportRef.current.zoom))
               )
-            : Math.max(0.75, styleDefaults.strokeWidth / 2);
+            : getEffectiveRulerDrawPadding(tool, styleDefaults.strokeWidth);
         const rCfgTip = {
           mode: rulerMode,
           cx: rCenter.x,
@@ -5095,6 +5138,13 @@ export function ExcalidrawCanvas({
       const snapTargets = [0, 30, 45, 60, 90, 120, 135, 150, 180, 210, 225, 240, 270, 300, 315, 330, 360];
       const near = snapTargets.find((t) => Math.abs(rawDeg - t) <= 2.2);
       setRulerAngle(near !== undefined ? near % 360 : Math.round(rawDeg));
+      return;
+    }
+
+    if (inter.mode === 'resize_ruler') {
+      const dist = Math.hypot(pt.x - inter.center.x, pt.y - inter.center.y);
+      const nextR = inter.rulerKind === 'ellipse_template' ? Math.round(dist / 0.56) : Math.round(dist);
+      setRulerRadius(Math.max(40, Math.min(340, nextR)));
       return;
     }
 
@@ -5508,7 +5558,7 @@ export function ExcalidrawCanvas({
                   angle: rulerAngle,
                   radius: rulerRadius,
                   round: false,
-                  padding: Math.max(0.75, (el.strokeWidth || 2) / 2),
+                  padding: getEffectiveRulerDrawPadding(el.brushKind, el.strokeWidth || 2),
                 };
               })()
             : null;
@@ -5547,7 +5597,7 @@ export function ExcalidrawCanvas({
           inter.element = updated;
           draftElementRef.current = updated;
           scheduleLiveStrokeOverlay();
-          if ((shapeRecognition || holdToErase) && el.brushKind !== 'tape' && el.brushKind !== 'eraser_paint') {
+          if (rulerMode === 'off' && (shapeRecognition || holdToErase) && el.brushKind !== 'tape' && el.brushKind !== 'eraser_paint') {
             clearShapeHoldTimer();
             shapeHoldTimerRef.current = window.setTimeout(trySnapCurrentStrokeToShape, 520);
           }
@@ -5711,7 +5761,7 @@ export function ExcalidrawCanvas({
     const inter = interactionRef.current;
     interactionRef.current = null;
     setIsActivelyDrawing(false);
-    if (!inter || inter.mode === 'drag_ruler' || inter.mode === 'rotate_ruler') return;
+    if (!inter || inter.mode === 'drag_ruler' || inter.mode === 'rotate_ruler' || inter.mode === 'resize_ruler') return;
 
     if (inter.mode === 'pan') {
       panActiveRef.current = false;
@@ -9066,7 +9116,7 @@ export function ExcalidrawCanvas({
             data-excalidraw="true"
             data-no-drawer-swipe="true"
             data-testid="ruler-control-bar"
-            className="absolute left-1/2 -translate-x-1/2 z-20 px-1.5 py-1 rounded-full border border-amber-300/90 dark:border-amber-700/90 bg-white/95 dark:bg-slate-900/95 shadow-lg flex items-center gap-1 max-w-[calc(100%-1rem)] overflow-x-auto no-scrollbar"
+            className="absolute left-1/2 -translate-x-1/2 z-20 px-1 py-0.5 rounded-full border border-amber-300/90 dark:border-amber-700/90 bg-white/95 dark:bg-slate-900/95 shadow-lg flex items-center gap-0.5 sm:gap-1 max-w-[calc(100%-0.5rem)] overflow-x-auto no-scrollbar"
             style={{ top: penBoxPrefs.toolbarMinimized ? '3.55rem' : '3.85rem' }}
           >
             {RULER_PRESETS.filter((p) => p.id !== 'off').map((preset) => {
@@ -9077,7 +9127,7 @@ export function ExcalidrawCanvas({
                   type="button"
                   onClick={() => activateRulerMode(preset.id)}
                   title={preset.label}
-                  className={`min-h-[36px] px-2 rounded-full text-[10px] font-bold inline-flex items-center gap-1 shrink-0 transition-colors ${
+                  className={`min-h-[32px] sm:min-h-[36px] px-1.5 sm:px-2 rounded-full text-[10px] font-bold inline-flex items-center gap-1 shrink-0 transition-colors ${
                     active
                       ? 'bg-amber-500 text-white'
                       : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-amber-50 dark:hover:bg-amber-950/40'
@@ -9094,7 +9144,7 @@ export function ExcalidrawCanvas({
                 <button
                   type="button"
                   onClick={() => setRulerAngle((a) => (a - 15 + 360) % 360)}
-                  className="min-w-[36px] min-h-[36px] px-1.5 rounded-full bg-slate-100 dark:bg-slate-800 text-[10px] font-bold text-slate-700 dark:text-slate-200 shrink-0"
+                  className="min-w-[30px] sm:min-w-[36px] min-h-[32px] sm:min-h-[36px] px-1 rounded-full bg-slate-100 dark:bg-slate-800 text-[10px] font-bold text-slate-700 dark:text-slate-200 shrink-0"
                   title="Rotate ruler -15°"
                 >
                   -15°
@@ -9105,7 +9155,7 @@ export function ExcalidrawCanvas({
                 <button
                   type="button"
                   onClick={() => setRulerAngle((a) => (a + 15) % 360)}
-                  className="min-w-[36px] min-h-[36px] px-1.5 rounded-full bg-slate-100 dark:bg-slate-800 text-[10px] font-bold text-slate-700 dark:text-slate-200 shrink-0"
+                  className="min-w-[30px] sm:min-w-[36px] min-h-[32px] sm:min-h-[36px] px-1 rounded-full bg-slate-100 dark:bg-slate-800 text-[10px] font-bold text-slate-700 dark:text-slate-200 shrink-0"
                   title="Rotate ruler +15°"
                 >
                   +15°
@@ -9117,19 +9167,21 @@ export function ExcalidrawCanvas({
                 <span className="w-px h-4 bg-slate-200 dark:bg-slate-700 shrink-0" />
                 <button
                   type="button"
-                  onClick={() => setRulerRadius((r) => Math.max(50, r - 20))}
-                  className="min-w-[36px] min-h-[36px] px-1.5 rounded-full bg-slate-100 dark:bg-slate-800 text-[11px] font-bold shrink-0"
+                  aria-label="Smaller radius"
+                  onClick={() => setRulerRadius((r) => Math.max(40, r - 20))}
+                  className="min-w-[28px] sm:min-w-[34px] min-h-[32px] sm:min-h-[36px] px-1 rounded-full bg-slate-100 dark:bg-slate-800 text-[11px] font-bold shrink-0"
                   title="Smaller radius"
                 >
                   −R
                 </button>
-                <span className="text-[10px] font-mono font-bold text-amber-700 dark:text-amber-300 tabular-nums shrink-0">
+                <span className="text-[10px] font-mono font-bold text-amber-700 dark:text-amber-300 tabular-nums shrink-0 px-0.5">
                   {rulerRadius}
                 </span>
                 <button
                   type="button"
-                  onClick={() => setRulerRadius((r) => Math.min(320, r + 20))}
-                  className="min-w-[36px] min-h-[36px] px-1.5 rounded-full bg-slate-100 dark:bg-slate-800 text-[11px] font-bold shrink-0"
+                  aria-label="Larger radius"
+                  onClick={() => setRulerRadius((r) => Math.min(340, r + 20))}
+                  className="min-w-[28px] sm:min-w-[34px] min-h-[32px] sm:min-h-[36px] px-1 rounded-full bg-slate-100 dark:bg-slate-800 text-[11px] font-bold shrink-0"
                   title="Larger radius"
                 >
                   +R
@@ -9139,7 +9191,7 @@ export function ExcalidrawCanvas({
             <button
               type="button"
               onClick={() => setRulerPos(getViewportCenterWorld())}
-              className="min-h-[36px] px-2 rounded-full bg-slate-100 dark:bg-slate-800 text-[10px] font-semibold text-slate-700 dark:text-slate-200 shrink-0"
+              className="min-h-[32px] sm:min-h-[36px] px-1.5 sm:px-2 rounded-full bg-slate-100 dark:bg-slate-800 text-[10px] font-semibold text-slate-700 dark:text-slate-200 shrink-0"
               title="Move ruler to screen center"
             >
               Center
@@ -9148,7 +9200,7 @@ export function ExcalidrawCanvas({
               type="button"
               onClick={() => setRulerMode('off')}
               aria-label="Hide ruler"
-              className="min-w-[36px] min-h-[36px] rounded-full bg-rose-50 dark:bg-rose-950/50 text-rose-600 dark:text-rose-400 flex items-center justify-center shrink-0"
+              className="min-w-[30px] sm:min-w-[36px] min-h-[32px] sm:min-h-[36px] rounded-full bg-rose-50 dark:bg-rose-950/50 text-rose-600 dark:text-rose-400 flex items-center justify-center shrink-0"
             >
               <X className="w-3.5 h-3.5" />
             </button>
@@ -14169,13 +14221,13 @@ export function ExcalidrawCanvas({
             onChangePopoverOpen={setPenBoxPopoverOpen}
             onChangePrefs={handleUpdatePenBoxPrefs}
             onSelectPenTool={handleSelectPenBoxTool}
-            onOpenToolOptions={(toolId) => {
+            onOpenToolOptions={(toolId, openOnly) => {
               setPenBoxPopoverOpen(false);
               if (toolId === 'eraser') {
                 setConfirmClearAll(false);
-                setOpenMenu((cur) => (cur === 'eraser' ? null : 'eraser'));
+                setOpenMenu((cur) => (openOnly ? 'eraser' : cur === 'eraser' ? null : 'eraser'));
               } else {
-                setOpenMenu((cur) => (cur === 'selection' ? null : 'selection'));
+                setOpenMenu((cur) => (openOnly ? 'selection' : cur === 'selection' ? null : 'selection'));
               }
             }}
             containerRef={wrapperRef}
