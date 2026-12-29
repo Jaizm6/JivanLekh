@@ -227,7 +227,15 @@ import {
   computeLocalDateKey,
   createJournalNoteItem,
 } from './lib/journalModel';
-import { getCachedMetadataIndex } from './lib/metadataIndex';
+import {
+  getCachedMetadataIndex,
+  upsertNoteInMetadataIndex,
+  type MetadataIndex,
+} from './lib/metadataIndex';
+import {
+  getTypingPauseProfile,
+  scheduleIdleSlice,
+} from './lib/mobileSpeedProfile';
 import { createIncrementalSearchIndex } from './lib/journalSearch';
 import {
   applyThemePaletteToDocument,
@@ -908,6 +916,8 @@ function AppWorkspace({
   const prevNotesRef = useRef<NoteItem[]>([]);
   const indexedNotesRef = useRef<NoteItem[]>([]);
   const indexPauseTimerRef = useRef<number | null>(null);
+  const prevMetaIndexRef = useRef<MetadataIndex | null>(null);
+  const prevMetaNotesRef = useRef<NoteItem[]>([]);
   const [indexRevision, setIndexRevision] = useState(0);
   const [isSecondaryTabOpen, setIsSecondaryTabOpen] = useState(
     () =>
@@ -2941,24 +2951,60 @@ function AppWorkspace({
     if (indexPauseTimerRef.current !== null) {
       window.clearTimeout(indexPauseTimerRef.current);
     }
+    const pauseProfile = getTypingPauseProfile();
+    let cancelIdle: (() => void) | null = null;
     indexPauseTimerRef.current = window.setTimeout(() => {
       indexPauseTimerRef.current = null;
-      indexedNotesRef.current = activeNotes;
-      setIndexRevision((r) => r + 1);
-    }, 600);
+      cancelIdle = scheduleIdleSlice(() => {
+        beginPerfContext('typing-debounced-work', 'render', 1200);
+        indexedNotesRef.current = activeNotes;
+        setIndexRevision((r) => r + 1);
+      }, pauseProfile.idleTimeoutMs);
+    }, pauseProfile.pauseMs);
     return () => {
       if (indexPauseTimerRef.current !== null) {
         window.clearTimeout(indexPauseTimerRef.current);
         indexPauseTimerRef.current = null;
       }
+      cancelIdle?.();
     };
   }, [activeNotes, effectiveIndexedNotes, bulkEditPauseTick]);
 
   // Minimal in-memory metadata index (never reads journal bodies for dots or Journal list)
-  const metadataIndex = useMemo(
-    () => getCachedMetadataIndex(effectiveIndexedNotes),
-    [effectiveIndexedNotes]
-  );
+  const metadataIndex = useMemo(() => {
+    const prevIdx = prevMetaIndexRef.current;
+    const prevNotes = prevMetaNotesRef.current;
+    let nextIdx: MetadataIndex;
+    if (prevIdx && prevNotes.length === effectiveIndexedNotes.length) {
+      let changedCount = 0;
+      let changedPos = -1;
+      for (let i = 0; i < effectiveIndexedNotes.length; i += 1) {
+        if (prevNotes[i] !== effectiveIndexedNotes[i]) {
+          changedCount += 1;
+          changedPos = i;
+          if (changedCount > 1) break;
+        }
+      }
+      if (changedCount === 0) {
+        nextIdx = prevIdx;
+      } else if (
+        changedCount === 1 &&
+        prevNotes[changedPos].id === effectiveIndexedNotes[changedPos].id
+      ) {
+        nextIdx = upsertNoteInMetadataIndex(
+          prevIdx,
+          effectiveIndexedNotes[changedPos]
+        );
+      } else {
+        nextIdx = getCachedMetadataIndex(effectiveIndexedNotes);
+      }
+    } else {
+      nextIdx = getCachedMetadataIndex(effectiveIndexedNotes);
+    }
+    prevMetaIndexRef.current = nextIdx;
+    prevMetaNotesRef.current = effectiveIndexedNotes;
+    return nextIdx;
+  }, [effectiveIndexedNotes]);
 
   // Incremental search index covering normal notes + journal entries
   useMemo(() => {
@@ -5543,6 +5589,10 @@ function AppWorkspace({
                 setAppLocked(true);
               }}
               onFlushWorkspaceSave={flushPendingWorkspaceSave}
+              onOptimizeWorkspaceMedia={(nextWs) => {
+                setWorkspace(nextWs);
+                flushPendingWorkspaceSave();
+              }}
               activeSubSection={settingsSubSection}
               onChangeSubSection={setSettingsSubSection}
               isSyncLockFree={() => !syncLockRef.current}
@@ -5995,6 +6045,32 @@ function AppWorkspace({
                     onAddAttachmentMeta={handleAddAttachmentMeta}
                     onSaveCanvasAttachment={handleRegisterCanvasAttachment}
                     onRemoveAttachmentMeta={handleRemoveAttachmentMeta}
+                    onScanNoteCompression={async (targetNoteId, preset) => {
+                      const { scanWorkspaceOptimizableMedia } = await import(
+                        './lib/imageOptimizer'
+                      );
+                      return scanWorkspaceOptimizableMedia(workspace, {
+                        preset,
+                        noteIds: [targetNoteId],
+                      });
+                    }}
+                    onCompressNote={async (targetNoteId, preset) => {
+                      const { optimizeWorkspaceMedia } = await import('./lib/imageOptimizer');
+                      const res = await optimizeWorkspaceMedia(workspace, {
+                        preset,
+                        noteIds: [targetNoteId],
+                      });
+                      setWorkspace(res.workspace);
+                      flushPendingWorkspaceSave();
+                      return {
+                        beforeBytes: res.beforeBytes,
+                        afterBytes: res.afterBytes,
+                        optimizedImages: res.optimizedImages,
+                        offloadedInlineImages: res.offloadedInlineImages,
+                        simplifiedPoints: res.simplifiedPoints,
+                        skippedItems: res.skippedItems,
+                      };
+                    }}
                     desktopHeaderPortalEl={
                       isNotesView && !focusMode ? editorHeaderSlotEl : null
                     }

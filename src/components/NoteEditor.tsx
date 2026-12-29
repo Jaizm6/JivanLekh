@@ -1,4 +1,4 @@
-import React, { Suspense, lazy, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, startTransition, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   AlignCenter,
@@ -109,6 +109,21 @@ import {
   resolveNoteDateKey,
   resolveNoteTimeHHmm,
 } from '../lib/journalModel';
+import { beginPerfContext, recordPasteEvent } from '../lib/appLog';
+import {
+  countTextLines,
+  detectInputJump,
+  estimateUtf8Bytes,
+  extractBeforeInputPayload,
+  shouldInterceptBeforeInput,
+} from '../lib/pasteIntercept';
+import {
+  countLinesFast,
+  countWordsFast,
+  getTypingPauseProfile,
+  scheduleIdleSlice,
+  stripHeavyBlockPayloadsFast,
+} from '../lib/mobileSpeedProfile';
 import {
   BULLET_LIST_STYLES,
   type BlockType,
@@ -152,6 +167,7 @@ import {
   formatDateWithWeekday,
   formatTime,
 } from '../lib/dateFormat';
+import { computeNoteSizeBreakdown, formatNoteBytes } from '../lib/noteSize';
 import type { BlockEditorHandle, MarkdownChangeMeta } from './BlockEditor';
 import {
   HISTORY_TYPING_IDLE_MS,
@@ -343,6 +359,35 @@ interface Props {
     nonce: number;
   } | null;
   onConsumePendingFocusBlockLink?: () => void;
+  onScanNoteCompression?: (
+    noteId: string,
+    preset: 'lossless' | 'balanced' | 'smallest'
+  ) =>
+    | {
+        beforeBytes: number;
+        estimatedAfterBytes: number;
+        imageCount: number;
+        inlineImageCount: number;
+        removableStrokePoints: number;
+      }
+    | Promise<{
+        beforeBytes: number;
+        estimatedAfterBytes: number;
+        imageCount: number;
+        inlineImageCount: number;
+        removableStrokePoints: number;
+      }>;
+  onCompressNote?: (
+    noteId: string,
+    preset: 'lossless' | 'balanced' | 'smallest'
+  ) => Promise<{
+    beforeBytes: number;
+    afterBytes: number;
+    optimizedImages: number;
+    offloadedInlineImages: number;
+    simplifiedPoints: number;
+    skippedItems: number;
+  }>;
 }
 
 interface TocHeading {
@@ -601,7 +646,19 @@ export const NoteEditor = React.memo(function NoteEditor({
   onSaveJivanosOrigin,
   pendingFocusBlockLink = null,
   onConsumePendingFocusBlockLink,
+  onScanNoteCompression,
+  onCompressNote,
 }: Props) {
+  const [noteCompressOpen, setNoteCompressOpen] = useState(false);
+  const [noteCompressPreset, setNoteCompressPreset] = useState<'lossless' | 'balanced' | 'smallest'>('balanced');
+  const [noteCompressRunning, setNoteCompressRunning] = useState(false);
+  const [noteCompressScan, setNoteCompressScan] = useState<{
+    beforeBytes: number;
+    estimatedAfterBytes: number;
+    imageCount: number;
+    inlineImageCount: number;
+    removableStrokePoints: number;
+  } | null>(null);
   const [isDesktopViewport, setIsDesktopViewport] = useState(() =>
     typeof window !== 'undefined'
       ? window.matchMedia('(min-width: 768px)').matches
@@ -959,11 +1016,19 @@ export const NoteEditor = React.memo(function NoteEditor({
       setIdleScanBody(activeBody);
       return;
     }
+    const pauseProfile = getTypingPauseProfile();
+    let cancelIdle: (() => void) | null = null;
     const timer = window.setTimeout(() => {
-      setIdleScanBody(activeBody);
-    }, 600);
+      cancelIdle = scheduleIdleSlice(() => {
+        beginPerfContext('typing-debounced-work', 'render', 1200);
+        startTransition(() => {
+          setIdleScanBody(activeBody);
+        });
+      }, pauseProfile.idleTimeoutMs);
+    }, pauseProfile.pauseMs);
     return () => {
       window.clearTimeout(timer);
+      cancelIdle?.();
     };
   }, [note?.id, activeBody, bulkPauseTick]);
 
@@ -1018,23 +1083,7 @@ export const NoteEditor = React.memo(function NoteEditor({
   const plainBody = useMemo(
     () =>
       stripLinkMarkers(
-        stripInlineFormatting(
-          scanBody
-            .replace(/:::sketch\b[\s\S]*?:::/gi, ' ')
-            .replace(/:::voice\b[\s\S]*?:::/gi, ' ')
-            .replace(/:::video\b[\s\S]*?:::/gi, ' ')
-            .replace(/:::mindmap\b[\s\S]*?:::/gi, ' ')
-            .replace(/:::chart\b[\s\S]*?:::/gi, ' ')
-            .replace(/:::include\b[\s\S]*?:::/gi, ' ')
-            .replace(/:::tabs\b[\s\S]*?:::/gi, ' ')
-            .replace(/:::canvas\b[\s\S]*?:::/gi, ' ')
-            .replace(/:::network\b[\s\S]*?:::/gi, ' ')
-            .replace(/:::toc\b[\s\S]*?:::/gi, ' ')
-            .replace(/:::bookmark\b[\s\S]*?:::/gi, ' ')
-            .replace(/:::embed\b[\s\S]*?:::/gi, ' ')
-            .replace(/:::mermaid\b[\s\S]*?:::/gi, ' ')
-            .replace(/:::pdf\b[\s\S]*?:::/gi, ' ')
-        )
+        stripInlineFormatting(stripHeavyBlockPayloadsFast(scanBody))
       ),
     [scanBody]
   );
@@ -1042,6 +1091,9 @@ export const NoteEditor = React.memo(function NoteEditor({
   // Search- & Highlight-Aware Scrollbar Minimap ticks
   const minimapTicks = useMemo(() => {
     if (!scanBody) return [];
+    if (scanBody.length > LARGE_NOTE_SCAN_THRESHOLD && !showFindBar && !showToc) {
+      return [];
+    }
     const lines = scanBody.split('\n');
     const total = Math.max(1, lines.length);
     const ticks: Array<{
@@ -1109,6 +1161,18 @@ export const NoteEditor = React.memo(function NoteEditor({
   const rawLastInputAtRef = useRef<number | null>(null);
   const rawLastCommittedInputAtRef = useRef<number | null>(null);
   const rawHadIdleGap800Ref = useRef<boolean>(false);
+  const rawIsComposingRef = useRef<boolean>(false);
+  const rawCompStartTextRef = useRef<string>('');
+  const rawBeforeInputRef = useRef<{
+    inputType: string;
+    source: string;
+    cancelled: boolean;
+    preText: string;
+    ts: number;
+  } | null>(null);
+  const routeRawPasteRef = useRef<
+    (plain: string, html: string, source: string, start?: number, end?: number) => void
+  >(() => {});
 
   const syncHistoryUi = useCallback((targetNoteId: string | null | undefined) => {
     const avail = getHistoryAvailability(historyStoreRef.current, targetNoteId);
@@ -1215,6 +1279,121 @@ export const NoteEditor = React.memo(function NoteEditor({
     },
     [flushRawMarkdownPending]
   );
+
+  const commitRawPastePayload = useCallback(
+    (
+      plain: string,
+      html: string,
+      source: string,
+      start?: number,
+      end?: number
+    ) => {
+      const targetId = rawNoteIdRef.current ?? noteRef.current?.id;
+      if (!targetId || (!plain && !html)) return;
+      beginPerfContext('paste', 'parse', 3000);
+      const cur = rawDraftRef.current;
+      const s = typeof start === 'number' ? start : cur.length;
+      const e = typeof end === 'number' ? end : s;
+      const normalized = (plain || '').replace(/\r\n?/g, '\n');
+      const sizeBytes = estimateUtf8Bytes(normalized) + estimateUtf8Bytes(html);
+      const lineCount = countTextLines(normalized || html);
+
+      if (rawDebounceTimerRef.current !== null) {
+        window.clearTimeout(rawDebounceTimerRef.current);
+        rawDebounceTimerRef.current = null;
+      }
+      rawDirtyRef.current = false;
+      rawHadIdleGap800Ref.current = false;
+
+      const applySingleUndoRaw = (insertedText: string) => {
+        const nextVal = cur.slice(0, s) + insertedText + cur.slice(e);
+        rawDraftRef.current = nextVal;
+        setRawDraft(nextVal);
+        const now = Date.now();
+        rawLastInputAtRef.current = now;
+        rawLastCommittedInputAtRef.current = now;
+        beginPerfContext('paste', 'render', 2000);
+        commitBodyChangeForNote(targetId, nextVal, true, {
+          structural: true,
+          lastInputAt: now,
+          hadIdleGap800: true,
+        });
+      };
+
+      if (normalized) {
+        applySingleUndoRaw(normalized);
+      }
+
+      if (sizeBytes > 20 * 1024 && normalized && !html) {
+        void import('../lib/pasteWorkerClient')
+          .then((mod) =>
+            mod.stageClipboardPasteInWorker(
+              { plain: normalized, html: '' },
+              { signal: { cancelled: false } }
+            )
+          )
+          .then((res) => {
+            if (!res) return;
+            recordPasteEvent({
+              formats: res.stats.formats,
+              sizeBytes: res.stats.sizeBytes || sizeBytes,
+              lineCounts: { ...res.stats.lineCounts },
+              blocksCreated: res.stats.blocksCreated,
+              parseMs: res.stats.parseMs,
+              source,
+            });
+          })
+          .catch(() => {
+            recordPasteEvent({
+              formats: ['text/plain'],
+              sizeBytes,
+              lineCounts: { total: lineCount },
+              blocksCreated: Math.max(1, lineCount),
+              parseMs: 0,
+              source,
+            });
+          });
+      } else if (html || sizeBytes > 2048 || lineCount > 20) {
+        void import('../lib/pastePipeline')
+          .then((mod) => {
+            const res = mod.parseClipboardPayload({ plain: normalized, html });
+            if (!normalized && res.blocks.length > 0) {
+              applySingleUndoRaw(res.blocks.map((b) => b.text).join('\n'));
+            }
+            recordPasteEvent({
+              formats: res.stats.formats,
+              sizeBytes: res.stats.sizeBytes || sizeBytes,
+              lineCounts: { ...res.stats.lineCounts },
+              blocksCreated: res.stats.blocksCreated,
+              parseMs: res.stats.parseMs,
+              source,
+            });
+          })
+          .catch(() => {
+            recordPasteEvent({
+              formats: html ? ['text/plain', 'text/html'] : ['text/plain'],
+              sizeBytes,
+              lineCounts: { total: lineCount },
+              blocksCreated: Math.max(1, lineCount),
+              parseMs: 0,
+              source,
+            });
+          });
+      } else {
+        recordPasteEvent({
+          formats: ['text/plain'],
+          sizeBytes,
+          lineCounts: { total: lineCount || 1 },
+          blocksCreated: 1,
+          parseMs: 0,
+          source,
+        });
+      }
+    },
+    [commitBodyChangeForNote]
+  );
+
+  routeRawPasteRef.current = commitRawPastePayload;
 
   const commitBodyChange = useCallback(
     (
@@ -1415,6 +1594,42 @@ export const NoteEditor = React.memo(function NoteEditor({
         : Boolean(manualReadOnlyIds[note.id]))
     : true;
   const canSendToJivanos = Boolean(note && !isLockedHidden && !note.deletedAt);
+
+  useEffect(() => {
+    const el = rawTextareaRef.current;
+    if (!el || isReadOnly) return;
+    const onNativeBeforeInput = (ev: Event) => {
+      const inputEv = ev as InputEvent;
+      const inputType = typeof inputEv.inputType === 'string' ? inputEv.inputType : '';
+      const isComposing = Boolean(rawIsComposingRef.current || inputEv.isComposing);
+      const payload = extractBeforeInputPayload(inputEv);
+      const decision = shouldInterceptBeforeInput({
+        inputType,
+        plain: payload.plain,
+        html: payload.html,
+        isComposing,
+      });
+      rawBeforeInputRef.current = {
+        inputType,
+        source: decision.source,
+        cancelled: false,
+        preText: rawDraftRef.current,
+        ts: Date.now(),
+      };
+      if (!decision.intercept) return;
+      if (ev.cancelable) {
+        ev.preventDefault();
+        rawBeforeInputRef.current.cancelled = true;
+        const start = el.selectionStart ?? rawDraftRef.current.length;
+        const end = el.selectionEnd ?? start;
+        routeRawPasteRef.current(payload.plain, payload.html, decision.source, start, end);
+      }
+    };
+    el.addEventListener('beforeinput', onNativeBeforeInput);
+    return () => {
+      el.removeEventListener('beforeinput', onNativeBeforeInput);
+    };
+  }, [isReadOnly, editorMode]);
 
   useEffect(() => {
     if (
@@ -1963,18 +2178,19 @@ export const NoteEditor = React.memo(function NoteEditor({
     return () => window.removeEventListener('keydown', onVimKeyDown);
   }, [vimActive, vimModeState, isReadOnly, note, onUpdateNote, showBriefToast, getLiveBody]);
 
-  const wordCount = useMemo(
-    () => (plainBody.trim() ? plainBody.trim().split(/\s+/).length : 0),
-    [plainBody]
+  const wordCount = useMemo(() => countWordsFast(plainBody), [plainBody]);
+  const lineCount = useMemo(() => countLinesFast(scanBody), [scanBody]);
+  const noteSizeBreakdown = useMemo(
+    () =>
+      showMoreMenu && note
+        ? computeNoteSizeBreakdown({
+            title: note.title,
+            content: activeBody,
+            attachments,
+          })
+        : null,
+    [showMoreMenu, note, activeBody, attachments]
   );
-  const lineCount = useMemo(() => {
-    if (!scanBody) return 0;
-    let count = 1;
-    for (let i = 0; i < scanBody.length; i++) {
-      if (scanBody.charCodeAt(i) === 10) count++;
-    }
-    return count;
-  }, [scanBody]);
 
   if (!note) {
     return (
@@ -3077,13 +3293,36 @@ export const NoteEditor = React.memo(function NoteEditor({
                       </div>
                     </div>
                   </div>
-                  <div className="pt-1 border-t border-slate-200/60 dark:border-slate-700/60 flex items-center justify-between gap-2 text-[10px] text-slate-500 dark:text-slate-400 tabular-nums">
-                    <span>
-                      {wordCount} words · {activeBody.length} chars · {lineCount} lines
-                    </span>
-                    <span className="font-semibold text-emerald-600 dark:text-emerald-400">
-                      {Math.max(1, Math.ceil(wordCount / 200))}m read
-                    </span>
+                  <div className="pt-1 border-t border-slate-200/60 dark:border-slate-700/60 space-y-0.5 text-[10px] text-slate-500 dark:text-slate-400 tabular-nums">
+                    <div className="flex items-center justify-between gap-2">
+                      <span>
+                        {wordCount} words · {activeBody.length} chars · {lineCount} lines
+                        {noteSizeBreakdown ? (
+                          <>
+                            {' · '}
+                            <strong
+                              data-testid="note-info-total-size"
+                              className="font-semibold text-slate-700 dark:text-slate-200"
+                            >
+                              {formatNoteBytes(noteSizeBreakdown.totalBytes)}
+                            </strong>
+                          </>
+                        ) : null}
+                      </span>
+                      <span className="font-semibold text-emerald-600 dark:text-emerald-400 shrink-0">
+                        {Math.max(1, Math.ceil(wordCount / 200))}m read
+                      </span>
+                    </div>
+                    {noteSizeBreakdown && (
+                      <div
+                        data-testid="note-info-size-breakdown"
+                        className="text-[9.5px] text-slate-400 dark:text-slate-500"
+                      >
+                        text {formatNoteBytes(noteSizeBreakdown.textBytes)} / images{' '}
+                        {formatNoteBytes(noteSizeBreakdown.imageBytes)} / drawings{' '}
+                        {formatNoteBytes(noteSizeBreakdown.drawingBytes)}
+                      </div>
+                    )}
                   </div>
                 </div>
 
@@ -3184,6 +3423,25 @@ export const NoteEditor = React.memo(function NoteEditor({
                     </span>
                     <span className="text-[9.5px] text-slate-400 shrink-0">OS</span>
                   </button>
+
+                  {!isLockedHidden && onScanNoteCompression && onCompressNote && (
+                    <button
+                      type="button"
+                      data-testid="menu-compress-note-btn"
+                      onClick={async () => {
+                        setShowMoreMenu(false);
+                        const preset: 'lossless' | 'balanced' | 'smallest' = 'balanced';
+                        setNoteCompressPreset(preset);
+                        setNoteCompressOpen(true);
+                        const scan = await onScanNoteCompression(note.id, preset);
+                        setNoteCompressScan(scan);
+                      }}
+                      className="px-2.5 py-1.5 rounded-lg text-left flex items-center gap-2 text-slate-700 dark:text-slate-200 hover:bg-slate-100/80 dark:hover:bg-slate-800 transition-colors"
+                    >
+                      <Sparkles className="w-3.5 h-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                      <span className="truncate font-medium">Compress Note</span>
+                    </button>
+                  )}
 
                   {!isLockedHidden && (
                     <>
@@ -6889,7 +7147,79 @@ export const NoteEditor = React.memo(function NoteEditor({
               data-markdown-textarea="true"
               readOnly={isReadOnly}
               value={rawDraft}
-              onChange={(e) => handleRawTextareaChange(e.target.value)}
+              onCompositionStart={() => {
+                rawIsComposingRef.current = true;
+                rawCompStartTextRef.current = rawDraftRef.current;
+              }}
+              onCompositionEnd={(e) => {
+                rawIsComposingRef.current = false;
+                if (isReadOnly) return;
+                const jump = detectInputJump({
+                  prevText: rawCompStartTextRef.current,
+                  nextText: e.currentTarget.value,
+                  inputType: 'insertCompositionText',
+                  isComposing: false,
+                });
+                if (jump.detected) {
+                  rawDraftRef.current = rawCompStartTextRef.current;
+                  setRawDraft(rawCompStartTextRef.current);
+                  routeRawPasteRef.current(
+                    jump.insertedText,
+                    '',
+                    jump.source,
+                    jump.startOffset,
+                    jump.endOffset
+                  );
+                }
+              }}
+              onPaste={(e) => {
+                if (isReadOnly) return;
+                const plain = e.clipboardData?.getData('text/plain') || '';
+                const html = e.clipboardData?.getData('text/html') || '';
+                if (!plain && !html) return;
+                e.preventDefault();
+                const start = e.currentTarget.selectionStart ?? rawDraftRef.current.length;
+                const end = e.currentTarget.selectionEnd ?? start;
+                routeRawPasteRef.current(plain, html, 'paste', start, end);
+              }}
+              onChange={(e) => {
+                const nextVal = e.target.value;
+                const nativeEv = e.nativeEvent as Event & {
+                  inputType?: string;
+                  isComposing?: boolean;
+                };
+                const pendingBefore = rawBeforeInputRef.current;
+                const freshBefore =
+                  pendingBefore && Date.now() - pendingBefore.ts < 1500 ? pendingBefore : null;
+                rawBeforeInputRef.current = null;
+                const effectiveInputType =
+                  (typeof nativeEv.inputType === 'string' && nativeEv.inputType) ||
+                  freshBefore?.inputType ||
+                  undefined;
+                const isComposing = Boolean(rawIsComposingRef.current || nativeEv.isComposing);
+                const prevText = freshBefore ? freshBefore.preText : rawDraftRef.current;
+                if (!freshBefore?.cancelled) {
+                  const jump = detectInputJump({
+                    prevText,
+                    nextText: nextVal,
+                    inputType: effectiveInputType,
+                    isComposing,
+                  });
+                  if (jump.detected) {
+                    rawDraftRef.current = prevText;
+                    setRawDraft(prevText);
+                    routeRawPasteRef.current(
+                      jump.insertedText,
+                      '',
+                      jump.source,
+                      jump.startOffset,
+                      jump.endOffset
+                    );
+                    return;
+                  }
+                }
+                handleRawTextareaChange(nextVal);
+              }}
               onBlur={() => flushRawMarkdownPending()}
               placeholder="Write raw Markdown…"
               style={{
@@ -7290,6 +7620,115 @@ export const NoteEditor = React.memo(function NoteEditor({
             onToast={(msg) => showBriefToast(msg)}
           />
         </Suspense>
+      )}
+      {noteCompressOpen && noteCompressScan && onScanNoteCompression && onCompressNote && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Compress note"
+          data-testid="note-compress-modal"
+          onPointerDown={(e) => {
+            if (e.target === e.currentTarget && !noteCompressRunning) {
+              setNoteCompressOpen(false);
+            }
+          }}
+          className="fixed inset-0 z-50 bg-slate-950/50 flex items-center justify-center p-3"
+        >
+          <div className="w-full max-w-sm rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-2xl p-4 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                Compress note
+              </span>
+              <button
+                type="button"
+                disabled={noteCompressRunning}
+                onClick={() => setNoteCompressOpen(false)}
+                className="w-7 h-7 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center text-slate-500"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="grid grid-cols-3 gap-1.5">
+              {(
+                [
+                  { id: 'lossless', label: 'Lossless' },
+                  { id: 'balanced', label: 'Balanced' },
+                  { id: 'smallest', label: 'Smallest' },
+                ] as const
+              ).map((presetOpt) => (
+                <button
+                  key={presetOpt.id}
+                  type="button"
+                  data-testid={`note-compress-preset-${presetOpt.id}`}
+                  disabled={noteCompressRunning}
+                  onClick={async () => {
+                    setNoteCompressPreset(presetOpt.id);
+                    const scan = await onScanNoteCompression(note.id, presetOpt.id);
+                    setNoteCompressScan(scan);
+                  }}
+                  className={`px-2 py-2 rounded-xl border text-[11px] font-bold transition-colors ${
+                    noteCompressPreset === presetOpt.id
+                      ? 'border-emerald-600 bg-emerald-600 text-white'
+                      : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200'
+                  }`}
+                >
+                  {presetOpt.label}
+                </button>
+              ))}
+            </div>
+            <div className="rounded-xl border border-amber-300/80 dark:border-amber-700/70 bg-amber-50/70 dark:bg-amber-950/30 p-2.5 text-[11.5px] space-y-0.5">
+              <div className="font-semibold text-amber-900 dark:text-amber-200 tabular-nums">
+                Before: {(noteCompressScan.beforeBytes / 1024).toFixed(1)} KB → Estimated:{' '}
+                {(noteCompressScan.estimatedAfterBytes / 1024).toFixed(1)} KB
+              </div>
+              <div className="text-[10.5px] text-amber-800 dark:text-amber-300 tabular-nums">
+                {noteCompressScan.imageCount} image(s) · {noteCompressScan.removableStrokePoints}{' '}
+                extra point(s). Originals are kept until verified.
+              </div>
+            </div>
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                disabled={noteCompressRunning}
+                onClick={() => setNoteCompressOpen(false)}
+                className="h-8 px-3 rounded-full border border-slate-300 dark:border-slate-600 text-xs font-semibold"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                data-testid="note-compress-confirm-btn"
+                disabled={noteCompressRunning}
+                onClick={async () => {
+                  setNoteCompressRunning(true);
+                  try {
+                    const res = await onCompressNote(note.id, noteCompressPreset);
+                    setNoteCompressOpen(false);
+                    if (
+                      res.optimizedImages === 0 &&
+                      res.offloadedInlineImages === 0 &&
+                      res.simplifiedPoints === 0
+                    ) {
+                      showBriefToast('Note is already compact — nothing smaller found');
+                    } else {
+                      const savedBytes = Math.max(0, res.beforeBytes - res.afterBytes);
+                      showBriefToast(
+                        `Compressed note: ${formatNoteBytes(res.beforeBytes)} → ${formatNoteBytes(
+                          res.afterBytes
+                        )}, saved ${formatNoteBytes(savedBytes)}`
+                      );
+                    }
+                  } finally {
+                    setNoteCompressRunning(false);
+                  }
+                }}
+                className="h-8 px-3.5 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold disabled:opacity-50"
+              >
+                {noteCompressRunning ? 'Compressing...' : 'Confirm & compress'}
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

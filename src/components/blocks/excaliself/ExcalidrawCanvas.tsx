@@ -63,6 +63,7 @@ import {
   Redo2,
   RotateCw,
   Ruler,
+  Scissors,
   Search,
   Shield,
   SlidersHorizontal,
@@ -140,6 +141,8 @@ import {
 } from '../tableSheetEngine';
 import { CANVAS_STICKERS, drawStickerElement, findStickerSpec } from './stickerPack';
 import {
+  deleteAttachmentData,
+  getAttachmentData,
   getCachedAttachmentData,
   putAttachmentData,
   subscribeAttachmentLoad,
@@ -177,6 +180,7 @@ import {
   RULER_PRESETS,
   beginRulerStroke,
   hitTestRulerBody,
+  hitTestRulerRotateHandle,
   isRotatableRuler,
   isScalableRuler,
   snapPointToRuler,
@@ -185,7 +189,26 @@ import {
   type RulerToolKind,
 } from './rulerMath';
 import { RulerOverlaySvg, RulerVisualIcon } from './RulerOverlaySvg';
-import { scanlineFloodFill, splitFreedrawByPolygon } from './freeSelectMath';
+import { ToolCursorIcon } from './ToolCursorIcon';
+import {
+  buildFreeSelectHoleElement,
+  computePolygonBounds,
+  extractPixelCutoutFromImageData,
+  pointInPoly,
+  scanlineFloodFill,
+  splitFreedrawByPolygon,
+} from './freeSelectMath';
+import {
+  COMPRESSION_PRESETS,
+  buildCanvasPreviewDataUrl,
+  estimateDataUrlBytes,
+  INLINE_BASE64_LIMIT_BYTES,
+  optimizeImageDataUrl,
+  optimizeImageFile,
+  simplifyStrokePointsRDP,
+  type CompressionPreset,
+} from '../../../lib/imageOptimizer';
+import { formatNoteBytes } from '../../../lib/noteSize';
 import { recognizeDrawnShape } from './shapeRecognition';
 import {
   BrushStrokeVisualSvg,
@@ -206,8 +229,8 @@ import {
 import {
   EXTENDED_PAPER_OPTIONS,
   PAGE_SIZE_PX,
-  clampCanvasDpr,
   clampInkMm,
+  computeEffectiveCanvasDpr,
   computeMinimapGeometry,
   computePinchTransform,
   drawPagedPaperFrame,
@@ -1094,8 +1117,6 @@ export function ExcalidrawCanvas({
   const [eraserSize, setEraserSize] = useState(24);
   const [eraserSizeDraft, setEraserSizeDraft] = useState('24');
   const [eraserPressure, setEraserPressure] = useState(true);
-  const [eraserHoverPt, setEraserHoverPt] = useState<ExcaliPoint | null>(null);
-  const [eraserHoverPressure, setEraserHoverPressure] = useState<number | null>(null);
   const [confirmClearAll, setConfirmClearAll] = useState(false);
   const [isActivelyDrawing, setIsActivelyDrawing] = useState(false);
 
@@ -1111,6 +1132,15 @@ export function ExcalidrawCanvas({
   const [strokeWidthDraft, setStrokeWidthDraft] = useState('2');
   const [activeColorTarget, setActiveColorTarget] = useState<'stroke' | 'fill'>('stroke');
   const [tapeColor, setTapeColor] = useState('#f59e0b');
+  const [tapePattern, setTapePattern] = useState<'solid' | 'striped' | 'dotted' | 'grid' | 'floral' | 'sheer'>('striped');
+  const [tapeEndStyle, setTapeEndStyle] = useState<'straight' | 'torn'>('straight');
+  const [compressModal, setCompressModal] = useState<{
+    scope: 'scene' | 'image';
+    targetImageId?: string;
+    preset: CompressionPreset;
+    running: boolean;
+    error?: string;
+  } | null>(null);
 
   // Cisco Packet Tracer & Network Lab state
   const [networkTab, setNetworkTab] = useState<'devices' | 'cables' | 'tools'>('devices');
@@ -1192,8 +1222,63 @@ export function ExcalidrawCanvas({
   const [holdActionMenu, setHoldActionMenu] = useState<{ x: number; y: number } | null>(null);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const liveStrokeCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const draftElementRef = useRef<ExcaliElement | null>(null);
+  const liveLassoPointsRef = useRef<ExcaliPoint[] | null>(null);
+  const liveStrokeRafRef = useRef<number | null>(null);
+  const liveDirtyRectRef = useRef<{ x: number; y: number; w: number; h: number } | null>(null);
+  const liveHasInkRef = useRef(false);
+  const roughCanvasCacheRef = useRef<WeakMap<HTMLCanvasElement, ReturnType<typeof rough.canvas>>>(
+    new WeakMap()
+  );
+  const getCachedRoughCanvas = useCallback((cvs: HTMLCanvasElement) => {
+    let rc = roughCanvasCacheRef.current.get(cvs);
+    if (!rc) {
+      rc = rough.canvas(cvs);
+      roughCanvasCacheRef.current.set(cvs, rc);
+    }
+    return rc;
+  }, []);
+  const wrapperRectRef = useRef<{ left: number; top: number; width: number; height: number }>({
+    left: 0,
+    top: 0,
+    width: 0,
+    height: 0,
+  });
+  const toolCursorRef = useRef<HTMLDivElement | null>(null);
+  const toolCursorVisibleRef = useRef(false);
+  const hoverCursorRafRef = useRef<number | null>(null);
+  const pendingHoverEventRef = useRef<{
+    clientX: number;
+    clientY: number;
+    pointerType: string;
+    pressure: number;
+  } | null>(null);
+  const lastHoverPosRef = useRef<{ x: number; y: number } | null>(null);
+  const eraserHoverPtRef = useRef<ExcaliPoint | null>(null);
+  const eraserHoverPressureRef = useRef<number | null>(null);
+  const topToolbarHoldTimerRef = useRef<number | null>(null);
+  const topToolbarHoldFiredRef = useRef(false);
   const elementsBufferCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const renderedBufMetaRef = useRef<{
+    elements: ExcaliElement[];
+    targetW: number;
+    targetH: number;
+    vpX: number;
+    vpY: number;
+    zoom: number;
+    bg: string;
+    hiddenKey: string;
+    activePageId: string;
+    pageMode: string;
+    editingTextId: string | null;
+    croppingElementId: string | null;
+    hasCutMasks: boolean;
+    hasHiddenOrLocked: boolean;
+    topRank: number;
+  } | null>(null);
   const panCacheCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const panCacheNeedsCaptureRef = useRef(false);
   const panCacheMetaRef = useRef<{ vpX: number; vpY: number; zoom: number; valid: boolean }>({
     vpX: 0,
     vpY: 0,
@@ -1205,8 +1290,45 @@ export function ExcalidrawCanvas({
   const panRafRef = useRef<number | null>(null);
   const wheelCommitTimerRef = useRef<number | null>(null);
   const rulerSvgGroupRef = useRef<SVGGElement | null>(null);
+  const rulerTipGroupRef = useRef<SVGGElement | null>(null);
+  const rulerTipHoverLockRef = useRef<RulerStrokeLock | null>(null);
+  const layerMaskCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const [floatingCutoutId, setFloatingCutoutId] = useState<string | null>(null);
   const rulerMenuBtnRef = useRef<HTMLButtonElement | null>(null);
+  const lastRulerModeRef = useRef<RulerToolKind>('straight');
+  const lastShapeToolRef = useRef<ExcaliTool>('rectangle');
+  useEffect(() => {
+    if (SHAPE_TOOLS.has(tool)) {
+      lastShapeToolRef.current = tool;
+    }
+  }, [tool]);
+  const brushMenuBtnRef = useRef<HTMLButtonElement | null>(null);
+  const textMenuBtnRef = useRef<HTMLButtonElement | null>(null);
+  const shapesMenuBtnRef = useRef<HTMLButtonElement | null>(null);
   const wrapperRef = useRef<HTMLDivElement | null>(null);
+  const refreshWrapperRect = useCallback(() => {
+    const wrap = wrapperRef.current;
+    const cvs = canvasRef.current;
+    if (!wrap && !cvs) return wrapperRectRef.current;
+    const r = wrap?.getBoundingClientRect();
+    const cr = !r || r.width <= 0 ? cvs?.getBoundingClientRect() : null;
+    const src = r && r.width > 0 ? r : cr && cr.width > 0 ? cr : null;
+    const next = src
+      ? {
+          left: src.left,
+          top: src.top,
+          width: src.width,
+          height: src.height,
+        }
+      : {
+          left: r?.left ?? 0,
+          top: r?.top ?? 0,
+          width: wrap?.clientWidth || cvs?.clientWidth || 0,
+          height: wrap?.clientHeight || cvs?.clientHeight || 0,
+        };
+    wrapperRectRef.current = next;
+    return next;
+  }, []);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const cameraFileInputRef = useRef<HTMLInputElement | null>(null);
   const bgFileInputRef = useRef<HTMLInputElement | null>(null);
@@ -1254,15 +1376,28 @@ export function ExcalidrawCanvas({
     }
   }, []);
   useEffect(() => {
+    const wrap = wrapperRef.current;
+    refreshWrapperRect();
+    const ro =
+      typeof ResizeObserver !== 'undefined' && wrap
+        ? new ResizeObserver(() => {
+            refreshWrapperRect();
+          })
+        : null;
+    if (ro && wrap) ro.observe(wrap);
+    window.addEventListener('resize', refreshWrapperRect);
     return () => {
+      ro?.disconnect();
+      window.removeEventListener('resize', refreshWrapperRect);
       clearLongPressTimer();
       clearShapeHoldTimer();
       clearRulerHoldTimer();
       if (panRafRef.current !== null) window.cancelAnimationFrame(panRafRef.current);
+      if (hoverCursorRafRef.current !== null) window.cancelAnimationFrame(hoverCursorRafRef.current);
       if (wheelCommitTimerRef.current !== null) window.clearTimeout(wheelCommitTimerRef.current);
       if (topHandleFadeTimerRef.current !== null) window.clearTimeout(topHandleFadeTimerRef.current);
     };
-  }, [clearLongPressTimer, clearShapeHoldTimer, clearRulerHoldTimer]);
+  }, [clearLongPressTimer, clearShapeHoldTimer, clearRulerHoldTimer, refreshWrapperRect]);
 
   const scheduleTopHandleFade = useCallback(() => {
     if (topHandleFadeTimerRef.current !== null) {
@@ -1311,12 +1446,105 @@ export function ExcalidrawCanvas({
     }
   }, [defaultFullscreen]);
 
+  const updateRulerTipMarker = useCallback((worldPt: { x: number; y: number } | null) => {
+    const g = rulerTipGroupRef.current;
+    if (g) {
+      if (!worldPt) {
+        if (g.getAttribute('opacity') !== '0') {
+          g.setAttribute('opacity', '0');
+        }
+      } else {
+        g.setAttribute('transform', `translate(${worldPt.x}, ${worldPt.y})`);
+        if (g.getAttribute('opacity') !== '0') {
+          g.setAttribute('opacity', '0');
+        }
+      }
+    }
+    const cursorDiv = toolCursorRef.current;
+    if (!cursorDiv) return;
+    if (!worldPt) {
+      if (toolCursorVisibleRef.current) {
+        toolCursorVisibleRef.current = false;
+        cursorDiv.style.opacity = '0';
+      }
+      return;
+    }
+    const vp = liveViewportRef.current;
+    const sx = worldPt.x * vp.zoom + vp.x;
+    const sy = worldPt.y * vp.zoom + vp.y;
+    cursorDiv.style.transform = `translate3d(${sx.toFixed(1)}px, ${sy.toFixed(1)}px, 0)`;
+    if (!toolCursorVisibleRef.current) {
+      toolCursorVisibleRef.current = true;
+      cursorDiv.style.opacity = '1';
+    }
+  }, []);
+
+  const cancelTopToolbarHold = useCallback(() => {
+    if (topToolbarHoldTimerRef.current !== null) {
+      window.clearTimeout(topToolbarHoldTimerRef.current);
+      topToolbarHoldTimerRef.current = null;
+    }
+  }, []);
+
+  const startTopToolbarHold = useCallback(
+    (onOpen: () => void) => {
+      cancelTopToolbarHold();
+      topToolbarHoldFiredRef.current = false;
+      topToolbarHoldTimerRef.current = window.setTimeout(() => {
+        topToolbarHoldTimerRef.current = null;
+        topToolbarHoldFiredRef.current = true;
+        onOpen();
+      }, 420);
+    },
+    [cancelTopToolbarHold]
+  );
+
+  const consumeTopToolbarHold = useCallback(() => {
+    if (topToolbarHoldFiredRef.current) {
+      topToolbarHoldFiredRef.current = false;
+      return true;
+    }
+    return false;
+  }, []);
+
   const exitFullscreen = useCallback(() => {
+    // Save a lightweight cached WebP preview thumbnail (stored via attachmentStore) so inline note view opens fast
+    try {
+      const srcCanvas = elementsBufferCanvasRef.current || canvasRef.current;
+      const curScene = sceneRef.current;
+      if (srcCanvas && curScene.elements.length > 0) {
+        const previewDataUrl = buildCanvasPreviewDataUrl(srcCanvas);
+        if (previewDataUrl) {
+          const prevAttId =
+            curScene.previewAttachmentId || `att_preview_${makeExcaliId()}`;
+          void putAttachmentData(prevAttId, previewDataUrl);
+          if (onSaveAttachment) {
+            onSaveAttachment({
+              id: prevAttId,
+              filename: `drawing-preview-${prevAttId}.webp`,
+              mimeType: previewDataUrl.startsWith('data:image/webp') ? 'image/webp' : 'image/png',
+              size: Math.floor((previewDataUrl.length * 3) / 4),
+              dataUrl: previewDataUrl,
+            });
+          }
+          onChangeSceneRef.current({
+            ...curScene,
+            previewAttachmentId: prevAttId,
+            ...(previewDataUrl.length <= 12 * 1024 && !onSaveAttachment
+              ? { previewDataUrl }
+              : { previewDataUrl: undefined }),
+          });
+        }
+      }
+    } catch {
+      // Non-fatal preview generation fallback
+    }
+    updateRulerTipMarker(null);
     zenEnteredFromInlineRef.current = false;
     setZenMode(false);
     setFullscreen(false);
     onExitFullscreenRef.current?.();
-  }, []);
+  }, [onSaveAttachment, updateRulerTipMarker]);
 
   useEffect(() => {
     return attachDrawerBackButtonListener(backHandleRef, () => {
@@ -1351,7 +1579,9 @@ export function ExcalidrawCanvas({
         setStyleDefaults((prev) => ({
           ...prev,
           strokeColor: settings.color,
-          strokeWidth: Math.max(0.75, Number(mmToCanvasPx(settings.widthMm).toFixed(2))),
+          ...(toolId === 'bucket'
+            ? { backgroundColor: settings.color, fillStyle: 'solid' as ExcaliFillStyle }
+            : { strokeWidth: Math.max(0.75, Number(mmToCanvasPx(settings.widthMm).toFixed(2))) }),
           opacity: settings.opacity,
         }));
       }
@@ -1362,22 +1592,13 @@ export function ExcalidrawCanvas({
   const handleSelectPenBoxTool = useCallback(
     (toolId: PenBoxToolId, settings: PerToolBrushSettings, isSecondTap: boolean) => {
       if (isSecondTap) {
-        if (toolId === 'eraser') {
-          setConfirmClearAll(false);
-          setPenBoxPopoverOpen(false);
-          setOpenMenu((cur) => (cur === 'eraser' ? null : 'eraser'));
-          return;
-        }
-        if (toolId === 'select_lasso') {
-          setPenBoxPopoverOpen(false);
-          setOpenMenu((cur) => (cur === 'selection' ? null : 'selection'));
-          return;
-        }
-        if (getPenBoxToolMeta(toolId).supportsColor) {
-          setOpenMenu(null);
-          setPenBoxPopoverOpen((cur) => !cur);
-          return;
-        }
+        // HOTFIX INK-4.4: Tap again unselects the active tool (back to pointer select mode).
+        // Settings open via press-and-hold, right-click, or the dropdown arrow.
+        setPenBoxPopoverOpen(false);
+        setOpenMenu(null);
+        setTool('select');
+        setCableSourceId(null);
+        return;
       }
       setOpenMenu(null);
       if (!getPenBoxToolMeta(toolId).supportsColor) {
@@ -1586,7 +1807,8 @@ export function ExcalidrawCanvas({
   }, [commitViewport]);
 
   const getViewportCenterWorld = useCallback((): ExcaliPoint => {
-    const rect = wrapperRef.current?.getBoundingClientRect();
+    const cached = wrapperRectRef.current;
+    const rect = cached.width > 0 ? cached : refreshWrapperRect();
     const { x, y, zoom } = sceneRef.current.viewport;
     const vw = rect?.width || 560;
     const vh = rect?.height || 380;
@@ -1594,17 +1816,21 @@ export function ExcalidrawCanvas({
       x: Math.round((vw / 2 - x) / zoom),
       y: Math.round((vh / 2 - y) / zoom),
     };
-  }, []);
+  }, [refreshWrapperRect]);
 
-  const screenToWorld = useCallback((clientX: number, clientY: number): ExcaliPoint => {
-    const rect = wrapperRef.current?.getBoundingClientRect();
-    if (!rect) return { x: 0, y: 0 };
-    const { x, y, zoom } = liveViewportRef.current;
-    return {
-      x: (clientX - rect.left - x) / zoom,
-      y: (clientY - rect.top - y) / zoom,
-    };
-  }, []);
+  const screenToWorld = useCallback(
+    (clientX: number, clientY: number): ExcaliPoint => {
+      const cached = wrapperRectRef.current;
+      const rect = cached.width > 0 ? cached : refreshWrapperRect();
+      if (!rect || rect.width <= 0) return { x: 0, y: 0 };
+      const { x, y, zoom } = liveViewportRef.current;
+      return {
+        x: (clientX - rect.left - x) / zoom,
+        y: (clientY - rect.top - y) / zoom,
+      };
+    },
+    [refreshWrapperRect]
+  );
 
   const snapCoord = useCallback((v: number) => {
     return sceneRef.current.snapToGrid ? Math.round(v / 20) * 20 : Math.round(v);
@@ -2131,13 +2357,22 @@ export function ExcalidrawCanvas({
     const width = wrapper.clientWidth;
     const height = wrapper.clientHeight;
     if (width <= 0 || height <= 0) return;
+    if (wrapperRectRef.current.width !== width || wrapperRectRef.current.height !== height) {
+      refreshWrapperRect();
+    }
 
-    const dpr = clampCanvasDpr(window.devicePixelRatio || 1, perfLite || isPerfLiteActive());
+    const dpr = computeEffectiveCanvasDpr(
+      width,
+      height,
+      window.devicePixelRatio || 1,
+      perfLite || isPerfLiteActive()
+    );
     const targetW = Math.round(width * dpr);
     const targetH = Math.round(height * dpr);
     if (canvas.width !== targetW || canvas.height !== targetH) {
       canvas.width = targetW;
       canvas.height = targetH;
+      renderedBufMetaRef.current = null;
     }
 
     const ctx = canvas.getContext('2d');
@@ -2150,14 +2385,17 @@ export function ExcalidrawCanvas({
     ctx.fillStyle = resolvedBgColor;
     ctx.fillRect(0, 0, width, height);
 
-    // Reference tracing background image
-    if (scene.viewBgImage) {
-      let bgImg = imageCacheRef.current.get(scene.viewBgImage);
+    // Reference tracing background image (supports synced attachment ID or legacy inline URL)
+    const resolvedBgImgSrc =
+      scene.viewBgImage ||
+      (scene.viewBgAttachmentId ? getCachedAttachmentData(scene.viewBgAttachmentId) : undefined);
+    if (resolvedBgImgSrc) {
+      let bgImg = imageCacheRef.current.get(resolvedBgImgSrc);
       if (!bgImg) {
         bgImg = new Image();
         bgImg.onload = () => renderCanvasRef.current();
-        bgImg.src = scene.viewBgImage;
-        imageCacheRef.current.set(scene.viewBgImage, bgImg);
+        bgImg.src = resolvedBgImgSrc;
+        imageCacheRef.current.set(resolvedBgImgSrc, bgImg);
       }
       if (bgImg.complete && bgImg.naturalWidth > 0) {
         ctx.save();
@@ -2229,9 +2467,10 @@ export function ExcalidrawCanvas({
     if (bufCanvas.width !== targetW || bufCanvas.height !== targetH) {
       bufCanvas.width = targetW;
       bufCanvas.height = targetH;
+      renderedBufMetaRef.current = null;
     }
     const bCtx = bufCanvas.getContext('2d');
-    const rc = rough.canvas(bufCanvas);
+    const rc = getCachedRoughCanvas(bufCanvas);
     const liveDrafts: ExcaliElement[] = [];
     if (draftElement) {
       liveDrafts.push(draftElement);
@@ -2255,11 +2494,40 @@ export function ExcalidrawCanvas({
     const searchMatchIdSet = new Set(searchMatches.map((m) => m.id));
     const activeSearchId = searchMatches[searchMatchIdx]?.id;
 
-    // Order by layerId (1 -> 4), keeping frames behind layer items and masking tape on top,
-    // while keeping eraser_paint masks strictly in chronological z-order so MS Paint Eraser erases Study Tape too!
+    // Viewport world bounds for culling completely off-screen elements on 1000+ stroke boards
+    const safeZoom = Math.max(0.15, zoom);
+    const cullPad = 140 / safeZoom;
+    const viewMinX = -vpX / safeZoom - cullPad;
+    const viewMaxX = (width - vpX) / safeZoom + cullPad;
+    const viewMinY = -vpY / safeZoom - cullPad;
+    const viewMaxY = (height - vpY) / safeZoom + cullPad;
+
+    // Order strictly by layer rank (bottom -> top) then z-order index, keeping frames behind layer items
+    // and eraser_paint masks in chronological order so Tape can be ordered above or below any item.
     const ordered = sortElementsForPaintOrder(visibleEls, layerOrderMap);
+    const hasCutMasks = ordered.some((e) => e.cutMaskPoly && e.cutMaskPoly.length >= 3);
+    const hiddenKey = Array.from(hiddenLayersSet).sort().join(',');
 
     if (bCtx) {
+      if (panActiveRef.current && panCacheNeedsCaptureRef.current) {
+        // Lazily snapshot bufCanvas into panCacheCanvasRef right when pan/pinch starts (saves blit on every penUp)
+        if (!panCacheCanvasRef.current) {
+          panCacheCanvasRef.current = document.createElement('canvas');
+        }
+        const pCache = panCacheCanvasRef.current;
+        if (pCache.width !== targetW || pCache.height !== targetH) {
+          pCache.width = targetW;
+          pCache.height = targetH;
+        }
+        const pCtx = pCache.getContext('2d');
+        if (pCtx) {
+          pCtx.setTransform(1, 0, 0, 1, 0, 0);
+          pCtx.clearRect(0, 0, targetW, targetH);
+          pCtx.drawImage(bufCanvas, 0, 0);
+          panCacheNeedsCaptureRef.current = false;
+        }
+      }
+
       if (panActiveRef.current && panCacheMetaRef.current.valid && panCacheCanvasRef.current) {
         // Fast-path during active pan/pinch: blit cached raster buffer transformed by delta with ZERO RoughJS rebuilds
         const cMeta = panCacheMetaRef.current;
@@ -2273,38 +2541,165 @@ export function ExcalidrawCanvas({
         ctx.drawImage(panCacheCanvasRef.current, 0, 0, width, height);
         ctx.restore();
       } else {
-        bCtx.setTransform(1, 0, 0, 1, 0, 0);
-        bCtx.clearRect(0, 0, targetW, targetH);
-        bCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
-        bCtx.translate(vpX, vpY);
-        bCtx.scale(zoom, zoom);
-        for (const el of ordered) {
-          drawElementOnCtx(bCtx, rc, el, resolvedBgColor);
+        // Check O(1) incremental tail-append fast path when 1..8 new strokes were committed on top
+        const prevMeta = renderedBufMetaRef.current;
+        let topRank = -1;
+        for (const r of layerOrderMap.values()) {
+          if (r > topRank) topRank = r;
         }
+        let didIncremental = false;
+        if (
+          prevMeta &&
+          liveDrafts.length === 0 &&
+          !hasCutMasks &&
+          !prevMeta.hasCutMasks &&
+          prevMeta.targetW === targetW &&
+          prevMeta.targetH === targetH &&
+          prevMeta.vpX === vpX &&
+          prevMeta.vpY === vpY &&
+          prevMeta.zoom === zoom &&
+          prevMeta.bg === resolvedBgColor &&
+          prevMeta.hiddenKey === hiddenKey &&
+          prevMeta.activePageId === activePageId &&
+          prevMeta.pageMode === pageMode &&
+          prevMeta.editingTextId === editingTextId &&
+          prevMeta.croppingElementId === croppingElementId &&
+          prevMeta.elements.length > 0 &&
+          scene.elements.length > prevMeta.elements.length &&
+          scene.elements.length <= prevMeta.elements.length + 8
+        ) {
+          let prefixMatch = true;
+          for (let i = 0; i < prevMeta.elements.length; i++) {
+            if (scene.elements[i] !== prevMeta.elements[i]) {
+              prefixMatch = false;
+              break;
+            }
+          }
+          if (prefixMatch) {
+            const tail = scene.elements.slice(prevMeta.elements.length);
+            const allTailSafeOnTop = tail.every(
+              (el) =>
+                !hiddenLayersSet.has(el.layerId ?? 2) &&
+                isOnActivePage(el) &&
+                el.type !== 'frame' &&
+                el.brushKind !== 'eraser_paint' &&
+                (!el.blendMode || el.blendMode === 'normal') &&
+                (layerOrderMap.get(el.layerId ?? 2) ?? topRank) >= prevMeta.topRank
+            );
+            if (allTailSafeOnTop) {
+              bCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+              bCtx.translate(vpX, vpY);
+              bCtx.scale(zoom, zoom);
+              for (const el of tail) {
+                drawElementOnCtx(bCtx, rc, el, resolvedBgColor);
+              }
+              didIncremental = true;
+            }
+          }
+        }
+
+        if (!didIncremental) {
+          bCtx.setTransform(1, 0, 0, 1, 0, 0);
+          bCtx.clearRect(0, 0, targetW, targetH);
+          if (hasCutMasks) {
+            // Per-layer compositing so MS Paint cutMaskPoly holes punch ONLY their owning unlocked layer
+            if (!layerMaskCanvasRef.current) {
+              layerMaskCanvasRef.current = document.createElement('canvas');
+            }
+            const lCanvas = layerMaskCanvasRef.current;
+            if (lCanvas.width !== targetW || lCanvas.height !== targetH) {
+              lCanvas.width = targetW;
+              lCanvas.height = targetH;
+            }
+            const lCtx = lCanvas.getContext('2d');
+            if (lCtx) {
+              const lRc = getCachedRoughCanvas(lCanvas);
+              const buckets = new Map<ExcaliLayerId, ExcaliElement[]>();
+              for (const el of ordered) {
+                const lid = el.layerId ?? 2;
+                let arr = buckets.get(lid);
+                if (!arr) {
+                  arr = [];
+                  buckets.set(lid, arr);
+                }
+                arr.push(el);
+              }
+              for (const [, layerEls] of buckets) {
+                lCtx.setTransform(1, 0, 0, 1, 0, 0);
+                lCtx.clearRect(0, 0, targetW, targetH);
+                lCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+                lCtx.translate(vpX, vpY);
+                lCtx.scale(zoom, zoom);
+                for (const el of layerEls) {
+                  const eb = getElementBounds(el);
+                  if (eb.maxX < viewMinX || eb.minX > viewMaxX || eb.maxY < viewMinY || eb.minY > viewMaxY) {
+                    continue;
+                  }
+                  drawElementOnCtx(lCtx, lRc, el, resolvedBgColor);
+                }
+                bCtx.setTransform(1, 0, 0, 1, 0, 0);
+                bCtx.drawImage(lCanvas, 0, 0);
+              }
+            } else {
+              bCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+              bCtx.translate(vpX, vpY);
+              bCtx.scale(zoom, zoom);
+              for (const el of ordered) {
+                const eb = getElementBounds(el);
+                if (eb.maxX < viewMinX || eb.minX > viewMaxX || eb.maxY < viewMinY || eb.minY > viewMaxY) {
+                  continue;
+                }
+                drawElementOnCtx(bCtx, rc, el, resolvedBgColor);
+              }
+            }
+          } else {
+            bCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+            bCtx.translate(vpX, vpY);
+            bCtx.scale(zoom, zoom);
+            for (const el of ordered) {
+              const eb = getElementBounds(el);
+              if (eb.maxX < viewMinX || eb.minX > viewMaxX || eb.maxY < viewMinY || eb.minY > viewMaxY) {
+                continue;
+              }
+              drawElementOnCtx(bCtx, rc, el, resolvedBgColor);
+            }
+          }
+        }
+
         ctx.save();
         ctx.setTransform(1, 0, 0, 1, 0, 0);
         ctx.drawImage(bufCanvas, 0, 0);
         ctx.restore();
+
         if (!panActiveRef.current && liveDrafts.length === 0) {
-          if (!panCacheCanvasRef.current) {
-            panCacheCanvasRef.current = document.createElement('canvas');
+          let maxPresentRank = 0;
+          for (const el of ordered) {
+            const rk = layerOrderMap.get(el.layerId ?? 2) ?? 0;
+            if (rk > maxPresentRank) maxPresentRank = rk;
           }
-          const pCache = panCacheCanvasRef.current;
-          if (pCache.width !== targetW || pCache.height !== targetH) {
-            pCache.width = targetW;
-            pCache.height = targetH;
-          }
-          const pCtx = pCache.getContext('2d');
-          if (pCtx) {
-            pCtx.setTransform(1, 0, 0, 1, 0, 0);
-            pCtx.clearRect(0, 0, targetW, targetH);
-            pCtx.drawImage(bufCanvas, 0, 0);
-            panCacheMetaRef.current = { vpX, vpY, zoom, valid: true };
-          }
+          renderedBufMetaRef.current = {
+            elements: scene.elements,
+            targetW,
+            targetH,
+            vpX,
+            vpY,
+            zoom,
+            bg: resolvedBgColor,
+            hiddenKey,
+            activePageId,
+            pageMode,
+            editingTextId,
+            croppingElementId,
+            hasCutMasks,
+            hasHiddenOrLocked: hiddenLayersSet.size > 0,
+            topRank: maxPresentRank,
+          };
+          panCacheMetaRef.current = { vpX, vpY, zoom, valid: true };
+          panCacheNeedsCaptureRef.current = true;
         }
       }
     } else {
-      const fallbackRc = rough.canvas(canvas);
+      const fallbackRc = getCachedRoughCanvas(canvas);
       for (const el of ordered) {
         drawElementOnCtx(ctx, fallbackRc, el, resolvedBgColor);
       }
@@ -2432,6 +2827,37 @@ export function ExcalidrawCanvas({
       ctx.restore();
     }
 
+    // Active floating MS Paint cutout dashed outline (shown until tapped outside to place)
+    if (floatingCutoutId && !effectiveReadOnly) {
+      const cutEl = visibleEls.find((e) => e.id === floatingCutoutId);
+      if (cutEl && cutEl.cutoutPoly && cutEl.cutoutPoly.length >= 3) {
+        const cb = getElementBounds(cutEl);
+        ctx.save();
+        if (cutEl.angle || cutEl.flipX || cutEl.flipY) {
+          const rcx = (cb.minX + cb.maxX) / 2;
+          const rcy = (cb.minY + cb.maxY) / 2;
+          ctx.translate(rcx, rcy);
+          if (cutEl.angle) ctx.rotate(cutEl.angle);
+          if (cutEl.flipX || cutEl.flipY) ctx.scale(cutEl.flipX ? -1 : 1, cutEl.flipY ? -1 : 1);
+          ctx.translate(-rcx, -rcy);
+        }
+        ctx.beginPath();
+        ctx.moveTo(cutEl.x + cutEl.cutoutPoly[0].x, cutEl.y + cutEl.cutoutPoly[0].y);
+        for (let i = 1; i < cutEl.cutoutPoly.length; i++) {
+          ctx.lineTo(cutEl.x + cutEl.cutoutPoly[i].x, cutEl.y + cutEl.cutoutPoly[i].y);
+        }
+        ctx.closePath();
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 2.2 / zoom;
+        ctx.stroke();
+        ctx.strokeStyle = '#e11d48';
+        ctx.lineWidth = 1.5 / zoom;
+        ctx.setLineDash([5 / zoom, 4 / zoom]);
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+
     // MS Paint Magnifier drag-zoom box
     if (magnifierBox) {
       const mx = Math.min(magnifierBox.x1, magnifierBox.x2);
@@ -2507,22 +2933,7 @@ export function ExcalidrawCanvas({
       }
     }
 
-    // Eraser circular size guide cursor on hover/drag (scales with pressure when active)
-    if (tool === 'eraser' && eraserHoverPt && !effectiveReadOnly) {
-      ctx.save();
-      const pressScale =
-        eraserPressure && eraserHoverPressure !== null ? 0.45 + eraserHoverPressure * 0.9 : 1;
-      const rad = Math.max(4, (eraserSize * pressScale) / (2 * zoom));
-      ctx.strokeStyle = '#ef4444';
-      ctx.fillStyle = eraseMode === 'paint' ? 'rgba(255, 255, 255, 0.25)' : 'rgba(239, 68, 68, 0.08)';
-      ctx.lineWidth = 1.4 / zoom;
-      ctx.setLineDash(eraseMode === 'paint' ? [] : [4 / zoom, 3 / zoom]);
-      ctx.beginPath();
-      ctx.arc(eraserHoverPt.x, eraserHoverPt.y, rad, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-      ctx.restore();
-    }
+    // Eraser circular size guide is rendered inside ToolCursorIcon (direct DOM, zero main-canvas redraw on hover)
 
     // Canva-style smart alignment guides, diagonal 45° hints, equal spacing & dimension matches
     if (smartAlignRef.current && !effectiveReadOnly) {
@@ -2590,8 +3001,6 @@ export function ExcalidrawCanvas({
     tool,
     cableSourceId,
     activeCableKind,
-    eraserHoverPt,
-    eraserHoverPressure,
     eraserPressure,
     eraserSize,
     eraseMode,
@@ -2599,7 +3008,201 @@ export function ExcalidrawCanvas({
     pageMode,
     pageSize,
     isOnActivePage,
+    floatingCutoutId,
   ]);
+
+  const renderLiveStrokeOverlay = useCallback(() => {
+    const liveCanvas = liveStrokeCanvasRef.current;
+    const wrap = wrapperRef.current;
+    if (!liveCanvas || !wrap) return;
+    const cachedRect = wrapperRectRef.current;
+    const width = Math.max(1, Math.round((cachedRect.width > 0 ? cachedRect.width : wrap.clientWidth) || 600));
+    const height = Math.max(1, Math.round((cachedRect.height > 0 ? cachedRect.height : wrap.clientHeight) || 420));
+    const dpr = computeEffectiveCanvasDpr(
+      width,
+      height,
+      window.devicePixelRatio || 1,
+      perfLite || isPerfLiteActive()
+    );
+    const targetW = Math.round(width * dpr);
+    const targetH = Math.round(height * dpr);
+    let sizeChanged = false;
+    if (liveCanvas.width !== targetW || liveCanvas.height !== targetH) {
+      liveCanvas.width = targetW;
+      liveCanvas.height = targetH;
+      sizeChanged = true;
+      liveDirtyRectRef.current = null;
+    }
+    const ctx =
+      liveCanvas.getContext('2d', { desynchronized: true } as CanvasRenderingContext2DSettings) ||
+      liveCanvas.getContext('2d');
+    if (!ctx) return;
+
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    const prevDirty = liveDirtyRectRef.current;
+    if (sizeChanged) {
+      liveHasInkRef.current = false;
+    } else if (liveHasInkRef.current) {
+      if (prevDirty) {
+        ctx.clearRect(
+          Math.max(0, Math.floor(prevDirty.x * dpr)),
+          Math.max(0, Math.floor(prevDirty.y * dpr)),
+          Math.min(targetW, Math.ceil(prevDirty.w * dpr)),
+          Math.min(targetH, Math.ceil(prevDirty.h * dpr))
+        );
+      } else {
+        ctx.clearRect(0, 0, targetW, targetH);
+      }
+      liveHasInkRef.current = false;
+    }
+    liveDirtyRectRef.current = null;
+
+    const draft = draftElementRef.current;
+    const loopPts = liveLassoPointsRef.current;
+    if (!draft && (!loopPts || loopPts.length < 2)) return;
+
+    const { x: vpX, y: vpY, zoom } = liveViewportRef.current;
+    const mirDrafts: ExcaliElement[] = [];
+    if (draft && draft.type === 'freedraw' && draft.brushKind !== 'eraser_paint' && symmetryMode !== 'off') {
+      const symCx = (width / 2 - vpX) / zoom;
+      const symCy = (height / 2 - vpY) / zoom;
+      mirDrafts.push(...buildSymmetryMirrors(draft, symmetryMode, symCx, symCy));
+    }
+
+    // Track tight dirty bounding box in CSS pixels for the next clear
+    let dMinX = Infinity;
+    let dMinY = Infinity;
+    let dMaxX = -Infinity;
+    let dMaxY = -Infinity;
+    const includeWorldBox = (b: BoundsBox, padPx: number) => {
+      const sx1 = b.minX * zoom + vpX - padPx;
+      const sy1 = b.minY * zoom + vpY - padPx;
+      const sx2 = b.maxX * zoom + vpX + padPx;
+      const sy2 = b.maxY * zoom + vpY + padPx;
+      if (sx1 < dMinX) dMinX = sx1;
+      if (sy1 < dMinY) dMinY = sy1;
+      if (sx2 > dMaxX) dMaxX = sx2;
+      if (sy2 > dMaxY) dMaxY = sy2;
+    };
+    if (draft) {
+      const padScreen = Math.max(24, (draft.strokeWidth || 4) * 3 * zoom + 18);
+      includeWorldBox(getElementBounds(draft), padScreen);
+      for (const m of mirDrafts) includeWorldBox(getElementBounds(m), padScreen);
+    }
+    if (loopPts && loopPts.length > 0) {
+      const lb = computePolygonBounds(loopPts);
+      includeWorldBox({ minX: lb.minX, minY: lb.minY, maxX: lb.maxX, maxY: lb.maxY, w: lb.width, h: lb.height }, 24);
+    }
+    if (Number.isFinite(dMinX)) {
+      const cx = Math.max(0, Math.floor(dMinX));
+      const cy = Math.max(0, Math.floor(dMinY));
+      const cw = Math.max(1, Math.min(width - cx, Math.ceil(dMaxX) - cx));
+      const ch = Math.max(1, Math.min(height - cy, Math.ceil(dMaxY) - cy));
+      liveDirtyRectRef.current = { x: cx, y: cy, w: cw, h: ch };
+    }
+
+    ctx.save();
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.translate(vpX, vpY);
+    ctx.scale(zoom, zoom);
+
+    if (draft) {
+      if (draft.brushKind === 'eraser_paint') {
+        const pts = draft.points || [];
+        if (pts.length > 0) {
+          ctx.save();
+          ctx.strokeStyle = 'rgba(244, 63, 94, 0.35)';
+          ctx.lineCap = 'round';
+          ctx.lineJoin = 'round';
+          ctx.lineWidth = Math.max(4, draft.strokeWidth);
+          ctx.beginPath();
+          ctx.moveTo(draft.x + pts[0].x, draft.y + pts[0].y);
+          for (let i = 1; i < pts.length; i++) {
+            ctx.lineTo(draft.x + pts[i].x, draft.y + pts[i].y);
+          }
+          ctx.stroke();
+          ctx.restore();
+        }
+      } else {
+        const rc =
+          draft.type === 'freedraw'
+            ? (null as unknown as ReturnType<typeof rough.canvas>)
+            : getCachedRoughCanvas(liveCanvas);
+        drawElementOnCtx(ctx, rc, draft, resolvedBgColor);
+        for (const mirror of mirDrafts) {
+          drawElementOnCtx(ctx, rc, mirror, resolvedBgColor);
+        }
+      }
+    }
+
+    if (loopPts && loopPts.length > 1) {
+      const isCutMode = tool === 'free_select';
+      ctx.save();
+      ctx.beginPath();
+      ctx.moveTo(loopPts[0].x, loopPts[0].y);
+      for (let i = 1; i < loopPts.length; i++) {
+        ctx.lineTo(loopPts[i].x, loopPts[i].y);
+      }
+      ctx.closePath();
+      ctx.fillStyle = isCutMode ? 'rgba(244, 63, 94, 0.12)' : 'rgba(99, 102, 241, 0.12)';
+      ctx.fill();
+      ctx.strokeStyle = isCutMode ? '#e11d48' : '#4f46e5';
+      ctx.lineWidth = 1.6 / zoom;
+      ctx.setLineDash([5 / zoom, 4 / zoom]);
+      ctx.stroke();
+      ctx.restore();
+    }
+    liveHasInkRef.current = true;
+    ctx.restore();
+  }, [drawElementOnCtx, getCachedRoughCanvas, perfLite, resolvedBgColor, symmetryMode, tool]);
+
+  const scheduleLiveStrokeOverlay = useCallback(() => {
+    if (liveStrokeRafRef.current !== null) return;
+    liveStrokeRafRef.current = window.requestAnimationFrame(() => {
+      liveStrokeRafRef.current = null;
+      renderLiveStrokeOverlay();
+    });
+  }, [renderLiveStrokeOverlay]);
+
+  const clearLiveStrokeOverlay = useCallback(() => {
+    draftElementRef.current = null;
+    liveLassoPointsRef.current = null;
+    if (liveStrokeRafRef.current !== null) {
+      window.cancelAnimationFrame(liveStrokeRafRef.current);
+      liveStrokeRafRef.current = null;
+    }
+    const liveCanvas = liveStrokeCanvasRef.current;
+    if (liveCanvas && liveHasInkRef.current) {
+      const ctx =
+        liveCanvas.getContext('2d', { desynchronized: true } as CanvasRenderingContext2DSettings) ||
+        liveCanvas.getContext('2d');
+      if (ctx) {
+        const prevDirty = liveDirtyRectRef.current;
+        const wrap = wrapperRef.current;
+        const dpr = wrap
+          ? computeEffectiveCanvasDpr(
+              wrapperRectRef.current.width || wrap.clientWidth || 1,
+              wrapperRectRef.current.height || wrap.clientHeight || 1,
+              window.devicePixelRatio || 1,
+              perfLite || isPerfLiteActive()
+            )
+          : 1;
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        if (prevDirty) {
+          ctx.clearRect(
+            Math.max(0, Math.floor(prevDirty.x * dpr)),
+            Math.max(0, Math.floor(prevDirty.y * dpr)),
+            Math.min(liveCanvas.width, Math.ceil(prevDirty.w * dpr)),
+            Math.min(liveCanvas.height, Math.ceil(prevDirty.h * dpr))
+          );
+        } else {
+          ctx.clearRect(0, 0, liveCanvas.width, liveCanvas.height);
+        }
+      }
+    }
+    liveHasInkRef.current = false;
+    liveDirtyRectRef.current = null;
+  }, [perfLite]);
 
   const renderCanvasRef = useRef(renderCanvas);
   renderCanvasRef.current = renderCanvas;
@@ -2622,6 +3225,13 @@ export function ExcalidrawCanvas({
   }, [renderCanvas]);
 
   useEffect(() => {
+    if (
+      scene.viewBgAttachmentId &&
+      !scene.viewBgImage &&
+      !getCachedAttachmentData(scene.viewBgAttachmentId)
+    ) {
+      subscribeAttachmentLoad(scene.viewBgAttachmentId, () => renderCanvasRef.current());
+    }
     for (const el of scene.elements) {
       if (
         el.type === 'image' &&
@@ -2632,7 +3242,7 @@ export function ExcalidrawCanvas({
         subscribeAttachmentLoad(el.attachmentId, () => renderCanvasRef.current());
       }
     }
-  }, [scene.elements]);
+  }, [scene.elements, scene.viewBgAttachmentId, scene.viewBgImage]);
 
   useEffect(() => {
     if (!minimapOpen || zenMode) return;
@@ -2775,6 +3385,12 @@ export function ExcalidrawCanvas({
         startClientY: number;
         origPos: { x: number; y: number };
       }
+    | {
+        mode: 'rotate_ruler';
+        center: { x: number; y: number };
+        startAngleRad: number;
+        origAngle: number;
+      }
   >(null);
 
   const trySnapCurrentStrokeToShape = useCallback(() => {
@@ -2814,12 +3430,15 @@ export function ExcalidrawCanvas({
     };
     inter.rawFreehandSnapshot = normalizedRaw;
     inter.element = recognized.element;
-    setDraftElement(recognized.element);
-    showToast(`Snapped to ${recognized.label} · Undo keeps stroke`);
-  }, [showToast]);
+    draftElementRef.current = recognized.element;
+    renderLiveStrokeOverlay();
+  }, [renderLiveStrokeOverlay]);
 
   const activateRulerMode = useCallback(
     (nextMode: RulerToolKind) => {
+      if (nextMode !== 'off') {
+        lastRulerModeRef.current = nextMode;
+      }
       setRulerMode(nextMode);
       if (nextMode !== 'off' && !rulerPos) {
         setRulerPos(getViewportCenterWorld());
@@ -2876,6 +3495,12 @@ export function ExcalidrawCanvas({
   }, [editingTextId, editingTextValue, commitElements]);
 
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (hoverCursorRafRef.current !== null) {
+      window.cancelAnimationFrame(hoverCursorRafRef.current);
+      hoverCursorRafRef.current = null;
+    }
+    pendingHoverEventRef.current = null;
+    refreshWrapperRect();
     clearLongPressTimer();
     if (holdActionMenu) setHoldActionMenu(null);
     smartAlignRef.current = null;
@@ -2899,6 +3524,7 @@ export function ExcalidrawCanvas({
         clearRulerHoldTimer();
         clearShapeHoldTimer();
         rulerStrokeLockRef.current = null;
+        clearLiveStrokeOverlay();
         setDraftElement(null);
         setIsActivelyDrawing(false);
         interactionRef.current = null;
@@ -3153,11 +3779,34 @@ export function ExcalidrawCanvas({
       } else {
         // Attempt MS Paint RGBA scanline flood fill inside closed freehand/stroke boundaries
         let didFlood = false;
+        // Identify any freehand loop whose polygon currently encloses the tap point
+        const containingLoops: Array<{
+          el: ExcaliElement;
+          worldPts: Array<{ x: number; y: number }>;
+        }> = [];
+        for (let i = frontToBackVisible.length - 1; i >= 0; i--) {
+          const el = frontToBackVisible[i];
+          if (
+            isElementLocked(el) ||
+            el.type !== 'freedraw' ||
+            el.brushKind === 'eraser_paint' ||
+            !el.points ||
+            el.points.length < 4
+          ) {
+            continue;
+          }
+          const worldPts = el.points.map((p) => ({ x: el.x + p.x, y: el.y + p.y }));
+          if (pointInPoly(pt.x, pt.y, worldPts)) {
+            containingLoops.push({ el, worldPts });
+          }
+        }
+        const matchedLoop = containingLoops[containingLoops.length - 1] ?? null;
+
         const bufCvs = elementsBufferCanvasRef.current;
         const wrap = wrapperRef.current;
         if (bufCvs && wrap && bufCvs.width > 0 && bufCvs.height > 0) {
           try {
-            const maxDim = 960;
+            const maxDim = 1280;
             const scale = Math.min(1, maxDim / Math.max(bufCvs.width, bufCvs.height));
             const fw = Math.max(16, Math.round(bufCvs.width * scale));
             const fh = Math.max(16, Math.round(bufCvs.height * scale));
@@ -3167,7 +3816,30 @@ export function ExcalidrawCanvas({
             const fCtx = fCvs.getContext('2d');
             if (fCtx) {
               fCtx.drawImage(bufCvs, 0, 0, fw, fh);
-              const rect = wrap.getBoundingClientRect();
+              const rect =
+                wrapperRectRef.current.width > 0 ? wrapperRectRef.current : refreshWrapperRect();
+              const vp = liveViewportRef.current;
+              // Close tiny endpoint gaps on freehand loops on the temp sample canvas so fill never leaks
+              for (const { el, worldPts } of containingLoops) {
+                const first = worldPts[0];
+                const last = worldPts[worldPts.length - 1];
+                const endGap = Math.hypot(last.x - first.x, last.y - first.y);
+                const maxBridgeGap = Math.max(28, (el.strokeWidth || 2) * 6);
+                if (endGap > 0.5 && endGap <= maxBridgeGap) {
+                  const sfx = fw / Math.max(1, rect.width);
+                  const sfy = fh / Math.max(1, rect.height);
+                  fCtx.save();
+                  fCtx.strokeStyle = resolveDisplayColor(el.strokeColor || '#1e1e1e', isDarkBoard);
+                  fCtx.lineWidth = Math.max(2, (el.strokeWidth || 2) * vp.zoom * sfx);
+                  fCtx.lineCap = 'round';
+                  fCtx.beginPath();
+                  fCtx.moveTo((last.x * vp.zoom + vp.x) * sfx, (last.y * vp.zoom + vp.y) * sfy);
+                  fCtx.lineTo((first.x * vp.zoom + vp.x) * sfx, (first.y * vp.zoom + vp.y) * sfy);
+                  fCtx.stroke();
+                  fCtx.restore();
+                }
+              }
+
               const fx = Math.floor(((e.clientX - rect.left) / Math.max(1, rect.width)) * fw);
               const fy = Math.floor(((e.clientY - rect.top) / Math.max(1, rect.height)) * fh);
               const hex = bucketFillColor.replace('#', '');
@@ -3183,10 +3855,9 @@ export function ExcalidrawCanvas({
               const fb = parseInt(fullHex.slice(4, 6), 16) || 0;
               const fa = Math.round(Math.max(0.1, Math.min(1, styleDefaults.opacity / 100)) * 255);
               const imgData = fCtx.getImageData(0, 0, fw, fh);
-              // Work on alpha+RGB copy so we extract only the newly flooded pixels cleanly
               const res = scanlineFloodFill(imgData.data, fw, fh, fx, fy, [fr, fg, fb, fa], 40);
               const totalPx = fw * fh;
-              if (res.filled > 4 && res.filled < totalPx * 0.9) {
+              if (res.filled > 4 && res.filled < totalPx * 0.88) {
                 const cropW = res.maxX - res.minX + 1;
                 const cropH = res.maxY - res.minY + 1;
                 const outCvs = document.createElement('canvas');
@@ -3194,7 +3865,6 @@ export function ExcalidrawCanvas({
                 outCvs.height = cropH;
                 const outCtx = outCvs.getContext('2d');
                 if (outCtx) {
-                  // Only keep pixels that are the newly flooded fill color inside the tight crop
                   const src = fCtx.getImageData(res.minX, res.minY, cropW, cropH);
                   const out = outCtx.createImageData(cropW, cropH);
                   for (let y = 0; y < cropH; y++) {
@@ -3216,7 +3886,6 @@ export function ExcalidrawCanvas({
                   }
                   outCtx.putImageData(out, 0, 0);
                   const dataUrl = outCvs.toDataURL('image/png');
-                  const vp = liveViewportRef.current;
                   const wx = (rect.width * (res.minX / fw) - vp.x) / vp.zoom;
                   const wy = (rect.height * (res.minY / fh) - vp.y) / vp.zoom;
                   const ww = (rect.width * (cropW / fw)) / vp.zoom;
@@ -3240,7 +3909,6 @@ export function ExcalidrawCanvas({
                     layerId: activeLayer,
                     ...(pageMode === 'paged' ? { pageId: activePageId } : {}),
                   };
-                  // Place behind top stroke so outlines stay crisp
                   const nextEls = [fillImgEl, ...scene.elements];
                   commitElements(nextEls);
                   showToast('Flood filled area');
@@ -3249,8 +3917,45 @@ export function ExcalidrawCanvas({
               }
             }
           } catch {
-            // Fall through to board background fill if canvas is tainted or unavailable (jsdom)
+            // Fall through cleanly if canvas context is unavailable (e.g., jsdom)
           }
+        }
+        if (!didFlood && matchedLoop) {
+          // Polygon-bounded interior fill for closed/self-closing hand-drawn loops (never leaks)
+          const b = getElementBounds(matchedLoop.el);
+          const relPoly = matchedLoop.worldPts.map((p) =>
+            sanitizeExcaliPoint({ x: p.x - b.minX, y: p.y - b.minY })
+          );
+          const fillLoopEl: ExcaliElement = {
+            id: makeExcaliId(),
+            type: 'freedraw',
+            x: b.minX,
+            y: b.minY,
+            width: Math.max(4, b.w),
+            height: Math.max(4, b.h),
+            strokeColor: 'transparent',
+            backgroundColor: bucketFillColor,
+            fillStyle: 'solid',
+            strokeWidth: 0,
+            strokeStyle: 'solid',
+            roughness: 0,
+            opacity: styleDefaults.opacity,
+            seed: makeSeed(),
+            points: [...relPoly, relPoly[0]],
+            brushKind: 'pen',
+            layerId: matchedLoop.el.layerId ?? activeLayer,
+            ...(pageMode === 'paged' ? { pageId: activePageId } : {}),
+          };
+          const idx = scene.elements.findIndex((el) => el.id === matchedLoop.el.id);
+          const nextEls = [...scene.elements];
+          if (idx >= 0) {
+            nextEls.splice(idx, 0, fillLoopEl);
+          } else {
+            nextEls.unshift(fillLoopEl);
+          }
+          commitElements(nextEls);
+          showToast('Filled closed loop');
+          didFlood = true;
         }
         if (!didFlood) {
           commitScene({ viewBackgroundColor: bucketFillColor });
@@ -3340,8 +4045,9 @@ export function ExcalidrawCanvas({
         rulerStrokeLockRef.current = null;
       }
 
-      setEraserHoverPt(erasePt);
-      setEraserHoverPressure(eraserPressure && erasePress !== undefined ? erasePress : null);
+      eraserHoverPtRef.current = erasePt;
+      eraserHoverPressureRef.current = eraserPressure && erasePress !== undefined ? erasePress : null;
+      updateRulerTipMarker(erasePt);
 
       if (eraseMode === 'paint') {
         const unlockedLayers = resolvedLayers.filter((l) => !lockedLayersSet.has(l.id));
@@ -3377,7 +4083,8 @@ export function ExcalidrawCanvas({
           brushKind: 'eraser_paint',
           layerId: eraseLayer,
         };
-        setDraftElement(eraseStrokeEl);
+        draftElementRef.current = eraseStrokeEl;
+        renderLiveStrokeOverlay();
         setIsActivelyDrawing(true);
         interactionRef.current = { mode: 'paint_erase', element: eraseStrokeEl };
         return;
@@ -3701,14 +4408,23 @@ export function ExcalidrawCanvas({
         return;
       }
 
-      // Free-form Lasso / MS Paint Free Selection: drag loop (free_select splits crossing strokes!)
+      // Free-form Lasso / MS Paint Free Selection: drag loop (free_select ALWAYS stays on free_select & cuts inside!)
+      const clickingActiveCutout = Boolean(
+        activeTool === 'free_select' &&
+          hit &&
+          floatingCutoutId &&
+          hit.id === floatingCutoutId &&
+          selectedIds.includes(hit.id)
+      );
       if (
-        (activeTool === 'select_lasso' || activeTool === 'free_select') &&
-        (!hit || !selectedIds.includes(hit.id))
+        (activeTool === 'free_select' && !clickingActiveCutout) ||
+        (activeTool === 'select_lasso' && (!hit || !selectedIds.includes(hit.id)))
       ) {
         if (!e.shiftKey) setSelectedIds([]);
+        if (activeTool === 'free_select' && floatingCutoutId) setFloatingCutoutId(null);
         const initPts = [pt];
-        setLassoPoints(initPts);
+        liveLassoPointsRef.current = initPts;
+        renderLiveStrokeOverlay();
         interactionRef.current = {
           mode: activeTool === 'free_select' ? 'free_select' : 'lasso',
           points: initPts,
@@ -3774,6 +4490,7 @@ export function ExcalidrawCanvas({
         }
       } else {
         setSelectedIds([]);
+        if (floatingCutoutId) setFloatingCutoutId(null);
         interactionRef.current = { mode: 'marquee', startWorld: pt };
         setMarquee({ x1: pt.x, y1: pt.y, x2: pt.x, y2: pt.y });
       }
@@ -3810,47 +4527,52 @@ export function ExcalidrawCanvas({
       padding: Math.max(0.75, activeDrawWidth / 2),
     };
 
-    // INK-4.1: Press-and-hold on the ruler body drags it
-    if (rulerMode !== 'off' && hitTestRulerBody(pt, rCfg, 0)) {
-      clearRulerHoldTimer();
-      rulerPendingHoldRef.current = { startClientX: e.clientX, startClientY: e.clientY };
-      const origCenter = { ...rCenter };
-      const startPtWorld = { ...pt };
-      const startCx = e.clientX;
-      const startCy = e.clientY;
-      rulerHoldTimerRef.current = window.setTimeout(() => {
-        rulerPendingHoldRef.current = null;
-        rulerHoldTimerRef.current = null;
+    // HOTFIX INK-4.4: Drag starting on ruler ROTATE HANDLE immediately rotates;
+    // drag starting INSIDE the ruler body immediately moves it and NEVER draws.
+    if (rulerMode !== 'off') {
+      if (
+        isRotatableRuler(rulerMode) &&
+        hitTestRulerRotateHandle(pt, rCfg, sceneRef.current.viewport.zoom)
+      ) {
+        clearRulerHoldTimer();
         rulerStrokeLockRef.current = null;
         clearShapeHoldTimer();
-        setDraftElement(null);
+        clearLiveStrokeOverlay();
+        setIsActivelyDrawing(false);
+        interactionRef.current = {
+          mode: 'rotate_ruler',
+          center: { ...rCenter },
+          startAngleRad: Math.atan2(pt.y - rCenter.y, pt.x - rCenter.x),
+          origAngle: rulerAngle,
+        };
+        return;
+      }
+      if (hitTestRulerBody(pt, rCfg, 0)) {
+        clearRulerHoldTimer();
+        rulerStrokeLockRef.current = null;
+        clearShapeHoldTimer();
+        clearLiveStrokeOverlay();
         setIsActivelyDrawing(false);
         interactionRef.current = {
           mode: 'drag_ruler',
-          startWorld: startPtWorld,
-          startClientX: startCx,
-          startClientY: startCy,
-          origPos: origCenter,
+          startWorld: { ...pt },
+          startClientX: e.clientX,
+          startClientY: e.clientY,
+          origPos: { ...rCenter },
         };
-      }, 260);
+        return;
+      }
     }
 
     const usesRulerSnap =
-      rulerMode !== 'off' &&
-      (isBrush ||
-        activeTool === 'line' ||
-        activeTool === 'arrow' ||
-        activeTool === 'double_arrow' ||
-        activeTool === 'curve' ||
-        activeTool === 's_curve' ||
-        activeTool === 'step_line' ||
-        activeTool === 'wavy_line');
+      rulerMode !== 'off' && activeTool !== 'frame';
 
     let rulerSnappedPt = pt;
     if (usesRulerSnap) {
       const begun = beginRulerStroke(pt, rCfg);
       rulerSnappedPt = begun.snapped;
       rulerStrokeLockRef.current = begun.lock;
+      updateRulerTipMarker(rulerSnappedPt);
     } else {
       rulerStrokeLockRef.current = null;
     }
@@ -3934,6 +4656,7 @@ export function ExcalidrawCanvas({
       startBindingId,
       brushKind,
       tapeRevealed: false,
+      ...(activeTool === 'tape' ? { tapePattern, tapeEndStyle } : {}),
       layerId: activeLayer,
       blendMode: styleDefaults.blendMode,
       ...(pageMode === 'paged' ? { pageId: activePageId } : {}),
@@ -3942,7 +4665,8 @@ export function ExcalidrawCanvas({
     if (isBrush) {
       strokeStartTimeRef.current = e.timeStamp || Date.now();
     }
-    setDraftElement(created);
+    draftElementRef.current = created;
+    renderLiveStrokeOverlay();
     setIsActivelyDrawing(true);
     interactionRef.current = { mode: 'draw', startWorld: { x: sx, y: sy }, element: created };
     if (isBrush && shapeRecognition && activeTool !== 'tape') {
@@ -3992,21 +4716,126 @@ export function ExcalidrawCanvas({
         return;
       }
     }
-    const pt = screenToWorld(e.clientX, e.clientY);
-    if (tool === 'eraser' && !effectiveReadOnly) {
-      setEraserHoverPt(pt);
-      const hasErasePress =
-        e.pointerType === 'pen' || (e.pressure > 0 && Math.abs(e.pressure - 0.5) > 0.01);
-      setEraserHoverPressure(
-        eraserPressure && hasErasePress ? Math.max(0.05, Math.min(1, e.pressure)) : null
-      );
-    } else if (eraserHoverPt) {
-      setEraserHoverPt(null);
-      setEraserHoverPressure(null);
+    const inter = interactionRef.current;
+    if (wrapperRectRef.current.width <= 0) {
+      refreshWrapperRect();
     }
 
-    const inter = interactionRef.current;
+    const updateHoverVisuals = (
+      clientX: number,
+      clientY: number,
+      pointerType: string,
+      pressure: number
+    ) => {
+      const wPt = screenToWorld(clientX, clientY);
+      const isRulerTipTool =
+        rulerMode !== 'off' &&
+        !effectiveReadOnly &&
+        !spacePanning &&
+        !SELECT_TOOLS.has(tool) &&
+        tool !== 'hand' &&
+        tool !== 'text' &&
+        tool !== 'sticky' &&
+        tool !== 'card' &&
+        tool !== 'frame';
+
+      let clampedTip = wPt;
+      if (isRulerTipTool) {
+        const rCenter = rulerPos ?? getViewportCenterWorld();
+        const tipPad =
+          tool === 'eraser'
+            ? Math.max(
+                4,
+                (eraserSize *
+                  (eraserPressure &&
+                  (pointerType === 'pen' || (pressure > 0 && Math.abs(pressure - 0.5) > 0.01))
+                    ? 0.45 + Math.max(0.05, Math.min(1, pressure)) * 0.9
+                    : 1)) /
+                  (2 * Math.max(0.25, liveViewportRef.current.zoom))
+              )
+            : Math.max(0.75, styleDefaults.strokeWidth / 2);
+        const rCfgTip = {
+          mode: rulerMode,
+          cx: rCenter.x,
+          cy: rCenter.y,
+          angle: rulerAngle,
+          radius: rulerRadius,
+          round: false,
+          padding: tipPad,
+        };
+        if (rulerStrokeLockRef.current) {
+          clampedTip = snapPointWithRulerLock(wPt, rCfgTip, rulerStrokeLockRef.current);
+        } else if (!hitTestRulerBody(wPt, rCfgTip, 0)) {
+          const begunTip = beginRulerStroke(wPt, rCfgTip);
+          clampedTip = begunTip.snapped;
+          rulerTipHoverLockRef.current = begunTip.lock;
+        } else if (rulerTipHoverLockRef.current) {
+          clampedTip = snapPointWithRulerLock(wPt, rCfgTip, rulerTipHoverLockRef.current);
+        } else {
+          const begunTip = beginRulerStroke(wPt, rCfgTip);
+          clampedTip = begunTip.snapped;
+        }
+      }
+
+      const showToolCursor =
+        fullscreen &&
+        !effectiveReadOnly &&
+        !spacePanning &&
+        tool !== 'hand' &&
+        tool !== 'select';
+      if (showToolCursor) {
+        updateRulerTipMarker(isRulerTipTool ? clampedTip : wPt);
+      } else {
+        updateRulerTipMarker(null);
+      }
+
+      if (tool === 'eraser' && !effectiveReadOnly) {
+        eraserHoverPtRef.current = clampedTip;
+        const hasErasePress =
+          pointerType === 'pen' || (pressure > 0 && Math.abs(pressure - 0.5) > 0.01);
+        eraserHoverPressureRef.current =
+          eraserPressure && hasErasePress ? Math.max(0.05, Math.min(1, pressure)) : null;
+      } else {
+        eraserHoverPtRef.current = null;
+        eraserHoverPressureRef.current = null;
+      }
+      return wPt;
+    };
+
+    // HOTFIX INK-4.5: Coalesce high-rate desktop mouse hover packets to at most 1 rAF per frame
+    if (!inter && e.pointerType === 'mouse') {
+      const prevHover = lastHoverPosRef.current;
+      if (prevHover && Math.hypot(e.clientX - prevHover.x, e.clientY - prevHover.y) < 0.75) {
+        return;
+      }
+      pendingHoverEventRef.current = {
+        clientX: e.clientX,
+        clientY: e.clientY,
+        pointerType: e.pointerType,
+        pressure: e.pressure,
+      };
+      if (hoverCursorRafRef.current === null) {
+        hoverCursorRafRef.current = window.requestAnimationFrame(() => {
+          hoverCursorRafRef.current = null;
+          const ev = pendingHoverEventRef.current;
+          pendingHoverEventRef.current = null;
+          if (!ev || interactionRef.current) return;
+          lastHoverPosRef.current = { x: ev.clientX, y: ev.clientY };
+          updateHoverVisuals(ev.clientX, ev.clientY, ev.pointerType, ev.pressure);
+        });
+      }
+      return;
+    }
+
+    const pt = updateHoverVisuals(e.clientX, e.clientY, e.pointerType, e.pressure);
     if (!inter) return;
+
+    if (inter.mode === 'rotate_ruler') {
+      const curAngleRad = Math.atan2(pt.y - inter.center.y, pt.x - inter.center.x);
+      const deltaDeg = ((curAngleRad - inter.startAngleRad) * 180) / Math.PI;
+      setRulerAngle(Math.round((inter.origAngle + deltaDeg + 360) % 360));
+      return;
+    }
 
     if (inter.mode === 'drag_ruler') {
       setRulerPos({
@@ -4073,7 +4902,8 @@ export function ExcalidrawCanvas({
           points: [...prevPts, ptNext],
         };
         inter.element = updated;
-        setDraftElement(updated);
+        draftElementRef.current = updated;
+        scheduleLiveStrokeOverlay();
       }
       return;
     }
@@ -4168,9 +4998,9 @@ export function ExcalidrawCanvas({
     if (inter.mode === 'lasso' || inter.mode === 'free_select') {
       const prev = inter.points[inter.points.length - 1];
       if (!prev || Math.hypot(pt.x - prev.x, pt.y - prev.y) >= 3) {
-        const nextPts = [...inter.points, pt];
-        inter.points = nextPts;
-        setLassoPoints(nextPts);
+        inter.points.push(pt);
+        liveLassoPointsRef.current = inter.points;
+        scheduleLiveStrokeOverlay();
       }
       return;
     }
@@ -4365,23 +5195,25 @@ export function ExcalidrawCanvas({
         let last = prevPts[prevPts.length - 1];
         const weight = stabilizer === 'weighted' ? 0.42 : stabilizer === 'basic' ? 0.68 : 1;
         const t0 = strokeStartTimeRef.current || 0;
-        const rCenter = rulerPos ?? getViewportCenterWorld();
-        const rCfg = {
-          mode: rulerMode,
-          cx: rCenter.x,
-          cy: rCenter.y,
-          angle: rulerAngle,
-          radius: rulerRadius,
-          round: false,
-          padding: Math.max(0.75, (el.strokeWidth || 2) / 2),
-        };
+        const rCfg =
+          rulerMode !== 'off'
+            ? (() => {
+                const rCenter = rulerPos ?? getViewportCenterWorld();
+                return {
+                  mode: rulerMode,
+                  cx: rCenter.x,
+                  cy: rCenter.y,
+                  angle: rulerAngle,
+                  radius: rulerRadius,
+                  round: false,
+                  padding: Math.max(0.75, (el.strokeWidth || 2) / 2),
+                };
+              })()
+            : null;
 
         for (const sample of samples) {
           const rawSp = screenToWorld(sample.clientX, sample.clientY);
-          let sp = rawSp;
-          if (rulerMode !== 'off') {
-            sp = snapPointWithRulerLock(rawSp, rCfg, rulerStrokeLockRef.current);
-          }
+          const sp = rCfg ? snapPointWithRulerLock(rawSp, rCfg, rulerStrokeLockRef.current) : rawSp;
           const rawRelX = sp.x - el.x;
           const rawRelY = sp.y - el.y;
           const isRulerEdgeLocked = Boolean(
@@ -4411,7 +5243,8 @@ export function ExcalidrawCanvas({
         if (nextPts !== prevPts) {
           const updated: ExcaliElement = { ...el, points: nextPts };
           inter.element = updated;
-          setDraftElement(updated);
+          draftElementRef.current = updated;
+          scheduleLiveStrokeOverlay();
           if (shapeRecognition && el.brushKind !== 'tape' && el.brushKind !== 'eraser_paint') {
             clearShapeHoldTimer();
             shapeHoldTimerRef.current = window.setTimeout(trySnapCurrentStrokeToShape, 520);
@@ -4425,9 +5258,9 @@ export function ExcalidrawCanvas({
         el.type === 'step_line' ||
         el.type === 'wavy_line'
       ) {
-        const rCenter = rulerPos ?? getViewportCenterWorld();
         let rPt = pt;
         if (rulerMode !== 'off') {
+          const rCenter = rulerPos ?? getViewportCenterWorld();
           rPt = snapPointWithRulerLock(
             pt,
             {
@@ -4482,10 +5315,28 @@ export function ExcalidrawCanvas({
           ],
         };
         inter.element = updated;
-        setDraftElement(updated);
+        draftElementRef.current = updated;
+        scheduleLiveStrokeOverlay();
       } else {
-        let sx = snapCoord(pt.x);
-        let sy = snapCoord(pt.y);
+        let shapePt = pt;
+        if (rulerMode !== 'off') {
+          const rCenter = rulerPos ?? getViewportCenterWorld();
+          shapePt = snapPointWithRulerLock(
+            pt,
+            {
+              mode: rulerMode,
+              cx: rCenter.x,
+              cy: rCenter.y,
+              angle: rulerAngle,
+              radius: rulerRadius,
+              round: false,
+              padding: Math.max(0.75, (el.strokeWidth || 2) / 2),
+            },
+            rulerStrokeLockRef.current
+          );
+        }
+        let sx = rulerMode !== 'off' ? shapePt.x : snapCoord(shapePt.x);
+        let sy = rulerMode !== 'off' ? shapePt.y : snapCoord(shapePt.y);
         if (e.shiftKey) {
           let w = sx - inter.startWorld.x;
           let h = sy - inter.startWorld.y;
@@ -4495,7 +5346,7 @@ export function ExcalidrawCanvas({
           sx = inter.startWorld.x + w;
           sy = inter.startWorld.y + h;
           smartAlignRef.current = null;
-        } else if (!e.altKey) {
+        } else if (!e.altKey && rulerMode === 'off') {
           const others = sceneRef.current.elements
             .filter(
               (o) => !hiddenLayersSet.has(o.layerId ?? 2) && o.brushKind !== 'eraser_paint'
@@ -4528,7 +5379,8 @@ export function ExcalidrawCanvas({
           height: Math.max(8, Math.abs(h)),
         };
         inter.element = updated;
-        setDraftElement(updated);
+        draftElementRef.current = updated;
+        scheduleLiveStrokeOverlay();
       }
     }
   };
@@ -4538,7 +5390,7 @@ export function ExcalidrawCanvas({
     clearShapeHoldTimer();
     clearRulerHoldTimer();
     rulerStrokeLockRef.current = null;
-    setEraserHoverPressure(null);
+    eraserHoverPressureRef.current = null;
     smartAlignRef.current = null;
     if (e.pointerType === 'pen' && activePenPointerIdRef.current === e.pointerId) {
       activePenPointerIdRef.current = null;
@@ -4557,7 +5409,7 @@ export function ExcalidrawCanvas({
     const inter = interactionRef.current;
     interactionRef.current = null;
     setIsActivelyDrawing(false);
-    if (!inter || inter.mode === 'drag_ruler') return;
+    if (!inter || inter.mode === 'drag_ruler' || inter.mode === 'rotate_ruler') return;
 
     if (inter.mode === 'pan') {
       panActiveRef.current = false;
@@ -4624,22 +5476,25 @@ export function ExcalidrawCanvas({
 
     if (inter.mode === 'paint_erase') {
       const el = inter.element;
+      clearLiveStrokeOverlay();
       setDraftElement(null);
       if (el.points && el.points.length > 0) {
         const b = getElementBounds(el);
+        const absNorm = el.points.map((p) =>
+          sanitizeExcaliPoint({
+            x: el.x + p.x - b.minX,
+            y: el.y + p.y - b.minY,
+            ...(typeof p.p === 'number' ? { p: p.p } : {}),
+          })
+        );
+        const simpErase = absNorm.length > 6 ? simplifyStrokePointsRDP(absNorm, 0.8) : absNorm;
         const finalized: ExcaliElement = {
           ...el,
           x: b.minX,
           y: b.minY,
           width: b.w,
           height: b.h,
-          points: el.points.map((p) =>
-            sanitizeExcaliPoint({
-              x: el.x + p.x - b.minX,
-              y: el.y + p.y - b.minY,
-              ...(typeof p.p === 'number' ? { p: p.p } : {}),
-            })
-          ),
+          points: simpErase,
         };
         commitElements([...sceneRef.current.elements, finalized]);
       }
@@ -4673,6 +5528,7 @@ export function ExcalidrawCanvas({
 
     if (inter.mode === 'lasso') {
       const poly = inter.points;
+      clearLiveStrokeOverlay();
       setLassoPoints(null);
       if (poly.length >= 3) {
         const picked = sceneRef.current.elements
@@ -4705,43 +5561,230 @@ export function ExcalidrawCanvas({
 
     if (inter.mode === 'free_select') {
       const poly = inter.points;
+      clearLiveStrokeOverlay();
       setLassoPoints(null);
       if (poly.length >= 3) {
-        const nextEls: ExcaliElement[] = [];
-        const pickedIds: string[] = [];
-        let splitCount = 0;
-        for (const el of sceneRef.current.elements) {
-          if (
-            hiddenLayersSet.has(el.layerId ?? 2) ||
-            isElementLocked(el) ||
-            el.brushKind === 'eraser_paint'
-          ) {
-            nextEls.push(el);
-            continue;
-          }
-          if (el.type === 'freedraw') {
-            const res = splitFreedrawByPolygon(el, poly);
-            if (res.didSplit) splitCount++;
-            nextEls.push(...res.outside, ...res.inside);
-            for (const cutEl of res.inside) pickedIds.push(cutEl.id);
-          } else {
-            const b = getElementBounds(el);
-            const cx = (b.minX + b.maxX) / 2;
-            const cy = (b.minY + b.maxY) / 2;
-            nextEls.push(el);
-            if (isPointInPolygon(cx, cy, poly)) pickedIds.push(el.id);
+        const polyBounds = computePolygonBounds(poly);
+        const unlockedVisibleEls = sceneRef.current.elements.filter(
+          (el) =>
+            isOnActivePage(el) &&
+            !hiddenLayersSet.has(el.layerId ?? 2) &&
+            !isElementLocked(el)
+        );
+        const overlappingLayerIds = Array.from(
+          new Set(
+            unlockedVisibleEls
+              .filter((el) => {
+                if (el.brushKind === 'eraser_paint') return false;
+                const eb = getElementBounds(el);
+                return (
+                  eb.maxX >= polyBounds.minX &&
+                  eb.minX <= polyBounds.maxX &&
+                  eb.maxY >= polyBounds.minY &&
+                  eb.minY <= polyBounds.maxY
+                );
+              })
+              .map((el) => el.layerId ?? 2)
+          )
+        );
+
+        // MS Paint exact pixel cutout from ALL unlocked visible layers (locked/hidden layers untouched)
+        let didPixelCut = false;
+        const wrap = wrapperRef.current;
+        if (wrap && overlappingLayerIds.length > 0 && polyBounds.width >= 3 && polyBounds.height >= 3) {
+          try {
+            const rect = wrap.getBoundingClientRect();
+            const baseW = Math.max(1, Math.round(rect.width || 800));
+            const baseH = Math.max(1, Math.round(rect.height || 600));
+            const capScale = Math.min(1, 1024 / Math.max(baseW, baseH));
+            const capW = Math.max(16, Math.round(baseW * capScale));
+            const capH = Math.max(16, Math.round(baseH * capScale));
+            const capCvs = document.createElement('canvas');
+            capCvs.width = capW;
+            capCvs.height = capH;
+            const capCtx = capCvs.getContext('2d');
+            if (capCtx) {
+              const vp = liveViewportRef.current;
+              const capRc = rough.canvas(capCvs);
+              const orderedUnlocked = sortElementsForPaintOrder(unlockedVisibleEls, layerOrderMap);
+              const lCvs = document.createElement('canvas');
+              lCvs.width = capW;
+              lCvs.height = capH;
+              const lCtx = lCvs.getContext('2d');
+              if (lCtx) {
+                const lRc = rough.canvas(lCvs);
+                const buckets = new Map<ExcaliLayerId, ExcaliElement[]>();
+                for (const el of orderedUnlocked) {
+                  const lid = el.layerId ?? 2;
+                  let arr = buckets.get(lid);
+                  if (!arr) {
+                    arr = [];
+                    buckets.set(lid, arr);
+                  }
+                  arr.push(el);
+                }
+                for (const [, layerEls] of buckets) {
+                  lCtx.setTransform(1, 0, 0, 1, 0, 0);
+                  lCtx.clearRect(0, 0, capW, capH);
+                  lCtx.setTransform(capScale, 0, 0, capScale, 0, 0);
+                  lCtx.translate(vp.x, vp.y);
+                  lCtx.scale(vp.zoom, vp.zoom);
+                  for (const el of layerEls) {
+                    drawElementOnCtx(lCtx, lRc, el, resolvedBgColor);
+                  }
+                  capCtx.setTransform(1, 0, 0, 1, 0, 0);
+                  capCtx.drawImage(lCvs, 0, 0);
+                }
+              } else {
+                capCtx.setTransform(capScale, 0, 0, capScale, 0, 0);
+                capCtx.translate(vp.x, vp.y);
+                capCtx.scale(vp.zoom, vp.zoom);
+                for (const el of orderedUnlocked) {
+                  drawElementOnCtx(capCtx, capRc, el, resolvedBgColor);
+                }
+              }
+
+              const capPoly = poly.map((p) => ({
+                x: (p.x * vp.zoom + vp.x) * capScale,
+                y: (p.y * vp.zoom + vp.y) * capScale,
+              }));
+              const imgData = capCtx.getImageData(0, 0, capW, capH);
+              const extracted = extractPixelCutoutFromImageData(imgData.data, capW, capH, capPoly);
+              if (extracted && extracted.nonEmptyPixels > 0) {
+                const outCvs = document.createElement('canvas');
+                outCvs.width = extracted.cropW;
+                outCvs.height = extracted.cropH;
+                const outCtx = outCvs.getContext('2d');
+                if (outCtx) {
+                  const cutImg = outCtx.createImageData(extracted.cropW, extracted.cropH);
+                  cutImg.data.set(extracted.cutoutData);
+                  outCtx.putImageData(cutImg, 0, 0);
+                  let cutoutUrl = '';
+                  let cutoutMime = 'image/png';
+                  try {
+                    const webp = outCvs.toDataURL('image/webp', 0.9);
+                    if (webp && webp.startsWith('data:image/webp')) {
+                      cutoutUrl = webp;
+                      cutoutMime = 'image/webp';
+                    }
+                  } catch {
+                    // Fallback to PNG
+                  }
+                  if (!cutoutUrl) {
+                    cutoutUrl = outCvs.toDataURL('image/png');
+                    cutoutMime = 'image/png';
+                  }
+                  if (cutoutUrl && cutoutUrl.startsWith('data:image/')) {
+                    const wx = (extracted.cropX / capScale - vp.x) / vp.zoom;
+                    const wy = (extracted.cropY / capScale - vp.y) / vp.zoom;
+                    const ww = Math.max(4, extracted.cropW / capScale / vp.zoom);
+                    const wh = Math.max(4, extracted.cropH / capScale / vp.zoom);
+                    const relOutline = poly.map((p) =>
+                      sanitizeExcaliPoint({ x: p.x - wx, y: p.y - wy })
+                    );
+                    const topUnlockedLayer =
+                      overlappingLayerIds[overlappingLayerIds.length - 1] ?? activeLayer;
+                    const isLarge = cutoutUrl.length > INLINE_BASE64_LIMIT_BYTES;
+                    const attId = isLarge ? `att_cut_${makeExcaliId()}` : undefined;
+                    if (attId) {
+                      void putAttachmentData(attId, cutoutUrl);
+                      onSaveAttachment?.({
+                        id: attId,
+                        filename: `cutout-${attId}.${cutoutMime === 'image/webp' ? 'webp' : 'png'}`,
+                        mimeType: cutoutMime,
+                        size: Math.floor((cutoutUrl.length * 3) / 4),
+                        dataUrl: cutoutUrl,
+                      });
+                    }
+                    const holeEls = overlappingLayerIds.map((lid) =>
+                      buildFreeSelectHoleElement(
+                        poly,
+                        lid,
+                        pageMode === 'paged' ? activePageId : undefined
+                      )
+                    );
+                    const cutoutEl: ExcaliElement = {
+                      id: makeExcaliId(),
+                      type: 'image',
+                      x: wx,
+                      y: wy,
+                      width: ww,
+                      height: wh,
+                      strokeColor: 'transparent',
+                      backgroundColor: 'transparent',
+                      fillStyle: 'solid',
+                      strokeWidth: 0,
+                      strokeStyle: 'solid',
+                      roughness: 0,
+                      opacity: 100,
+                      seed: makeSeed(),
+                      ...(attId
+                        ? { attachmentId: attId, attachmentMimeType: cutoutMime }
+                        : { imageDataUrl: cutoutUrl }),
+                      isCutout: true,
+                      cutoutPoly: relOutline,
+                      layerId: topUnlockedLayer,
+                      ...(pageMode === 'paged' ? { pageId: activePageId } : {}),
+                    };
+                    // Preload cutout image immediately so it renders on the very next frame
+                    if (typeof Image !== 'undefined') {
+                      const preImg = new Image();
+                      preImg.onload = () => renderCanvasRef.current();
+                      preImg.src = cutoutUrl;
+                      imageCacheRef.current.set(cutoutUrl, preImg);
+                    }
+                    // One single undo snapshot restores everything (removes holes & cutout)
+                    commitElements([...sceneRef.current.elements, ...holeEls, cutoutEl]);
+                    setSelectedIds([cutoutEl.id]);
+                    setFloatingCutoutId(cutoutEl.id);
+                    showToast('Cut selection — drag to move, tap outside to place');
+                    didPixelCut = true;
+                  }
+                }
+              }
+            }
+          } catch {
+            // Canvas getImageData unavailable (e.g., jsdom); fall through to vector split
           }
         }
-        if (splitCount > 0) {
-          commitElements(nextEls);
-        }
-        setSelectedIds(pickedIds);
-        if (pickedIds.length > 0) {
-          showToast(
-            splitCount > 0
-              ? `Cut ${pickedIds.length} piece(s) inside loop`
-              : `Selected ${pickedIds.length} item(s) inside loop`
-          );
+
+        if (!didPixelCut) {
+          const nextEls: ExcaliElement[] = [];
+          const pickedIds: string[] = [];
+          let splitCount = 0;
+          for (const el of sceneRef.current.elements) {
+            if (
+              hiddenLayersSet.has(el.layerId ?? 2) ||
+              isElementLocked(el) ||
+              el.brushKind === 'eraser_paint'
+            ) {
+              nextEls.push(el);
+              continue;
+            }
+            if (el.type === 'freedraw') {
+              const res = splitFreedrawByPolygon(el, poly);
+              if (res.didSplit) splitCount++;
+              nextEls.push(...res.outside, ...res.inside);
+              for (const cutEl of res.inside) pickedIds.push(cutEl.id);
+            } else {
+              const b = getElementBounds(el);
+              const cx = (b.minX + b.maxX) / 2;
+              const cy = (b.minY + b.maxY) / 2;
+              nextEls.push(el);
+              if (isPointInPolygon(cx, cy, poly)) pickedIds.push(el.id);
+            }
+          }
+          if (splitCount > 0) {
+            commitElements(nextEls);
+          }
+          setSelectedIds(pickedIds);
+          if (pickedIds.length > 0) {
+            showToast(
+              splitCount > 0
+                ? `Cut ${pickedIds.length} piece(s) inside loop`
+                : `Selected ${pickedIds.length} item(s) inside loop`
+            );
+          }
         }
       }
       return;
@@ -4787,26 +5830,30 @@ export function ExcalidrawCanvas({
 
     if (inter.mode === 'draw') {
       const el = inter.element;
+      clearLiveStrokeOverlay();
       setDraftElement(null);
       const b = getElementBounds(el);
       if (b.w < 6 && b.h < 6 && el.type !== 'freedraw') return;
 
       let finalized = el;
       if (el.type === 'freedraw' && el.points && el.points.length > 0) {
+        const normalizedPts = el.points.map((p) =>
+          sanitizeExcaliPoint({
+            x: el.x + p.x - b.minX,
+            y: el.y + p.y - b.minY,
+            ...(typeof p.p === 'number' ? { p: p.p } : {}),
+            ...(typeof p.t === 'number' ? { t: p.t } : {}),
+          })
+        );
+        const simplifiedPts =
+          normalizedPts.length > 6 ? simplifyStrokePointsRDP(normalizedPts, 0.8) : normalizedPts;
         finalized = {
           ...el,
           x: b.minX,
           y: b.minY,
           width: b.w,
           height: b.h,
-          points: el.points.map((p) =>
-            sanitizeExcaliPoint({
-              x: el.x + p.x - b.minX,
-              y: el.y + p.y - b.minY,
-              ...(typeof p.p === 'number' ? { p: p.p } : {}),
-              ...(typeof p.t === 'number' ? { t: p.t } : {}),
-            })
-          ),
+          points: simplifiedPts,
         };
       } else if (el.type === 'arrow' && el.points && el.points.length >= 2) {
         const endPt = {
@@ -4857,6 +5904,7 @@ export function ExcalidrawCanvas({
 
   const handleDoubleClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
     if (effectiveReadOnly) return;
+    refreshWrapperRect();
     if (tool === 'polygon' && polygonDraftPts && polygonDraftPts.length >= 3) {
       let minX = Infinity;
       let minY = Infinity;
@@ -5023,6 +6071,30 @@ export function ExcalidrawCanvas({
           ))
       ) {
         setTapeColor(patch.strokeColor);
+      }
+      if (tool === 'bucket') {
+        const nextBucketColor =
+          patch.backgroundColor && patch.backgroundColor !== 'transparent'
+            ? patch.backgroundColor
+            : patch.strokeColor && patch.strokeColor !== 'transparent'
+              ? patch.strokeColor
+              : null;
+        if (nextBucketColor || patch.opacity !== undefined) {
+          setPenBoxPrefs((prev) => {
+            const curBucket = prev.perTool.bucket;
+            const updatedBucket = {
+              ...curBucket,
+              ...(nextBucketColor ? { color: nextBucketColor } : {}),
+              ...(patch.opacity !== undefined ? { opacity: patch.opacity } : {}),
+            };
+            const next: InkBoxPreferences = {
+              ...prev,
+              perTool: { ...prev.perTool, bucket: updatedBucket },
+            };
+            saveInkBoxPreferences(next);
+            return next;
+          });
+        }
       }
       setStyleDefaults((prev) => ({
         ...prev,
@@ -5319,6 +6391,27 @@ export function ExcalidrawCanvas({
     showToast(`Pasted ${pasted.length} item${pasted.length === 1 ? '' : 's'}`);
   }, [clipboardElements, effectiveReadOnly, pageMode, activePageId, commitElements, selectMode, showToast]);
 
+  const handleCutSelected = useCallback(() => {
+    if (selectedIds.length === 0 || effectiveReadOnly) return;
+    const idSet = new Set(selectedIds);
+    const copied = sceneRef.current.elements
+      .filter((e) => idSet.has(e.id) && !isElementLocked(e))
+      .map((e) => ({
+        ...e,
+        points: e.points ? e.points.map((p) => ({ ...p })) : undefined,
+      }));
+    if (copied.length === 0) return;
+    setClipboardElements(copied);
+    commitElements(
+      sceneRef.current.elements.filter((e) => !idSet.has(e.id) || isElementLocked(e))
+    );
+    setSelectedIds([]);
+    if (floatingCutoutId && idSet.has(floatingCutoutId)) {
+      setFloatingCutoutId(null);
+    }
+    showToast(`Cut ${copied.length} item${copied.length === 1 ? '' : 's'}`);
+  }, [selectedIds, effectiveReadOnly, isElementLocked, commitElements, floatingCutoutId, showToast]);
+
   const handleRotateSelected = useCallback(
     (degDelta: number) => {
       if (selectedIds.length === 0 || effectiveReadOnly) return;
@@ -5368,12 +6461,15 @@ export function ExcalidrawCanvas({
   const handleReorderLayer = useCallback(
     (dir: 'front' | 'back' | 'forward' | 'backward') => {
       if (selectedIds.length === 0 || effectiveReadOnly) return;
-      const cur = [...sceneRef.current.elements];
+      const curScene = sceneRef.current;
+      const cur = [...curScene.elements];
       const idSet = new Set(selectedIds);
       const picked = cur.filter((e) => idSet.has(e.id) && !isElementLocked(e));
       if (picked.length === 0) return;
       const rest = cur.filter((e) => !idSet.has(e.id) || isElementLocked(e));
-      const layersList = resolvedLayers;
+      const layersList = resolveSceneLayers(curScene);
+      const freshOrderMap = new Map<ExcaliLayerId, number>();
+      layersList.forEach((l, idx) => freshOrderMap.set(l.id, idx));
       const bottomLayerId = layersList[0]?.id ?? 1;
       const topLayerId = layersList[layersList.length - 1]?.id ?? 4;
 
@@ -5390,7 +6486,13 @@ export function ExcalidrawCanvas({
           const la = cur[i].layerId ?? 2;
           let nextSameLayerIdx = -1;
           for (let j = i + 1; j < cur.length; j++) {
-            if ((cur[j].layerId ?? 2) === la && !idSet.has(cur[j].id)) {
+            const cand = cur[j];
+            if (
+              (cand.layerId ?? 2) === la &&
+              !idSet.has(cand.id) &&
+              !hiddenLayersSet.has(cand.layerId ?? 2) &&
+              isOnActivePage(cand)
+            ) {
               nextSameLayerIdx = j;
               break;
             }
@@ -5403,7 +6505,7 @@ export function ExcalidrawCanvas({
         }
         if (!movedWithinLayer) {
           const pickedMaxIdx = Math.max(
-            ...picked.map((e) => layerOrderMap.get(e.layerId ?? 2) ?? 1)
+            ...picked.map((e) => freshOrderMap.get(e.layerId ?? 2) ?? 1)
           );
           if (pickedMaxIdx < layersList.length - 1) {
             const nextLayer = layersList[pickedMaxIdx + 1].id;
@@ -5421,7 +6523,13 @@ export function ExcalidrawCanvas({
           const la = cur[i].layerId ?? 2;
           let prevSameLayerIdx = -1;
           for (let j = i - 1; j >= 0; j--) {
-            if ((cur[j].layerId ?? 2) === la && !idSet.has(cur[j].id)) {
+            const cand = cur[j];
+            if (
+              (cand.layerId ?? 2) === la &&
+              !idSet.has(cand.id) &&
+              !hiddenLayersSet.has(cand.layerId ?? 2) &&
+              isOnActivePage(cand)
+            ) {
               prevSameLayerIdx = j;
               break;
             }
@@ -5434,7 +6542,7 @@ export function ExcalidrawCanvas({
         }
         if (!movedWithinLayer) {
           const pickedMinIdx = Math.min(
-            ...picked.map((e) => layerOrderMap.get(e.layerId ?? 2) ?? 1)
+            ...picked.map((e) => freshOrderMap.get(e.layerId ?? 2) ?? 1)
           );
           if (pickedMinIdx > 0) {
             const nextLayer = layersList[pickedMinIdx - 1].id;
@@ -5447,8 +6555,163 @@ export function ExcalidrawCanvas({
         commitElements(cur);
       }
     },
-    [selectedIds, effectiveReadOnly, commitElements, isElementLocked, resolvedLayers, layerOrderMap]
+    [selectedIds, effectiveReadOnly, commitElements, isElementLocked, hiddenLayersSet, isOnActivePage]
   );
+
+  // HOTFIX INK-4.4: Estimate & execute safe compression for a single drawing or selected image
+  const compressModalStats = useMemo(() => {
+    if (!compressModal) return null;
+    const cfg = COMPRESSION_PRESETS[compressModal.preset];
+    const targetEls =
+      compressModal.scope === 'image' && compressModal.targetImageId
+        ? scene.elements.filter((el) => el.id === compressModal.targetImageId)
+        : scene.elements;
+    let beforeBytes = 0;
+    let estImgBytes = 0;
+    let imageCount = 0;
+    let removablePoints = 0;
+    const scaleFactor =
+      compressModal.preset === 'smallest' ? 0.42 : compressModal.preset === 'balanced' ? 0.65 : 0.9;
+    for (const el of targetEls) {
+      if (el.type === 'image') {
+        const src = resolveElementImageSrc(el);
+        if (src) {
+          const b = estimateDataUrlBytes(src);
+          beforeBytes += b;
+          estImgBytes += b > 1024 ? Math.round(b * scaleFactor) : b;
+          imageCount += 1;
+        }
+      } else if (el.type === 'freedraw' && el.points && el.points.length > 4) {
+        const simplified = simplifyStrokePointsRDP(el.points, cfg.rdpEpsilon);
+        const origB = JSON.stringify(el.points).length;
+        const nextB = JSON.stringify(simplified).length;
+        beforeBytes += origB;
+        estImgBytes += Math.min(origB, nextB);
+        removablePoints += Math.max(0, el.points.length - simplified.length);
+      }
+    }
+    return {
+      beforeBytes,
+      estimatedAfterBytes: Math.min(beforeBytes, estImgBytes),
+      imageCount,
+      removablePoints,
+    };
+  }, [compressModal, scene.elements]);
+
+  const handleRunCompressModal = useCallback(async () => {
+    if (!compressModal || compressModal.running) return;
+    setCompressModal((prev) => (prev ? { ...prev, running: true, error: undefined } : prev));
+    const cfg = COMPRESSION_PRESETS[compressModal.preset];
+    try {
+      const targetId = compressModal.scope === 'image' ? compressModal.targetImageId : undefined;
+      let optimizedImages = 0;
+      let simplifiedPoints = 0;
+      let skippedItems = 0;
+      let beforeBytes = 0;
+      let afterBytes = 0;
+      const nextElements: ExcaliElement[] = [];
+
+      for (const el of sceneRef.current.elements) {
+        if (targetId && el.id !== targetId) {
+          nextElements.push(el);
+          continue;
+        }
+        if (el.type === 'image') {
+          const oldAttId = el.attachmentId;
+          const src =
+            (oldAttId ? (await getAttachmentData(oldAttId)) || getCachedAttachmentData(oldAttId) : undefined) ||
+            el.imageDataUrl;
+          if (!src || !src.startsWith('data:image/')) {
+            skippedItems += 1;
+            nextElements.push(el);
+            continue;
+          }
+          const origBytes = estimateDataUrlBytes(src);
+          const opt = await optimizeImageDataUrl(src, {
+            preset: compressModal.preset,
+            maxLongEdge: cfg.maxLongEdge,
+            quality: cfg.quality,
+            strictlySmaller: true,
+          });
+          if (opt.optimizedBytes >= origBytes || opt.dataUrl === src) {
+            skippedItems += 1;
+            nextElements.push(el);
+            continue;
+          }
+          const nextAttId = `att_img_${makeExcaliId()}`;
+          await putAttachmentData(nextAttId, opt.dataUrl);
+          // Verify newly stored copy before removing/replacing original
+          const verified = await getAttachmentData(nextAttId);
+          if (!verified || verified.length < 32) {
+            await deleteAttachmentData(nextAttId).catch(() => undefined);
+            skippedItems += 1;
+            nextElements.push(el);
+            continue;
+          }
+          if (onSaveAttachment) {
+            onSaveAttachment({
+              id: nextAttId,
+              filename: `compressed-${nextAttId}.${opt.mimeType.includes('webp') ? 'webp' : 'png'}`,
+              mimeType: opt.mimeType,
+              size: opt.optimizedBytes,
+              dataUrl: opt.dataUrl,
+            });
+          }
+          if (oldAttId && oldAttId !== nextAttId) {
+            void deleteAttachmentData(oldAttId);
+          }
+          optimizedImages += 1;
+          beforeBytes += origBytes;
+          afterBytes += opt.optimizedBytes;
+          nextElements.push({
+            ...el,
+            attachmentId: nextAttId,
+            imageDataUrl: undefined,
+          });
+        } else if (
+          !targetId &&
+          el.type === 'freedraw' &&
+          el.brushKind !== 'eraser_paint' &&
+          el.points &&
+          el.points.length > 4
+        ) {
+          const rawBytes = JSON.stringify(el.points).length;
+          const simplified = simplifyStrokePointsRDP(el.points, cfg.rdpEpsilon);
+          if (simplified.length < el.points.length) {
+            const optBytes = JSON.stringify(simplified).length;
+            beforeBytes += rawBytes;
+            afterBytes += optBytes;
+            simplifiedPoints += el.points.length - simplified.length;
+            nextElements.push({ ...el, points: simplified });
+          } else {
+            skippedItems += 1;
+            nextElements.push(el);
+          }
+        } else {
+          nextElements.push(el);
+        }
+      }
+
+      if (optimizedImages > 0 || simplifiedPoints > 0) {
+        commitElements(nextElements);
+      }
+      setCompressModal(null);
+      if (optimizedImages === 0 && simplifiedPoints === 0) {
+        showToast('Already compact — nothing smaller found');
+      } else {
+        const savedBytes = Math.max(0, beforeBytes - afterBytes);
+        showToast(
+          `Compressed: ${formatNoteBytes(beforeBytes)} → ${formatNoteBytes(
+            afterBytes
+          )}, saved ${formatNoteBytes(savedBytes)}`
+        );
+      }
+    } catch {
+      setCompressModal((prev) =>
+        prev ? { ...prev, running: false, error: 'Compression failed; originals kept safe.' } : prev
+      );
+    }
+  }, [compressModal, commitElements, onSaveAttachment, showToast]);
 
   // INK-4: Dynamic Layer CRUD with full Undo/Redo support
   const handleAddLayer = useCallback(() => {
@@ -6063,81 +7326,121 @@ export function ExcalidrawCanvas({
       showToast('Active layer is locked — unlock or switch layer');
       return;
     }
-    const reader = new FileReader();
-    reader.onload = () => {
-      const dataUrl = String(reader.result || '');
-      if (!dataUrl) return;
-      const finishInsert = (naturalW: number, naturalH: number) => {
-        const scale = Math.min(1, 360 / Math.max(naturalW, naturalH, 1));
-        const w = Math.max(80, Math.round(naturalW * scale));
-        const h = Math.max(60, Math.round(naturalH * scale));
-        const c = getViewportCenterWorld();
-        const isLarge = dataUrl.length > 16 * 1024;
-        const attId = isLarge ? `att_${makeExcaliId()}` : undefined;
-        if (attId) {
-          putAttachmentData(attId, dataUrl);
-          onSaveAttachment?.({
-            id: attId,
-            filename: file.name || `canvas-image-${Date.now()}.png`,
-            mimeType: file.type || 'image/png',
-            size: file.size || dataUrl.length,
-            dataUrl,
-          });
-        }
-        const newEl: ExcaliElement = {
-          id: makeExcaliId(),
-          type: 'image',
-          x: c.x - Math.round(w / 2),
-          y: c.y - Math.round(h / 2),
-          width: w,
-          height: h,
-          strokeColor: 'transparent',
-          backgroundColor: 'transparent',
-          fillStyle: 'solid',
-          strokeWidth: 1,
-          strokeStyle: 'solid',
-          roughness: 0,
-          opacity: 100,
-          seed: makeSeed(),
-          ...(attId && onSaveAttachment
-            ? {
-                attachmentId: attId,
-                attachmentMimeType: file.type || 'image/png',
-              }
-            : {
-                imageDataUrl: dataUrl,
-                ...(attId ? { attachmentId: attId } : {}),
-              }),
-          layerId: activeLayer,
-          ...(pageMode === 'paged' ? { pageId: activePageId } : {}),
-        };
-        commitElements([...sceneRef.current.elements, newEl]);
-        setSelectedIds([newEl.id]);
-        setTool('select');
-        setOpenMenu(null);
-        showToast(attId && onSaveAttachment ? 'Inserted image as synced attachment' : 'Inserted image');
+    const finishInsert = (
+      dataUrl: string,
+      mimeType: string,
+      naturalW: number,
+      naturalH: number,
+      byteSize: number
+    ) => {
+      const scale = Math.min(1, 360 / Math.max(naturalW, naturalH, 1));
+      const w = Math.max(80, Math.round(naturalW * scale));
+      const h = Math.max(60, Math.round(naturalH * scale));
+      const c = getViewportCenterWorld();
+      const attId = `att_${makeExcaliId()}`;
+      const storeAsAttachment = byteSize > INLINE_BASE64_LIMIT_BYTES || Boolean(onSaveAttachment);
+      if (storeAsAttachment) {
+        void putAttachmentData(attId, dataUrl);
+        onSaveAttachment?.({
+          id: attId,
+          filename: file.name || `canvas-image-${Date.now()}.${mimeType === 'image/webp' ? 'webp' : 'png'}`,
+          mimeType,
+          size: byteSize,
+          dataUrl,
+        });
+      }
+      const newEl: ExcaliElement = {
+        id: makeExcaliId(),
+        type: 'image',
+        x: c.x - Math.round(w / 2),
+        y: c.y - Math.round(h / 2),
+        width: w,
+        height: h,
+        strokeColor: 'transparent',
+        backgroundColor: 'transparent',
+        fillStyle: 'solid',
+        strokeWidth: 1,
+        strokeStyle: 'solid',
+        roughness: 0,
+        opacity: 100,
+        seed: makeSeed(),
+        ...(storeAsAttachment
+          ? {
+              attachmentId: attId,
+              attachmentMimeType: mimeType,
+            }
+          : {
+              imageDataUrl: dataUrl,
+            }),
+        layerId: activeLayer,
+        ...(pageMode === 'paged' ? { pageId: activePageId } : {}),
       };
-
-      const img = new Image();
-      img.onload = () => finishInsert(img.width, img.height);
-      img.onerror = () => finishInsert(280, 200);
-      img.src = dataUrl;
+      commitElements([...sceneRef.current.elements, newEl]);
+      setSelectedIds([newEl.id]);
+      setTool('select');
+      setOpenMenu(null);
+      showToast(storeAsAttachment ? 'Inserted optimised image' : 'Inserted image');
     };
-    reader.readAsDataURL(file);
+
+    void optimizeImageFile(file)
+      .then((opt) => {
+        if (opt.width > 0 && opt.height > 0) {
+          finishInsert(opt.dataUrl, opt.mimeType, opt.width, opt.height, opt.optimizedBytes);
+          return;
+        }
+        const img = new Image();
+        img.onload = () => finishInsert(opt.dataUrl, opt.mimeType, img.width, img.height, opt.optimizedBytes);
+        img.onerror = () => finishInsert(opt.dataUrl, opt.mimeType, 280, 200, opt.optimizedBytes);
+        img.src = opt.dataUrl;
+      })
+      .catch(() => {
+        const reader = new FileReader();
+        reader.onload = () => {
+          const dataUrl = String(reader.result || '');
+          if (!dataUrl) return;
+          void optimizeImageDataUrl(dataUrl).then((opt) => {
+            const img = new Image();
+            img.onload = () => finishInsert(opt.dataUrl, opt.mimeType, img.width, img.height, opt.optimizedBytes);
+            img.onerror = () => finishInsert(opt.dataUrl, opt.mimeType, 280, 200, opt.optimizedBytes);
+            img.src = opt.dataUrl;
+          });
+        };
+        reader.readAsDataURL(file);
+      });
   };
 
   const handleUploadTracingImage = (file: File) => {
-    const reader = new FileReader();
-    reader.onload = () => {
-      const dataUrl = String(reader.result || '');
-      if (!dataUrl) return;
-      commitScene({
-        viewBgImage: dataUrl,
-        viewBgOpacity: sceneRef.current.viewBgOpacity ?? 0.4,
+    void optimizeImageFile(file)
+      .then((opt) => {
+        if (!opt.dataUrl) return;
+        const attId = `att_bg_${makeExcaliId()}`;
+        const storeAsAttachment =
+          opt.optimizedBytes > INLINE_BASE64_LIMIT_BYTES || Boolean(onSaveAttachment);
+        if (storeAsAttachment) {
+          void putAttachmentData(attId, opt.dataUrl);
+          onSaveAttachment?.({
+            id: attId,
+            filename: file.name || `tracing-${Date.now()}.webp`,
+            mimeType: opt.mimeType,
+            size: opt.optimizedBytes,
+            dataUrl: opt.dataUrl,
+          });
+          commitScene({
+            viewBgImage: undefined,
+            viewBgAttachmentId: attId,
+            viewBgOpacity: sceneRef.current.viewBgOpacity ?? 0.4,
+          });
+        } else {
+          commitScene({
+            viewBgImage: opt.dataUrl,
+            viewBgOpacity: sceneRef.current.viewBgOpacity ?? 0.4,
+          });
+        }
+        showToast('Added optimised tracing background');
+      })
+      .catch(() => {
+        showToast('Could not read tracing image');
       });
-      showToast('Added tracing background image');
-    };
-    reader.readAsDataURL(file);
   };
 
   // Export PNG / Copy PNG / SVG / .excalidraw
@@ -7015,6 +8318,18 @@ export function ExcalidrawCanvas({
                     <Download className="w-3.5 h-3.5 text-violet-500" />
                     <span>Save .excalidraw</span>
                   </button>
+                  <button
+                    type="button"
+                    data-testid="menu-compress-drawing-btn"
+                    onClick={() => {
+                      setOpenMenu(null);
+                      setCompressModal({ scope: 'scene', preset: 'balanced', running: false });
+                    }}
+                    className="w-full px-2.5 py-2 rounded-lg text-left hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 flex items-center gap-2"
+                  >
+                    <Sparkles className="w-3.5 h-3.5 text-emerald-500" />
+                    <span>Compress drawing</span>
+                  </button>
                   {!effectiveReadOnly && (
                     <button
                       type="button"
@@ -7219,8 +8534,17 @@ export function ExcalidrawCanvas({
             }
           }}
           onPointerLeave={() => {
+            if (hoverCursorRafRef.current !== null) {
+              window.cancelAnimationFrame(hoverCursorRafRef.current);
+              hoverCursorRafRef.current = null;
+            }
+            pendingHoverEventRef.current = null;
+            lastHoverPosRef.current = null;
             clearLongPressTimer();
-            if (eraserHoverPt) setEraserHoverPt(null);
+            updateRulerTipMarker(null);
+            rulerTipHoverLockRef.current = null;
+            eraserHoverPtRef.current = null;
+            eraserHoverPressureRef.current = null;
           }}
           onContextMenu={(e) => {
             if (!fullscreen || effectiveReadOnly) return;
@@ -7253,14 +8577,36 @@ export function ExcalidrawCanvas({
                       ? 'cursor-default'
                       : tool === 'text'
                         ? 'cursor-text'
-                        : tool === 'eraser'
-                          ? 'cursor-none'
-                          : 'cursor-crosshair'
+                        : 'cursor-none'
                 }`
           }`}
         />
 
-        {/* INK-3: Shared Interactive Drafting Ruler SVG Overlay (world-space) */}
+        {/* HOTFIX INK-4.4: Dedicated live stroke overlay canvas (zero redraw of finished strokes per pointer point) */}
+        <canvas
+          ref={liveStrokeCanvasRef}
+          data-testid="live-stroke-canvas"
+          className="pointer-events-none absolute inset-0 w-full h-full z-[5]"
+        />
+
+        {/* HOTFIX INK-4.4: Crisp tool-icon cursor with exact drawing tip at (0,0) */}
+        {fullscreen && !effectiveReadOnly && !spacePanning && tool !== 'hand' && tool !== 'select' && (
+          <div
+            ref={toolCursorRef}
+            data-testid="tool-cursor-icon"
+            className="pointer-events-none absolute top-0 left-0 z-20"
+            style={{ opacity: 0, willChange: 'transform' }}
+          >
+            <ToolCursorIcon
+              tool={tool}
+              color={tool === 'tape' ? tapeColor : styleDefaults.strokeColor}
+              eraserSizePx={eraserSize}
+              eraseMode={eraseMode}
+            />
+          </div>
+        )}
+
+        {/* INK-3 / INK-4.3: Shared Interactive Drafting Ruler SVG Overlay + clamped visible tip marker */}
         {rulerMode !== 'off' && !zenMode && (() => {
           const rCenter = rulerPos ?? getViewportCenterWorld();
           return (
@@ -7279,6 +8625,37 @@ export function ExcalidrawCanvas({
                   angle={rulerAngle}
                   radius={rulerRadius}
                 />
+                {/* Clamped visible pen/eraser tip rendered ABOVE the ruler so it never crosses */}
+                <g
+                  ref={rulerTipGroupRef}
+                  data-testid="ruler-clamped-tip"
+                  opacity="0"
+                >
+                  <circle
+                    cx={0}
+                    cy={0}
+                    r={
+                      Math.max(
+                        4,
+                        tool === 'eraser'
+                          ? eraserSize / (2 * Math.max(0.25, liveViewportRef.current.zoom))
+                          : styleDefaults.strokeWidth / 2 + 2.5 / Math.max(0.25, liveViewportRef.current.zoom)
+                      )
+                    }
+                    fill={tool === 'eraser' ? 'rgba(239,68,68,0.16)' : styleDefaults.strokeColor}
+                    fillOpacity={tool === 'eraser' ? 1 : 0.35}
+                    stroke={tool === 'eraser' ? '#ef4444' : '#0f172a'}
+                    strokeWidth={1.6 / Math.max(0.25, liveViewportRef.current.zoom)}
+                  />
+                  <circle
+                    cx={0}
+                    cy={0}
+                    r={2.1 / Math.max(0.25, liveViewportRef.current.zoom)}
+                    fill={tool === 'eraser' ? '#ef4444' : '#ffffff'}
+                    stroke={tool === 'eraser' ? '#ffffff' : '#0f172a'}
+                    strokeWidth={1 / Math.max(0.25, liveViewportRef.current.zoom)}
+                  />
+                </g>
               </g>
             </svg>
           );
@@ -7479,52 +8856,137 @@ export function ExcalidrawCanvas({
                 style={{ backgroundColor: 'var(--jl-border, #cbd5e1)' }}
               />
 
-              {/* Brush / Pen Box Toggle */}
-              <button
-                type="button"
-                onClick={() => {
-                  setOpenMenu(null);
-                  if (penBoxPrefs.collapsedCorner) {
-                    handleUpdatePenBoxPrefs({
-                      ...penBoxPrefs,
-                      dockEdge: getNearestEdgeForCorner(penBoxPrefs.collapsedCorner),
-                      collapsedCorner: null,
-                    });
-                  } else {
+              {/* Brush / Pen Box Toggle: tap selects/unselects; hold, right-click, or arrow opens settings */}
+              <div className="inline-flex items-center shrink-0 rounded-full">
+                <button
+                  ref={brushMenuBtnRef}
+                  type="button"
+                  onPointerDown={() =>
+                    startTopToolbarHold(() => {
+                      setOpenMenu(null);
+                      const targetId = isPenBoxTool(tool) ? tool : penBoxPrefs.activeToolId;
+                      applyPenToolSettings(targetId, penBoxPrefs.perTool[targetId]);
+                      if (getPenBoxToolMeta(targetId).supportsColor) {
+                        setPenBoxPopoverOpen(true);
+                      }
+                    })
+                  }
+                  onPointerUp={cancelTopToolbarHold}
+                  onPointerCancel={cancelTopToolbarHold}
+                  onPointerLeave={cancelTopToolbarHold}
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    setOpenMenu(null);
+                    const targetId = isPenBoxTool(tool) ? tool : penBoxPrefs.activeToolId;
+                    applyPenToolSettings(targetId, penBoxPrefs.perTool[targetId]);
+                    if (getPenBoxToolMeta(targetId).supportsColor) {
+                      setPenBoxPopoverOpen(true);
+                    }
+                  }}
+                  onClick={() => {
+                    if (consumeTopToolbarHold()) return;
+                    setOpenMenu(null);
+                    if (penBoxPrefs.collapsedCorner) {
+                      handleUpdatePenBoxPrefs({
+                        ...penBoxPrefs,
+                        dockEdge: getNearestEdgeForCorner(penBoxPrefs.collapsedCorner),
+                        collapsedCorner: null,
+                      });
+                      return;
+                    }
+                    if (isPenBoxTool(tool)) {
+                      setPenBoxPopoverOpen(false);
+                      setTool('select');
+                    } else {
+                      const targetId = penBoxPrefs.activeToolId;
+                      applyPenToolSettings(targetId, penBoxPrefs.perTool[targetId]);
+                    }
+                  }}
+                  title="Brush (tap to toggle · hold/right-click/arrow for settings)"
+                  aria-label="Brush settings"
+                  aria-pressed={paintMenuActive}
+                  className={`min-w-[36px] sm:min-w-[40px] min-h-[44px] rounded-l-full flex items-center justify-center shrink-0 transition-colors ${
+                    penBoxPopoverOpen || paintMenuActive
+                      ? 'bg-indigo-600 text-white'
+                      : 'hover:bg-slate-500/10'
+                  }`}
+                >
+                  <Paintbrush className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  aria-label="Brush options"
+                  title="Brush settings"
+                  onClick={() => {
+                    setOpenMenu(null);
                     const targetId = isPenBoxTool(tool) ? tool : penBoxPrefs.activeToolId;
                     applyPenToolSettings(targetId, penBoxPrefs.perTool[targetId]);
                     if (getPenBoxToolMeta(targetId).supportsColor) {
                       setPenBoxPopoverOpen((v) => !v);
                     }
-                  }
-                }}
-                title="Brush settings & Pen Box"
-                aria-label="Brush settings"
-                className={`min-w-[44px] min-h-[44px] rounded-full flex items-center justify-center shrink-0 transition-colors ${
-                  penBoxPopoverOpen || paintMenuActive
-                    ? 'bg-indigo-600 text-white'
-                    : 'hover:bg-slate-500/10'
-                }`}
-              >
-                <Paintbrush className="w-4 h-4" />
-              </button>
+                  }}
+                  className={`w-4 min-h-[44px] rounded-r-full flex items-center justify-center shrink-0 transition-colors ${
+                    penBoxPopoverOpen || paintMenuActive
+                      ? 'bg-indigo-700 text-white'
+                      : 'hover:bg-slate-500/10 opacity-75'
+                  }`}
+                >
+                  <ChevronDown className="w-2.5 h-2.5" />
+                </button>
+              </div>
 
-              {/* Text */}
-              <button
-                type="button"
-                onClick={() => {
-                  setPenBoxPopoverOpen(false);
-                  setOpenMenu(null);
-                  setTool('text');
-                }}
-                title="Text box (T)"
-                aria-label="Text tool"
-                className={`min-w-[44px] min-h-[44px] rounded-full flex items-center justify-center shrink-0 transition-colors ${
-                  tool === 'text' ? 'bg-indigo-600 text-white' : 'hover:bg-slate-500/10'
-                }`}
-              >
-                <Type className="w-4 h-4" />
-              </button>
+              {/* Text: tap selects/unselects; hold, right-click, or arrow opens text style */}
+              <div className="inline-flex items-center shrink-0 rounded-full">
+                <button
+                  ref={textMenuBtnRef}
+                  type="button"
+                  onPointerDown={() =>
+                    startTopToolbarHold(() => {
+                      setPenBoxPopoverOpen(false);
+                      setTool('text');
+                      setOpenMenu('style');
+                    })
+                  }
+                  onPointerUp={cancelTopToolbarHold}
+                  onPointerCancel={cancelTopToolbarHold}
+                  onPointerLeave={cancelTopToolbarHold}
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    setPenBoxPopoverOpen(false);
+                    setTool('text');
+                    setOpenMenu('style');
+                  }}
+                  onClick={() => {
+                    if (consumeTopToolbarHold()) return;
+                    setPenBoxPopoverOpen(false);
+                    setOpenMenu(null);
+                    setTool(tool === 'text' ? 'select' : 'text');
+                  }}
+                  title="Text box (T) — tap to toggle"
+                  aria-label="Text tool"
+                  aria-pressed={tool === 'text'}
+                  className={`min-w-[36px] sm:min-w-[40px] min-h-[44px] rounded-l-full flex items-center justify-center shrink-0 transition-colors ${
+                    tool === 'text' ? 'bg-indigo-600 text-white' : 'hover:bg-slate-500/10'
+                  }`}
+                >
+                  <Type className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  aria-label="Text options"
+                  title="Text settings"
+                  onClick={() => {
+                    setPenBoxPopoverOpen(false);
+                    setTool('text');
+                    setOpenMenu((cur) => (cur === 'style' ? null : 'style'));
+                  }}
+                  className={`w-4 min-h-[44px] rounded-r-full flex items-center justify-center shrink-0 transition-colors ${
+                    tool === 'text' ? 'bg-indigo-700 text-white' : 'hover:bg-slate-500/10 opacity-75'
+                  }`}
+                >
+                  <ChevronDown className="w-2.5 h-2.5" />
+                </button>
+              </div>
 
               {/* Image */}
               <button
@@ -7541,35 +9003,80 @@ export function ExcalidrawCanvas({
                 <ImageIcon className="w-4 h-4" />
               </button>
 
-              {/* Shapes & Curves */}
-              <button
-                type="button"
-                onClick={() => {
-                  setPenBoxPopoverOpen(false);
-                  setOpenMenu(openMenu === 'shapes' ? null : 'shapes');
-                }}
-                title="Shapes, Arrows & Curves"
-                aria-label="Shapes and curves"
-                className={`min-w-[44px] min-h-[44px] rounded-full flex items-center justify-center shrink-0 transition-colors ${
-                  shapeMenuActive ? 'bg-indigo-600 text-white' : 'hover:bg-slate-500/10'
-                }`}
-              >
-                <ShapeVariantPreviewSvg
-                  shapeId={activeShapePreviewId}
-                  roughness={activeRoughness}
-                  className="w-4.5 h-3.5"
-                />
-              </button>
+              {/* Shapes & Curves: tap selects/unselects last shape; hold, right-click, or arrow opens Shapes panel */}
+              <div className="inline-flex items-center shrink-0 rounded-full">
+                <button
+                  ref={shapesMenuBtnRef}
+                  type="button"
+                  onPointerDown={() =>
+                    startTopToolbarHold(() => {
+                      setPenBoxPopoverOpen(false);
+                      setOpenMenu('shapes');
+                    })
+                  }
+                  onPointerUp={cancelTopToolbarHold}
+                  onPointerCancel={cancelTopToolbarHold}
+                  onPointerLeave={cancelTopToolbarHold}
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    setPenBoxPopoverOpen(false);
+                    setOpenMenu('shapes');
+                  }}
+                  onClick={() => {
+                    if (consumeTopToolbarHold()) return;
+                    setPenBoxPopoverOpen(false);
+                    if (SHAPE_TOOLS.has(tool)) {
+                      setOpenMenu(null);
+                      setTool('select');
+                    } else {
+                      setOpenMenu(null);
+                      setTool(lastShapeToolRef.current);
+                    }
+                  }}
+                  title="Shapes & Curves (tap to toggle · hold/right-click/arrow for panel)"
+                  aria-label="Shapes and curves"
+                  aria-pressed={shapeMenuActive}
+                  className={`min-w-[36px] sm:min-w-[40px] min-h-[44px] rounded-l-full flex items-center justify-center shrink-0 transition-colors ${
+                    shapeMenuActive ? 'bg-indigo-600 text-white' : 'hover:bg-slate-500/10'
+                  }`}
+                >
+                  <ShapeVariantPreviewSvg
+                    shapeId={activeShapePreviewId}
+                    roughness={activeRoughness}
+                    className="w-4.5 h-3.5"
+                  />
+                </button>
+                <button
+                  type="button"
+                  aria-label="Shapes options"
+                  title="Choose shape"
+                  onClick={() => {
+                    setPenBoxPopoverOpen(false);
+                    setOpenMenu(openMenu === 'shapes' ? null : 'shapes');
+                  }}
+                  className={`w-4 min-h-[44px] rounded-r-full flex items-center justify-center shrink-0 transition-colors ${
+                    shapeMenuActive ? 'bg-indigo-700 text-white' : 'hover:bg-slate-500/10 opacity-75'
+                  }`}
+                >
+                  <ChevronDown className="w-2.5 h-2.5" />
+                </button>
+              </div>
 
               {/* Insert (Sticky, Card, Frame, Live Note, Mind Map, Chart, Network) */}
               <button
                 type="button"
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  setPenBoxPopoverOpen(false);
+                  setOpenMenu('insert');
+                }}
                 onClick={() => {
                   setPenBoxPopoverOpen(false);
                   setOpenMenu(openMenu && openMenu.startsWith('insert') ? null : 'insert');
                 }}
                 title="Insert Sticky, Card, Mind Map, Chart or Diagram"
                 aria-label="Insert items"
+                aria-pressed={insertMenuActive}
                 className={`min-w-[44px] min-h-[44px] rounded-full flex items-center justify-center shrink-0 transition-colors ${
                   insertMenuActive ? 'bg-emerald-600 text-white' : 'hover:bg-slate-500/10'
                 }`}
@@ -7580,12 +9087,18 @@ export function ExcalidrawCanvas({
               {/* Layers */}
               <button
                 type="button"
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  setPenBoxPopoverOpen(false);
+                  setOpenMenu('layers');
+                }}
                 onClick={() => {
                   setPenBoxPopoverOpen(false);
                   setOpenMenu(openMenu === 'layers' ? null : 'layers');
                 }}
                 title={`Layers (Active: ${resolvedLayers.find((l) => l.id === activeLayer)?.name || 'Layer'})`}
                 aria-label="Layers"
+                aria-pressed={layersMenuActive}
                 className={`min-w-[44px] min-h-[44px] rounded-full flex items-center justify-center shrink-0 transition-colors ${
                   layersMenuActive ? 'bg-sky-600 text-white' : 'hover:bg-slate-500/10'
                 }`}
@@ -7593,16 +9106,17 @@ export function ExcalidrawCanvas({
                 <Layers className="w-4 h-4" />
               </button>
 
-              {/* Pan / Hand */}
+              {/* Pan / Hand: tap selects/unselects */}
               <button
                 type="button"
                 onClick={() => {
                   setPenBoxPopoverOpen(false);
                   setOpenMenu(null);
-                  setTool('hand');
+                  setTool(tool === 'hand' ? 'select' : 'hand');
                 }}
-                title="Pan Canvas (H / Space)"
+                title="Pan Canvas (H / Space) — tap to toggle"
                 aria-label="Pan tool"
+                aria-pressed={tool === 'hand'}
                 className={`min-w-[44px] min-h-[44px] rounded-full flex items-center justify-center shrink-0 transition-colors ${
                   tool === 'hand' ? 'bg-indigo-600 text-white' : 'hover:bg-slate-500/10'
                 }`}
@@ -7610,15 +9124,117 @@ export function ExcalidrawCanvas({
                 <Hand className="w-4 h-4" />
               </button>
 
+              {/* Fill with colour (Bucket): tap selects/unselects; hold, right-click, or arrow opens colour settings */}
+              <div className="inline-flex items-center shrink-0 rounded-full">
+                <button
+                  type="button"
+                  data-testid="toolbar-bucket-btn"
+                  onPointerDown={() =>
+                    startTopToolbarHold(() => {
+                      setOpenMenu(null);
+                      applyPenToolSettings('bucket', penBoxPrefs.perTool.bucket);
+                      setPenBoxPrefs((prev) => {
+                        if (prev.activeToolId === 'bucket') return prev;
+                        const next: InkBoxPreferences = { ...prev, activeToolId: 'bucket' };
+                        saveInkBoxPreferences(next);
+                        return next;
+                      });
+                      if (penBoxPrefs.collapsedCorner) {
+                        setOpenMenu('color');
+                      } else {
+                        setPenBoxPopoverOpen(true);
+                      }
+                    })
+                  }
+                  onPointerUp={cancelTopToolbarHold}
+                  onPointerCancel={cancelTopToolbarHold}
+                  onPointerLeave={cancelTopToolbarHold}
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    setOpenMenu(null);
+                    applyPenToolSettings('bucket', penBoxPrefs.perTool.bucket);
+                    setPenBoxPrefs((prev) => {
+                      if (prev.activeToolId === 'bucket') return prev;
+                      const next: InkBoxPreferences = { ...prev, activeToolId: 'bucket' };
+                      saveInkBoxPreferences(next);
+                      return next;
+                    });
+                    if (penBoxPrefs.collapsedCorner) {
+                      setOpenMenu('color');
+                    } else {
+                      setPenBoxPopoverOpen(true);
+                    }
+                  }}
+                  onClick={() => {
+                    if (consumeTopToolbarHold()) return;
+                    setOpenMenu(null);
+                    if (tool === 'bucket') {
+                      setPenBoxPopoverOpen(false);
+                      setTool('select');
+                    } else {
+                      applyPenToolSettings('bucket', penBoxPrefs.perTool.bucket);
+                      setPenBoxPrefs((prev) => {
+                        if (prev.activeToolId === 'bucket') return prev;
+                        const next: InkBoxPreferences = { ...prev, activeToolId: 'bucket' };
+                        saveInkBoxPreferences(next);
+                        return next;
+                      });
+                    }
+                  }}
+                  title="Fill with colour (Bucket) — tap to toggle · hold/right-click/arrow for colour"
+                  aria-label="Fill bucket tool"
+                  aria-pressed={tool === 'bucket'}
+                  className={`min-w-[36px] sm:min-w-[40px] min-h-[44px] rounded-l-full flex items-center justify-center shrink-0 transition-colors ${
+                    tool === 'bucket' ? 'bg-indigo-600 text-white' : 'hover:bg-slate-500/10'
+                  }`}
+                >
+                  <PaintBucket className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  data-testid="toolbar-bucket-options-btn"
+                  aria-label="Fill bucket options"
+                  title="Fill colour settings"
+                  onClick={() => {
+                    setOpenMenu(null);
+                    applyPenToolSettings('bucket', penBoxPrefs.perTool.bucket);
+                    setPenBoxPrefs((prev) => {
+                      if (prev.activeToolId === 'bucket') return prev;
+                      const next: InkBoxPreferences = { ...prev, activeToolId: 'bucket' };
+                      saveInkBoxPreferences(next);
+                      return next;
+                    });
+                    if (penBoxPrefs.collapsedCorner) {
+                      setOpenMenu((cur) => (cur === 'color' ? null : 'color'));
+                    } else {
+                      setPenBoxPopoverOpen((v) => !v);
+                    }
+                  }}
+                  className={`w-4 min-h-[44px] rounded-r-full flex items-center justify-center shrink-0 transition-colors ${
+                    tool === 'bucket'
+                      ? 'bg-indigo-700 text-white'
+                      : 'hover:bg-slate-500/10 opacity-75'
+                  }`}
+                >
+                  <ChevronDown className="w-2.5 h-2.5" />
+                </button>
+              </div>
+
               {/* Color Tools (Eyedropper / Fill / Swatches) */}
               <button
                 type="button"
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  setPenBoxPopoverOpen(false);
+                  setOpenMenu('color');
+                }}
                 onClick={() => {
                   setPenBoxPopoverOpen(false);
                   setOpenMenu(openMenu === 'color' ? null : 'color');
                 }}
                 title="Color Tools: Fill, Eyedropper & Swatches"
                 aria-label="Color Tools"
+                aria-pressed={openMenu === 'color' || tool === 'bucket' || tool === 'eyedropper'}
                 className={`min-w-[44px] min-h-[44px] rounded-full flex items-center justify-center shrink-0 transition-colors ${
                   openMenu === 'color' || tool === 'bucket' || tool === 'eyedropper'
                     ? 'bg-indigo-600 text-white'
@@ -7632,26 +9248,61 @@ export function ExcalidrawCanvas({
                 />
               </button>
 
-              {/* Ruler & Templates (show/hide & choose type directly from top toolbar) */}
-              <button
-                ref={rulerMenuBtnRef}
-                type="button"
-                data-testid="toolbar-ruler-btn"
-                onClick={() => {
-                  setPenBoxPopoverOpen(false);
-                  setOpenMenu(openMenu === 'ruler' ? null : 'ruler');
-                }}
-                title="Ruler & Stencils (show/hide & pick type)"
-                aria-label="Ruler & Stencils"
-                aria-pressed={rulerMode !== 'off'}
-                className={`min-w-[44px] min-h-[44px] rounded-full flex items-center justify-center shrink-0 transition-colors ${
-                  rulerMode !== 'off' || openMenu === 'ruler'
-                    ? 'bg-amber-500 text-white'
-                    : 'hover:bg-slate-500/10'
-                }`}
-              >
-                <Ruler className="w-4 h-4" />
-              </button>
+              {/* Ruler & Templates: tap toggles show/hide; hold, right-click, or arrow opens type picker */}
+              <div className="inline-flex items-center shrink-0 rounded-full">
+                <button
+                  ref={rulerMenuBtnRef}
+                  type="button"
+                  data-testid="toolbar-ruler-btn"
+                  onPointerDown={() =>
+                    startTopToolbarHold(() => {
+                      setPenBoxPopoverOpen(false);
+                      setOpenMenu('ruler');
+                    })
+                  }
+                  onPointerUp={cancelTopToolbarHold}
+                  onPointerCancel={cancelTopToolbarHold}
+                  onPointerLeave={cancelTopToolbarHold}
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    setPenBoxPopoverOpen(false);
+                    setOpenMenu('ruler');
+                  }}
+                  onClick={() => {
+                    if (consumeTopToolbarHold()) return;
+                    setPenBoxPopoverOpen(false);
+                    setOpenMenu(null);
+                    activateRulerMode(rulerMode === 'off' ? lastRulerModeRef.current : 'off');
+                  }}
+                  title="Ruler & Stencils (tap to show/hide · hold/right-click/arrow to pick type)"
+                  aria-label="Ruler & Stencils"
+                  aria-pressed={rulerMode !== 'off'}
+                  className={`min-w-[44px] min-h-[44px] rounded-l-full flex items-center justify-center shrink-0 transition-colors ${
+                    rulerMode !== 'off' || openMenu === 'ruler'
+                      ? 'bg-amber-500 text-white'
+                      : 'hover:bg-slate-500/10'
+                  }`}
+                >
+                  <Ruler className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  data-testid="toolbar-ruler-options-btn"
+                  aria-label="Ruler options"
+                  title="Choose ruler or stencil type"
+                  onClick={() => {
+                    setPenBoxPopoverOpen(false);
+                    setOpenMenu(openMenu === 'ruler' ? null : 'ruler');
+                  }}
+                  className={`w-4 min-h-[44px] rounded-r-full flex items-center justify-center shrink-0 transition-colors ${
+                    rulerMode !== 'off' || openMenu === 'ruler'
+                      ? 'bg-amber-600 text-white'
+                      : 'hover:bg-slate-500/10 opacity-75'
+                  }`}
+                >
+                  <ChevronDown className="w-2.5 h-2.5" />
+                </button>
+              </div>
               <FloatingPortalMenu
                 open={openMenu === 'ruler'}
                 anchorRef={rulerMenuBtnRef}
@@ -8338,6 +9989,75 @@ export function ExcalidrawCanvas({
                     }
                   }}
                 />
+              </div>
+              <div className="pt-1 space-y-1">
+                <div className="flex items-center justify-between">
+                  <span className="text-[9px] font-bold uppercase tracking-wider text-slate-500">
+                    Pattern
+                  </span>
+                  <div className="inline-flex rounded-md border border-slate-200 dark:border-slate-700 overflow-hidden">
+                    {(['straight', 'torn'] as const).map((endOpt) => (
+                      <button
+                        key={endOpt}
+                        type="button"
+                        data-testid={`tape-end-${endOpt}`}
+                        onClick={() => {
+                          setTapeEndStyle(endOpt);
+                          setTool('tape');
+                          if (selectedIds.length > 0) {
+                            const idSet = new Set(selectedIds);
+                            commitElements(
+                              sceneRef.current.elements.map((el) =>
+                                idSet.has(el.id) && el.brushKind === 'tape' && !el.locked
+                                  ? { ...el, tapeEndStyle: endOpt }
+                                  : el
+                              )
+                            );
+                          }
+                        }}
+                        className={`px-2 py-0.5 text-[9.5px] font-bold capitalize transition-colors ${
+                          tapeEndStyle === endOpt
+                            ? 'bg-amber-500 text-white'
+                            : 'bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
+                        }`}
+                      >
+                        {endOpt}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div className="grid grid-cols-3 gap-1">
+                  {(['solid', 'striped', 'dotted', 'grid', 'floral', 'sheer'] as const).map(
+                    (pat) => (
+                      <button
+                        key={pat}
+                        type="button"
+                        data-testid={`tape-pattern-${pat}`}
+                        onClick={() => {
+                          setTapePattern(pat);
+                          setTool('tape');
+                          if (selectedIds.length > 0) {
+                            const idSet = new Set(selectedIds);
+                            commitElements(
+                              sceneRef.current.elements.map((el) =>
+                                idSet.has(el.id) && el.brushKind === 'tape' && !el.locked
+                                  ? { ...el, tapePattern: pat }
+                                  : el
+                              )
+                            );
+                          }
+                        }}
+                        className={`px-1.5 py-1 rounded-md border text-[10px] font-semibold capitalize transition-colors ${
+                          tapePattern === pat
+                            ? 'border-amber-500 bg-amber-500 text-white'
+                            : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-amber-50 dark:hover:bg-amber-950/40'
+                        }`}
+                      >
+                        {pat}
+                      </button>
+                    )
+                  )}
+                </div>
               </div>
             </div>
 
@@ -11513,14 +13233,32 @@ export function ExcalidrawCanvas({
               </button>
             )}
             {primarySelected.type === 'image' && (
-              <button
-                type="button"
-                onClick={handleStartImageCrop}
-                className="h-7 px-2.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-semibold shadow-md inline-flex items-center gap-1"
-              >
-                <Crop className="w-3 h-3" />
-                <span>Crop</span>
-              </button>
+              <>
+                <button
+                  type="button"
+                  onClick={handleStartImageCrop}
+                  className="h-7 px-2.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-semibold shadow-md inline-flex items-center gap-1"
+                >
+                  <Crop className="w-3 h-3" />
+                  <span>Crop</span>
+                </button>
+                <button
+                  type="button"
+                  data-testid="selection-compress-image-btn"
+                  onClick={() =>
+                    setCompressModal({
+                      scope: 'image',
+                      targetImageId: primarySelected.id,
+                      preset: 'balanced',
+                      running: false,
+                    })
+                  }
+                  className="h-7 px-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold shadow-md inline-flex items-center gap-1"
+                >
+                  <Sparkles className="w-3 h-3" />
+                  <span>Compress</span>
+                </button>
+              </>
             )}
             {primarySelected.type === 'text' && (
               <button
@@ -11588,10 +13326,46 @@ export function ExcalidrawCanvas({
             </button>
             <button
               type="button"
+              onClick={() => updateSelectedProps({ flipX: !primarySelected.flipX })}
+              title="Flip horizontal"
+              aria-label="Flip horizontal"
+              className={`h-7 px-1.5 rounded-lg border text-[10px] font-semibold shadow-md shrink-0 inline-flex items-center justify-center ${
+                primarySelected.flipX
+                  ? 'bg-indigo-600 border-indigo-600 text-white'
+                  : 'bg-white/95 dark:bg-slate-900/95 border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200'
+              }`}
+            >
+              <FlipHorizontal2 className="w-3 h-3" />
+            </button>
+            <button
+              type="button"
+              onClick={() => updateSelectedProps({ flipY: !primarySelected.flipY })}
+              title="Flip vertical"
+              aria-label="Flip vertical"
+              className={`h-7 px-1.5 rounded-lg border text-[10px] font-semibold shadow-md shrink-0 inline-flex items-center justify-center ${
+                primarySelected.flipY
+                  ? 'bg-indigo-600 border-indigo-600 text-white'
+                  : 'bg-white/95 dark:bg-slate-900/95 border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200'
+              }`}
+            >
+              <FlipVertical2 className="w-3 h-3" />
+            </button>
+            <button
+              type="button"
+              onClick={handleCutSelected}
+              title="Cut (Ctrl+X)"
+              aria-label="Cut selected"
+              className="h-7 px-2 rounded-lg bg-white/95 dark:bg-slate-900/95 border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-[10.5px] font-semibold shadow-md inline-flex items-center gap-1 shrink-0"
+            >
+              <Scissors className="w-3 h-3" />
+              <span className="hidden sm:inline">Cut</span>
+            </button>
+            <button
+              type="button"
               onClick={handleCopySelected}
               title="Copy (Ctrl+C)"
               aria-label="Copy selected"
-              className="h-7 px-2 rounded-lg bg-white/95 dark:bg-slate-900/95 border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-[10.5px] font-semibold shadow-md inline-flex items-center gap-1"
+              className="h-7 px-2 rounded-lg bg-white/95 dark:bg-slate-900/95 border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-[10.5px] font-semibold shadow-md inline-flex items-center gap-1 shrink-0"
             >
               <Clipboard className="w-3 h-3" />
               <span className="hidden sm:inline">Copy</span>
@@ -11602,7 +13376,7 @@ export function ExcalidrawCanvas({
                 onClick={handlePasteClipboard}
                 title="Paste (Ctrl+V)"
                 aria-label="Paste clipboard"
-                className="h-7 px-2 rounded-lg bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-300 dark:border-indigo-700 text-indigo-700 dark:text-indigo-300 text-[10.5px] font-semibold shadow-md"
+                className="h-7 px-2 rounded-lg bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-300 dark:border-indigo-700 text-indigo-700 dark:text-indigo-300 text-[10.5px] font-semibold shadow-md shrink-0"
               >
                 Paste
               </button>
@@ -11612,7 +13386,7 @@ export function ExcalidrawCanvas({
               onClick={handleDuplicateSelected}
               title="Duplicate (Ctrl+D)"
               aria-label="Duplicate selected"
-              className="h-7 px-2 rounded-lg bg-white/95 dark:bg-slate-900/95 border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-[10.5px] font-semibold shadow-md inline-flex items-center gap-1"
+              className="h-7 px-2 rounded-lg bg-white/95 dark:bg-slate-900/95 border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-[10.5px] font-semibold shadow-md inline-flex items-center gap-1 shrink-0"
             >
               <Copy className="w-3 h-3" />
               <span className="hidden sm:inline">Clone</span>
@@ -11906,6 +13680,101 @@ export function ExcalidrawCanvas({
                     }}
                   />
                 </Suspense>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {compressModal && compressModalStats && (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={compressModal.scope === 'image' ? 'Compress image' : 'Compress drawing'}
+            data-testid="canvas-compress-modal"
+            onPointerDown={(e) => {
+              e.stopPropagation();
+              if (e.target === e.currentTarget && !compressModal.running) {
+                setCompressModal(null);
+              }
+            }}
+            className="absolute inset-0 z-50 bg-slate-950/50 flex items-center justify-center p-3"
+          >
+            <div className="w-full max-w-sm rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-2xl p-4 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                  {compressModal.scope === 'image' ? 'Compress image' : 'Compress drawing'}
+                </span>
+                <button
+                  type="button"
+                  disabled={compressModal.running}
+                  onClick={() => setCompressModal(null)}
+                  className="w-7 h-7 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center text-slate-500"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <div className="grid grid-cols-3 gap-1.5">
+                {(['lossless', 'balanced', 'smallest'] as const).map((presetKey) => {
+                  const cfg = COMPRESSION_PRESETS[presetKey];
+                  const active = compressModal.preset === presetKey;
+                  return (
+                    <button
+                      key={presetKey}
+                      type="button"
+                      data-testid={`compress-preset-${presetKey}`}
+                      disabled={compressModal.running}
+                      onClick={() =>
+                        setCompressModal((prev) =>
+                          prev ? { ...prev, preset: presetKey, error: undefined } : prev
+                        )
+                      }
+                      className={`px-2 py-2 rounded-xl border text-[11px] font-bold transition-colors ${
+                        active
+                          ? 'border-emerald-600 bg-emerald-600 text-white'
+                          : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200'
+                      }`}
+                    >
+                      {cfg.label}
+                    </button>
+                  );
+                })}
+              </div>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                {COMPRESSION_PRESETS[compressModal.preset].description}
+              </p>
+              <div className="rounded-xl border border-amber-300/80 dark:border-amber-700/70 bg-amber-50/70 dark:bg-amber-950/30 p-2.5 text-[11.5px] space-y-0.5">
+                <div className="font-semibold text-amber-900 dark:text-amber-200 tabular-nums">
+                  Before: {(compressModalStats.beforeBytes / 1024).toFixed(1)} KB → Estimated:{' '}
+                  {(compressModalStats.estimatedAfterBytes / 1024).toFixed(1)} KB
+                </div>
+                <div className="text-[10.5px] text-amber-800 dark:text-amber-300 tabular-nums">
+                  {compressModalStats.imageCount} image(s) · {compressModalStats.removablePoints}{' '}
+                  extra point(s). Originals are kept until verified.
+                </div>
+              </div>
+              {compressModal.error && (
+                <p className="text-[11px] font-semibold text-rose-600 dark:text-rose-400">
+                  {compressModal.error}
+                </p>
+              )}
+              <div className="flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  disabled={compressModal.running}
+                  onClick={() => setCompressModal(null)}
+                  className="h-8 px-3 rounded-full border border-slate-300 dark:border-slate-600 text-xs font-semibold"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  data-testid="canvas-compress-confirm-btn"
+                  disabled={compressModal.running}
+                  onClick={() => void handleRunCompressModal()}
+                  className="h-8 px-3.5 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold disabled:opacity-50"
+                >
+                  {compressModal.running ? 'Compressing...' : 'Confirm & compress'}
+                </button>
               </div>
             </div>
           </div>

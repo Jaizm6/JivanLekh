@@ -3522,7 +3522,7 @@ export const MindMapBlock = React.memo(function MindMapBlock({
                     <img
                       src={pn.node.imageDataUrl}
                       alt={pn.node.text || 'Node image'}
-                      loading="eager"
+                      loading="lazy"
                       decoding={isImageCachedSync(pn.node.imageDataUrl) ? 'sync' : 'async'}
                       onLoad={() => markImageCached(pn.node.imageDataUrl)}
                       className="mt-1 max-h-14 rounded-md object-contain mx-auto border border-black/10"

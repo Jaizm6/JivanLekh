@@ -64,6 +64,7 @@ export interface IssuePasteMeta {
   rootRenders?: number;
   layoutShift?: number;
   cancelled?: boolean;
+  source?: string;
 }
 
 export interface IssueEvent {
@@ -127,11 +128,14 @@ let latestMarkedMoment: IssueEvent | null = null;
 
 export type PerfAction =
   | 'typing'
+  | 'typing-debounced-work'
   | 'paste'
   | 'scroll'
   | 'backup'
   | 'open note'
-  | 'autosave';
+  | 'autosave'
+  | 'autosave-serialize'
+  | 'autosave-write';
 
 export type PerfCategory =
   | 'render'
@@ -380,15 +384,20 @@ export function recordPasteEvent(info: {
   rootRenders?: number;
   layoutShift?: number;
   cancelled?: boolean;
+  source?: string;
 }): void {
   const safeFormats = info.formats
     .filter((f) => f === 'text/plain' || f === 'text/html' || f.startsWith('application/x-jivanlekh'))
     .slice(0, 4);
+  const safeSource = info.source
+    ? sanitizeIdentifier(info.source, 'paste', 48)
+    : undefined;
   const sizeKb = Math.round((info.sizeBytes / 1024) * 100) / 100;
+  const lineTotal = info.lineCounts.total ?? 0;
   recordIssueEvent(
     'paste',
     'PASTE_IN_NOTE',
-    `Paste ${sizeKb}KB (${safeFormats.join(',') || 'unknown'}) -> ${info.blocksCreated} blocks`,
+    `Paste ${sizeKb}KB${safeSource ? ` src=${safeSource}` : ''} lines=${lineTotal} (${safeFormats.join(',') || 'unknown'}) -> ${info.blocksCreated} blocks`,
     {
       ms: Math.round((info.parseMs + (info.renderMs ?? 0)) * 100) / 100,
       paste: {
@@ -398,6 +407,7 @@ export function recordPasteEvent(info: {
         blocksCreated: info.blocksCreated,
         parseMs: Math.round(info.parseMs * 100) / 100,
         renderMs: Math.round((info.renderMs ?? 0) * 100) / 100,
+        ...(safeSource ? { source: safeSource } : {}),
         ...(info.commits !== undefined ? { commits: info.commits } : {}),
         ...(info.contentUpdates !== undefined ? { contentUpdates: info.contentUpdates } : {}),
         ...(info.rootRenders !== undefined ? { rootRenders: info.rootRenders } : {}),

@@ -186,9 +186,11 @@ describe('PART 1C — Device speed test (isolated scratch workspace)', () => {
       'paste_20kb',
       'paste_100kb',
       'edit_60kb',
+      'typing_debounced_60kb',
       'list_5000',
       'journal_5000',
       'backup_serialize',
+      'autosave_1mb',
     ]);
     expect(snapshotLocalStorage()).toEqual(storageBefore);
     expect(getIssueEvents().length).toBe(eventsBefore);

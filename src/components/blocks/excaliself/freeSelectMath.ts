@@ -266,11 +266,13 @@ export function scanlineFloodFill(
   let maxX = sx;
   let maxY = sy;
   const tolSq = tolerance * tolerance;
+  const seedTransparent = sa < 20;
 
   const matches = (x: number, y: number): boolean => {
     const p = y * width + x;
     if (visited[p]) return false;
     const i = p * 4;
+    if (seedTransparent && data[i + 3] >= 24) return false;
     const dr = data[i] - sr;
     const dg = data[i + 1] - sg;
     const db = data[i + 2] - sb;
@@ -326,3 +328,131 @@ export function scanlineFloodFill(
 
   return { filled, minX, minY, maxX, maxY };
 }
+
+export interface PolygonBounds {
+  minX: number;
+  minY: number;
+  maxX: number;
+  maxY: number;
+  width: number;
+  height: number;
+}
+
+export function computePolygonBounds(poly: readonly Pt[]): PolygonBounds {
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const p of poly) {
+    if (p.x < minX) minX = p.x;
+    if (p.y < minY) minY = p.y;
+    if (p.x > maxX) maxX = p.x;
+    if (p.y > maxY) maxY = p.y;
+  }
+  if (!Number.isFinite(minX)) {
+    return { minX: 0, minY: 0, maxX: 0, maxY: 0, width: 0, height: 0 };
+  }
+  return {
+    minX,
+    minY,
+    maxX,
+    maxY,
+    width: Math.max(0, maxX - minX),
+    height: Math.max(0, maxY - minY),
+  };
+}
+
+/**
+ * Pure MS Paint pixel cutout extractor operating on raw RGBA buffers.
+ * Copies every pixel inside `poly` into a tight cutout buffer and clears those pixels
+ * to transparent (alpha = 0) in `srcData` (leaving empty space behind).
+ */
+export function extractPixelCutoutFromImageData(
+  srcData: Uint8ClampedArray,
+  width: number,
+  height: number,
+  poly: Pt[]
+): {
+  cutoutData: Uint8ClampedArray;
+  cropX: number;
+  cropY: number;
+  cropW: number;
+  cropH: number;
+  nonEmptyPixels: number;
+} | null {
+  if (poly.length < 3 || width <= 0 || height <= 0) return null;
+  const b = computePolygonBounds(poly);
+  const cropX = Math.max(0, Math.floor(b.minX));
+  const cropY = Math.max(0, Math.floor(b.minY));
+  const maxX = Math.min(width - 1, Math.ceil(b.maxX));
+  const maxY = Math.min(height - 1, Math.ceil(b.maxY));
+  const cropW = maxX - cropX + 1;
+  const cropH = maxY - cropY + 1;
+  if (cropW <= 0 || cropH <= 0) return null;
+
+  const cutoutData = new Uint8ClampedArray(cropW * cropH * 4);
+  let nonEmptyPixels = 0;
+
+  for (let y = cropY; y <= maxY; y++) {
+    const py = y + 0.5;
+    for (let x = cropX; x <= maxX; x++) {
+      if (!pointInPoly(x + 0.5, py, poly)) continue;
+      const si = (y * width + x) * 4;
+      const alpha = srcData[si + 3];
+      if (alpha > 0) {
+        const di = ((y - cropY) * cropW + (x - cropX)) * 4;
+        cutoutData[di] = srcData[si];
+        cutoutData[di + 1] = srcData[si + 1];
+        cutoutData[di + 2] = srcData[si + 2];
+        cutoutData[di + 3] = alpha;
+        nonEmptyPixels++;
+      }
+      // Always punch transparent hole inside the loop on the source buffer
+      srcData[si] = 0;
+      srcData[si + 1] = 0;
+      srcData[si + 2] = 0;
+      srcData[si + 3] = 0;
+    }
+  }
+
+  if (nonEmptyPixels === 0) return null;
+  return { cutoutData, cropX, cropY, cropW, cropH, nonEmptyPixels };
+}
+
+/**
+ * Builds a non-destructive per-layer polygon punch mask (`cutMaskPoly`) rendered with
+ * `destination-out` strictly on the owning unlocked layer so locked/hidden layers stay intact.
+ */
+export function buildFreeSelectHoleElement(
+  worldPoly: readonly Pt[],
+  layerId: NonNullable<ExcaliElement['layerId']>,
+  pageId?: string
+): ExcaliElement {
+  const b = computePolygonBounds(worldPoly);
+  const relPoly: ExcaliPoint[] = worldPoly.map((p) => ({
+    x: Number((p.x - b.minX).toFixed(2)),
+    y: Number((p.y - b.minY).toFixed(2)),
+  }));
+  return {
+    id: makeExcaliId(),
+    type: 'freedraw',
+    x: b.minX,
+    y: b.minY,
+    width: Math.max(1, b.width),
+    height: Math.max(1, b.height),
+    strokeColor: '#000000',
+    backgroundColor: 'transparent',
+    fillStyle: 'solid',
+    strokeWidth: 1,
+    strokeStyle: 'solid',
+    roughness: 0,
+    opacity: 100,
+    seed: makeSeed(),
+    points: relPoly,
+    cutMaskPoly: relPoly,
+    brushKind: 'eraser_paint',
+    layerId,
+    ...(pageId ? { pageId } : {}),
+  };
+}
+

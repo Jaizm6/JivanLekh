@@ -1,6 +1,7 @@
 import type { JivanlekhWorkspaceData } from '../types/jivanlekh';
 import type { StorageWriteResult } from './storageErrors';
 import { appLog, beginPerfContext } from './appLog';
+import { getTypingPauseProfile } from './mobileSpeedProfile';
 
 const isSecondaryTabActive = (): boolean =>
   typeof globalThis !== 'undefined' &&
@@ -8,6 +9,8 @@ const isSecondaryTabActive = (): boolean =>
 
 export const AUTOSAVE_QUIET_MS = 600;
 export const AUTOSAVE_MAX_WAIT_MS = 3000;
+export const MOBILE_AUTOSAVE_QUIET_MS = 1200;
+export const MOBILE_AUTOSAVE_MAX_WAIT_MS = 5000;
 
 export interface WorkspaceAutosaveOptions {
   debounceMs?: number;
@@ -33,8 +36,9 @@ export interface WorkspaceAutosaveController {
 export function createWorkspaceAutosaveController(
   options: WorkspaceAutosaveOptions
 ): WorkspaceAutosaveController {
-  const debounceMs = options.debounceMs ?? AUTOSAVE_QUIET_MS;
-  const maxWaitMs = options.maxWaitMs ?? AUTOSAVE_MAX_WAIT_MS;
+  const profile = getTypingPauseProfile();
+  const debounceMs = options.debounceMs ?? profile.autosaveQuietMs;
+  const maxWaitMs = options.maxWaitMs ?? profile.autosaveMaxWaitMs;
   const { beforeFlush, saveFn, onResult } = options;
 
   let pendingData: JivanlekhWorkspaceData | null = null;
@@ -72,7 +76,7 @@ export function createWorkspaceAutosaveController(
     }
     const dataToSave = pendingData;
     pendingData = null;
-    beginPerfContext('autosave', 'storage', 1000);
+    beginPerfContext('autosave-serialize', 'serialize', 1500);
     const t0 =
       typeof performance !== 'undefined' && typeof performance.now === 'function'
         ? performance.now()

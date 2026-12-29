@@ -114,7 +114,7 @@ describe('INK-2 — Pen box, brushes and toolbar', () => {
     vi.restoreAllMocks();
   });
 
-  it('defines 9 pen box tools, 10 default colours, and 3 thickness presets per tool', () => {
+  it('defines 10 pen box tools, 10 default colours, and 3 thickness presets per tool', () => {
     expect(PEN_BOX_TOOLS.map((t) => t.id)).toEqual([
       'fountain_pen',
       'ballpoint',
@@ -122,12 +122,14 @@ describe('INK-2 — Pen box, brushes and toolbar', () => {
       'pencil_hb',
       'highlighter',
       'tape',
+      'bucket',
       'laser',
       'eraser',
       'select_lasso',
     ]);
     expect(DEFAULT_PEN_COLORS).toHaveLength(10);
     expect(isPenBoxTool('fountain_pen')).toBe(true);
+    expect(isPenBoxTool('bucket')).toBe(true);
     expect(isPenBoxTool('select_lasso')).toBe(true);
     expect(isPenBoxTool('rectangle')).toBe(false);
 
@@ -242,7 +244,7 @@ describe('INK-2 — Pen box, brushes and toolbar', () => {
     expect(getNearestEdgeForCorner('br')).toBe('bottom');
   });
 
-  it('renders original SVG artwork for all 9 tools carrying the live active colour', () => {
+  it('renders original SVG artwork for all 10 tools carrying the live active colour', () => {
     root = createRoot(host);
     act(() => {
       root!.render(
@@ -254,9 +256,9 @@ describe('INK-2 — Pen box, brushes and toolbar', () => {
       );
     });
     const svgs = host.querySelectorAll('svg');
-    expect(svgs).toHaveLength(9);
-    // Drawing tools reflect the chosen active ink colour directly in their SVG
-    for (let i = 0; i < 6; i++) {
+    expect(svgs).toHaveLength(10);
+    // Drawing & fill tools reflect the chosen active ink colour directly in their SVG
+    for (let i = 0; i < 7; i++) {
       expect(svgs[i].innerHTML).toContain('#ef4444');
     }
   });

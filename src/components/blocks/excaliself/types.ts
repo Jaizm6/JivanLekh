@@ -125,6 +125,9 @@ export interface ExcaliLayerMeta {
   color?: string;
 }
 
+export type ExcaliTapePattern = 'solid' | 'striped' | 'dotted' | 'grid' | 'floral' | 'sheer';
+export type ExcaliTapeEndStyle = 'straight' | 'torn';
+
 export interface ExcaliImageCrop {
   x: number;
   y: number;
@@ -300,6 +303,8 @@ export interface ExcaliElement {
   layerId?: ExcaliLayerId;
   blendMode?: ExcaliBlendMode;
   tapeRevealed?: boolean;
+  tapePattern?: ExcaliTapePattern;
+  tapeEndStyle?: ExcaliTapeEndStyle;
   // Embedded Live Workspace Note Card
   noteId?: string;
   noteSnippet?: string;
@@ -330,6 +335,10 @@ export interface ExcaliElement {
   skewY?: number;
   flipX?: boolean;
   flipY?: boolean;
+  // INK-4.3 MS Paint pixel free-select hole mask (world/local polygon) & floating cutout outline
+  cutMaskPoly?: ExcaliPoint[];
+  isCutout?: boolean;
+  cutoutPoly?: ExcaliPoint[];
 }
 
 export interface ExcaliScene {
@@ -344,6 +353,7 @@ export interface ExcaliScene {
   hiddenLayers?: ExcaliLayerId[];
   layers?: ExcaliLayerMeta[];
   viewBgImage?: string;
+  viewBgAttachmentId?: string;
   viewBgOpacity?: number;
   // INK-1 additive scene fields
   pageMode?: ExcaliPageMode;
@@ -354,6 +364,9 @@ export interface ExcaliScene {
   inputMode?: ExcaliInputMode;
   // INK-4.2 per-block inline cardless Zen mode
   inlineZen?: boolean;
+  // INK-4.3 cached inline preview (prefer attachment ID so note JSON stays tiny)
+  previewAttachmentId?: string;
+  previewDataUrl?: string;
   elements: ExcaliElement[];
 }
 
@@ -1362,6 +1375,17 @@ export function sanitizeExcaliScene(raw: unknown, fallbackTitle = 'Jeevan Draw')
               ? el.blendMode
               : 'normal',
           tapeRevealed: Boolean(el.tapeRevealed),
+          ...(el.tapePattern === 'solid' ||
+          el.tapePattern === 'striped' ||
+          el.tapePattern === 'dotted' ||
+          el.tapePattern === 'grid' ||
+          el.tapePattern === 'floral' ||
+          el.tapePattern === 'sheer'
+            ? { tapePattern: el.tapePattern }
+            : {}),
+          ...(el.tapeEndStyle === 'straight' || el.tapeEndStyle === 'torn'
+            ? { tapeEndStyle: el.tapeEndStyle }
+            : {}),
           noteId: typeof el.noteId === 'string' ? el.noteId : undefined,
           noteSnippet: typeof el.noteSnippet === 'string' ? el.noteSnippet : undefined,
           mindmapRole:
@@ -1408,6 +1432,21 @@ export function sanitizeExcaliScene(raw: unknown, fallbackTitle = 'Jeevan Draw')
             : {}),
           ...(el.flipX ? { flipX: true } : {}),
           ...(el.flipY ? { flipY: true } : {}),
+          ...(Array.isArray(el.cutMaskPoly) && el.cutMaskPoly.length >= 3
+            ? {
+                cutMaskPoly: el.cutMaskPoly
+                  .filter((p) => p && Number.isFinite(Number(p.x)) && Number.isFinite(Number(p.y)))
+                  .map((p) => ({ x: Number(p.x), y: Number(p.y) })),
+              }
+            : {}),
+          ...(el.isCutout ? { isCutout: true } : {}),
+          ...(Array.isArray(el.cutoutPoly) && el.cutoutPoly.length >= 3
+            ? {
+                cutoutPoly: el.cutoutPoly
+                  .filter((p) => p && Number.isFinite(Number(p.x)) && Number.isFinite(Number(p.y)))
+                  .map((p) => ({ x: Number(p.x), y: Number(p.y) })),
+              }
+            : {}),
         }))
     : fallback.elements;
 
@@ -1482,6 +1521,9 @@ export function sanitizeExcaliScene(raw: unknown, fallbackTitle = 'Jeevan Draw')
     hiddenLayers: hiddenLayersList,
     ...(sanitizedLayers && sanitizedLayers.length > 0 ? { layers: sanitizedLayers } : {}),
     viewBgImage: typeof obj.viewBgImage === 'string' ? obj.viewBgImage : undefined,
+    ...(typeof obj.viewBgAttachmentId === 'string' && obj.viewBgAttachmentId
+      ? { viewBgAttachmentId: obj.viewBgAttachmentId }
+      : {}),
     viewBgOpacity: Number.isFinite(Number(obj.viewBgOpacity))
       ? Math.max(0.05, Math.min(1, Number(obj.viewBgOpacity)))
       : 0.4,
@@ -1494,6 +1536,12 @@ export function sanitizeExcaliScene(raw: unknown, fallbackTitle = 'Jeevan Draw')
     ...(typeof obj.minimapOpen === 'boolean' ? { minimapOpen: obj.minimapOpen } : {}),
     ...(obj.inputMode && validInputModes.has(obj.inputMode) ? { inputMode: obj.inputMode } : {}),
     ...(typeof obj.inlineZen === 'boolean' ? { inlineZen: obj.inlineZen } : {}),
+    ...(typeof obj.previewAttachmentId === 'string' && obj.previewAttachmentId
+      ? { previewAttachmentId: obj.previewAttachmentId }
+      : {}),
+    ...(typeof obj.previewDataUrl === 'string' && obj.previewDataUrl.startsWith('data:image/')
+      ? { previewDataUrl: obj.previewDataUrl }
+      : {}),
     elements,
   };
 }

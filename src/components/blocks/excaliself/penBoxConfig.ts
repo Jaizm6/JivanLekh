@@ -8,6 +8,7 @@ export type PenBoxToolId =
   | 'pencil_hb'
   | 'highlighter'
   | 'tape'
+  | 'bucket'
   | 'laser'
   | 'eraser'
   | 'select_lasso';
@@ -78,6 +79,15 @@ export const PEN_BOX_TOOLS: PenBoxToolMeta[] = [
     shortcut: '6',
     supportsColor: true,
     supportsThickness: true,
+    supportsOpacity: true,
+  },
+  {
+    id: 'bucket',
+    label: 'Fill Bucket',
+    shortLabel: 'Fill',
+    shortcut: 'B',
+    supportsColor: true,
+    supportsThickness: false,
     supportsOpacity: true,
   },
   {
@@ -174,6 +184,8 @@ export function createDefaultPerToolSettings(toolId: PenBoxToolId): PerToolBrush
       return { color: '#facc15', colors: baseColors, widthMm: 1.8, presetsMm: [1.0, 1.8, 2.8], activePreset: 1, opacity: 60 };
     case 'tape':
       return { color: '#f97316', colors: baseColors, widthMm: 2.0, presetsMm: [1.2, 2.0, 3.0], activePreset: 1, opacity: 95 };
+    case 'bucket':
+      return { color: '#3b4cca', colors: baseColors, widthMm: 0.6, presetsMm: [0.2, 0.6, 1.0], activePreset: 1, opacity: 100 };
     default:
       return { color: '#1e1e1e', colors: baseColors, widthMm: 0.6, presetsMm: [0.2, 0.6, 1.0], activePreset: 1, opacity: 100 };
   }

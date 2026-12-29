@@ -996,3 +996,66 @@ export function snapPointToRuler(
 
   return beginRulerStroke(pt, ruler).snapped;
 }
+
+/**
+ * Local-space coordinates for the interactive mouse/pen rotation knob on each rotatable ruler.
+ * Returns null for `off` and rotationally symmetric `circle_stencil`.
+ */
+export function getRulerRotateHandleLocalPos(
+  mode: RulerToolKind,
+  radius: number
+): LocalPoint | null {
+  switch (mode) {
+    case 'straight':
+      return { x: 486, y: 0 };
+    case 'parallel_grid':
+      return { x: 504, y: 0 };
+    case 'protractor':
+      return { x: radius + 28, y: 0 };
+    case 'set_square':
+      return { x: 112, y: 70 };
+    case 'triangle_30_60':
+      return { x: 70, y: 85 };
+    case 'l_square':
+      return { x: 129, y: -81 };
+    case 'french_curve':
+      return { x: 118, y: -12 };
+    case 'ellipse_template':
+      return { x: Math.max(12, radius) + 26, y: 0 };
+    case 'circle_stencil':
+    case 'off':
+    default:
+      return null;
+  }
+}
+
+export function getRulerRotateHandlePos(cfg: {
+  mode: RulerToolKind;
+  cx: number;
+  cy: number;
+  angle: number;
+  radius: number;
+}): { x: number; y: number } | null {
+  const local = getRulerRotateHandleLocalPos(cfg.mode, cfg.radius);
+  if (!local) return null;
+  const rad = (cfg.angle * Math.PI) / 180;
+  return toWorld(local.x, local.y, cfg.cx, cfg.cy, rad, false);
+}
+
+export function hitTestRulerRotateHandle(
+  pt: { x: number; y: number },
+  cfg: {
+    mode: RulerToolKind;
+    cx: number;
+    cy: number;
+    angle: number;
+    radius: number;
+  },
+  zoom = 1
+): boolean {
+  const handle = getRulerRotateHandlePos(cfg);
+  if (!handle) return false;
+  const tol = 20 / Math.max(0.25, zoom);
+  return Math.hypot(pt.x - handle.x, pt.y - handle.y) <= tol;
+}
+

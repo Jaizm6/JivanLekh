@@ -131,12 +131,20 @@ import {
 } from '../lib/perf';
 import {
   beginPerfContext,
+  getActivePerfContext,
   getRecentLayoutShiftScore,
   recordAnomaly,
   recordBreadcrumb,
   recordPasteEvent,
 } from '../lib/appLog';
 import { HEAVY_BLOCK_TYPES } from '../lib/selfHeal';
+import {
+  detectInputJump,
+  extractBeforeInputPayload,
+  isPasteOrDropInputType,
+  shouldInterceptBeforeInput,
+} from '../lib/pasteIntercept';
+import { getTypingPauseProfile } from '../lib/mobileSpeedProfile';
 import {
   ASYNC_PASTE_THRESHOLD_BYTES,
   PASTE_INSERT_CHUNK_BUDGET_MS,
@@ -180,6 +188,7 @@ function logPasteResult(
     rootRenders?: number;
     layoutShift?: number;
     cancelled?: boolean;
+    source?: string;
   }
 ): void {
   const { stats } = result;
@@ -1833,10 +1842,11 @@ interface RichTextBlockProps {
   onRequestInlineMath?: (el: HTMLDivElement) => void;
   onPasteStructuredBlocks?: (blocks: EditorBlock[], blockId?: string) => void;
   onPasteClipboardBlocks?: (blocks: PastedClipboardBlock[], blockId?: string) => void;
-  onPasteLargePlainTextAsCodeBlock?: (text: string, blockId?: string) => void;
+  onPasteLargePlainTextAsCodeBlock?: (text: string, blockId?: string, source?: string) => void;
   onPasteExternalPayload?: (
     payload: { plain: string; html: string },
-    blockId?: string
+    blockId?: string,
+    source?: string
   ) => void;
   onCompositionStartProp?: () => void;
   onCompositionEndProp?: (val: string, blockId?: string) => void;
@@ -1891,6 +1901,196 @@ const RichTextBlock = memo(function RichTextBlock({
   const localRef = useRef<HTMLDivElement | null>(null);
   const lastEmittedRef = useRef<string | null>(null);
   const isLocalComposingRef = useRef(false);
+  const compositionStartTextRef = useRef<string | null>(null);
+  const lastBeforeInputRef = useRef<{
+    inputType: string;
+    source: string;
+    cancelled: boolean;
+    preText: string;
+    ts: number;
+  } | null>(null);
+  const pasteRouteRef = useRef<(el: HTMLDivElement, plain: string, html: string, source: string) => void>(() => {});
+  const readOnlyRefLocal = useRef(readOnly);
+  readOnlyRefLocal.current = readOnly;
+
+  const restoreBlockDomText = (el: HTMLDivElement, prevText: string) => {
+    if (mayContainInlineHtmlOrMarkup(prevText)) {
+      el.innerHTML = markdownInlineToSafeHtml(prevText);
+      el.dataset.empty =
+        stripInlineFormatting(prevText).trim().length === 0 ? 'true' : 'false';
+    } else {
+      el.textContent = prevText;
+      el.dataset.empty = prevText.trim().length === 0 ? 'true' : 'false';
+    }
+    lastEmittedRef.current = prevText;
+  };
+
+  pasteRouteRef.current = (
+    el: HTMLDivElement,
+    plain: string,
+    html: string,
+    source: string
+  ) => {
+    if (readOnlyRefLocal.current || (!plain && !html)) return;
+    beginPerfContext('paste', 'parse', 3000);
+    const sel = window.getSelection();
+    const range = sel && sel.rangeCount > 0 ? sel.getRangeAt(0) : null;
+
+    // Unified shared paste pipeline (Notes & Journal use the exact same path)
+    const detection = measure('editor:paste:detect', () => {
+      const normalizedPlain = (plain || '').replace(/\r\n?/g, '\n');
+      const hasMdBlock = Boolean(plain) && looksLikeMarkdownBlockText(plain);
+      const hasRichHtml = Boolean(html) && htmlHasSemanticRichStructure(html);
+      const lines = normalizedPlain ? normalizedPlain.split('\n') : [];
+      const isLargePlainNoMd =
+        lines.length > 300 &&
+        !hasMdBlock &&
+        !hasRichHtml &&
+        !hasMarkdownBlockSyntaxInLines(lines);
+      const isMultiLine = normalizedPlain.includes('\n');
+      return {
+        normalizedPlain,
+        hasMdBlock,
+        hasRichHtml,
+        lines,
+        isLargePlainNoMd,
+        isMultiLine,
+      };
+    });
+
+    // Large plain text (> 300 lines, zero markdown/checklist/list markers) -> one code block
+    if (detection.isLargePlainNoMd && onPasteLargePlainTextAsCodeBlock) {
+      recordPasteEvent({
+        formats: html ? ['text/plain', 'text/html'] : ['text/plain'],
+        sizeBytes: (plain?.length ?? 0) + (html?.length ?? 0),
+        lineCounts: { total: detection.lines.length },
+        blocksCreated: 1,
+        parseMs: 0,
+        source,
+      });
+      measure('editor:paste:insert', () => {
+        onPasteLargePlainTextAsCodeBlock(detection.normalizedPlain, blockId, source);
+      });
+      return;
+    }
+
+    // Structured paste (any rich HTML, markdown/checklist/symbol line, or multi-line plain text)
+    if (
+      onPasteExternalPayload &&
+      (detection.hasRichHtml || detection.hasMdBlock || detection.isMultiLine)
+    ) {
+      onPasteExternalPayload({ plain, html }, blockId, source);
+      return;
+    }
+
+    // Single-line structured/HTML fallback via the exact same pipeline
+    if (detection.hasRichHtml || detection.hasMdBlock || detection.isMultiLine) {
+      const res = measure('editor:paste:parse', () =>
+        parseClipboardPayload({ plain, html })
+      );
+      logPasteResult(res, { source });
+      if (
+        res.blocks.length === 1 &&
+        res.blocks[0].type === 'paragraph' &&
+        range
+      ) {
+        measure('editor:paste:insert', () => {
+          insertSafeInlineIntoRange(el, range, res.blocks[0].text);
+          const nextVal = domElementToStoredInlineText(el).replace(/\u200B/g, '');
+          lastEmittedRef.current = nextVal;
+          el.dataset.empty =
+            stripInlineFormatting(nextVal).trim().length === 0 ? 'true' : 'false';
+          onChangeValue(nextVal, blockId);
+          onSelectionActivity?.(el);
+        });
+        return;
+      }
+      if (res.blocks.length > 0 && onPasteClipboardBlocks) {
+        measure('editor:paste:insert', () => {
+          onPasteClipboardBlocks(
+            res.blocks as unknown as PastedClipboardBlock[],
+            blockId
+          );
+        });
+        return;
+      }
+    }
+
+    // Single-line styled HTML (bold/italic/link span without block structure)
+    if (html && !detection.hasRichHtml && range) {
+      const res = measure('editor:paste:parse', () =>
+        parseClipboardPayload({ html, preferHtml: true })
+      );
+      if (source !== 'paste') {
+        logPasteResult(res, { source });
+      }
+      if (res.blocks.length === 1 && res.blocks[0].type === 'paragraph') {
+        measure('editor:paste:insert', () => {
+          insertSafeInlineIntoRange(el, range, res.blocks[0].text);
+          const nextVal = domElementToStoredInlineText(el).replace(/\u200B/g, '');
+          lastEmittedRef.current = nextVal;
+          el.dataset.empty =
+            stripInlineFormatting(nextVal).trim().length === 0 ? 'true' : 'false';
+          onChangeValue(nextVal, blockId);
+          onSelectionActivity?.(el);
+        });
+        return;
+      }
+    }
+
+    if (!plain) return;
+    if (source !== 'paste') {
+      recordPasteEvent({
+        formats: html ? ['text/plain', 'text/html'] : ['text/plain'],
+        sizeBytes: plain.length + html.length,
+        lineCounts: { total: detection.lines.length || 1 },
+        blocksCreated: 1,
+        parseMs: 0,
+        source,
+      });
+    }
+
+    if (!range || !sel) {
+      if (onPasteExternalPayload) {
+        onPasteExternalPayload({ plain, html }, blockId, source);
+      }
+      return;
+    }
+    // Smart URL paste
+    if (isLikelyUrl(plain)) {
+      const safeUrl = normalizeUserUrl(plain);
+      if (safeUrl) {
+        measure('editor:paste:insert', () => {
+          const label = range.collapsed
+            ? plain.trim()
+            : range.toString().replace(/\u200B/g, '').trim() || plain.trim();
+          upsertLinkAtSelection(el, { href: safeUrl, text: label }, range);
+          const nextVal = domElementToStoredInlineText(el).replace(/\u200B/g, '');
+          lastEmittedRef.current = nextVal;
+          el.dataset.empty =
+            stripInlineFormatting(nextVal).trim().length === 0 ? 'true' : 'false';
+          onChangeValue(nextVal, blockId);
+          onSelectionActivity?.(el);
+        });
+        return;
+      }
+    }
+    measure('editor:paste:insert', () => {
+      range.deleteContents();
+      const textNode = document.createTextNode(plain);
+      range.insertNode(textNode);
+      range.setStartAfter(textNode);
+      range.collapse(true);
+      sel.removeAllRanges();
+      sel.addRange(range);
+      const nextVal = domElementToStoredInlineText(el).replace(/\u200B/g, '');
+      lastEmittedRef.current = nextVal;
+      el.dataset.empty =
+        stripInlineFormatting(nextVal).trim().length === 0 ? 'true' : 'false';
+      onChangeValue(nextVal, blockId);
+      onSelectionActivity?.(el);
+    });
+  };
 
   useEffect(() => {
     const el = localRef.current;
@@ -1907,6 +2107,43 @@ const RichTextBlock = memo(function RichTextBlock({
       lastEmittedRef.current = value;
     }
   }, [value]);
+
+  useEffect(() => {
+    const el = localRef.current;
+    if (!el) return;
+    const handleNativeBeforeInput = (ev: Event) => {
+      if (readOnlyRefLocal.current) return;
+      const inputEv = ev as InputEvent;
+      const inputType = typeof inputEv.inputType === 'string' ? inputEv.inputType : '';
+      const isComposing = Boolean(isLocalComposingRef.current || inputEv.isComposing);
+      const payload = extractBeforeInputPayload(inputEv);
+      const decision = shouldInterceptBeforeInput({
+        inputType,
+        plain: payload.plain,
+        html: payload.html,
+        isComposing,
+      });
+      const preText =
+        lastEmittedRef.current ?? domElementToStoredInlineText(el).replace(/\u200B/g, '');
+      lastBeforeInputRef.current = {
+        inputType,
+        source: decision.source,
+        cancelled: false,
+        preText,
+        ts: Date.now(),
+      };
+      if (!decision.intercept) return;
+      if (ev.cancelable) {
+        ev.preventDefault();
+        lastBeforeInputRef.current.cancelled = true;
+        pasteRouteRef.current(el, payload.plain, payload.html, decision.source);
+      }
+    };
+    el.addEventListener('beforeinput', handleNativeBeforeInput);
+    return () => {
+      el.removeEventListener('beforeinput', handleNativeBeforeInput);
+    };
+  }, []);
 
   return (
     <div
@@ -2012,6 +2249,7 @@ const RichTextBlock = memo(function RichTextBlock({
       }}
       onCompositionStart={() => {
         isLocalComposingRef.current = true;
+        compositionStartTextRef.current = lastEmittedRef.current ?? '';
         onCompositionStartProp?.();
       }}
       onCompositionEnd={(e) => {
@@ -2019,6 +2257,19 @@ const RichTextBlock = memo(function RichTextBlock({
         if (readOnly) return;
         const el = e.currentTarget;
         const nextVal = domElementToStoredInlineText(el).replace(/\u200B/g, '');
+        const prevText = compositionStartTextRef.current ?? lastEmittedRef.current ?? '';
+        compositionStartTextRef.current = null;
+        const jump = detectInputJump({
+          prevText,
+          nextText: nextVal,
+          inputType: 'insertCompositionText',
+          isComposing: false,
+        });
+        if (jump.detected) {
+          restoreBlockDomText(el, prevText);
+          pasteRouteRef.current(el, jump.insertedText, '', jump.source);
+          return;
+        }
         lastEmittedRef.current = nextVal;
         el.dataset.empty =
           stripInlineFormatting(nextVal).trim().length === 0 ? 'true' : 'false';
@@ -2033,6 +2284,41 @@ const RichTextBlock = memo(function RichTextBlock({
         if (readOnly) return;
         measure('editor:input', () => {
         const el = e.currentTarget;
+        const nativeEv = e.nativeEvent as Event & {
+          inputType?: string;
+          isComposing?: boolean;
+        };
+        const pendingBefore = lastBeforeInputRef.current;
+        const freshBefore =
+          pendingBefore && Date.now() - pendingBefore.ts < 1500 ? pendingBefore : null;
+        lastBeforeInputRef.current = null;
+        const effectiveInputType =
+          (typeof nativeEv.inputType === 'string' && nativeEv.inputType) ||
+          freshBefore?.inputType ||
+          undefined;
+        const isComposing = Boolean(isLocalComposingRef.current || nativeEv.isComposing);
+        const prevText = freshBefore ? freshBefore.preText : (lastEmittedRef.current ?? '');
+        const rawTextContent = el.textContent || '';
+        const shouldCheckJump =
+          !isComposing &&
+          (isPasteOrDropInputType(effectiveInputType) ||
+            rawTextContent.length - prevText.length > 64 ||
+            rawTextContent.length > 682 ||
+            rawTextContent.includes('\n'));
+        if (shouldCheckJump && !(freshBefore?.cancelled)) {
+          const candidateVal = domElementToStoredInlineText(el).replace(/\u200B/g, '');
+          const jump = detectInputJump({
+            prevText,
+            nextText: candidateVal,
+            inputType: effectiveInputType,
+            isComposing,
+          });
+          if (jump.detected) {
+            restoreBlockDomText(el, prevText);
+            pasteRouteRef.current(el, jump.insertedText, '', jump.source);
+            return;
+          }
+        }
         const sel = window.getSelection();
 
         // When user types a closing backtick ` inside a non-empty <code> pill, strip the ` and step outside <code>
@@ -2622,140 +2908,7 @@ const RichTextBlock = memo(function RichTextBlock({
         }
 
         // 4. Unified shared paste pipeline (Notes & Journal use the exact same path)
-        const detection = measure('editor:paste:detect', () => {
-          const normalizedPlain = (plain || '').replace(/\r\n?/g, '\n');
-          const hasMdBlock = Boolean(plain) && looksLikeMarkdownBlockText(plain);
-          const hasRichHtml = Boolean(html) && htmlHasSemanticRichStructure(html);
-          const lines = normalizedPlain ? normalizedPlain.split('\n') : [];
-          const isLargePlainNoMd =
-            lines.length > 300 &&
-            !hasMdBlock &&
-            !hasRichHtml &&
-            !hasMarkdownBlockSyntaxInLines(lines);
-          const isMultiLine = normalizedPlain.includes('\n');
-          return {
-            normalizedPlain,
-            hasMdBlock,
-            hasRichHtml,
-            lines,
-            isLargePlainNoMd,
-            isMultiLine,
-          };
-        });
-
-        // Large plain text (> 300 lines, zero markdown/checklist/list markers) -> one code block
-        if (detection.isLargePlainNoMd && onPasteLargePlainTextAsCodeBlock) {
-          recordPasteEvent({
-            formats: html ? ['text/plain', 'text/html'] : ['text/plain'],
-            sizeBytes: (plain?.length ?? 0) + (html?.length ?? 0),
-            lineCounts: { total: detection.lines.length },
-            blocksCreated: 1,
-            parseMs: 0,
-          });
-          measure('editor:paste:insert', () => {
-            onPasteLargePlainTextAsCodeBlock(detection.normalizedPlain, blockId);
-          });
-          return;
-        }
-
-        // Structured paste (any rich HTML, markdown/checklist/symbol line, or multi-line plain text)
-        if (
-          onPasteExternalPayload &&
-          (detection.hasRichHtml || detection.hasMdBlock || detection.isMultiLine)
-        ) {
-          onPasteExternalPayload({ plain, html }, blockId);
-          return;
-        }
-
-        // Single-line structured/HTML fallback via the exact same pipeline
-        if (detection.hasRichHtml || detection.hasMdBlock || detection.isMultiLine) {
-          const res = measure('editor:paste:parse', () =>
-            parseClipboardPayload({ plain, html })
-          );
-          logPasteResult(res);
-          if (
-            res.blocks.length === 1 &&
-            res.blocks[0].type === 'paragraph' &&
-            range
-          ) {
-            measure('editor:paste:insert', () => {
-              insertSafeInlineIntoRange(el, range, res.blocks[0].text);
-              const nextVal = domElementToStoredInlineText(el).replace(/\u200B/g, '');
-              lastEmittedRef.current = nextVal;
-              el.dataset.empty =
-                stripInlineFormatting(nextVal).trim().length === 0 ? 'true' : 'false';
-              onChangeValue(nextVal, blockId);
-              onSelectionActivity?.(el);
-            });
-            return;
-          }
-          if (res.blocks.length > 0 && onPasteClipboardBlocks) {
-            measure('editor:paste:insert', () => {
-              onPasteClipboardBlocks(
-                res.blocks as unknown as PastedClipboardBlock[],
-                blockId
-              );
-            });
-            return;
-          }
-        }
-
-        // Single-line styled HTML (bold/italic/link span without block structure)
-        if (html && !detection.hasRichHtml && range) {
-          const res = measure('editor:paste:parse', () =>
-            parseClipboardPayload({ html, preferHtml: true })
-          );
-          if (res.blocks.length === 1 && res.blocks[0].type === 'paragraph') {
-            measure('editor:paste:insert', () => {
-              insertSafeInlineIntoRange(el, range, res.blocks[0].text);
-              const nextVal = domElementToStoredInlineText(el).replace(/\u200B/g, '');
-              lastEmittedRef.current = nextVal;
-              el.dataset.empty =
-                stripInlineFormatting(nextVal).trim().length === 0 ? 'true' : 'false';
-              onChangeValue(nextVal, blockId);
-              onSelectionActivity?.(el);
-            });
-            return;
-          }
-        }
-
-        if (!plain) return;
-
-        if (!range || !sel) return;
-        // Smart URL paste
-        if (isLikelyUrl(plain)) {
-          const safeUrl = normalizeUserUrl(plain);
-          if (safeUrl) {
-            measure('editor:paste:insert', () => {
-              const label = range.collapsed
-                ? plain.trim()
-                : range.toString().replace(/\u200B/g, '').trim() || plain.trim();
-              upsertLinkAtSelection(el, { href: safeUrl, text: label }, range);
-              const nextVal = domElementToStoredInlineText(el).replace(/\u200B/g, '');
-              lastEmittedRef.current = nextVal;
-              el.dataset.empty =
-                stripInlineFormatting(nextVal).trim().length === 0 ? 'true' : 'false';
-              onChangeValue(nextVal, blockId);
-              onSelectionActivity?.(el);
-            });
-            return;
-          }
-        }
-        measure('editor:paste:insert', () => {
-          range.deleteContents();
-          const textNode = document.createTextNode(plain);
-          range.insertNode(textNode);
-          range.setStartAfter(textNode);
-          range.collapse(true);
-          sel.removeAllRanges();
-          sel.addRange(range);
-          const nextVal = domElementToStoredInlineText(el).replace(/\u200B/g, '');
-          lastEmittedRef.current = nextVal;
-          el.dataset.empty =
-            stripInlineFormatting(nextVal).trim().length === 0 ? 'true' : 'false';
-          onChangeValue(nextVal, blockId);
-          onSelectionActivity?.(el);
-        });
+        pasteRouteRef.current(el, plain, html, 'paste');
         });
       }}
       className={`outline-none select-text ${className ?? ''}`}
@@ -4906,10 +5059,11 @@ interface BlockRowProps {
   onCompositionEnd: (val: string, id?: string) => void;
   onPasteStructuredById: (incoming: EditorBlock[], id?: string) => void;
   onPasteClipboardById: (incoming: PastedClipboardBlock[], id?: string) => void;
-  onPasteLargePlainTextById: (text: string, id?: string) => void;
+  onPasteLargePlainTextById: (text: string, id?: string, source?: string) => void;
   onPasteExternalPayloadById?: (
     payload: { plain: string; html: string },
-    id?: string
+    id?: string,
+    source?: string
   ) => void;
   onInsertParagraphAfter: (id: string) => void;
   onUnwrapColumns: (id: string, extracted: EditorBlock[]) => void;
@@ -5758,6 +5912,7 @@ const BlockRow = memo(function BlockRow({
               onPasteStructuredBlocks={onPasteStructuredById}
               onPasteClipboardBlocks={onPasteClipboardById}
               onPasteLargePlainTextAsCodeBlock={onPasteLargePlainTextById}
+              onPasteExternalPayload={onPasteExternalPayloadById}
               placeholder="Callout text… type / for commands"
               style={{ fontSize: `${fontSize}px`, lineHeight, textAlign }}
               className="flex-1 bg-transparent border-none text-slate-800 dark:text-slate-200"
@@ -5800,6 +5955,7 @@ const BlockRow = memo(function BlockRow({
                 onPasteStructuredBlocks={onPasteStructuredById}
                 onPasteClipboardBlocks={onPasteClipboardById}
                 onPasteLargePlainTextAsCodeBlock={onPasteLargePlainTextById}
+                onPasteExternalPayload={onPasteExternalPayloadById}
                 placeholder={
                   toggleHeadingLevel
                     ? `Toggle Heading ${toggleHeadingLevel}…`
@@ -5839,6 +5995,7 @@ const BlockRow = memo(function BlockRow({
                 onChangeValue={(val) =>
                   onUpdateBlock(block.id, { childrenText: val })
                 }
+                onPasteExternalPayload={onPasteExternalPayloadById}
                 placeholder="Collapsible details…"
                 style={{ fontSize: `${fontSize}px`, lineHeight, textAlign }}
                 className="w-full pl-6.5 bg-transparent border-none text-slate-700 dark:text-slate-300"
@@ -7177,16 +7334,19 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
       if (debounceTimerRef.current !== null) {
         window.clearTimeout(debounceTimerRef.current);
       }
+      const pauseProfile = getTypingPauseProfile();
       debounceTimerRef.current = window.setTimeout(() => {
         debounceTimerRef.current = null;
+        beginPerfContext('typing-debounced-work', 'render', 1000);
         flushPendingEmission(undefined, false);
-      }, 250);
+      }, pauseProfile.editorDebounceMs);
 
       if (maxWaitTimerRef.current === null) {
         maxWaitTimerRef.current = window.setTimeout(() => {
           maxWaitTimerRef.current = null;
+          beginPerfContext('typing-debounced-work', 'render', 1000);
           flushPendingEmission(undefined, false);
-        }, 1000);
+        }, pauseProfile.editorMaxWaitMs);
       }
     },
     [flushPendingEmission]
@@ -7224,10 +7384,14 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
         dirtyReplaceLastHistoryRef.current = true;
       }
       if (opts?.flushImmediate !== false) {
-        beginPerfContext('typing', 'render', 1000);
+        if (getActivePerfContext().action !== 'paste') {
+          beginPerfContext('typing', 'render', 1000);
+        }
         flushPendingEmission(undefined, true);
       } else {
-        beginPerfContext('typing', 'render', 1500);
+        if (getActivePerfContext().action !== 'paste') {
+          beginPerfContext('typing', 'render', 1500);
+        }
         scheduleDebouncedEmission({
           structural: opts?.structural ?? true,
           replaceLastHistoryStep: opts?.replaceLastHistoryStep,
@@ -8667,7 +8831,8 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
 
   const handlePasteExternalPayload = (
     payload: { plain: string; html: string },
-    targetId?: string
+    targetId?: string,
+    source = 'paste'
   ) => {
     if (readOnlyRef.current) return;
     const resolveTargetIndex = (idOverride?: string): number => {
@@ -8679,7 +8844,7 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
     };
     const totalSize = (payload.plain?.length ?? 0) + (payload.html?.length ?? 0);
     const hasRichHtml = Boolean(payload.html) && htmlHasSemanticRichStructure(payload.html);
-    beginPerfContext('paste', 'parse', 2000);
+    beginPerfContext('paste', 'parse', 5000);
 
     if (totalSize > ASYNC_PASTE_THRESHOLD_BYTES && (payload.plain || hasRichHtml)) {
       if (asyncPasteCancelRef.current) {
@@ -8753,6 +8918,7 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
         }
         clearPasteProgressHint();
         if (res && res.blocks.length > 0) {
+          beginPerfContext('paste', 'render', 2000);
           const curIdx = resolveTargetIndex(originBlock?.id);
           const curTarget = blocksRef.current[curIdx];
           const typedDuringStaging =
@@ -8769,6 +8935,7 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
           );
           const stabilityAfter = getPasteStabilityMetrics();
           logPasteResult(res, {
+            source,
             commits: res.blocks.length > GIGANTIC_PASTE_SINGLE_COMMIT_MAX_BLOCKS ? 2 : 1,
             contentUpdates: Math.max(
               1,
@@ -8782,7 +8949,7 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
             ),
           });
         } else if (res) {
-          logPasteResult(res, { commits: 0, contentUpdates: 0 });
+          logPasteResult(res, { source, commits: 0, contentUpdates: 0 });
         }
         if (!pendingPasteQueueRef.current) {
           setBulkActivity(false);
@@ -8794,6 +8961,7 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
     const stabilityBefore = getPasteStabilityMetrics();
     const res = measure('editor:paste:parse', () => parseClipboardPayload(payload));
     if (res.blocks.length > 0) {
+      beginPerfContext('paste', 'render', 2000);
       insertStructuredBlocksAfterIndex(
         resolveTargetIndex(),
         pasteBlocksToEditorBlocks(res.blocks),
@@ -8802,6 +8970,7 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
       );
       const stabilityAfter = getPasteStabilityMetrics();
       logPasteResult(res, {
+        source,
         commits: res.blocks.length > GIGANTIC_PASTE_SINGLE_COMMIT_MAX_BLOCKS ? 2 : 1,
         contentUpdates: Math.max(
           1,
@@ -8815,7 +8984,7 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
         ),
       });
     } else {
-      logPasteResult(res, { commits: 0, contentUpdates: 0 });
+      logPasteResult(res, { source, commits: 0, contentUpdates: 0 });
     }
   };
 
@@ -10645,8 +10814,8 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
     []
   );
   const handlePasteExternalPayloadByIdCb = useCallback(
-    (payload: { plain: string; html: string }, id?: string) => {
-      rowHandlersRef.current.handlePasteExternalPayload(payload, id);
+    (payload: { plain: string; html: string }, id?: string, source?: string) => {
+      rowHandlersRef.current.handlePasteExternalPayload(payload, id, source);
     },
     []
   );
@@ -11224,18 +11393,20 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
         });
 
         if (detection.isLargePlainNoMd) {
+          beginPerfContext('paste', 'render', 2000);
           recordPasteEvent({
             formats: html ? ['text/plain', 'text/html'] : ['text/plain'],
             sizeBytes: (plain?.length ?? 0) + (html?.length ?? 0),
             lineCounts: { total: detection.lines.length },
             blocksCreated: 1,
             parseMs: 0,
+            source: 'paste',
           });
           handleLargePlainTextPaste(detection.normalizedPlain, curBlocks[firstIdx]?.id);
           return;
         }
 
-        handlePasteExternalPayload({ plain, html }, curBlocks[firstIdx]?.id);
+        handlePasteExternalPayload({ plain, html }, curBlocks[firstIdx]?.id, 'paste');
         });
       }}
       onKeyDown={(e) => {

@@ -20,13 +20,23 @@ import type {
   JivanlekhWorkspaceData,
   NoteItem,
 } from '../types/jivanlekh';
-import { setIssueRecordingSuppressed } from './appLog';
+import { beginPerfContext, setIssueRecordingSuppressed } from './appLog';
 import { prepareBackupPayloadOffThread } from './backupWorkerClient';
-import { buildMetadataIndex } from './metadataIndex';
+import { buildMetadataIndex, upsertNoteInMetadataIndex } from './metadataIndex';
+import {
+  countLinesFast,
+  countWordsFast,
+  stripHeavyBlockPayloadsFast,
+} from './mobileSpeedProfile';
 import { cancelWorkerPaste } from './pasteWorkerClient';
 import { createSearchWorkerClient } from './searchWorkerClient';
-import { createInitialWorkspaceData } from './storage';
 import {
+  createInitialWorkspaceData,
+  serializeSealedWorkspacePayload,
+} from './storage';
+import { writeLocalStorageVerified } from './storageErrors';
+import {
+  classifyPhoneSpeedStatus,
   classifySpeedStatus,
   SPEED_TEST_SCENARIO_LABELS,
   type SpeedTestReport,
@@ -62,7 +72,8 @@ export interface RunSpeedTestOptions {
   syntheticJournalCount?: number;
 }
 
-const TOTAL_SCENARIOS = 6;
+const TOTAL_SCENARIOS = 8;
+const AUTOSAVE_SCRATCH_STORAGE_KEY = 'jivanlekh_selftest_autosave_tmp_v1';
 
 function assertNotAborted(signal?: AbortSignal): void {
   if (signal?.aborted) {
@@ -657,6 +668,97 @@ async function runBackupSerializeScenario(
   assertNotAborted(signal);
 }
 
+async function runTypingDebounced60KbScenario(
+  body60kb: string,
+  baseNotes: NoteItem[],
+  baseMetaIndex: ReturnType<typeof buildMetadataIndex>,
+  revision: number,
+  signal?: AbortSignal
+): Promise<void> {
+  assertNotAborted(signal);
+  beginPerfContext('typing-debounced-work', 'render', 1200);
+  const stripped = stripHeavyBlockPayloadsFast(body60kb);
+  const words = countWordsFast(stripped);
+  const lines = countLinesFast(body60kb);
+  const target = baseNotes[0];
+  if (target) {
+    const edited: NoteItem = {
+      ...target,
+      content: `${body60kb}\nedit-${revision}`,
+      updatedAt: new Date(Date.UTC(2026, 11, 28, 10, 0, revision)).toISOString(),
+    };
+    upsertNoteInMetadataIndex(baseMetaIndex, edited);
+  }
+  void words;
+  void lines;
+  assertNotAborted(signal);
+}
+
+async function runAutosave1MbScenario(
+  workspace: JivanlekhWorkspaceData,
+  editedIndex: number,
+  revision: number,
+  signal?: AbortSignal
+): Promise<void> {
+  assertNotAborted(signal);
+  try {
+    const notes = workspace.notes.slice();
+    if (revision > 0 && notes[editedIndex]) {
+      notes[editedIndex] = {
+        ...notes[editedIndex],
+        title: `${notes[editedIndex].title} #${revision}`,
+        updatedAt: new Date(Date.UTC(2026, 11, 28, 10, 5, revision)).toISOString(),
+      };
+    }
+    const nextWs: JivanlekhWorkspaceData = {
+      ...workspace,
+      notes,
+    };
+    beginPerfContext('autosave-serialize', 'serialize', 1500);
+    const json = serializeSealedWorkspacePayload(nextWs);
+    beginPerfContext('autosave-write', 'storage', 1500);
+    writeLocalStorageVerified(AUTOSAVE_SCRATCH_STORAGE_KEY, json);
+  } finally {
+    try {
+      window.localStorage.removeItem(AUTOSAVE_SCRATCH_STORAGE_KEY);
+    } catch {
+      // Ignore cleanup errors
+    }
+  }
+  assertNotAborted(signal);
+}
+
+function buildScratchAutosave1MbWorkspace(): JivanlekhWorkspaceData {
+  const baseWs = createInitialWorkspaceData();
+  const baseMs = Date.UTC(2026, 11, 28, 9, 0, 0);
+  const targetPerNote = Math.floor((1024 * 1024) / 13);
+  const notes: NoteItem[] = new Array(13);
+  const bodyTemplate = buildMixedPasteFixture(targetPerNote);
+  for (let i = 0; i < 13; i += 1) {
+    const iso = new Date(baseMs - i * 60_000).toISOString();
+    notes[i] = {
+      id: `st-autosave-${i}`,
+      title: `Autosave bench note ${i}`,
+      content: bodyTemplate,
+      notebookId: null,
+      kind: 'note',
+      dateKey: '2026-12-28',
+      time: null,
+      entryType: null,
+      tags: ['bench'],
+      pinned: false,
+      favorite: false,
+      createdAt: iso,
+      updatedAt: iso,
+      deletedAt: null,
+    };
+  }
+  return {
+    ...baseWs,
+    notes,
+  };
+}
+
 /**
  * Checks whether a scheduled backup appears to be in flight right now.
  */
@@ -696,18 +798,47 @@ export async function runDeviceSpeedTest(
       notes: scratchNotes.slice(0, Math.min(1000, scratchNotes.length)),
     };
 
+    const scratchBody60kb = buildScratchNote60Kb();
+    const scratchTypingNotes = scratchNotes.slice(0, Math.min(200, scratchNotes.length));
+    const scratchTypingMeta = buildMetadataIndex(scratchTypingNotes);
+    const scratchAutosave1Mb = buildScratchAutosave1MbWorkspace();
+
     const defs: Array<{
       id: SpeedTestScenarioId;
-      run: () => Promise<void>;
+      phoneThreshold?: boolean;
+      run: (phase: 'cold' | 'warm') => Promise<void>;
     }> = [
       { id: 'paste_20kb', run: () => runPasteScenario(20 * 1024, signal) },
       { id: 'paste_100kb', run: () => runPasteScenario(100 * 1024, signal) },
       { id: 'edit_60kb', run: () => runEdit60KbScenario(signal) },
+      {
+        id: 'typing_debounced_60kb',
+        phoneThreshold: true,
+        run: (phase) =>
+          runTypingDebounced60KbScenario(
+            scratchBody60kb,
+            scratchTypingNotes,
+            scratchTypingMeta,
+            phase === 'cold' ? 1 : 2,
+            signal
+          ),
+      },
       { id: 'list_5000', run: () => runNoteListScenario(scratchNotes, signal) },
       { id: 'journal_5000', run: () => runJournalScenario(scratchJournal, signal) },
       {
         id: 'backup_serialize',
         run: () => runBackupSerializeScenario(scratchWorkspace!, signal),
+      },
+      {
+        id: 'autosave_1mb',
+        phoneThreshold: true,
+        run: (phase) =>
+          runAutosave1MbScenario(
+            scratchAutosave1Mb,
+            0,
+            phase === 'cold' ? 0 : 1,
+            signal
+          ),
       },
     ];
 
@@ -726,7 +857,7 @@ export async function runDeviceSpeedTest(
         phase: 'cold',
         elapsedMs: elapsedBeforeCold,
       });
-      const cold = await measureSingleRun(def.run, signal);
+      const cold = await measureSingleRun(() => def.run('cold'), signal);
 
       assertNotAborted(signal);
       const elapsedBeforeWarm =
@@ -739,7 +870,7 @@ export async function runDeviceSpeedTest(
         phase: 'warm',
         elapsedMs: elapsedBeforeWarm,
       });
-      const warm = await measureSingleRun(def.run, signal);
+      const warm = await measureSingleRun(() => def.run('warm'), signal);
 
       const worstLongestTask = Math.max(cold.longTaskMaxMs, warm.longTaskMaxMs);
       scenarios.push({
@@ -747,7 +878,9 @@ export async function runDeviceSpeedTest(
         label: SPEED_TEST_SCENARIO_LABELS[def.id],
         cold,
         warm,
-        status: classifySpeedStatus(worstLongestTask),
+        status: def.phoneThreshold
+          ? classifyPhoneSpeedStatus(worstLongestTask)
+          : classifySpeedStatus(worstLongestTask),
       });
     }
 
@@ -773,6 +906,11 @@ export async function runDeviceSpeedTest(
       document
         .querySelectorAll('[data-speed-test-scratch="true"]')
         .forEach((node) => node.remove());
+    } catch {
+      // Ignore cleanup errors
+    }
+    try {
+      window.localStorage.removeItem(AUTOSAVE_SCRATCH_STORAGE_KEY);
     } catch {
       // Ignore cleanup errors
     }

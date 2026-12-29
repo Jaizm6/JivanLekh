@@ -461,12 +461,14 @@ describe('HOTFIX INK-4.2', () => {
     });
 
     const rulerBtn = document.body.querySelector('[data-testid="toolbar-ruler-btn"]') as HTMLButtonElement | null;
+    const rulerOptsBtn = document.body.querySelector('[data-testid="toolbar-ruler-options-btn"]') as HTMLButtonElement | null;
     expect(rulerBtn).not.toBeNull();
+    expect(rulerOptsBtn).not.toBeNull();
     expect(rulerBtn!.className).toContain('min-w-[44px]');
     expect(rulerBtn!.className).toContain('min-h-[44px]');
 
     act(() => {
-      rulerBtn!.click();
+      rulerOptsBtn!.click();
     });
     const straightOpt = Array.from(document.body.querySelectorAll('button')).find((b) =>
       /Straight-Edge Ruler|Straight/i.test(b.textContent || '')
@@ -480,7 +482,7 @@ describe('HOTFIX INK-4.2', () => {
 
     // Opening ruler menu again reveals Hide option
     act(() => {
-      rulerBtn!.click();
+      rulerOptsBtn!.click();
     });
     const hideOpt = Array.from(document.body.querySelectorAll('button')).find((b) =>
       /\bHide\b/i.test(b.textContent || '')
@@ -745,8 +747,8 @@ describe('HOTFIX INK-4.2', () => {
       root!.render(<StatefulExcaliHarness initialScene={createDefaultExcaliScene()} defaultFullscreen />);
     });
 
-    const shapesBtn = Array.from(document.body.querySelectorAll('button')).find((b) =>
-      /shapes/i.test(b.getAttribute('aria-label') || b.getAttribute('title') || b.textContent || '')
+    const shapesBtn = Array.from(document.body.querySelectorAll('button')).find(
+      (b) => b.getAttribute('aria-label') === 'Shapes options'
     );
     expect(shapesBtn).toBeDefined();
     act(() => {

@@ -209,6 +209,7 @@ interface Props {
   onUndoImportBatch?: (batchId: string) => Promise<UndoImportBatchResult>;
   onLockAppNow: () => void;
   onFlushWorkspaceSave?: () => void;
+  onOptimizeWorkspaceMedia?: (nextWorkspace: JivanlekhWorkspaceData) => void | Promise<void>;
   activeSubSection?: SettingsSectionId | null;
   onChangeSubSection?: (section: SettingsSectionId | null) => void;
   isSyncLockFree?: () => boolean;
@@ -450,6 +451,7 @@ export function SettingsView({
   onUndoImportBatch,
   onLockAppNow,
   onFlushWorkspaceSave,
+  onOptimizeWorkspaceMedia,
   activeSubSection,
   onChangeSubSection,
   isSyncLockFree,
@@ -468,6 +470,24 @@ export function SettingsView({
   const [draftPalette, setDraftPalette] = useState<ThemePalette>(activePalette);
   const [pinDraft, setPinDraft] = useState('');
   const [pinSaving, setPinSaving] = useState(false);
+  const [optScan, setOptScan] = useState<{
+    beforeBytes: number;
+    estimatedAfterBytes: number;
+    imageCount: number;
+    inlineImageCount: number;
+    strokeCount: number;
+    removableStrokePoints: number;
+  } | null>(null);
+  const [optPreset, setOptPreset] = useState<'lossless' | 'balanced' | 'smallest'>('balanced');
+  const [optRunning, setOptRunning] = useState(false);
+  const [optResult, setOptResult] = useState<{
+    beforeBytes: number;
+    afterBytes: number;
+    optimizedImages: number;
+    offloadedInlineImages: number;
+    simplifiedPoints: number;
+    skippedItems: number;
+  } | null>(null);
   const [pinStatus, setPinStatus] = useState<string | null>(null);
   const [dictWord, setDictWord] = useState('');
   const [importPass, setImportPass] = useState('');
@@ -2644,6 +2664,168 @@ export function SettingsView({
                               className="h-full rounded-full jl-progress-fill"
                             />
                           </div>
+                        </div>
+
+                        <div className="pt-3 border-t border-[var(--jl-outline-variant)] space-y-2.5">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="min-w-0">
+                              <p className="text-[12.5px] font-semibold text-[var(--jl-heading)]">
+                                Optimise storage
+                              </p>
+                              <p className="text-[11px] text-[var(--jl-muted)]">
+                                Choose a quality preset, review before/after sizes, and verify copies before originals are replaced.
+                              </p>
+                            </div>
+                            <button
+                              type="button"
+                              data-testid="optimise-storage-scan-btn"
+                              disabled={optRunning}
+                              onClick={async () => {
+                                setOptResult(null);
+                                const { scanWorkspaceOptimizableMedia } = await import(
+                                  '../lib/imageOptimizer'
+                                );
+                                setOptScan(
+                                  scanWorkspaceOptimizableMedia(workspace, { preset: optPreset })
+                                );
+                              }}
+                              className="h-8 px-3.5 rounded-full border border-slate-300 dark:border-slate-600 text-xs font-semibold text-[var(--jl-heading)] hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-50 shrink-0"
+                            >
+                              {optRunning ? 'Optimising...' : 'Optimise storage'}
+                            </button>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Compression preset">
+                            {(
+                              [
+                                { id: 'lossless', label: 'Lossless' },
+                                { id: 'balanced', label: 'Balanced' },
+                                { id: 'smallest', label: 'Smallest' },
+                              ] as const
+                            ).map((presetOpt) => (
+                              <button
+                                key={presetOpt.id}
+                                type="button"
+                                data-testid={`optimise-preset-${presetOpt.id}`}
+                                disabled={optRunning}
+                                onClick={async () => {
+                                  setOptPreset(presetOpt.id);
+                                  if (optScan) {
+                                    const { scanWorkspaceOptimizableMedia } = await import(
+                                      '../lib/imageOptimizer'
+                                    );
+                                    setOptScan(
+                                      scanWorkspaceOptimizableMedia(workspace, {
+                                        preset: presetOpt.id,
+                                      })
+                                    );
+                                  }
+                                }}
+                                className={`h-7 px-3 rounded-full border text-[11px] font-semibold transition-colors ${
+                                  optPreset === presetOpt.id
+                                    ? 'border-emerald-600 bg-emerald-600 text-white'
+                                    : 'border-slate-300 dark:border-slate-600 text-[var(--jl-heading)] hover:bg-slate-100 dark:hover:bg-slate-800'
+                                }`}
+                              >
+                                {presetOpt.label}
+                              </button>
+                            ))}
+                          </div>
+
+                          {optScan && !optResult && (
+                            <div
+                              data-testid="optimise-storage-confirm"
+                              className="rounded-xl border border-amber-300/80 dark:border-amber-700/70 bg-amber-50/70 dark:bg-amber-950/30 p-3 space-y-2 text-[11.5px]"
+                            >
+                              <div className="flex flex-wrap items-baseline justify-between gap-2">
+                                <span className="font-semibold text-amber-900 dark:text-amber-200">
+                                  Before: {vaultStorageBreakdown.formatBytes(optScan.beforeBytes)} → Estimated after:{' '}
+                                  {vaultStorageBreakdown.formatBytes(optScan.estimatedAfterBytes)}
+                                </span>
+                                <span className="text-amber-800 dark:text-amber-300 tabular-nums">
+                                  {optScan.imageCount} image(s) · {optScan.removableStrokePoints} extra point(s)
+                                </span>
+                              </div>
+                              {optScan.beforeBytes > optScan.estimatedAfterBytes ||
+                              optScan.inlineImageCount > 0 ||
+                              optScan.removableStrokePoints > 0 ? (
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <button
+                                    type="button"
+                                    data-testid="optimise-storage-confirm-btn"
+                                    disabled={optRunning}
+                                    onClick={async () => {
+                                      setOptRunning(true);
+                                      try {
+                                        const { optimizeWorkspaceMedia } = await import(
+                                          '../lib/imageOptimizer'
+                                        );
+                                        const res = await optimizeWorkspaceMedia(workspace, {
+                                          preset: optPreset,
+                                        });
+                                        await onOptimizeWorkspaceMedia?.(res.workspace);
+                                        onFlushWorkspaceSave?.();
+                                        setOptResult({
+                                          beforeBytes: res.beforeBytes,
+                                          afterBytes: res.afterBytes,
+                                          optimizedImages: res.optimizedImages,
+                                          offloadedInlineImages: res.offloadedInlineImages,
+                                          simplifiedPoints: res.simplifiedPoints,
+                                          skippedItems: res.skippedItems,
+                                        });
+                                        setOptScan(null);
+                                      } finally {
+                                        setOptRunning(false);
+                                      }
+                                    }}
+                                    className="h-8 px-3.5 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold disabled:opacity-50"
+                                  >
+                                    Confirm &amp; optimise
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setOptScan(null)}
+                                    disabled={optRunning}
+                                    className="h-8 px-3 rounded-full border border-slate-300 dark:border-slate-600 text-xs font-semibold"
+                                  >
+                                    Cancel
+                                  </button>
+                                </div>
+                              ) : (
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="text-emerald-700 dark:text-emerald-300">
+                                    Everything is already compact.
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={() => setOptScan(null)}
+                                    className="h-7 px-2.5 rounded-full border border-slate-300 dark:border-slate-600 text-[11px] font-semibold"
+                                  >
+                                    Close
+                                  </button>
+                                </div>
+                              )}
+                            </div>
+                          )}
+
+                          {optResult && (
+                            <div
+                              data-testid="optimise-storage-result"
+                              className="rounded-xl border border-emerald-300/80 dark:border-emerald-700/70 bg-emerald-50/70 dark:bg-emerald-950/30 p-3 text-[11.5px] text-emerald-900 dark:text-emerald-200"
+                            >
+                              <p className="font-semibold">
+                                Done: {vaultStorageBreakdown.formatBytes(optResult.beforeBytes)} →{' '}
+                                {vaultStorageBreakdown.formatBytes(optResult.afterBytes)}
+                              </p>
+                              <p className="mt-0.5 text-[11px] opacity-90">
+                                {optResult.optimizedImages} image(s) compressed ·{' '}
+                                {optResult.offloadedInlineImages} moved out of notes ·{' '}
+                                {optResult.simplifiedPoints} point(s) simplified
+                                {optResult.skippedItems > 0
+                                  ? ` · ${optResult.skippedItems} kept unchanged`
+                                  : ''}
+                              </p>
+                            </div>
+                          )}
                         </div>
                       </div>
                     </SettingsCard>

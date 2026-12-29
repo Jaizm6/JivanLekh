@@ -692,6 +692,18 @@ export function drawFreedrawBrush(
     ctx.globalAlpha = 1;
     ctx.strokeStyle = '#000000';
     ctx.fillStyle = '#000000';
+    if (el.cutMaskPoly && el.cutMaskPoly.length >= 3) {
+      const poly = el.cutMaskPoly;
+      ctx.beginPath();
+      ctx.moveTo(el.x + poly[0].x, el.y + poly[0].y);
+      for (let i = 1; i < poly.length; i++) {
+        ctx.lineTo(el.x + poly[i].x, el.y + poly[i].y);
+      }
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+      return;
+    }
     const baseW = Math.max(4, el.strokeWidth);
     const hasPressure = pts.some(
       (pt) => typeof pt.p === 'number' && Number.isFinite(pt.p) && Math.abs(pt.p - 0.5) > 0.01
@@ -734,8 +746,42 @@ export function drawFreedrawBrush(
   if (brush === 'tape') {
     const w = Math.max(18, el.strokeWidth * 4.5);
     const tapeHex = el.strokeColor || '#fbbf24';
+    const pattern = el.tapePattern ?? 'striped';
+    const endStyle = el.tapeEndStyle ?? 'straight';
+    const isSheer = pattern === 'sheer';
     ctx.lineCap = 'butt';
     ctx.lineJoin = 'round';
+
+    const drawTornEnds = () => {
+      if (endStyle !== 'torn' || pts.length < 2) return;
+      const drawCap = (x: number, y: number, ang: number) => {
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.rotate(ang);
+        ctx.fillStyle = tapeHex;
+        const teeth = 5;
+        const step = w / teeth;
+        ctx.beginPath();
+        ctx.moveTo(0, -w / 2);
+        for (let i = 0; i < teeth; i++) {
+          const y0 = -w / 2 + i * step;
+          ctx.lineTo(5.5, y0 + step * 0.5);
+          ctx.lineTo(0, y0 + step);
+        }
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      };
+      const p0 = pts[0];
+      const p1 = pts[1];
+      const a0 = Math.atan2(p0.y - p1.y, p0.x - p1.x);
+      drawCap(el.x + p0.x, el.y + p0.y, a0);
+      const pn = pts[pts.length - 1];
+      const pm = pts[pts.length - 2];
+      const an = Math.atan2(pn.y - pm.y, pn.x - pm.x);
+      drawCap(el.x + pn.x, el.y + pn.y, an);
+    };
+
     if (el.tapeRevealed) {
       ctx.globalAlpha = 0.22;
       ctx.strokeStyle = tapeHex;
@@ -743,15 +789,78 @@ export function drawFreedrawBrush(
       ctx.setLineDash([6, 6]);
       tracePath();
       ctx.stroke();
-    } else {
-      ctx.globalAlpha = Math.max(0.28, Math.min(1, baseAlpha));
-      ctx.strokeStyle = tapeHex;
-      ctx.lineWidth = w;
+      ctx.restore();
+      return;
+    }
+
+    const tapeAlpha = isSheer
+      ? Math.max(0.18, Math.min(0.45, baseAlpha * 0.42))
+      : Math.max(0.28, Math.min(1, baseAlpha));
+    ctx.globalAlpha = tapeAlpha;
+    ctx.strokeStyle = tapeHex;
+    ctx.lineWidth = w;
+    tracePath();
+    ctx.stroke();
+    drawTornEnds();
+
+    if (pattern === 'striped') {
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.48)';
+      ctx.lineWidth = Math.max(2, w * 0.16);
+      ctx.setLineDash([6, 8]);
       tracePath();
       ctx.stroke();
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.42)';
-      ctx.lineWidth = Math.max(2, w * 0.14);
-      ctx.setLineDash([6, 8]);
+    } else if (pattern === 'dotted') {
+      ctx.lineCap = 'round';
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.65)';
+      ctx.lineWidth = Math.max(2.5, w * 0.18);
+      ctx.setLineDash([0.5, Math.max(9, w * 0.46)]);
+      tracePath();
+      ctx.stroke();
+    } else if (pattern === 'grid') {
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.45)';
+      ctx.lineWidth = Math.max(1.2, w * 0.06);
+      ctx.setLineDash([]);
+      tracePath();
+      ctx.stroke();
+      ctx.lineWidth = w * 0.88;
+      ctx.setLineDash([1.5, Math.max(8, w * 0.45)]);
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.34)';
+      tracePath();
+      ctx.stroke();
+    } else if (pattern === 'floral') {
+      const step = Math.max(18, w * 0.9);
+      let acc = 0;
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.72)';
+      for (let i = 1; i < pts.length; i++) {
+        const ax = el.x + pts[i - 1].x;
+        const ay = el.y + pts[i - 1].y;
+        const bx = el.x + pts[i].x;
+        const by = el.y + pts[i].y;
+        const seg = Math.hypot(bx - ax, by - ay);
+        acc += seg;
+        if (acc >= step || i === 1) {
+          acc = 0;
+          const fx = (ax + bx) / 2;
+          const fy = (ay + by) / 2;
+          const pr = Math.max(2, w * 0.13);
+          for (let p = 0; p < 5; p++) {
+            const ang = (p * Math.PI * 2) / 5;
+            ctx.beginPath();
+            ctx.arc(fx + Math.cos(ang) * pr * 1.15, fy + Math.sin(ang) * pr * 1.15, pr * 0.78, 0, Math.PI * 2);
+            ctx.fill();
+          }
+          ctx.save();
+          ctx.fillStyle = '#fef08a';
+          ctx.beginPath();
+          ctx.arc(fx, fy, pr * 0.65, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        }
+      }
+    } else if (pattern === 'sheer') {
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.35)';
+      ctx.lineWidth = Math.max(1.2, w * 0.08);
+      ctx.setLineDash([12, 6]);
       tracePath();
       ctx.stroke();
     }

@@ -1,5 +1,9 @@
 import React from 'react';
-import { getFrenchCurvePolygon, type RulerToolKind } from './rulerMath';
+import {
+  getFrenchCurvePolygon,
+  getRulerRotateHandleLocalPos,
+  type RulerToolKind,
+} from './rulerMath';
 
 /**
  * Shared visual icon for each Ruler tool in Rulers selectors & strips.
@@ -107,6 +111,40 @@ export function RulerOverlaySvg({
 }) {
   if (mode === 'off') return null;
 
+  const rotHandle = getRulerRotateHandleLocalPos(mode, radius);
+  const renderRotateHandle = () =>
+    rotHandle ? (
+      <g
+        data-testid="ruler-rotate-handle"
+        transform={`translate(${rotHandle.x}, ${rotHandle.y})`}
+        pointerEvents="none"
+      >
+        <circle
+          cx={0}
+          cy={0}
+          r={13}
+          fill="#ffffff"
+          stroke="#d97706"
+          strokeWidth={2}
+        />
+        <path
+          d="M -4.5 -1 A 5 5 0 1 1 -1.5 4.2"
+          fill="none"
+          stroke="#b45309"
+          strokeWidth={1.7}
+          strokeLinecap="round"
+        />
+        <polyline
+          points="-5.5,-3.6 -4.5,-0.5 -1.6,-1.6"
+          fill="none"
+          stroke="#b45309"
+          strokeWidth={1.5}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      </g>
+    ) : null;
+
   if (mode === 'straight') {
     return (
       <g transform={`translate(${cx}, ${cy}) rotate(${angle})`} pointerEvents="none">
@@ -146,6 +184,7 @@ export function RulerOverlaySvg({
         >
           STRAIGHT-EDGE RULER · {angle}°
         </text>
+        {renderRotateHandle()}
       </g>
     );
   }
@@ -189,6 +228,7 @@ export function RulerOverlaySvg({
         >
           180° PROTRACTOR · {angle}°
         </text>
+        {renderRotateHandle()}
       </g>
     );
   }
@@ -219,6 +259,7 @@ export function RulerOverlaySvg({
         >
           45°/90° SET SQUARE · {angle}°
         </text>
+        {renderRotateHandle()}
       </g>
     );
   }
@@ -249,6 +290,7 @@ export function RulerOverlaySvg({
         >
           30°/60° TRI · {angle}°
         </text>
+        {renderRotateHandle()}
       </g>
     );
   }
@@ -295,6 +337,7 @@ export function RulerOverlaySvg({
         >
           L-SQUARE · {angle}°
         </text>
+        {renderRotateHandle()}
       </g>
     );
   }
@@ -323,6 +366,7 @@ export function RulerOverlaySvg({
         >
           FRENCH CURVE · {angle}°
         </text>
+        {renderRotateHandle()}
       </g>
     );
   }
@@ -355,6 +399,7 @@ export function RulerOverlaySvg({
         />
         <line x1={-12} y1={0} x2={12} y2={0} stroke="rgba(217, 119, 6, 0.78)" />
         <line x1={0} y1={-10} x2={0} y2={10} stroke="rgba(217, 119, 6, 0.78)" />
+        {renderRotateHandle()}
       </g>
     );
   }
@@ -392,6 +437,7 @@ export function RulerOverlaySvg({
         {[-96, -72, -48, -24, 0, 24, 48, 72, 96].map((offY) => (
           <line key={offY} x1={-480} y1={offY} x2={480} y2={offY} />
         ))}
+        {renderRotateHandle()}
       </g>
     );
   }

@@ -127,6 +127,52 @@ export function PenBoxToolSvg({ toolId, color, className = 'w-6 h-9' }: ToolIcon
         </svg>
       );
 
+    case 'bucket':
+      return (
+        <svg viewBox="0 0 28 42" fill="none" className={className} aria-hidden="true">
+          {/* Paint drop pouring out */}
+          <path
+            d="M4.5 18.5C4.5 18.5 7 22 7 24.2C7 25.6 5.9 26.8 4.5 26.8C3.1 26.8 2 25.6 2 24.2C2 22 4.5 18.5 4.5 18.5Z"
+            fill={safeColor}
+            stroke={strokeOutline}
+            strokeWidth="0.8"
+          />
+          {/* Tilted bucket body */}
+          <path
+            d="M6.5 16L16.5 6L24.5 14L14.5 24C13.6 24.9 12.2 24.9 11.3 24L6.5 19.2C5.6 18.3 5.6 16.9 6.5 16Z"
+            fill="#e2e8f0"
+            stroke="#334155"
+            strokeWidth="1.05"
+            strokeLinejoin="round"
+          />
+          {/* Live fill colour band inside rim */}
+          <path
+            d="M8 14.5L16 6.5L22.5 13L18.5 17C14.5 18.2 10.8 17.5 8 14.5Z"
+            fill={safeColor}
+            stroke={strokeOutline}
+            strokeWidth="0.7"
+          />
+          {/* Curved bail handle */}
+          <path
+            d="M15 8C14.5 4.2 17.8 2.2 20.4 4.2C22.4 5.7 22.6 8.8 20.8 10.6"
+            stroke="#475569"
+            strokeWidth="1.35"
+            strokeLinecap="round"
+          />
+          {/* Stand/stem handle */}
+          <rect
+            x="12.5"
+            y="24"
+            width="3.2"
+            height="15.5"
+            rx="1.2"
+            fill="#475569"
+            stroke="#1e293b"
+            strokeWidth="0.85"
+          />
+        </svg>
+      );
+
     case 'laser':
       return (
         <svg viewBox="0 0 28 42" fill="none" className={className} aria-hidden="true">

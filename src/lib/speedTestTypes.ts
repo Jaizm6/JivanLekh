@@ -15,9 +15,11 @@ export type SpeedTestScenarioId =
   | 'paste_20kb'
   | 'paste_100kb'
   | 'edit_60kb'
+  | 'typing_debounced_60kb'
   | 'list_5000'
   | 'journal_5000'
-  | 'backup_serialize';
+  | 'backup_serialize'
+  | 'autosave_1mb';
 
 export interface SpeedTestScenarioResult {
   id: SpeedTestScenarioId;
@@ -48,9 +50,11 @@ export const SPEED_TEST_SCENARIO_LABELS: Record<SpeedTestScenarioId, string> = {
   paste_20kb: 'Paste 20 KB mixed fixture',
   paste_100kb: 'Paste 100 KB mixed fixture',
   edit_60kb: 'Edit 60 KB note (type, Enter, toggle, delete)',
+  typing_debounced_60kb: 'Typing pause work (60 KB note)',
   list_5000: 'Note list 5,000 (scroll, search, sort, view)',
   journal_5000: 'Journal 5,000 (open & scroll)',
   backup_serialize: 'Scheduled backup serialization',
+  autosave_1mb: 'Autosave 13 notes (~1 MB incremental)',
 };
 
 let lastSpeedTestReport: SpeedTestReport | null = null;
@@ -69,6 +73,14 @@ export function classifySpeedStatus(longestTaskMs: number): SpeedTestStatus {
   const safe = Number.isFinite(longestTaskMs) && longestTaskMs >= 0 ? longestTaskMs : 0;
   if (safe < 100) return 'green';
   if (safe <= 300) return 'amber';
+  return 'red';
+}
+
+/** Phone typing/autosave thresholds: green < 50 ms, amber 50-100 ms, red > 100 ms. */
+export function classifyPhoneSpeedStatus(longestTaskMs: number): SpeedTestStatus {
+  const safe = Number.isFinite(longestTaskMs) && longestTaskMs >= 0 ? longestTaskMs : 0;
+  if (safe < 50) return 'green';
+  if (safe <= 100) return 'amber';
   return 'red';
 }
 

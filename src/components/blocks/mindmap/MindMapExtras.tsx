@@ -485,7 +485,7 @@ export function MindMapPitchOverlay({
           <img
             src={current.node.imageDataUrl}
             alt={current.node.text}
-            loading="eager"
+            loading="lazy"
             decoding={isImageCachedSync(current.node.imageDataUrl) ? 'sync' : 'async'}
             onLoad={() => markImageCached(current.node.imageDataUrl)}
             className="max-h-48 rounded-xl border border-slate-700 object-contain"

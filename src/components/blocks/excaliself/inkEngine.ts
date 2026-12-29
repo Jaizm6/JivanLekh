@@ -32,6 +32,30 @@ export function clampCanvasDpr(rawDpr: number, perfLite = false): number {
   return Math.min(safe, perfLite ? 1.5 : 2);
 }
 
+/**
+ * HOTFIX INK-4.5: Caps canvas backing pixel count on large desktop monitors (1080p / 4K)
+ * while preserving exact phone sharpness and DPR behavior unchanged.
+ */
+export const DESKTOP_MAX_BACKING_PIXELS = 4_200_000;
+export const COMPACT_VIEWPORT_MAX_AREA = 1_200_000;
+
+export function computeEffectiveCanvasDpr(
+  width: number,
+  height: number,
+  rawDpr: number,
+  perfLite = false
+): number {
+  const base = clampCanvasDpr(rawDpr, perfLite);
+  const w = Number.isFinite(width) && width > 0 ? width : 1;
+  const h = Number.isFinite(height) && height > 0 ? height : 1;
+  const area = w * h;
+  if (area <= COMPACT_VIEWPORT_MAX_AREA) {
+    return base;
+  }
+  const areaCapDpr = Math.max(1, Math.sqrt(DESKTOP_MAX_BACKING_PIXELS / area));
+  return Number(Math.min(base, areaCapDpr).toFixed(2));
+}
+
 export function sanitizeExcaliPoint(pt: ExcaliPoint): ExcaliPoint {
   const out: ExcaliPoint = {
     x: Number(pt.x.toFixed(1)),
@@ -125,9 +149,12 @@ export function hasRealPressureData(points: ExcaliPoint[]): boolean {
   );
 }
 
+const inkOutlineCache = new WeakMap<ExcaliPoint[], Map<string, number[][]>>();
+
 /**
  * Generate a closed smooth polygon outline for a freedraw stroke using perfect-freehand.
  * Respects real stylus pressure when present; otherwise simulates natural velocity variation.
+ * Caches by stroke points array identity + length so 1,000+ historical strokes incur zero rebuild cost.
  */
 export function buildInkStrokeOutline(
   points: ExcaliPoint[],
@@ -136,8 +163,15 @@ export function buildInkStrokeOutline(
   realPressure?: boolean
 ): number[][] {
   if (points.length === 0) return [];
-  const profile = INK_BRUSH_PROFILES[brush] ?? INK_BRUSH_PROFILES.pen!;
   const useReal = realPressure ?? hasRealPressureData(points);
+  const cacheKey = `${points.length}|${widthPx}|${brush}|${useReal ? 1 : 0}`;
+  let perArrayMap = inkOutlineCache.get(points);
+  if (perArrayMap) {
+    const cached = perArrayMap.get(cacheKey);
+    if (cached) return cached;
+  }
+
+  const profile = INK_BRUSH_PROFILES[brush] ?? INK_BRUSH_PROFILES.pen!;
   const input = points.map((pt) =>
     useReal && typeof pt.p === 'number'
       ? [pt.x, pt.y, Math.max(0.05, Math.min(1, pt.p))]
@@ -148,7 +182,7 @@ export function buildInkStrokeOutline(
   const sizeScale = brush === 'pen_fine' ? 0.72 : brush === 'brush_pen' ? 1.35 : brush === 'fountain_pen' ? 1.15 : 1;
   const size = Math.max(0.75, widthPx * sizeScale);
 
-  return getStroke(input, {
+  const result = getStroke(input, {
     size,
     thinning: profile.thinning ?? 0.35,
     smoothing: profile.smoothing ?? 0.55,
@@ -158,6 +192,13 @@ export function buildInkStrokeOutline(
     end: profile.end,
     last: true,
   });
+
+  if (!perArrayMap) {
+    perArrayMap = new Map<string, number[][]>();
+    inkOutlineCache.set(points, perArrayMap);
+  }
+  perArrayMap.set(cacheKey, result);
+  return result;
 }
 
 /** Trace a smooth closed quadratic-curve outline onto a Canvas 2D context. */

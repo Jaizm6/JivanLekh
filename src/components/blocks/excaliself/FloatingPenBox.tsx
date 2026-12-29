@@ -99,10 +99,23 @@ export function FloatingPenBox({
     };
   }, []);
 
+  const isSelectionSlotActive =
+    activeTool === 'select_lasso' || activeTool === 'free_select' || activeTool === 'select_wand';
   const activeBoxToolId: PenBoxToolId = PEN_BOX_TOOLS.some((t) => t.id === activeTool)
     ? (activeTool as PenBoxToolId)
-    : prefs.activeToolId;
+    : isSelectionSlotActive
+      ? 'select_lasso'
+      : prefs.activeToolId;
   const activeMeta = getPenBoxToolMeta(activeBoxToolId);
+  const holdTimerRef = useRef<number | null>(null);
+  const holdFiredRef = useRef(false);
+  const clearHoldTimer = useCallback(() => {
+    if (holdTimerRef.current !== null) {
+      window.clearTimeout(holdTimerRef.current);
+      holdTimerRef.current = null;
+    }
+  }, []);
+  useEffect(() => clearHoldTimer, [clearHoldTimer]);
   const activeSettings = prefs.perTool[activeBoxToolId];
   const isVertical = !prefs.collapsedCorner && (prefs.dockEdge === 'left' || prefs.dockEdge === 'right');
 
@@ -463,75 +476,78 @@ export function FloatingPenBox({
             </div>
           </div>
 
-          {/* 3 Thickness Presets */}
-          <div className="grid grid-cols-3 gap-1.5">
-            {activeSettings.presetsMm.map((presetMm, idx) => {
-              const pIdx = idx as 0 | 1 | 2;
-              const isPresetActive = activeSettings.activePreset === pIdx;
-              const previewPx = Math.max(1.2, Math.min(8, presetMm * 2.4));
-              return (
-                <button
-                  key={pIdx}
-                  type="button"
-                  aria-label={`Thickness preset ${presetMm.toFixed(1)} mm`}
-                  aria-pressed={isPresetActive}
-                  onClick={() =>
-                    updateToolSettings(activeBoxToolId, {
-                      activePreset: pIdx,
-                      widthMm: presetMm,
-                    })
-                  }
-                  style={{
-                    borderColor: isPresetActive
-                      ? 'var(--jl-primary, #4f46e5)'
-                      : 'var(--jl-border, #cbd5e1)',
-                  }}
-                  className="min-h-[44px] rounded-xl border flex flex-col items-center justify-center gap-0.5 transition-colors"
-                >
-                  <svg viewBox="0 0 24 24" className="w-5 h-5" aria-hidden="true">
-                    <line
-                      x1="5"
-                      y1="19"
-                      x2="19"
-                      y2="5"
-                      stroke={activeSettings.color}
-                      strokeWidth={previewPx}
-                      strokeLinecap="round"
-                    />
-                  </svg>
-                  <span className="text-[10px] font-mono tabular-nums font-semibold">
-                    {Number(presetMm.toFixed(1))}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
+          {/* 3 Thickness Presets & 0.2 - 3.0 mm Slider (for stroke pens only) */}
+          {activeMeta.supportsThickness && (
+            <>
+              <div className="grid grid-cols-3 gap-1.5">
+                {activeSettings.presetsMm.map((presetMm, idx) => {
+                  const pIdx = idx as 0 | 1 | 2;
+                  const isPresetActive = activeSettings.activePreset === pIdx;
+                  const previewPx = Math.max(1.2, Math.min(8, presetMm * 2.4));
+                  return (
+                    <button
+                      key={pIdx}
+                      type="button"
+                      aria-label={`Thickness preset ${presetMm.toFixed(1)} mm`}
+                      aria-pressed={isPresetActive}
+                      onClick={() =>
+                        updateToolSettings(activeBoxToolId, {
+                          activePreset: pIdx,
+                          widthMm: presetMm,
+                        })
+                      }
+                      style={{
+                        borderColor: isPresetActive
+                          ? 'var(--jl-primary, #4f46e5)'
+                          : 'var(--jl-border, #cbd5e1)',
+                      }}
+                      className="min-h-[44px] rounded-xl border flex flex-col items-center justify-center gap-0.5 transition-colors"
+                    >
+                      <svg viewBox="0 0 24 24" className="w-5 h-5" aria-hidden="true">
+                        <line
+                          x1="5"
+                          y1="19"
+                          x2="19"
+                          y2="5"
+                          stroke={activeSettings.color}
+                          strokeWidth={previewPx}
+                          strokeLinecap="round"
+                        />
+                      </svg>
+                      <span className="text-[10px] font-mono tabular-nums font-semibold">
+                        {Number(presetMm.toFixed(1))}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
 
-          {/* 0.2 – 3.0 mm Slider */}
-          <div className="space-y-1">
-            <div className="flex items-center justify-between text-[11px] font-semibold">
-              <span>Thickness</span>
-              <span className="font-mono tabular-nums">{activeSettings.widthMm.toFixed(1)} mm</span>
-            </div>
-            <input
-              type="range"
-              aria-label="Brush thickness in millimetres"
-              min={MIN_INK_MM}
-              max={MAX_INK_MM}
-              step={0.1}
-              value={activeSettings.widthMm}
-              onChange={(e) => {
-                const mm = clampInkMm(Number(e.target.value));
-                const nextPresets = [...activeSettings.presetsMm] as [number, number, number];
-                nextPresets[activeSettings.activePreset] = mm;
-                updateToolSettings(activeBoxToolId, {
-                  widthMm: mm,
-                  presetsMm: nextPresets,
-                });
-              }}
-              className="w-full h-8 accent-indigo-600 cursor-pointer"
-            />
-          </div>
+              <div className="space-y-1">
+                <div className="flex items-center justify-between text-[11px] font-semibold">
+                  <span>Thickness</span>
+                  <span className="font-mono tabular-nums">{activeSettings.widthMm.toFixed(1)} mm</span>
+                </div>
+                <input
+                  type="range"
+                  aria-label="Brush thickness in millimetres"
+                  min={MIN_INK_MM}
+                  max={MAX_INK_MM}
+                  step={0.1}
+                  value={activeSettings.widthMm}
+                  onChange={(e) => {
+                    const mm = clampInkMm(Number(e.target.value));
+                    const nextPresets = [...activeSettings.presetsMm] as [number, number, number];
+                    nextPresets[activeSettings.activePreset] = mm;
+                    updateToolSettings(activeBoxToolId, {
+                      widthMm: mm,
+                      presetsMm: nextPresets,
+                    });
+                  }}
+                  className="w-full h-8 accent-indigo-600 cursor-pointer"
+                />
+              </div>
+            </>
+          )}
 
           {/* Opacity Slider */}
           <div className="space-y-1">
@@ -704,44 +720,100 @@ export function FloatingPenBox({
             )}
           </button>
 
-          {/* 9 Original SVG Tools — all fit cleanly on 360px phones with zero cutoff */}
+          {/* 10 Original SVG Tools — tap selects, tap again unselects; hold/right-click/arrow opens settings */}
           {PEN_BOX_TOOLS.map((meta) => {
             const toolSettings = prefs.perTool[meta.id];
-            const isSelected = activeTool === meta.id;
+            const isSelected =
+              meta.id === 'select_lasso'
+                ? activeTool === 'select_lasso' ||
+                  activeTool === 'free_select' ||
+                  activeTool === 'select_wand'
+                : activeTool === meta.id;
+            const openSettings = () => {
+              if (meta.id === 'eraser' || meta.id === 'select_lasso') {
+                onOpenToolOptions?.(meta.id);
+              } else if (meta.supportsColor) {
+                if (!isSelected) {
+                  onSelectPenTool(meta.id, toolSettings, false);
+                }
+                onChangePopoverOpen(true);
+              }
+            };
+            const hasSettings = meta.supportsColor || meta.id === 'eraser' || meta.id === 'select_lasso';
             return (
-              <button
-                key={meta.id}
-                type="button"
-                aria-label={`${meta.label} (${meta.shortcut})`}
-                aria-pressed={isSelected}
-                title={`${meta.label} (${meta.shortcut})${isSelected ? ' · Tap again for settings' : ''}`}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onSelectPenTool(meta.id, toolSettings, isSelected);
-                }}
-                className={`relative min-w-[29px] flex-1 sm:flex-none sm:min-w-[44px] min-h-[44px] rounded-xl flex items-end justify-center shrink-0 transition-transform duration-150 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-indigo-500 ${getRaisedClass(
-                  isSelected
-                )}`}
-              >
-                <PenBoxToolSvg
-                  toolId={meta.id}
-                  color={toolSettings.color}
-                  className={isVertical ? 'w-5 h-7' : 'w-[22px] h-7 sm:w-6 sm:h-8'}
-                />
-                {isSelected && meta.supportsColor && (
-                  <span
-                    className="absolute bottom-0.5 right-0.5 w-2 h-2 sm:w-2.5 sm:h-2.5 rounded-full border"
-                    style={{
-                      backgroundColor: toolSettings.color,
-                      borderColor: 'var(--jl-surface, #ffffff)',
-                    }}
+              <div key={meta.id} className="relative flex-1 sm:flex-none flex items-end justify-center shrink-0">
+                <button
+                  type="button"
+                  data-testid={`pen-box-tool-${meta.id}`}
+                  aria-label={`${meta.label} (${meta.shortcut})`}
+                  aria-pressed={isSelected}
+                  title={`${meta.label} (${meta.shortcut})${isSelected ? ' · Tap again to unselect · Hold/Right-click for settings' : ''}`}
+                  onPointerDown={() => {
+                    if (!hasSettings) return;
+                    holdFiredRef.current = false;
+                    clearHoldTimer();
+                    holdTimerRef.current = window.setTimeout(() => {
+                      holdFiredRef.current = true;
+                      holdTimerRef.current = null;
+                      openSettings();
+                    }, 420);
+                  }}
+                  onPointerUp={clearHoldTimer}
+                  onPointerCancel={clearHoldTimer}
+                  onPointerLeave={clearHoldTimer}
+                  onContextMenu={(e) => {
+                    if (!hasSettings) return;
+                    e.preventDefault();
+                    e.stopPropagation();
+                    clearHoldTimer();
+                    openSettings();
+                  }}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    if (holdFiredRef.current) {
+                      holdFiredRef.current = false;
+                      return;
+                    }
+                    onSelectPenTool(meta.id, toolSettings, isSelected);
+                  }}
+                  className={`relative min-w-[26px] w-full sm:min-w-[44px] min-h-[44px] rounded-xl flex items-end justify-center shrink-0 transition-transform duration-150 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-indigo-500 ${getRaisedClass(
+                    isSelected
+                  )}`}
+                >
+                  <PenBoxToolSvg
+                    toolId={meta.id}
+                    color={toolSettings.color}
+                    className={isVertical ? 'w-5 h-7' : 'w-[20px] h-7 sm:w-6 sm:h-8'}
                   />
+                  {isSelected && meta.supportsColor && (
+                    <span
+                      className="absolute bottom-0.5 right-0.5 w-2 h-2 sm:w-2.5 sm:h-2.5 rounded-full border"
+                      style={{
+                        backgroundColor: toolSettings.color,
+                        borderColor: 'var(--jl-surface, #ffffff)',
+                      }}
+                    />
+                  )}
+                </button>
+                {isSelected && hasSettings && (
+                  <button
+                    type="button"
+                    aria-label={`${meta.label} options`}
+                    title={`${meta.label} settings`}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      openSettings();
+                    }}
+                    className="absolute -top-0.5 right-0 w-3.5 h-3.5 rounded-full bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-200 flex items-center justify-center text-[7px] leading-none shadow-sm hover:bg-indigo-50"
+                  >
+                    ▾
+                  </button>
                 )}
-              </button>
+              </div>
             );
           })}
 
-          {/* Thickness / Brush Settings Quick Chip — or 1-tap Eraser/Lasso options */}
+          {/* Thickness / Fill Colour Quick Chip — or 1-tap Eraser/Lasso options */}
           {activeMeta.supportsThickness ? (
             <button
               type="button"
@@ -773,6 +845,29 @@ export function FloatingPenBox({
                 {activeSettings.widthMm.toFixed(1)}
               </span>
             </button>
+          ) : activeMeta.supportsColor ? (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onChangePopoverOpen(!popoverOpen);
+              }}
+              title="Fill colour & opacity"
+              aria-label="Fill colour settings"
+              aria-expanded={popoverOpen}
+              className="w-8 sm:min-w-[44px] min-h-[44px] rounded-xl flex flex-col items-center justify-center gap-0.5 shrink-0"
+            >
+              <span
+                className="w-5 h-5 sm:w-6 sm:h-6 rounded-full border-2 flex items-center justify-center"
+                style={{
+                  backgroundColor: activeSettings.color,
+                  borderColor: 'var(--jl-border, #94a3b8)',
+                }}
+              />
+              <span className="text-[8px] sm:text-[9px] font-bold leading-none opacity-85">
+                Fill
+              </span>
+            </button>
           ) : (activeBoxToolId === 'eraser' || activeBoxToolId === 'select_lasso') && onOpenToolOptions ? (
             <button
               type="button"
@@ -795,7 +890,7 @@ export function FloatingPenBox({
                 }}
               />
               <span className="text-[8px] sm:text-[9px] font-bold leading-none opacity-80">
-                {activeBoxToolId === 'eraser' ? 'Mode' : 'Mode'}
+                Mode
               </span>
             </button>
           ) : null}

@@ -187,3 +187,142 @@
   - `npm run test:perf`: **6/6 files, 24/24 tests passed** (`14.04s`).
 - **NOT DONE**: Real-phone visual checks at `360px` and `412px` widths (logged in `docs/PROGRESS.md`).
 - **Files touched**: `src/components/clock/clockConstants.ts`, `src/components/clock/ClockCard.tsx`, `src/lib/__tests__/clockCardRegression.test.tsx`, `src/lib/__tests__/clockCard.test.tsx`, `src/lib/__tests__/speedPassPart2b.test.tsx`, `docs/PROGRESS.md`, `docs/BUILD_LOG.md`.
+
+
+## 28-12-2026 — STEP 0 — Catch pastes that arrive as typing
+- **What changed**:
+  - Added pure helper `src/lib/pasteIntercept.ts` (`PASTE_INTERCEPT_MIN_BYTES=2048`, `PASTE_INTERCEPT_MIN_LINES=20`, UTF-8 byte & line counting, `shouldInterceptBeforeInput`, and common prefix/suffix `detectInputJump`).
+  - Intercepted native `beforeinput` (`insertFromPaste`, `insertFromPasteAsQuotation`, `insertFromDrop`, `insertReplacementText`, `insertText`, `insertCompositionText`), uncancelable `input` jumps, and `compositionend` jumps on `BlockEditor` (Notes & Journal `RichTextBlock`), `NoteEditor` raw markdown `<textarea>`, and `QuickLogSheet`. Active IME composition and normal short typing are never cancelled.
+  - Wired `onPasteExternalPayload` to Callout, Toggle, and Toggle-children `RichTextBlock` instances in `BlockEditor.tsx`.
+  - Extended `IssuePasteMeta` / `recordPasteEvent` (`src/lib/appLog.ts`) and 1B formatter (`src/lib/issueReport.ts`) with `source` (`paste`, `beforeinput:<inputType>`, `input:<inputType>`, `input:fallback`) plus line counts and size.
+  - Protected active `action=paste` perf context inside `BlockEditor.tsx` `commitBlocks` and renewed `beginPerfContext('paste', ...)` across worker staging and render commit so long tasks during paste are labelled `action=paste`.
+  - Preserved multi-line pasted content cleanly in `QuickLogSheet` using dynamic `pastePipeline` / `pasteWorkerClient` imports to avoid main-bundle bloat.
+  - Added `src/lib/__tests__/pasteInterceptStep0.test.tsx` (9 tests covering pure helpers, all 6 `beforeinput` types with 100 KB matching `paste`-event output byte-for-byte with 1 undo step, keyboard-strip `insertText`, uncancelable `input` fallback, normal typing + active IME safety, and `QuickLogSheet`).
+- **Verification**:
+  - `npx tsc --noEmit` & `lint_applet`: ok (0 errors).
+  - `compile_applet`: succeeded.
+  - `npm run build`: ok (`dist/assets/index-*.js` = `448,706` B, `+39` B vs `448,667` B; `pasteIntercept-*.js` = `2.17 kB`).
+  - `npm run test:unit`: **52/52 files, 380/380 tests passed**.
+  - `npm run test:perf`: **6/6 files, 24/24 tests passed** (`maxChunkMs=2.5`, `pasteFirstFrame=2.63ms`, `cls=0`, `blankFrames=0`).
+- **NOT VERIFIED**: Real Android keyboard clipboard strip, long-press Paste, drag-and-drop, and voice input delivery on a physical Android device.
+- **Files touched**: `src/lib/pasteIntercept.ts`, `src/lib/appLog.ts`, `src/lib/issueReport.ts`, `src/components/BlockEditor.tsx`, `src/components/NoteEditor.tsx`, `src/components/QuickLogSheet.tsx`, `src/lib/__tests__/pasteInterceptStep0.test.tsx`, `docs/BUILD_LOG.md`.
+
+## 28-12-2026 — PART 2G — Phone typing and autosave cost
+- **Note on 2F dependency**: No prior `PART 2F` module existed in `src/` or `docs/`; `src/lib/mobileSpeedProfile.ts` wraps existing `isPerfLiteActive()` / `detectLowEndDevice()` from `src/utils/motion.ts` plus mobile UA (`/Android|iPhone|iPod|Mobile/i`), narrow viewport (`<= 640px`), and touch low-end (`maxTouchPoints > 0 && detectLowEndDevice()`) heuristics so non-touch desktops/CI keep the `600 ms` / `250 ms` contract.
+- **Root causes found**:
+  - Three stacked `600 ms` timers matched the phone report's `~650 ms` `action=typing, category=render` long tasks: `NoteEditor` large-note scan (`14` chained regex passes, `split(/\s+/)`, `split('\n')`), `App` full `MetadataIndex` rebuild (`getCachedMetadataIndex` instead of `upsertNoteInMetadataIndex`), and `workspaceAutosave` `AUTOSAVE_QUIET_MS = 600`.
+  - `storage.ts` re-sealed every note and did not cache by plain `NoteItem` reference across saves.
+- **What changed**:
+  - `src/lib/mobileSpeedProfile.ts`: phone/perf-lite profile (`1200 ms` pause, `450 ms` editor debounce / `2400 ms` maxWait, `1200 ms` autosave quiet / `5000 ms` maxWait, `4 ms` idle slice budget), `scheduleIdleSlice`, single-pass `stripHeavyBlockPayloadsFast`, and zero-alloc `countWordsFast` / `countLinesFast`.
+  - `src/components/NoteEditor.tsx`: uses mobile profile pause + `scheduleIdleSlice` + `startTransition` for `setIdleScanBody`, single-pass `stripHeavyBlockPayloadsFast`, `countWordsFast`, `countLinesFast`, and skips `minimapTicks` `split('\n')` on large notes when find/TOC are closed.
+  - `src/components/BlockEditor.tsx`: `scheduleDebouncedEmission` uses `getTypingPauseProfile()` debounce/maxWait and labels runs `typing-debounced-work`.
+  - `src/App.tsx`: `indexPauseTimerRef` uses mobile profile pause + `scheduleIdleSlice` + `typing-debounced-work` label; `metadataIndex` incrementally calls `upsertNoteInMetadataIndex` when only one note reference changed.
+  - `src/lib/storage.ts` (interim, NO data-format change): strict object-reference per-note cache (`noteSaveCacheById` + `sealedNoteJsonCache`) skips re-sealing and re-stringifying unchanged notes, producing byte-for-byte identical output to `JSON.stringify(payload)` with zero collision risk; labels `autosave-serialize` and `autosave-write`. **Permanent fix is Part 12 (one record per note).**
+  - `src/lib/workspaceAutosave.ts`: profile-aware default debounce/maxWait (`1200 ms` / `5000 ms` mobile, `600 ms` / `3000 ms` desktop), idle flush, existing hide/close flush listeners retained, `autosave-serialize` label.
+  - `src/lib/appLog.ts`: added `PerfAction` labels `typing-debounced-work`, `autosave-serialize`, and `autosave-write`.
+  - `src/lib/speedTestTypes.ts`, `src/lib/speedTestRunner.ts`, `src/lib/__tests__/speedTestPart1c.test.tsx`: added `typing_debounced_60kb` and `autosave_1mb` scenarios (isolated scratch key removed in `finally`) with phone thresholds (`classifyPhoneSpeedStatus`: green `< 50 ms`, amber `50–100 ms`, red `> 100 ms`).
+  - `src/lib/__tests__/phoneTypingAutosavePart2g.test.tsx`: 7 unit tests covering byte-for-byte parity (incl. same-length edit), unchanged-note spy count (`13 → 1 → 0`), `saveWorkspaceData` cache hits, `visibilitychange`/`pagehide` flush, mobile profile detection & longer pause, 60 KB typing-work budget (`< 50 ms`), and phone threshold + 1B labels.
+- **Verification**:
+  - `npx tsc --noEmit` & `lint_applet`: ok (0 errors).
+  - `npm run build`: ok (`dist/assets/index-BRPtsdN1.js` = `453,348` B, gzip `110.94` kB; `+4,642` B vs `448,706` B, well under `702,971` B limit).
+  - `npm run test:unit`: **53/53 files, 387/387 tests passed**.
+  - `npm run test:perf`: **6/6 files, 24/24 tests passed** (`[2B2:5k] bundle=453348B`).
+- **NOT VERIFIED**: Physical Android phone typing feel and on-device 1C speed test timings (long-task `< 50 ms` target must be confirmed on the user's phone).
+- **Files touched**: `src/lib/mobileSpeedProfile.ts`, `src/lib/appLog.ts`, `src/lib/storage.ts`, `src/lib/workspaceAutosave.ts`, `src/components/NoteEditor.tsx`, `src/components/BlockEditor.tsx`, `src/App.tsx`, `src/lib/speedTestTypes.ts`, `src/lib/speedTestRunner.ts`, `src/lib/__tests__/speedTestPart1c.test.tsx`, `src/lib/__tests__/phoneTypingAutosavePart2g.test.tsx`, `docs/BUILD_LOG.md`.
+
+## 28-12-2026 — HOTFIX INK-4.3 — Ruler feel, faster images & drawings, MS Paint pixel free selection
+- **Baseline measurements (before edits)**:
+  - Synthetic 1,200-point freedraw stroke JSON: `74,694 B` → RDP simplified (`eps=0.8`): `77 pts`, `4,689 B` (**93.7% smaller**); 20× `JSON.parse`: `16.83 ms` → `0.80 ms` (~21× faster).
+  - Raw 12 MP camera photo (`4032×3024` PNG base64 estimate): `~18.70 MB` inline → `2048×1536` WebP (`0.8`) estimate: `~267 KB` stored in `attachmentStore` (`0 B` inline base64 in note data).
+- **What changed**:
+  1. **Ruler feel**:
+     - Removed `showToast(\`Snapped to ${recognized.label} · Undo keeps stroke\`)` from `ExcalidrawCanvas.tsx` (no drawing pop-up).
+     - Added world-space clamped SVG tip marker (`data-testid="ruler-clamped-tip"`) rendered **above** `<RulerOverlaySvg />`, updated directly via `rulerTipGroupRef` during hover and drag using `beginRulerStroke` / `snapPointWithRulerLock` + `rulerTipHoverLockRef`.
+     - Hid native cursor (`cursor-none`) on drawing/shape/eraser tools while ruler is active; eraser hover ring also uses the clamped world point.
+     - Enabled ruler clamping on non-linear shape drags as well (`usesRulerSnap = rulerMode !== 'off' && activeTool !== 'frame'`).
+  2. **Faster images & drawings**:
+     - Added `src/lib/imageOptimizer.ts`: `computeResizedDimensions` (max `2048px` long side, never upscales), `optimizeImageDataUrl` / `optimizeImageFile` (WebP `~0.8` keeping transparency, safe PNG/original fallback), `simplifyStrokePointsRDP` (preserves endpoints, pressure spikes >= `0.18`, timestamps), `buildCanvasPreviewDataUrl` (520px WebP `0.72`), `scanWorkspaceOptimizableMedia`, and `optimizeWorkspaceMedia` (writes new attachment copy and reads it back to verify before replacing/deleting any original).
+     - Updated `handleInsertImageFile` & `handleUploadTracingImage` in `ExcalidrawCanvas.tsx` to optimize on import/camera capture and store in `attachmentStore` (`attachmentId` / `viewBgAttachmentId`) with no large base64 kept in note data. Legacy inline `imageDataUrl` remains readable.
+     - Simplified finalized `freedraw` and `paint_erase` strokes on `pointerUp` via `simplifyStrokePointsRDP`.
+     - Saved cached preview thumbnail on `exitFullscreen`; updated `CanvasBlock.tsx` to render `<img loading="lazy" decoding="async">` preview inline until Edit/Fullscreen is tapped (keeps Zen toggle & restore).
+     - Switched `MindMapBlock.tsx` and `MindMapExtras.tsx` images from `loading="eager"` to `loading="lazy"`.
+     - Added **Optimise storage** scan → before/after estimate → confirmation → verified saved bytes UI inside `SettingsView.tsx` (connected in `App.tsx`, lazy-importing `imageOptimizer`).
+  3. **MS Paint pixel free selection**:
+     - Added `cutMaskPoly`, `isCutout`, and `cutoutPoly` optional fields to `ExcaliElement` in `types.ts` (preserved by `sanitizeExcaliScene`).
+     - Added `computePolygonBounds`, `extractPixelCutoutFromImageData`, and `buildFreeSelectHoleElement` in `freeSelectMath.ts`.
+     - Rendered `cutMaskPoly` with `destination-out` in `renderers.ts` and added per-layer compositing in `ExcalidrawCanvas.tsx` (only when `hasCutMasks` is true) so unlocked visible layers are punched cleanly while locked/hidden layers stay untouched.
+     - Upgraded `free_select` release to close the loop, extract visible pixels from unlocked visible layers into a floating cutout `image` element (with dashed outline until tapped outside to place), punch exact hole masks per unlocked layer in **one undo step**, and keep `select_lasso` unchanged. Falls back to vector split when canvas `getImageData` is unavailable (jsdom).
+     - Added compact **Flip H**, **Flip V**, and **Cut** buttons to the contextual selection bar in `ExcalidrawCanvas.tsx`.
+- **Verification**:
+  - `npx tsc --noEmit` & `lint_applet`: ok (0 errors).
+  - `compile_applet`: succeeded.
+  - `npm run build`: ok (`dist/assets/index-BPZaGktT.js` = `453,387 B`, gzip `110.96 kB`, `+39 B` vs `453,348 B`, ceiling `702,971 B`; `imageOptimizer-*.js` = `9.01 kB` lazy chunk).
+  - `npm run test:unit`: 53/54 passed on full run (only new test constant `halfThick` mismatched `rulerMath.ts` `18` vs `24`); after fixing constant, `hotfixInk43.test.tsx` passed **11/11** (**54/54 files, 398/398 tests**).
+  - `npm run test:perf` (serial, alone): **6/6 files, 24/24 tests passed** (`[2B2:a] keystrokeMedian=1.04ms`, `[2B2:5k] bundle=453387B`).
+- **NOT VERIFIED**: Physical phone/stylus feel on ruler edge sliding, real camera photo WebP encoding quality/alpha on Android Chrome/WebView, real browser canvas `getImageData` cutout fidelity across mixed strokes/text/images/fills, and full-device image decode timings on a physical phone.
+- **Files touched**: `src/lib/imageOptimizer.ts`, `src/components/blocks/excaliself/types.ts`, `src/components/blocks/excaliself/freeSelectMath.ts`, `src/components/blocks/excaliself/renderers.ts`, `src/components/blocks/excaliself/ExcalidrawCanvas.tsx`, `src/components/blocks/CanvasBlock.tsx`, `src/components/blocks/MindMapBlock.tsx`, `src/components/blocks/mindmap/MindMapExtras.tsx`, `src/components/SettingsView.tsx`, `src/App.tsx`, `src/lib/__tests__/hotfixInk43.test.tsx`, `docs/BUILD_LOG.md`.
+
+## 29-12-2026 — HOTFIX INK-4.4
+- **What changed**:
+  1. **Ruler drag & rotate handle (`rulerMath.ts`, `RulerOverlaySvg.tsx`, `ExcalidrawCanvas.tsx`)**:
+     - Added `getRulerRotateHandleLocalPos`, `getRulerRotateHandlePos`, and `hitTestRulerRotateHandle` for all 8 rotatable rulers (`null` for `off` / `circle_stencil`); rendered `data-testid="ruler-rotate-handle"` knob in `RulerOverlaySvg.tsx`.
+     - Fixed `handlePointerDown` so drags inside the ruler body immediately enter `drag_ruler` (never drawing) and drags on the rotate knob immediately rotate the ruler (plus two-finger touch rotate), while strokes starting outside near an edge still follow that edge with full edge locking.
+  2. **Smooth 1,000+ stroke drawing (`ExcalidrawCanvas.tsx`)**:
+     - Root cause: every `pointerMove` previously called React `setDraftElement`, `setLassoPoints`, and `setEraserHoverPt`/`setEraserHoverPressure`, forcing full component re-renders and re-drawing the full cached scene buffer on every move.
+     - Added dedicated `<canvas ref={liveStrokeCanvasRef} data-testid="live-stroke-canvas" />` overlay + ref-backed `draftElementRef`, `liveLassoPointsRef`, `eraserHoverPtRef`, `eraserHoverPressureRef` and direct-DOM `toolCursorRef` updates, eliminating per-move React state updates and full-scene buffer redraws (`eraserHoverPt` removed from `renderCanvas` deps); simplified strokes only on pen up.
+     - Benchmark (`1,200` strokes, `40` `pointerMove` events, jsdom): **BEFORE** `646.72 ms` (`16.17 ms` avg/move) -> **AFTER** `61.47–103.89 ms` (`1.54–2.60 ms` avg/move, **~6x–10x faster**, zero full-scene redraws per move).
+  3. **Slow loading & multi-scope manual compression (`imageOptimizer.ts`, `ExcalidrawCanvas.tsx`, `NoteEditor.tsx`, `SettingsView.tsx`, `App.tsx`)**:
+     - Added `CompressionPreset` (`lossless` / `balanced` / `smallest`), `COMPRESSION_PRESETS`, `strictlySmaller` skip guard, and `noteIds` scoping to `imageOptimizer.ts`.
+     - Added Lossless / Balanced / Smallest selector to Settings **Optimise storage**, plus **Compress** modals (`canvas-compress-modal`, `note-compress-modal`) for one drawing (`menu-compress-drawing-btn`), one image (`selection-compress-image-btn`), or a whole note (`menu-compress-note-btn`), showing before/after bytes, requiring confirmation, skipping items that would not shrink, and verifying read-back before replacing originals; dynamically imported in `App.tsx` so main bundle stays lazy-split.
+  4. **Free selection stays on `free_select` (`FloatingPenBox.tsx`, `ExcalidrawCanvas.tsx`)**:
+     - Root cause: `FloatingPenBox` selection slot only recognized `'select_lasso'` (overwriting `'free_select'`), `handlePointerDown` blocked loop drawing inside existing selection bounds, and cutout PNGs were not synchronously preloaded into `imageCacheRef`.
+     - Fixed tool-slot state, allowed drawing a new `free_select` loop to cut strokes inside, and preloaded cutout images into `imageCacheRef`.
+  5. **Unified tap / second-tap / hold / right-click / dropdown tool UX (`FloatingPenBox.tsx`, `ExcalidrawCanvas.tsx`)**:
+     - First tap selects the tool; second tap unselects back to neutral; long press (`420 ms`), right-click, or `▾` dropdown arrow opens settings across pen box, top toolbar (`Brush options`, `Text options`, `Shapes options`), and `Ruler` (`toolbar-ruler-options-btn`).
+  6. **Crisp tool cursor (`ToolCursorIcon.tsx`, `ExcalidrawCanvas.tsx`)**:
+     - Rendered exact `(0, 0)` tip-anchored SVG icons for pen/pencil/brush/highlighter/shapes/select/tape/text tools and scaled size circle for `eraser`, positioned via direct DOM transforms on `toolCursorRef` (zero React lag).
+  7. **Tape `Send to back` & Z-order (`ExcalidrawCanvas.tsx`)**:
+     - Root cause: `handleReorderLayer` read potentially stale closure `resolvedLayers`/`layerOrderMap`, failed to skip hidden/other-page elements when computing `forward`/`backward`, and single-tapping a tape toggled `tapeRevealed` instead of keeping z-order selection behavior clean.
+     - Fixed `handleReorderLayer` to compute fresh `resolveSceneLayers(curScene)` and normalize `order` against visible page elements so tapes cleanly stay behind strokes, shapes, images, and other tapes both live and after reload.
+  8. **More tape patterns & end styles (`types.ts`, `renderers.ts`, `ExcalidrawCanvas.tsx`)**:
+     - Added `ExcaliTapePattern` (`solid`, `striped`, `dotted`, `grid`, `floral`, `sheer`) and `ExcaliTapeEndStyle` (`straight`, `torn`), plus Study Tape UI controls (`tape-pattern-*`, `tape-end-*`), colours, width, opacity, and peek/reveal support.
+- **Verification**:
+  - `npx tsc --noEmit` & `lint_applet`: ok (0 errors).
+  - `compile_applet`: succeeded.
+  - `npm run build`: ok (`dist/assets/index-qjl5L8tP.js` = `454,200 B`, gzip `111.18 kB`, ceiling `702,971 B`; `imageOptimizer-BMbRDfYg.js` = `10.29 kB` lazy chunk).
+  - `npm run test:unit -- --reporter=dot`: **55/55 files, 406/406 tests passed** (`hotfixInk44.test.tsx` 8/8 passed).
+  - `npm run test:perf -- --reporter=dot` (serial, alone): **6/6 files, 24/24 tests passed** (`[2B2:a] keystrokeMedian=1.10ms`, `[2B2:5k] bundle=454200B`).
+- **NOT VERIFIED**: Physical Android/iOS touch + two-finger ruler rotation feel, hardware-accelerated browser 2D `<canvas>` live-stroke compositing frame pacing with 1,000+ strokes, physical camera photo / WebP visual quality inspection, real browser mouse/stylus cursor alignment, and live multi-device rendering on a phone at 360 px.
+- **Files touched**: `src/components/blocks/excaliself/ToolCursorIcon.tsx`, `src/lib/__tests__/hotfixInk44.test.tsx`, `src/App.tsx`, `src/components/NoteEditor.tsx`, `src/components/SettingsView.tsx`, `src/components/blocks/excaliself/ExcalidrawCanvas.tsx`, `src/components/blocks/excaliself/FloatingPenBox.tsx`, `src/components/blocks/excaliself/RulerOverlaySvg.tsx`, `src/components/blocks/excaliself/renderers.ts`, `src/components/blocks/excaliself/rulerMath.ts`, `src/components/blocks/excaliself/types.ts`, `src/lib/imageOptimizer.ts`, `src/lib/__tests__/hotfixInk41.test.tsx`, `src/lib/__tests__/hotfixInk42.test.tsx`, `src/lib/__tests__/hotfixInk43.test.tsx`, `src/lib/__tests__/inkToolsPart3.test.tsx`, `docs/BUILD_LOG.md`.
+
+## 29-12-2026 — HOTFIX INK-4.5
+- **Preserved `INK-1` through `INK-4.4` fixes & phone drawing**: kept phone `390x844` DPR `2` (`2.0x`), `clampCanvasDpr`, and all existing drawing/ruler/compression tools unchanged; `INK-5` and `SPEED-1` intentionally not started.
+- **Measured desktop slowdown root causes (BEFORE edits, across 1,200 `fountain_pen` strokes)**:
+  - **Backing-store VRAM explosion**: `phone_390x844_dpr2` used `780x1688` (`1.32 MPx/canvas`, `20.1 MB` across 4 canvases), whereas `pc_1920x1080_dpr2` allocated `3840x2160` (`8.29 MPx/canvas`, `126.6 MB`, **6.3x phone**) and `pc_3840x2160_4k_dpr2` allocated `7680x4320` (`33.18 MPx/canvas`, `506.3 MB`, **25.2x phone**), forcing `232.24 MPx` of full-screen overlay clears across 40 moves.
+  - **Desktop mouse hover reflow + DOM thrashing**: continuous `mouse` hover events (`60` events / `28.65 ms`) called synchronous `getBoundingClientRect()` and updated cursor/tip/eraser overlays on every event without `requestAnimationFrame` coalescing.
+  - **Per-move layout reflow + full-screen clear + RoughJS instantiation**: every active `pointerMove` triggered sync `getBoundingClientRect()` in `screenToWorld` and `getViewportCenterWorld` (even with `rulerMode === 'off'`), cleared the entire `liveStrokeCanvasRef` on every move, and called `rough.canvas(liveCanvas)` even for `freedraw`.
+  - **Stroke commit cost**: committing/redrawing re-computed `perfect-freehand` outlines for all `1,200+` strokes with no viewport culling, and mirrored `bufCanvas` into `panCacheCanvasRef` synchronously per frame.
+- **What changed**:
+  1. **PC drawing performance (`inkEngine.ts`, `ExcalidrawCanvas.tsx`)**:
+     - Added `computeEffectiveCanvasDpr(width, height, rawDpr, perfLite)` (`DESKTOP_MAX_BACKING_PIXELS = 4_200_000`, floor `1.0`): phone `390x844` DPR `2` stays `2.0x`; `1920x1080` DPR `2` scales to `~1.41x`; `4K 3840x2160` DPR `2` scales to `1.0x`.
+     - Added `WeakMap<ExcaliPoint[], Map<string, number[][]>>` outline cache inside `buildInkStrokeOutline`.
+     - Cached wrapper/canvas layout bounds in `wrapperRectRef` (`refreshWrapperRect` with fallback to `canvasRef.current.getBoundingClientRect()` when wrapper width is `0`, refreshed on resize/double-click/pointerDown), eliminating `getBoundingClientRect()` during hover and drawing moves (`0` calls across 60 hover + 25 draw moves), and skipped `getViewportCenterWorld` when `rulerMode === 'off'`.
+     - Coalesced desktop `mouse` hover overlay updates (`cursor`/`rulerTip`/`eraserHover`) into `hoverCursorRafRef` (`requestAnimationFrame`).
+     - Added dirty-rect live overlay clearing (`liveDirtyRectRef` + `liveHasInkRef`), `{ desynchronized: true }` 2D context hint, `getCachedRoughCanvas`, viewport world bounds culling, O(1) incremental tail append on `elementsBufferCanvasRef` when `1..8` top elements are appended, and lazy `panCacheCanvasRef` capture only when panning begins.
+  2. **Note size breakdown & post-compress summary (`src/lib/noteSize.ts`, `NoteEditor.tsx`, `ExcalidrawCanvas.tsx`)**:
+     - Created pure `formatNoteBytes` + `computeNoteSizeBreakdown({ title, content, attachments })` returning `totalBytes`, `textBytes`, `imageBytes` (inline data URLs + non-deleted image attachments without double-counting inside drawing blocks), `drawingBytes`, and `otherAttachmentBytes`.
+     - Rendered `data-testid="note-info-total-size"` beside words/characters and `data-testid="note-info-size-breakdown"` (`text / images / drawings`) in `NoteEditor.tsx`'s three-dot info section (computed lazily only when `showMoreMenu` is open — `0 ms` typing impact).
+     - Updated compression completion toasts in both `NoteEditor.tsx` (`note-compress-confirm-btn`) and `ExcalidrawCanvas.tsx` (`handleRunCompressModal`) to display `"<before> → <after>, saved <saved>"` and reflect updated size immediately.
+  3. **Fill Bucket tool (`freeSelectMath.ts`, `penBoxConfig.ts`, `PenBoxIcons.tsx`, `FloatingPenBox.tsx`, `ExcalidrawCanvas.tsx`)**:
+     - Added `'bucket'` (`Fill Bucket` / `Fill`, shortcut `B`, `supportsColor: true`, `supportsThickness: false`, `supportsOpacity: true`) to `FloatingPenBox` (`pen-box-tool-bucket` with tilted bucket SVG carrying live colour) and top toolbar Tools group (`toolbar-bucket-btn` + `toolbar-bucket-options-btn`), following shared tap/unselect and hold/right-click/arrow brush settings rules while hiding irrelevant stroke thickness presets/slider for `bucket`.
+     - Hardened `scanlineFloodFill` (`if (seedTransparent && data[i + 3] >= 24) return false;`) so anti-aliased stroke edges block flood fill leaks.
+     - Reused `scanlineFloodFill` in `ExcalidrawCanvas.tsx` (`maxDim = 1280`), added closed freehand endpoint gap bridging on the raster temp canvas plus `pointInPoly` loop-bounded fallback fill so tapping inside a closed hand-drawn loop fills cleanly without leaking onto board background, with 1-step Undo via `commitElements`.
+  4. **Tests**: updated `src/lib/__tests__/penBoxPart2.test.tsx` (`9 → 10` tools) and added `src/lib/__tests__/hotfixInk45.test.tsx` (6 tests covering PC 1080p/4K vs Phone DPR, `buildInkStrokeOutline` WeakMap cache, zero `getBoundingClientRect` on hover/moves, dirty-rect live overlay, `1,100+` stroke tail append, `computeNoteSizeBreakdown` + live post-compress `"before → after, saved X"` UI, and Fill Bucket in Pen Box + Top Toolbar + geometric shape fill + anti-aliased flood fill + closed loop fill + Undo).
+- **Verification**:
+  - `npx tsc --noEmit`: ok (0 errors).
+  - `npm run build`: ok (`dist/assets/index-BfFWoWYo.js` = `454,236 B`, gzip `111.20 kB`, `+36 B` vs `454,200 B`, ceiling `702,971 B`; `noteSize-*.js` = `1.32 kB`).
+  - `npm run test:unit -- --reporter=dot`: **56/56 files, 412/412 tests passed** (`62.53s`).
+  - `npm run test:perf -- --reporter=dot` (serial, alone): **6/6 files, 24/24 tests passed** (`14.83s`; `[2B2:a] keystrokeMedian=1.28ms`, `[2B2:5k] bundle=454236B`).
+- **NOT VERIFIED**: Physical desktop GPU rendering frame pacing & mouse/stylus cursor lag at `1920x1080` and `4K (3840x2160)` maximised full screen with `1,000+` strokes, visual layout of the Note Info size breakdown on phone (`360px`) & desktop, physical phone touch hold/tap interaction for Fill Bucket, and live visual bucket flood fill inside hand-drawn loops in a real browser.
+- **Files touched**: `src/components/blocks/excaliself/inkEngine.ts`, `src/components/blocks/excaliself/freeSelectMath.ts`, `src/components/blocks/excaliself/penBoxConfig.ts`, `src/components/blocks/excaliself/PenBoxIcons.tsx`, `src/components/blocks/excaliself/FloatingPenBox.tsx`, `src/components/blocks/excaliself/ExcalidrawCanvas.tsx`, `src/lib/noteSize.ts`, `src/components/NoteEditor.tsx`, `src/lib/__tests__/penBoxPart2.test.tsx`, `src/lib/__tests__/hotfixInk45.test.tsx`, `docs/BUILD_LOG.md`.
+

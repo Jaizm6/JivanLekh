@@ -3,6 +3,14 @@ import { BookOpen, Check, Terminal, X, Zap } from 'lucide-react';
 import type { JournalEntryType } from '../types/jivanlekh';
 import { formatDate, formatTime } from '../lib/dateFormat';
 import { computeLocalDateKey } from '../lib/journalModel';
+import { beginPerfContext, recordPasteEvent } from '../lib/appLog';
+import {
+  countTextLines,
+  detectInputJump,
+  estimateUtf8Bytes,
+  extractBeforeInputPayload,
+  shouldInterceptBeforeInput,
+} from '../lib/pasteIntercept';
 
 export interface QuickLogSubmitPayload {
   text: string;
@@ -26,6 +34,8 @@ const ENTRY_TYPE_OPTIONS: ReadonlyArray<{
   { id: 'journal', label: 'Journal', icon: BookOpen },
 ];
 
+const QUICK_LOG_ASYNC_THRESHOLD_BYTES = 20 * 1024;
+
 /**
  * Tiny bottom sheet for instant Quick Log entry creation.
  * Creates a journal note in O(1) (< 50 ms) without mounting the full editor,
@@ -33,12 +43,135 @@ const ENTRY_TYPE_OPTIONS: ReadonlyArray<{
  */
 export function QuickLogSheet({ open, onClose, onSave }: QuickLogSheetProps) {
   const [text, setText] = useState('');
+  const [multilinePaste, setMultilinePaste] = useState<{
+    text: string;
+    sizeKb: number;
+    lineCount: number;
+  } | null>(null);
   const [tagsRaw, setTagsRaw] = useState('');
   const [entryType, setEntryType] = useState<JournalEntryType>('quick');
   const [savedFeedback, setSavedFeedback] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [sessionCount, setSessionCount] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
+  const textRef = useRef('');
+  const isComposingRef = useRef(false);
+  const compStartTextRef = useRef('');
+  const lastBeforeInputRef = useRef<{
+    inputType: string;
+    source: string;
+    cancelled: boolean;
+    preText: string;
+    ts: number;
+  } | null>(null);
+  const routePasteRef = useRef<(plain: string, html: string, source: string, start?: number, end?: number) => void>(() => {});
+  textRef.current = text;
+
+  routePasteRef.current = (
+    plain: string,
+    html: string,
+    source: string,
+    start?: number,
+    end?: number
+  ) => {
+    const raw = plain || '';
+    if (!raw && !html) return;
+    beginPerfContext('paste', 'parse', 3000);
+    const normalized = raw.replace(/\r\n?/g, '\n');
+    const isLargeOrMultiline =
+      normalized.includes('\n') || estimateUtf8Bytes(normalized) > 2048;
+
+    const applyText = (inserted: string) => {
+      const normalizedIns = inserted.replace(/\r\n?/g, '\n');
+      const sizeBytes = estimateUtf8Bytes(normalizedIns) + estimateUtf8Bytes(html);
+      const lineCount = countTextLines(normalizedIns);
+      if (normalizedIns.includes('\n') || sizeBytes > 2048) {
+        const sizeKb = Math.round((sizeBytes / 1024) * 100) / 100;
+        setMultilinePaste({ text: normalizedIns, sizeKb, lineCount });
+        setText(normalizedIns.split('\n')[0]?.slice(0, 120) || '');
+      } else {
+        const cur = textRef.current;
+        const s = typeof start === 'number' ? start : cur.length;
+        const e = typeof end === 'number' ? end : s;
+        setMultilinePaste(null);
+        setText(cur.slice(0, s) + normalizedIns + cur.slice(e));
+      }
+      if (errorMsg) setErrorMsg(null);
+    };
+
+    if (isLargeOrMultiline || html) {
+      const sizeBytes = estimateUtf8Bytes(normalized) + estimateUtf8Bytes(html);
+      const lineCount = countTextLines(normalized || html);
+      applyText(normalized || '');
+      if (sizeBytes > QUICK_LOG_ASYNC_THRESHOLD_BYTES && normalized && !html) {
+        void import('../lib/pasteWorkerClient')
+          .then((mod) =>
+            mod.stageClipboardPasteInWorker(
+              { plain: normalized, html: '' },
+              { signal: { cancelled: false } }
+            )
+          )
+          .then((res) => {
+            if (!res) return;
+            recordPasteEvent({
+              formats: res.stats.formats,
+              sizeBytes: res.stats.sizeBytes || sizeBytes,
+              lineCounts: { ...res.stats.lineCounts },
+              blocksCreated: res.stats.blocksCreated,
+              parseMs: res.stats.parseMs,
+              source,
+            });
+          })
+          .catch(() => {
+            recordPasteEvent({
+              formats: ['text/plain'],
+              sizeBytes,
+              lineCounts: { total: lineCount },
+              blocksCreated: Math.max(1, lineCount),
+              parseMs: 0,
+              source,
+            });
+          });
+      } else {
+        void import('../lib/pastePipeline')
+          .then((mod) => {
+            const res = mod.parseClipboardPayload({ plain: normalized, html });
+            if (!normalized && res.blocks.length > 0) {
+              applyText(res.blocks.map((b) => b.text).join('\n'));
+            }
+            recordPasteEvent({
+              formats: res.stats.formats,
+              sizeBytes: res.stats.sizeBytes || sizeBytes,
+              lineCounts: { ...res.stats.lineCounts },
+              blocksCreated: res.stats.blocksCreated,
+              parseMs: res.stats.parseMs,
+              source,
+            });
+          })
+          .catch(() => {
+            recordPasteEvent({
+              formats: html ? ['text/plain', 'text/html'] : ['text/plain'],
+              sizeBytes,
+              lineCounts: { total: lineCount },
+              blocksCreated: Math.max(1, lineCount),
+              parseMs: 0,
+              source,
+            });
+          });
+      }
+      return;
+    }
+
+    applyText(normalized);
+    recordPasteEvent({
+      formats: ['text/plain'],
+      sizeBytes: estimateUtf8Bytes(normalized),
+      lineCounts: { total: countTextLines(normalized) || 1 },
+      blocksCreated: 1,
+      parseMs: 0,
+      source,
+    });
+  };
 
   useEffect(() => {
     if (!open) {
@@ -49,6 +182,43 @@ export function QuickLogSheet({ open, onClose, onSave }: QuickLogSheetProps) {
       inputRef.current?.focus();
     });
     return () => cancelAnimationFrame(raf);
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
+    const el = inputRef.current;
+    if (!el) return;
+    const onNativeBeforeInput = (ev: Event) => {
+      const inputEv = ev as InputEvent;
+      const inputType = typeof inputEv.inputType === 'string' ? inputEv.inputType : '';
+      const isComposing = Boolean(isComposingRef.current || inputEv.isComposing);
+      const payload = extractBeforeInputPayload(inputEv);
+      const decision = shouldInterceptBeforeInput({
+        inputType,
+        plain: payload.plain,
+        html: payload.html,
+        isComposing,
+      });
+      lastBeforeInputRef.current = {
+        inputType,
+        source: decision.source,
+        cancelled: false,
+        preText: textRef.current,
+        ts: Date.now(),
+      };
+      if (!decision.intercept) return;
+      if (ev.cancelable) {
+        ev.preventDefault();
+        lastBeforeInputRef.current.cancelled = true;
+        const start = el.selectionStart ?? textRef.current.length;
+        const end = el.selectionEnd ?? start;
+        routePasteRef.current(payload.plain, payload.html, decision.source, start, end);
+      }
+    };
+    el.addEventListener('beforeinput', onNativeBeforeInput);
+    return () => {
+      el.removeEventListener('beforeinput', onNativeBeforeInput);
+    };
   }, [open]);
 
   useEffect(() => {
@@ -77,7 +247,7 @@ export function QuickLogSheet({ open, onClose, onSave }: QuickLogSheetProps) {
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    const cleaned = text.trim();
+    const cleaned = (multilinePaste ? multilinePaste.text : text).trim();
     if (!cleaned) {
       setErrorMsg('Enter a short line before saving.');
       inputRef.current?.focus();
@@ -95,6 +265,7 @@ export function QuickLogSheet({ open, onClose, onSave }: QuickLogSheetProps) {
     }
     const savedAt = result.savedAt ?? new Date();
     setText('');
+    setMultilinePaste(null);
     setSessionCount((c) => c + 1);
     setSavedFeedback(`Saved ${formatTime(savedAt)}`);
     // Keep sheet open and focused for rapid sequential logging
@@ -173,8 +344,70 @@ export function QuickLogSheet({ open, onClose, onSave }: QuickLogSheetProps) {
               data-testid="quick-log-input"
               aria-label="Quick log entry"
               value={text}
+              onCompositionStart={() => {
+                isComposingRef.current = true;
+                compStartTextRef.current = textRef.current;
+              }}
+              onCompositionEnd={(e) => {
+                isComposingRef.current = false;
+                const nextVal = e.currentTarget.value;
+                const jump = detectInputJump({
+                  prevText: compStartTextRef.current,
+                  nextText: nextVal,
+                  inputType: 'insertCompositionText',
+                  isComposing: false,
+                });
+                if (jump.detected) {
+                  setText(compStartTextRef.current);
+                  routePasteRef.current(jump.insertedText, '', jump.source, jump.startOffset, jump.endOffset);
+                }
+              }}
+              onPaste={(e) => {
+                const plain = e.clipboardData?.getData('text/plain') || '';
+                const html = e.clipboardData?.getData('text/html') || '';
+                if (!plain && !html) return;
+                e.preventDefault();
+                const start = e.currentTarget.selectionStart ?? textRef.current.length;
+                const end = e.currentTarget.selectionEnd ?? start;
+                routePasteRef.current(plain, html, 'paste', start, end);
+              }}
               onChange={(e) => {
-                setText(e.target.value);
+                const nextVal = e.target.value;
+                const nativeEv = e.nativeEvent as Event & {
+                  inputType?: string;
+                  isComposing?: boolean;
+                };
+                const pendingBefore = lastBeforeInputRef.current;
+                const freshBefore =
+                  pendingBefore && Date.now() - pendingBefore.ts < 1500 ? pendingBefore : null;
+                lastBeforeInputRef.current = null;
+                const effectiveInputType =
+                  (typeof nativeEv.inputType === 'string' && nativeEv.inputType) ||
+                  freshBefore?.inputType ||
+                  undefined;
+                const isComposing = Boolean(isComposingRef.current || nativeEv.isComposing);
+                const prevText = freshBefore ? freshBefore.preText : textRef.current;
+                if (!freshBefore?.cancelled) {
+                  const jump = detectInputJump({
+                    prevText,
+                    nextText: nextVal,
+                    inputType: effectiveInputType,
+                    isComposing,
+                  });
+                  if (jump.detected) {
+                    setText(prevText);
+                    routePasteRef.current(
+                      jump.insertedText,
+                      '',
+                      jump.source,
+                      jump.startOffset,
+                      jump.endOffset
+                    );
+                    return;
+                  }
+                }
+                if (multilinePaste) setMultilinePaste(null);
+                setText(nextVal);
                 if (errorMsg) setErrorMsg(null);
               }}
               placeholder="Write a quick note for right now…"
@@ -189,6 +422,27 @@ export function QuickLogSheet({ open, onClose, onSave }: QuickLogSheetProps) {
               <span>Save</span>
             </button>
           </div>
+
+          {multilinePaste && (
+            <div
+              data-testid="quick-log-paste-summary"
+              className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg border border-[var(--jl-outline-variant)] bg-[var(--jl-surface-container)] text-[11px] text-[var(--jl-on-surface)]"
+            >
+              <span className="truncate">
+                Pasted {multilinePaste.sizeKb} KB · {multilinePaste.lineCount} lines ready to save
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  setMultilinePaste(null);
+                  setText('');
+                }}
+                className="text-[var(--jl-muted)] hover:text-[var(--jl-heading)] font-semibold shrink-0"
+              >
+                Clear
+              </button>
+            </div>
+          )}
 
           <div className="flex items-center gap-2">
             <input

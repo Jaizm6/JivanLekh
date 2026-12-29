@@ -122,6 +122,7 @@ function formatShortEventLine(ev: IssueEvent): string {
       .join(',');
     const p = ev.paste;
     const extra = [
+      p.source ? `src=${sanitizeSafeToken(p.source, 'paste', 48)}` : '',
       p.commits !== undefined ? `commits=${p.commits}` : '',
       p.contentUpdates !== undefined ? `updates=${p.contentUpdates}` : '',
       p.rootRenders !== undefined ? `renders=${p.rootRenders}` : '',

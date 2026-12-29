@@ -1,4 +1,5 @@
-import { useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { Eye, Maximize2, Pencil } from 'lucide-react';
 import { createDefaultCanvasPayload } from './blockHelpers';
 import { ExcalidrawCanvas } from './excaliself/ExcalidrawCanvas';
 import {
@@ -10,6 +11,10 @@ import {
   type ExcaliElement,
   type ExcaliScene,
 } from './excaliself/types';
+import {
+  getCachedAttachmentData,
+  subscribeAttachmentLoad,
+} from '../../lib/attachmentStore';
 
 export type CanvasItemKind = 'sticky' | 'shape' | 'text' | 'frame' | 'note';
 export type CanvasShapeVariant = 'rounded' | 'rect' | 'pill' | 'diamond';
@@ -389,28 +394,146 @@ export function CanvasBlock({
     };
   }, [data.excaliScene, data.title, spatialFallbackElements]);
 
+  const [editorOpened, setEditorOpened] = useState(defaultFullscreen);
+  const [cachedPreviewUrl, setCachedPreviewUrl] = useState<string | undefined>(() => {
+    if (activeScene.previewDataUrl) return activeScene.previewDataUrl;
+    if (activeScene.previewAttachmentId) {
+      return getCachedAttachmentData(activeScene.previewAttachmentId);
+    }
+    return undefined;
+  });
+
+  useEffect(() => {
+    if (defaultFullscreen) setEditorOpened(true);
+  }, [defaultFullscreen]);
+
+  useEffect(() => {
+    if (activeScene.previewDataUrl) {
+      setCachedPreviewUrl(activeScene.previewDataUrl);
+      return;
+    }
+    const pid = activeScene.previewAttachmentId;
+    if (!pid) {
+      setCachedPreviewUrl(undefined);
+      return;
+    }
+    const sync = getCachedAttachmentData(pid);
+    if (sync) {
+      setCachedPreviewUrl(sync);
+      return;
+    }
+    subscribeAttachmentLoad(pid, (loaded) => {
+      setCachedPreviewUrl(loaded);
+    });
+  }, [activeScene.previewAttachmentId, activeScene.previewDataUrl]);
+
+  const handleSavePayload = (nextScene: ExcaliScene) =>
+    onChangePayload(
+      JSON.stringify({
+        ...data,
+        visualMode: 'excaliself',
+        title:
+          typeof nextScene.title === 'string'
+            ? nextScene.title
+            : data.title || 'Jeevan Draw',
+        excaliScene: nextScene,
+      })
+    );
+
+  // Fast inline preview mode: render cached WebP thumbnail and mount full editor only when opened
+  const showFastPreview = !editorOpened && !defaultFullscreen && Boolean(cachedPreviewUrl);
+  if (showFastPreview && cachedPreviewUrl) {
+    const isInlineZen = Boolean(activeScene.inlineZen);
+    return (
+      <div
+        data-excalidraw="true"
+        data-testid="canvas-fast-preview"
+        className={`relative w-full overflow-hidden ${
+          isInlineZen
+            ? 'bg-transparent border-0 shadow-none p-0'
+            : 'rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-sm'
+        }`}
+      >
+        {!isInlineZen && (
+          <div className="flex items-center justify-between gap-2 px-3 py-2 border-b border-slate-200 dark:border-slate-800 bg-slate-50/90 dark:bg-slate-900/90">
+            <span className="min-w-0 flex-1 text-xs font-bold text-slate-800 dark:text-slate-100 truncate">
+              {activeScene.title || 'Jeevan Draw'}
+            </span>
+            <div className="flex items-center gap-1 shrink-0">
+              <button
+                type="button"
+                data-testid="block-zen-btn"
+                onClick={() => handleSavePayload({ ...activeScene, inlineZen: true })}
+                title="Zen view (hide card frame inline)"
+                aria-label="Zen view"
+                className="min-w-[36px] min-h-[36px] px-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 inline-flex items-center justify-center gap-1 shrink-0"
+              >
+                <Eye className="w-3.5 h-3.5 shrink-0" />
+                <span className="text-[11px] font-semibold hidden sm:inline">Zen</span>
+              </button>
+              <button
+                type="button"
+                data-testid="block-edit-fullscreen-btn"
+                onClick={() => {
+                  if (readOnly) onRequestUnlockEdit?.();
+                  setEditorOpened(true);
+                }}
+                title="Edit in Full screen"
+                aria-label="Edit and open full screen"
+                className="min-w-[44px] min-h-[36px] px-2 rounded-lg border border-indigo-200 dark:border-indigo-800 bg-indigo-50/90 dark:bg-indigo-950/60 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 text-indigo-700 dark:text-indigo-200 inline-flex items-center justify-center gap-1 shrink-0"
+              >
+                <Pencil className="w-3.5 h-3.5 shrink-0" />
+                <Maximize2 className="w-3.5 h-3.5 shrink-0" />
+              </button>
+            </div>
+          </div>
+        )}
+        <button
+          type="button"
+          onClick={() => {
+            if (readOnly) onRequestUnlockEdit?.();
+            setEditorOpened(true);
+          }}
+          className="block w-full text-left cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+          aria-label="Open drawing"
+        >
+          <img
+            src={cachedPreviewUrl}
+            alt={activeScene.title || 'Jeevan Draw preview'}
+            loading="lazy"
+            decoding="async"
+            className="block w-full max-h-[320px] object-contain"
+          />
+        </button>
+        {isInlineZen && (
+          <button
+            type="button"
+            data-testid="block-zen-restore-btn"
+            onClick={() => handleSavePayload({ ...activeScene, inlineZen: false })}
+            title="Show card controls"
+            aria-label="Show card controls"
+            className="absolute top-2 right-2 w-8 h-8 rounded-full bg-white/75 dark:bg-slate-900/75 border border-slate-300/60 dark:border-slate-700/60 text-slate-600 dark:text-slate-300 inline-flex items-center justify-center opacity-60 hover:opacity-100 transition-opacity"
+          >
+            <Eye className="w-3.5 h-3.5" />
+          </button>
+        )}
+      </div>
+    );
+  }
+
   return (
     <ExcalidrawCanvas
       scene={activeScene}
       readOnly={readOnly}
       onRequestUnlockEdit={onRequestUnlockEdit}
-      defaultFullscreen={defaultFullscreen}
-      onExitFullscreen={onExitFullscreen}
+      defaultFullscreen={defaultFullscreen || editorOpened}
+      onExitFullscreen={() => {
+        setEditorOpened(false);
+        onExitFullscreen?.();
+      }}
       perfLite={perfLite}
       onSaveAttachment={onSaveAttachment}
-      onChangeScene={(nextScene) =>
-        onChangePayload(
-          JSON.stringify({
-            ...data,
-            visualMode: 'excaliself',
-            title:
-              typeof nextScene.title === 'string'
-                ? nextScene.title
-                : data.title || 'Jeevan Draw',
-            excaliScene: nextScene,
-          })
-        )
-      }
+      onChangeScene={handleSavePayload}
       availableNotes={availableNotes}
       workspaceBoards={workspaceBoards}
       onOpenWorkspaceNote={onOpenNote}

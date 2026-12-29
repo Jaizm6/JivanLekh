@@ -650,7 +650,7 @@ describe('INK-3 — Eraser, Lasso, Shapes, Ruler & Undo/Redo', () => {
 
     // Open Shapes menu: verify wavy_line, graph_axes, 3D shapes, Hold Snap & Ruler toggle exist
     act(() => {
-      (document.body.querySelector('button[aria-label="Shapes and curves"]') as HTMLButtonElement).click();
+      (document.body.querySelector('button[aria-label="Shapes options"]') as HTMLButtonElement).click();
     });
     expect(document.body.textContent).toContain('Wavy Line');
     expect(document.body.textContent).toContain('Graph Axes');

@@ -113,8 +113,8 @@ describe('HOTFIX INK-4.1', () => {
       root!.render(<StatefulExcaliHarness initialScene={scene} defaultFullscreen />);
     });
 
-    const shapesBtn = Array.from(document.body.querySelectorAll('button')).find((b) =>
-      /shapes/i.test(b.getAttribute('aria-label') || b.getAttribute('title') || b.textContent || '')
+    const shapesBtn = Array.from(document.body.querySelectorAll('button')).find(
+      (b) => b.getAttribute('aria-label') === 'Shapes options'
     );
     expect(shapesBtn).toBeDefined();
     act(() => {

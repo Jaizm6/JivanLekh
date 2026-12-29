@@ -28,7 +28,7 @@ import {
   writeLocalStorageVerified,
 } from './storageErrors';
 import { measure } from './perf';
-import { appLog } from './appLog';
+import { appLog, beginPerfContext } from './appLog';
 import {
   cacheAttachmentMetadataPayloads,
   offloadLargeAttachmentsForStorage,
@@ -955,28 +955,77 @@ export function startFreshWorkspace(): {
   return { data: initial, saveResult };
 }
 
-const sealedNoteJsonCache = new WeakMap<NoteItem, string>();
+interface CachedSerializedNote {
+  plainRef?: NoteItem;
+  sealedRef: NoteItem;
+  json?: string;
+}
 
-function getCachedSealedNoteJson(sealedNote: NoteItem): string {
+const sealedNoteJsonCache = new WeakMap<NoteItem, string>();
+const noteSaveCacheById = new Map<string, CachedSerializedNote>();
+let workspaceSerializeCount = 0;
+let workspaceCacheHitCount = 0;
+
+export function resetWorkspaceSerializeCache(): void {
+  noteSaveCacheById.clear();
+  workspaceSerializeCount = 0;
+  workspaceCacheHitCount = 0;
+}
+
+export function getWorkspaceSerializeCacheStats(): {
+  entries: number;
+  serialized: number;
+  hits: number;
+} {
+  return {
+    entries: noteSaveCacheById.size,
+    serialized: workspaceSerializeCount,
+    hits: workspaceCacheHitCount,
+  };
+}
+
+function getCachedSealedNoteJson(
+  sealedNote: NoteItem,
+  stringifyNote: (n: NoteItem) => string = JSON.stringify
+): string {
   const cached = sealedNoteJsonCache.get(sealedNote);
   if (cached !== undefined) {
+    workspaceCacheHitCount += 1;
     return cached;
   }
-  const serialized = JSON.stringify(sealedNote);
+  const byId = noteSaveCacheById.get(sealedNote.id);
+  if (byId && byId.sealedRef === sealedNote && byId.json !== undefined) {
+    sealedNoteJsonCache.set(sealedNote, byId.json);
+    workspaceCacheHitCount += 1;
+    return byId.json;
+  }
+  const serialized = stringifyNote(sealedNote);
+  workspaceSerializeCount += 1;
   sealedNoteJsonCache.set(sealedNote, serialized);
+  if (byId && byId.sealedRef === sealedNote) {
+    byId.json = serialized;
+  } else {
+    noteSaveCacheById.set(sealedNote.id, {
+      sealedRef: sealedNote,
+      json: serialized,
+    });
+  }
   return serialized;
 }
 
 /**
  * Incrementally serializes a sealed workspace payload using cached per-note JSON strings
- * keyed by sealed NoteItem object identity. Produces output byte-identical to JSON.stringify(payload).
+ * keyed strictly by sealed NoteItem object identity.
+ * Produces output byte-identical to JSON.stringify(payload).
  */
 export function serializeSealedWorkspacePayload(
-  payload: JivanlekhWorkspaceData
+  payload: JivanlekhWorkspaceData,
+  opts?: { stringifyNote?: (note: NoteItem) => string }
 ): string {
   const keys = Object.keys(payload);
   const parts: string[] = [];
   const record = payload as unknown as Record<string, unknown>;
+  const stringifyNote = opts?.stringifyNote ?? JSON.stringify;
 
   for (let i = 0; i < keys.length; i++) {
     const key = keys[i];
@@ -984,7 +1033,7 @@ export function serializeSealedWorkspacePayload(
       const notes = payload.notes;
       const noteStrings = new Array<string>(notes.length);
       for (let j = 0; j < notes.length; j++) {
-        noteStrings[j] = getCachedSealedNoteJson(notes[j]);
+        noteStrings[j] = getCachedSealedNoteJson(notes[j], stringifyNote);
       }
       parts.push(`"notes":[${noteStrings.join(',')}]`);
     } else {
@@ -997,27 +1046,62 @@ export function serializeSealedWorkspacePayload(
   return `{${parts.join(',')}}`;
 }
 
+function getOrSealCachedNote(
+  note: NoteItem,
+  masterKey: Uint8Array,
+  liveIds: Set<string>
+): NoteItem {
+  liveIds.add(note.id);
+  const existing = noteSaveCacheById.get(note.id);
+  if (existing && existing.plainRef === note) {
+    return existing.sealedRef;
+  }
+  const sealed = stripUnreadableNoteFields(sealNoteForStorage(note, masterKey));
+  if (existing && existing.sealedRef === sealed) {
+    existing.plainRef = note;
+    return sealed;
+  }
+  noteSaveCacheById.set(note.id, {
+    plainRef: note,
+    sealedRef: sealed,
+    json: sealedNoteJsonCache.get(sealed),
+  });
+  return sealed;
+}
+
 export function saveWorkspaceData(
-  data: JivanlekhWorkspaceData
+  data: JivanlekhWorkspaceData,
+  opts?: { storageKey?: string; stringifyNote?: (note: NoteItem) => string }
 ): StorageWriteResult {
+  const storageKey = opts?.storageKey ?? WORKSPACE_STORAGE_KEY;
   return measure('save:total', () => {
     try {
+      beginPerfContext('autosave-serialize', 'serialize', 1500);
       const storageReady = offloadLargeAttachmentsForStorage(data);
+      const liveIds = new Set<string>();
       const sealedPayload: JivanlekhWorkspaceData = measure('save:seal', () => {
         const masterKey = getOrCreateSessionMasterKey();
         return {
           ...storageReady,
           schemaVersion: CURRENT_WORKSPACE_SCHEMA_VERSION,
           notes: storageReady.notes.map((n) =>
-            stripUnreadableNoteFields(sealNoteForStorage(n, masterKey))
+            getOrSealCachedNote(n, masterKey, liveIds)
           ),
         };
       });
+      for (const cachedId of noteSaveCacheById.keys()) {
+        if (!liveIds.has(cachedId)) {
+          noteSaveCacheById.delete(cachedId);
+        }
+      }
       const serialized = measure('save:stringify', () =>
-        serializeSealedWorkspacePayload(sealedPayload)
+        serializeSealedWorkspacePayload(sealedPayload, {
+          stringifyNote: opts?.stringifyNote,
+        })
       );
+      beginPerfContext('autosave-write', 'storage', 1500);
       const res = measure('save:write_verify', () =>
-        writeLocalStorageVerified(WORKSPACE_STORAGE_KEY, serialized)
+        writeLocalStorageVerified(storageKey, serialized)
       );
       if (!res.ok) {
         appLog.warn(
