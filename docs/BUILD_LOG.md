@@ -353,3 +353,29 @@
 - **Files touched**: `src/components/blocks/excaliself/types.ts`, `src/components/blocks/excaliself/ExcalidrawCanvas.tsx`, `src/components/blocks/CanvasBlock.tsx`, `src/components/BlockEditor.tsx`, `src/App.tsx`, `src/lib/storage.ts`, `src/lib/attachmentStore.ts`, `src/lib/backupExportImport.ts`, `src/components/WorkspaceBackupPreviewCard.tsx`, `src/components/SettingsView.tsx`, `src/lib/notesImporter.ts`, `src/lib/__tests__/stable1.test.tsx`, `docs/BUILD_LOG.md`.
 
 
+
+
+## 29-12-2026 — STABLE-2 — Move workspace from localStorage to IndexedDB with verified migration
+- **What changed**:
+  1. **IndexedDB workspace store & verified migration (`src/lib/workspaceIdb.ts`, `src/lib/storage.ts`)**:
+     - Added `jivanlekh_workspace_db_v1` (v1) with `meta` (`primary`, `migration_v1`), per-note `notes` store (`keyPath: 'id'`), and `recovery` store (up to 2 recovery copies).
+     - Added automatic verified migration in `loadWorkspaceDataAsync()`: reads legacy `jivanlekh_workspace_v1`, runs schema migrations + encryption sealing (preserving unreadable notes untouched), marks `migration_v1` = `'in_progress'`, writes `meta` + `notes`, reads back in a fresh `readonly` transaction verifying exact counts (`notes`, `notebooks`, `tags`, `workspaces`, `reminders`, `attachments`) and content (note IDs, titles, contents, timestamps, locked flags, `encryptedPayload`, notebooks, tags, settings), marks `'completed'`, switches engine to `'indexeddb'`, and **only then** removes legacy keys from `localStorage`.
+     - If migration fails, is interrupted, or IndexedDB is unavailable, legacy `localStorage` data remains untouched, the app keeps using `localStorage`, and reports the failure via `reportStorageFailure('IndexedDB Migration', ...)` and `migrationNotice`.
+     - Kept synchronous `loadWorkspaceData()` / `saveWorkspaceData()` working unchanged for environments without `indexedDB` (55+ unit tests) and legacy fallback, while routing active `'indexeddb'` saves incrementally (dirty-note diffs only) via `startWorkspaceIdbSaveFromSyncFlush` and `saveWorkspaceDataAsync`.
+  2. **STABLE-1 save-safety on tab close & background (`src/lib/workspaceAutosave.ts`, `src/lib/workspaceIdb.ts`, `src/App.tsx`)**:
+     - Added `spoolForClose?: boolean` on `WorkspaceFlushOptions`; `pagehide`, `beforeunload`, `visibilitychange` (`hidden`), `pause`, and native quit events flush both an immediate transaction on the pre-opened `cachedDb` handle and a dirty-note emergency close delta (`jivanlekh_pending_close_delta_v1`), cleared on IDB `tx.oncomplete` and recovered on next startup by `applyPendingCloseDeltaToIdbIfPresent()`.
+     - Wired async startup gate in `App.tsx` (never renders demo notes or starts autosave until IDB load/migration finishes), async recovery export/retry/start-fresh (falling back to IDB recovery records), and awaited `saveWorkspaceDataAsync` on import/undo.
+  3. **Persistent storage & Settings display (`src/lib/workspaceIdb.ts`, `src/components/SettingsView.tsx`, `src/lib/selfTest.ts`, `src/App.tsx`)**:
+     - Calls `requestPersistentStorage()` (`navigator.storage.persist()`) on app startup.
+     - Updated Local Vault Storage card in `SettingsView` to show active engine (`IndexedDB Device Storage` vs `localStorage`), total space used (`data-testid="storage-space-used"`, IDB + `localStorage` + `navigator.storage.estimate()`), persistent storage status (`data-testid="persistent-storage-status"`: `Granted` / `Not granted` / `Unsupported`), and an `Allow` button when `Not granted`.
+     - Updated `selfTest.ts` `quota_estimate` check to evaluate the active engine cleanly.
+  4. **Tests (`src/lib/__tests__/stable2.test.tsx`)**:
+     - Added 8 tests covering: automatic verified migration & post-completion legacy cleanup (incl. Hindi + locked encrypted notes); interrupted migration (`in_progress` & `before_complete`) recovery; verification mismatch & IDB open-error fallback to `localStorage`; `QuotaExceededError` during migration and active IDB writes; **5,000 notes and > 20 MB UTF-8 text** write/incremental 1-note edit/reload; `pagehide` flush + close-delta spool crash recovery; IDB recovery slots, backup/restore LWW newer-note guard, Markdown import & sync merge; persistent storage request & Settings UI display.
+- **Verification**:
+  - `npx tsc --noEmit`: ok (0 errors).
+  - `npm run build` (`vite build`): ok (`dist/assets/index-BK207mHT.js` = `475,514 B`, ceiling `702,971 B`).
+  - `npm run test:unit -- --reporter=dot`: **58/58 files, 435/435 tests passed** (includes `stable2.test.tsx` 8/8).
+  - `npm run test:perf -- --reporter=dot` (serial, alone): **6/6 files, 24/24 tests passed** (`[2B2:a] keystrokeMedian=1.16ms`, `[2B2:5k] openNote=0.18ms search=0.63ms sort=0.39ms scroll=0.10ms journalOpen=44.08ms bundle=475514B`, `[2C-PERF 100KB] maxChunkMs=1.57ms`).
+  - Forbidden-token grep (`console.log`, `TODO`, `backdrop-blur`, `window.alert`, `window.open`) on touched files: 0 matches.
+- **NOT VERIFIED**: Real browser/Android WebView IndexedDB persistence across OS force-stop/background kill, browser-specific `navigator.storage.persist()` grant prompts, actual disk-full `QuotaExceededError` behavior outside mocks, and live cloud sync round-trips with IndexedDB-backed data.
+- **Files touched**: `src/lib/workspaceIdb.ts` (new), `src/lib/workspaceAutosave.ts`, `src/lib/storage.ts`, `src/lib/selfTest.ts`, `src/App.tsx`, `src/components/SettingsView.tsx`, `src/lib/__tests__/stable2.test.tsx` (new), `docs/BUILD_LOG.md`.

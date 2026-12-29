@@ -57,20 +57,29 @@ import {
   computeNextBackupAt,
   createDefaultGeneralNotebook,
   ensureWorkspaceDefaultNotebooks,
+  getActiveStorageEngine,
+  getLatestWorkspaceRecoveryIdb,
   loadBackupRules,
   loadProviderStates,
   loadSyncRules,
   loadWorkspaceData,
+  loadWorkspaceDataAsync,
   normalizeIndicatorStyle,
   recheckUnreadableNotesInMemory,
   saveBackupRules,
   saveProviderStates,
   saveSyncRules,
   saveWorkspaceData,
+  saveWorkspaceDataAsync,
   startFreshWorkspace,
+  startFreshWorkspaceAsync,
   type StorageWriteResult,
   type WorkspaceLoadResult,
 } from './lib/storage';
+import {
+  isIndexedDbAvailable,
+  requestPersistentStorage,
+} from './lib/workspaceIdb';
 import {
   attachAutosaveLifecycleListeners,
   createWorkspaceAutosaveController,
@@ -356,11 +365,21 @@ function WorkspaceRecoveryScreen({
   const [confirmStep, setConfirmStep] = useState<0 | 1 | 2>(0);
   const [acknowledgedBackup, setAcknowledgedBackup] = useState(false);
 
-  const handleExportRawData = () => {
+  const handleExportRawData = async () => {
     let raw = failure.rawData;
     if (raw === null) {
       try {
         raw = localStorage.getItem(WORKSPACE_STORAGE_KEY);
+      } catch {
+        raw = null;
+      }
+    }
+    if (raw === null) {
+      try {
+        const idbRec = await getLatestWorkspaceRecoveryIdb();
+        if (idbRec?.rawData) {
+          raw = idbRec.rawData;
+        }
       } catch {
         raw = null;
       }
@@ -426,7 +445,12 @@ function WorkspaceRecoveryScreen({
           ) : (
             <div className="text-amber-300/90">
               Original data remains untouched in{' '}
-              <code className="font-mono">{WORKSPACE_STORAGE_KEY}</code>.
+              <code className="font-mono">
+                {failure.storageEngine === 'indexeddb'
+                  ? 'IndexedDB (jivanlekh_workspace_db_v1)'
+                  : WORKSPACE_STORAGE_KEY}
+              </code>
+              .
             </div>
           )}
         </div>
@@ -443,7 +467,7 @@ function WorkspaceRecoveryScreen({
 
           <button
             type="button"
-            onClick={handleExportRawData}
+            onClick={() => void handleExportRawData()}
             className="h-10 px-4 rounded-xl border border-slate-700 bg-slate-800 hover:bg-slate-700 text-slate-100 text-xs font-bold inline-flex items-center gap-1.5 transition-colors"
           >
             <Download className="w-3.5 h-3.5" />
@@ -532,23 +556,64 @@ function WorkspaceRecoveryScreen({
 }
 
 export default function App() {
-  const [loadResult, setLoadResult] = useState<WorkspaceLoadResult>(() =>
-    loadWorkspaceData()
+  const hasIdb = isIndexedDbAvailable();
+  const [loadResult, setLoadResult] = useState<WorkspaceLoadResult | null>(() =>
+    hasIdb ? null : loadWorkspaceData()
   );
+
+  useEffect(() => {
+    if (!hasIdb) return;
+    let active = true;
+    void loadWorkspaceDataAsync().then((res) => {
+      if (active) {
+        setLoadResult(res);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [hasIdb]);
+
+  if (!loadResult) {
+    return (
+      <div className="min-h-dvh w-full flex items-center justify-center bg-slate-50 dark:bg-slate-950 text-slate-600 dark:text-slate-300 text-sm">
+        Opening workspace…
+      </div>
+    );
+  }
 
   if (!loadResult.ok) {
     return (
       <WorkspaceRecoveryScreen
         failure={loadResult}
-        onRetry={() => setLoadResult(loadWorkspaceData())}
+        onRetry={() => {
+          if (hasIdb) {
+            void loadWorkspaceDataAsync().then((res) => setLoadResult(res));
+          } else {
+            setLoadResult(loadWorkspaceData());
+          }
+        }}
         onStartFresh={() => {
-          const fresh = startFreshWorkspace();
-          setLoadResult({
-            ok: true,
-            data: fresh.data,
-            unreadableNoteIds: [],
-            initialSaveResult: fresh.saveResult,
-          });
+          if (hasIdb) {
+            void startFreshWorkspaceAsync().then((fresh) =>
+              setLoadResult({
+                ok: true,
+                data: fresh.data,
+                unreadableNoteIds: [],
+                initialSaveResult: fresh.saveResult,
+                storageEngine: 'indexeddb',
+              })
+            );
+          } else {
+            const fresh = startFreshWorkspace();
+            setLoadResult({
+              ok: true,
+              data: fresh.data,
+              unreadableNoteIds: [],
+              initialSaveResult: fresh.saveResult,
+              storageEngine: 'localStorage',
+            });
+          }
         }}
       />
     );
@@ -568,11 +633,24 @@ function AppWorkspace({
     () => initialWorkspace
   );
   const [storageSaveErrors, setStorageSaveErrors] = useState<StorageErrorMap>(
-    (): StorageErrorMap =>
-      initialLoadResult.initialSaveResult &&
-      !initialLoadResult.initialSaveResult.ok
-        ? { workspace: initialLoadResult.initialSaveResult }
-        : {}
+    (): StorageErrorMap => {
+      const next: StorageErrorMap = {};
+      if (
+        initialLoadResult.initialSaveResult &&
+        !initialLoadResult.initialSaveResult.ok
+      ) {
+        next.workspace = initialLoadResult.initialSaveResult;
+      }
+      if (initialLoadResult.migrationFailed && initialLoadResult.migrationNotice) {
+        next['IndexedDB Migration'] = {
+          ok: false,
+          error: initialLoadResult.migrationNotice,
+          quotaExceeded: false,
+          bytesWritten: 0,
+        };
+      }
+      return next;
+    }
   );
   const setStorageErrorForLabel = useCallback(
     (label: string, result: StorageWriteResult) => {
@@ -671,7 +749,9 @@ function AppWorkspace({
   const [runtimeStatus, setRuntimeStatus] = useState<SyncRuntimeStatus>('idle');
   const [syncLocked, setSyncLocked] = useState(false);
   const [lastGlobalSyncAt, setLastGlobalSyncAt] = useState<string | null>(null);
-  const [statusNote, setStatusNote] = useState<string | null>(null);
+  const [statusNote, setStatusNote] = useState<string | null>(
+    () => initialLoadResult.migrationNotice ?? null
+  );
   const [backupFeedback, setBackupFeedback] =
     useState<BackupFeedbackState | null>(null);
   const [backupStorageWarning, setBackupStorageWarning] = useState<string | null>(null);
@@ -729,6 +809,7 @@ function AppWorkspace({
       // Ignore storage access issues
     }
     cleanupLegacySubscriptionStorage();
+    void requestPersistentStorage();
     let mounted = true;
     let settled = false;
     let delayTimer: number | null = null;
@@ -1301,7 +1382,19 @@ function AppWorkspace({
       beforeFlush: () => {
         editorFlushRef.current?.();
       },
-      saveFn: saveWorkspaceData,
+      saveFn: (data, flushOpts) =>
+        saveWorkspaceData(data, {
+          spoolForClose: flushOpts?.spoolForClose,
+          onAsyncResult: (asyncRes) => {
+            if (!asyncRes.ok) {
+              setStorageErrorForLabel('workspace', asyncRes);
+            } else {
+              recordAutosaveSuccess();
+              setAutosaveRetryBanner(false);
+              clearStorageErrorForLabel('workspace');
+            }
+          },
+        }),
       onResult: (res) => {
         if (!res.ok) {
           setStorageErrorForLabel('workspace', res);
@@ -4752,7 +4845,9 @@ function AppWorkspace({
     const ctrl = autosaveControllerRef.current;
     editorFlushRef.current?.();
     let saveRes = null;
-    if (ctrl) {
+    if (getActiveStorageEngine() === 'indexeddb') {
+      saveRes = await saveWorkspaceDataAsync(nextWorkspace);
+    } else if (ctrl) {
       ctrl.schedule(nextWorkspace);
       saveRes = ctrl.flush();
     } else {
@@ -4832,7 +4927,9 @@ function AppWorkspace({
     const ctrl = autosaveControllerRef.current;
     editorFlushRef.current?.();
     let saveRes = null;
-    if (ctrl) {
+    if (getActiveStorageEngine() === 'indexeddb') {
+      saveRes = await saveWorkspaceDataAsync(nextWorkspace);
+    } else if (ctrl) {
       ctrl.schedule(nextWorkspace);
       saveRes = ctrl.flush();
     } else {

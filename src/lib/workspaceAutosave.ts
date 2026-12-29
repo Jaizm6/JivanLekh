@@ -12,17 +12,24 @@ export const AUTOSAVE_MAX_WAIT_MS = 3000;
 export const MOBILE_AUTOSAVE_QUIET_MS = 1200;
 export const MOBILE_AUTOSAVE_MAX_WAIT_MS = 5000;
 
+export interface WorkspaceFlushOptions {
+  spoolForClose?: boolean;
+}
+
 export interface WorkspaceAutosaveOptions {
   debounceMs?: number;
   maxWaitMs?: number;
   beforeFlush?: () => void;
-  saveFn: (data: JivanlekhWorkspaceData) => StorageWriteResult;
+  saveFn: (
+    data: JivanlekhWorkspaceData,
+    opts?: WorkspaceFlushOptions
+  ) => StorageWriteResult;
   onResult?: (res: StorageWriteResult) => void;
 }
 
 export interface WorkspaceAutosaveController {
   schedule: (data: JivanlekhWorkspaceData) => void;
-  flush: () => StorageWriteResult | null;
+  flush: (opts?: WorkspaceFlushOptions) => StorageWriteResult | null;
   hasPending: () => boolean;
   dispose: () => void;
 }
@@ -65,7 +72,7 @@ export function createWorkspaceAutosaveController(
     }
   };
 
-  const flush = (): StorageWriteResult | null => {
+  const flush = (flushOpts?: WorkspaceFlushOptions): StorageWriteResult | null => {
     beforeFlush?.();
     clearTimers();
     if (!pendingData) {
@@ -81,7 +88,7 @@ export function createWorkspaceAutosaveController(
       typeof performance !== 'undefined' && typeof performance.now === 'function'
         ? performance.now()
         : Date.now();
-    const res = saveFn(dataToSave);
+    const res = saveFn(dataToSave, flushOpts);
     const t1 =
       typeof performance !== 'undefined' && typeof performance.now === 'function'
         ? performance.now()
@@ -177,12 +184,12 @@ export function attachAutosaveLifecycleListeners(
   doc: Document = document
 ): () => void {
   const onFlush = () => {
-    controller.flush();
+    controller.flush({ spoolForClose: true });
   };
 
   const onVisibilityChange = () => {
     if (doc.visibilityState === 'hidden') {
-      controller.flush();
+      controller.flush({ spoolForClose: true });
     }
   };
 
@@ -204,7 +211,7 @@ export function attachAutosaveLifecycleListeners(
     if (capApp && typeof capApp.addListener === 'function') {
       const handleOrPromise = capApp.addListener('appStateChange', (state) => {
         if (state && state.isActive === false) {
-          controller.flush();
+          controller.flush({ spoolForClose: true });
         }
       });
       if (handleOrPromise && typeof (handleOrPromise as Promise<{ remove: () => void }>).then === 'function') {

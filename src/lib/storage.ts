@@ -33,8 +33,33 @@ import {
   cacheAttachmentMetadataPayloads,
   offloadLargeAttachmentsForStorage,
 } from './attachmentStore';
+import {
+  applyPendingCloseDeltaToIdbIfPresent,
+  assembleWorkspaceFromIdbParts,
+  buildWorkspaceMetaRecord,
+  getActiveStorageEngine,
+  getLatestWorkspaceRecoveryIdb,
+  getOrOpenWorkspaceDb,
+  isIndexedDbAvailable,
+  primeIdbCommittedCache,
+  readWorkspaceRawFromIdb,
+  resetIdbCommittedCache,
+  saveWorkspaceRecoveryIdb,
+  setActiveStorageEngine,
+  setMigrationStateInIdb,
+  startWorkspaceIdbSaveFromSyncFlush,
+  verifyWorkspaceIntegrityParts,
+  writeWorkspaceToIdbAsync,
+  type WorkspaceStorageEngine,
+} from './workspaceIdb';
 
 export type { StorageWriteResult } from './storageErrors';
+export {
+  getActiveStorageEngine,
+  getLatestWorkspaceRecoveryIdb,
+  readWorkspaceRawFromIdb,
+  type WorkspaceStorageEngine,
+} from './workspaceIdb';
 
 export const WORKSPACE_STORAGE_KEY = 'jivanlekh_workspace_v1';
 export const WORKSPACE_RECOVERY_KEY_PREFIX = 'jivanlekh_workspace_recovery_';
@@ -153,6 +178,9 @@ export type WorkspaceLoadResult =
       data: JivanlekhWorkspaceData;
       unreadableNoteIds: string[];
       initialSaveResult?: StorageWriteResult;
+      storageEngine?: WorkspaceStorageEngine;
+      migrationNotice?: string;
+      migrationFailed?: boolean;
     }
   | {
       ok: false;
@@ -160,6 +188,7 @@ export type WorkspaceLoadResult =
       rawData: string | null;
       recoveryKey: string | null;
       recoverySkippedDueToSpace?: boolean;
+      storageEngine?: WorkspaceStorageEngine;
     };
 
 export interface LocalStorageUsageInfo {
@@ -803,6 +832,82 @@ function trySaveRecoveryCopy(raw: string): {
   }
 }
 
+function unsealAndNormalizeMigratedWorkspace(
+  migrated: JivanlekhWorkspaceData,
+  masterKey: Uint8Array,
+  rawSealedNotesForCache?: NoteItem[]
+): {
+  workspace: JivanlekhWorkspaceData;
+  unreadableNoteIds: string[];
+} {
+  const unreadableNoteIds: string[] = [];
+  const rawByIdx = rawSealedNotesForCache ?? migrated.notes;
+  const unsealedNotes: NoteItem[] = migrated.notes.map((n) => {
+    try {
+      if (!n || typeof n !== 'object') {
+        throw new Error('Corrupted note record');
+      }
+      return stripUnreadableNoteFields(unsealNoteFromStorage(n, masterKey));
+    } catch (noteErr) {
+      const msg =
+        noteErr instanceof Error ? noteErr.message : 'Unable to decrypt note';
+      if (n && typeof n === 'object' && 'id' in n && typeof n.id === 'string') {
+        unreadableNoteIds.push(n.id);
+      }
+      return {
+        ...(n as NoteItem),
+        unreadable: true,
+        unreadableError: msg,
+      };
+    }
+  });
+
+  const ensured = ensureWorkspaceDefaultNotebooks(
+    migrated.workspaces ?? [],
+    migrated.notebooks,
+    unsealedNotes
+  );
+  cacheAttachmentMetadataPayloads(migrated.attachments);
+
+  if (rawSealedNotesForCache) {
+    for (let i = 0; i < ensured.notes.length; i++) {
+      const finalPlain = ensured.notes[i];
+      const rawSealed = rawByIdx[i];
+      if (
+        rawSealed &&
+        rawSealed.id === finalPlain.id &&
+        rawSealed.encryptedPayload?.alg === 'XCHACHA20-POLY1305' &&
+        !finalPlain.unreadable
+      ) {
+        noteSaveCacheById.set(finalPlain.id, {
+          plainRef: finalPlain,
+          sealedRef: rawSealed,
+          json: sealedNoteJsonCache.get(rawSealed),
+        });
+      }
+    }
+  }
+
+  return {
+    workspace: {
+      ...migrated,
+      schemaVersion: CURRENT_WORKSPACE_SCHEMA_VERSION,
+      notes: ensured.notes,
+      notebooks: ensured.notebooks,
+    },
+    unreadableNoteIds,
+  };
+}
+
+function removeLegacyWorkspaceKeysAfterVerifiedMigration(): void {
+  try {
+    localStorage.removeItem(WORKSPACE_STORAGE_KEY);
+  } catch {
+    // Ignore localStorage cleanup errors
+  }
+  pruneRecoveryCopies(0);
+}
+
 export function loadWorkspaceData(): WorkspaceLoadResult {
   pruneRecoveryCopies(MAX_WORKSPACE_RECOVERY_COPIES);
 
@@ -818,13 +923,16 @@ export function loadWorkspaceData(): WorkspaceLoadResult {
           : 'Unable to access browser local storage.',
       rawData: null,
       recoveryKey: null,
+      storageEngine: 'localStorage',
     };
   }
 
   // First launch on a clean browser profile (key does not exist yet)
   if (raw === null) {
     const initial = createInitialWorkspaceData();
-    const initialSaveResult = saveWorkspaceData(initial);
+    const initialSaveResult = saveWorkspaceData(initial, {
+      storageKey: WORKSPACE_STORAGE_KEY,
+    });
     appLog.info('storage', 'WORKSPACE_INIT', 'Initialized new local workspace', {
       ok: initialSaveResult.ok ? 1 : 0,
       noteCount: initial.notes.length,
@@ -834,6 +942,7 @@ export function loadWorkspaceData(): WorkspaceLoadResult {
       data: initial,
       unreadableNoteIds: [],
       initialSaveResult,
+      storageEngine: 'localStorage',
     };
   }
 
@@ -846,50 +955,20 @@ export function loadWorkspaceData(): WorkspaceLoadResult {
     const validatedObj = validateRawWorkspaceShape(parsedJson);
     const migrated = runWorkspaceMigrations(validatedObj);
     const masterKey = getOrCreateSessionMasterKey();
-
-    const unreadableNoteIds: string[] = [];
-    const unsealedNotes: NoteItem[] = migrated.notes.map((n) => {
-      try {
-        if (!n || typeof n !== 'object') {
-          throw new Error('Corrupted note record');
-        }
-        return stripUnreadableNoteFields(unsealNoteFromStorage(n, masterKey));
-      } catch (noteErr) {
-        const msg =
-          noteErr instanceof Error ? noteErr.message : 'Unable to decrypt note';
-        if (n && typeof n === 'object' && 'id' in n && typeof n.id === 'string') {
-          unreadableNoteIds.push(n.id);
-        }
-        return {
-          ...(n as NoteItem),
-          unreadable: true,
-          unreadableError: msg,
-        };
-      }
-    });
-
-    const ensured = ensureWorkspaceDefaultNotebooks(
-      migrated.workspaces ?? [],
-      migrated.notebooks,
-      unsealedNotes
-    );
-    cacheAttachmentMetadataPayloads(migrated.attachments);
+    const { workspace, unreadableNoteIds } =
+      unsealAndNormalizeMigratedWorkspace(migrated, masterKey);
 
     appLog.info('storage', 'WORKSPACE_LOAD_OK', 'Workspace loaded', {
-      noteCount: ensured.notes.length,
+      noteCount: workspace.notes.length,
       unreadableCount: unreadableNoteIds.length,
       schemaVersion: CURRENT_WORKSPACE_SCHEMA_VERSION,
     });
 
     return {
       ok: true,
-      data: {
-        ...migrated,
-        schemaVersion: CURRENT_WORKSPACE_SCHEMA_VERSION,
-        notes: ensured.notes,
-        notebooks: ensured.notebooks,
-      },
+      data: workspace,
       unreadableNoteIds,
+      storageEngine: 'localStorage',
     };
   } catch (err) {
     const errMsg =
@@ -907,6 +986,424 @@ export function loadWorkspaceData(): WorkspaceLoadResult {
       rawData: raw,
       recoveryKey: recovery.recoveryKey,
       recoverySkippedDueToSpace: recovery.skippedDueToSpace,
+      storageEngine: 'localStorage',
+    };
+  }
+}
+
+function buildSealedWorkspacePayload(
+  data: JivanlekhWorkspaceData
+): { sealedPayload: JivanlekhWorkspaceData; masterKey: Uint8Array } {
+  const storageReady = offloadLargeAttachmentsForStorage(data);
+  const liveIds = new Set<string>();
+  const masterKey = getOrCreateSessionMasterKey();
+  const sealedPayload: JivanlekhWorkspaceData = measure('save:seal', () => ({
+    ...storageReady,
+    schemaVersion: CURRENT_WORKSPACE_SCHEMA_VERSION,
+    notes: storageReady.notes.map((n) =>
+      getOrSealCachedNote(n, masterKey, liveIds)
+    ),
+  }));
+  for (const cachedId of noteSaveCacheById.keys()) {
+    if (!liveIds.has(cachedId)) {
+      noteSaveCacheById.delete(cachedId);
+    }
+  }
+  return { sealedPayload, masterKey };
+}
+
+function sealMigratedWorkspaceForIdb(
+  migrated: JivanlekhWorkspaceData,
+  masterKey: Uint8Array
+): JivanlekhWorkspaceData {
+  const storageReady = offloadLargeAttachmentsForStorage(migrated);
+  return {
+    ...storageReady,
+    schemaVersion: CURRENT_WORKSPACE_SCHEMA_VERSION,
+    notes: storageReady.notes.map((n) => {
+      if (!n || typeof n !== 'object') return n;
+      if (n.encryptedPayload?.alg === 'XCHACHA20-POLY1305') {
+        try {
+          // Verify decrypt works; preserve unreadable note untouched if not decryptable
+          unsealNoteFromStorage(n, masterKey);
+          return stripUnreadableNoteFields(n);
+        } catch {
+          return n;
+        }
+      }
+      return stripUnreadableNoteFields(sealNoteForStorage(n, masterKey));
+    }),
+  };
+}
+
+export async function loadWorkspaceDataAsync(opts?: {
+  __testInterruptAfterStage?: 'in_progress' | 'before_complete';
+  __testForceVerificationMismatch?: boolean;
+}): Promise<WorkspaceLoadResult> {
+  if (!isIndexedDbAvailable()) {
+    setActiveStorageEngine('localStorage');
+    return loadWorkspaceData();
+  }
+
+  let db: IDBDatabase;
+  try {
+    db = await getOrOpenWorkspaceDb();
+  } catch (err) {
+    const errMsg =
+      err instanceof Error ? err.message : 'Unable to open IndexedDB.';
+    const notice = `IndexedDB unavailable (${errMsg}). Continuing safely with localStorage.`;
+    setActiveStorageEngine('localStorage');
+    reportStorageFailure('IndexedDB Migration', notice, { quotaExceeded: false });
+    const fallback = loadWorkspaceData();
+    if (fallback.ok) {
+      return {
+        ...fallback,
+        storageEngine: 'localStorage',
+        migrationFailed: true,
+        migrationNotice: notice,
+      };
+    }
+    return fallback;
+  }
+
+  let rawLegacy: string | null = null;
+  try {
+    rawLegacy = localStorage.getItem(WORKSPACE_STORAGE_KEY);
+  } catch {
+    rawLegacy = null;
+  }
+
+  let rawIdb: Awaited<ReturnType<typeof readWorkspaceRawFromIdb>>;
+  try {
+    rawIdb = await readWorkspaceRawFromIdb(db);
+  } catch (err) {
+    const errMsg =
+      err instanceof Error ? err.message : 'Unable to read IndexedDB store.';
+    const notice = `Could not read IndexedDB (${errMsg}). Keeping localStorage store.`;
+    setActiveStorageEngine('localStorage');
+    reportStorageFailure('IndexedDB Migration', notice, { quotaExceeded: false });
+    const fallback = loadWorkspaceData();
+    if (fallback.ok) {
+      return {
+        ...fallback,
+        storageEngine: 'localStorage',
+        migrationFailed: true,
+        migrationNotice: notice,
+      };
+    }
+    return fallback;
+  }
+
+  // Case 1: Legacy workspace exists in localStorage and IDB migration has not completed
+  if (
+    rawLegacy !== null &&
+    (!rawIdb.migration || rawIdb.migration.status !== 'completed' || !rawIdb.meta)
+  ) {
+    const startedAt = Date.now();
+    try {
+      if (!rawLegacy.trim()) {
+        throw new Error('Stored localStorage workspace payload is empty.');
+      }
+      const parsedJson = JSON.parse(rawLegacy) as unknown;
+      const validatedObj = validateRawWorkspaceShape(parsedJson);
+      const migrated = runWorkspaceMigrations(validatedObj);
+      const masterKey = getOrCreateSessionMasterKey();
+      const sealedForIdb = sealMigratedWorkspaceForIdb(migrated, masterKey);
+
+      await setMigrationStateInIdb({
+        id: 'migration_v1',
+        status: 'in_progress',
+        startedAt,
+        expectedCounts: {
+          notes: migrated.notes.length,
+          notebooks: migrated.notebooks.length,
+          tags: migrated.tags.length,
+          workspaces: migrated.workspaces?.length ?? 0,
+        },
+      });
+
+      if (opts?.__testInterruptAfterStage === 'in_progress') {
+        const interruptMsg =
+          'Migration to IndexedDB was interrupted cleanly; using existing localStorage data until next restart.';
+        setActiveStorageEngine('localStorage');
+        const fallback = loadWorkspaceData();
+        return fallback.ok
+          ? {
+              ...fallback,
+              storageEngine: 'localStorage',
+              migrationFailed: true,
+              migrationNotice: interruptMsg,
+            }
+          : fallback;
+      }
+
+      const writeRes = await writeWorkspaceToIdbAsync(sealedForIdb, {
+        forceAllNotes: true,
+        verifyFullContent: true,
+      });
+      if (!writeRes.ok) {
+        throw new Error(writeRes.error || 'IndexedDB migration write failed.');
+      }
+
+      if (opts?.__testForceVerificationMismatch) {
+        throw new Error(
+          'Simulated read-back verification mismatch during IndexedDB migration.'
+        );
+      }
+
+      // Independent verification from a fresh IDB read against unsealed counts & content
+      const readBack = await readWorkspaceRawFromIdb(db);
+      const expectedMeta = buildWorkspaceMetaRecord(sealedForIdb);
+      const integrity = verifyWorkspaceIntegrityParts(
+        expectedMeta,
+        sealedForIdb.notes,
+        readBack.meta,
+        readBack.notes
+      );
+      if (!integrity.ok) {
+        throw new Error(integrity.reason);
+      }
+
+      if (
+        readBack.notes.length !== migrated.notes.length ||
+        (readBack.meta?.notebooks.length ?? -1) !== migrated.notebooks.length ||
+        (readBack.meta?.tags.length ?? -1) !== migrated.tags.length
+      ) {
+        throw new Error(
+          'IndexedDB migration verification mismatch on note/notebook/tag counts.'
+        );
+      }
+
+      if (opts?.__testInterruptAfterStage === 'before_complete') {
+        const interruptMsg =
+          'Migration stopped before final switchover; localStorage data remained untouched.';
+        setActiveStorageEngine('localStorage');
+        const fallback = loadWorkspaceData();
+        return fallback.ok
+          ? {
+              ...fallback,
+              storageEngine: 'localStorage',
+              migrationFailed: true,
+              migrationNotice: interruptMsg,
+            }
+          : fallback;
+      }
+
+      await setMigrationStateInIdb({
+        id: 'migration_v1',
+        status: 'completed',
+        startedAt,
+        completedAt: Date.now(),
+        expectedCounts: {
+          notes: migrated.notes.length,
+          notebooks: migrated.notebooks.length,
+          tags: migrated.tags.length,
+          workspaces: migrated.workspaces?.length ?? 0,
+        },
+      });
+
+      setActiveStorageEngine('indexeddb');
+      const assembledReadBack = assembleWorkspaceFromIdbParts(
+        readBack.meta!,
+        readBack.notes
+      );
+      primeIdbCommittedCache(assembledReadBack);
+
+      const readBackMigrated = runWorkspaceMigrations(
+        assembledReadBack as unknown as Record<string, unknown>
+      );
+      const { workspace, unreadableNoteIds } =
+        unsealAndNormalizeMigratedWorkspace(
+          readBackMigrated,
+          masterKey,
+          assembledReadBack.notes
+        );
+
+      // Keep old localStorage until full read-back verification and switchover succeed
+      removeLegacyWorkspaceKeysAfterVerifiedMigration();
+
+      appLog.info(
+        'migration',
+        'IDB_MIGRATION_OK',
+        'Migrated workspace from localStorage to IndexedDB',
+        {
+          noteCount: workspace.notes.length,
+          notebookCount: workspace.notebooks.length,
+          tagCount: workspace.tags.length,
+        }
+      );
+
+      return {
+        ok: true,
+        data: workspace,
+        unreadableNoteIds,
+        storageEngine: 'indexeddb',
+        migrationNotice: `Moved ${workspace.notes.length} notes safely to IndexedDB.`,
+      };
+    } catch (err) {
+      const quotaExceeded = isQuotaExceededError(err);
+      const errMsg =
+        err instanceof Error ? err.message : 'IndexedDB migration failed.';
+      try {
+        await setMigrationStateInIdb({
+          id: 'migration_v1',
+          status: 'failed',
+          startedAt,
+          error: errMsg,
+        });
+      } catch {
+        // Ignore IDB failure-record errors
+      }
+      resetIdbCommittedCache();
+      setActiveStorageEngine('localStorage');
+      const notice = `Could not finish moving workspace to IndexedDB (${errMsg}). Keeping your existing localStorage store untouched.`;
+      reportStorageFailure('IndexedDB Migration', notice, { quotaExceeded });
+      appLog.error('migration', 'IDB_MIGRATION_FAIL', errMsg, {
+        quotaExceeded: quotaExceeded ? 1 : 0,
+      });
+
+      const fallback = loadWorkspaceData();
+      if (fallback.ok) {
+        return {
+          ...fallback,
+          storageEngine: 'localStorage',
+          migrationFailed: true,
+          migrationNotice: notice,
+        };
+      }
+      return fallback;
+    }
+  }
+
+  // Case 2: IndexedDB workspace exists (completed migration or initialized fresh)
+  if (rawIdb.meta && rawIdb.migration?.status === 'completed') {
+    const recoveredDelta = await applyPendingCloseDeltaToIdbIfPresent();
+    if (recoveredDelta) {
+      rawIdb = await readWorkspaceRawFromIdb(db);
+    }
+
+    const assembled = assembleWorkspaceFromIdbParts(rawIdb.meta!, rawIdb.notes);
+    try {
+      const validatedObj = validateRawWorkspaceShape(assembled);
+      const migrated = runWorkspaceMigrations(validatedObj);
+      const masterKey = getOrCreateSessionMasterKey();
+      const { workspace, unreadableNoteIds } =
+        unsealAndNormalizeMigratedWorkspace(
+          migrated,
+          masterKey,
+          assembled.notes
+        );
+
+      setActiveStorageEngine('indexeddb');
+      primeIdbCommittedCache(assembled);
+
+      // Clean up any leftover legacy copy if switchover died right before delete
+      if (rawLegacy !== null) {
+        removeLegacyWorkspaceKeysAfterVerifiedMigration();
+      }
+
+      appLog.info('storage', 'WORKSPACE_IDB_LOAD_OK', 'Workspace loaded from IndexedDB', {
+        noteCount: workspace.notes.length,
+        unreadableCount: unreadableNoteIds.length,
+        recoveredDelta: recoveredDelta ? 1 : 0,
+      });
+
+      return {
+        ok: true,
+        data: workspace,
+        unreadableNoteIds,
+        storageEngine: 'indexeddb',
+      };
+    } catch (err) {
+      const errMsg =
+        err instanceof Error
+          ? err.message
+          : 'IndexedDB workspace data could not be loaded.';
+      const rawJson = JSON.stringify(assembled);
+      const rec = await saveWorkspaceRecoveryIdb(rawJson, errMsg);
+      appLog.error('storage', 'WORKSPACE_IDB_LOAD_FAIL', errMsg, {
+        noteCount: assembled.notes.length,
+        recoverySaved: rec.recoveryKey ? 1 : 0,
+      });
+      return {
+        ok: false,
+        error: errMsg,
+        rawData: rawJson,
+        recoveryKey: rec.recoveryKey,
+        recoverySkippedDueToSpace: rec.quotaExceeded,
+        storageEngine: 'indexeddb',
+      };
+    }
+  }
+
+  // Case 3: Fresh install (both localStorage & IndexedDB are empty)
+  const initial = createInitialWorkspaceData();
+  try {
+    const masterKey = getOrCreateSessionMasterKey();
+    const { sealedPayload } = buildSealedWorkspacePayload(initial);
+    const writeRes = await writeWorkspaceToIdbAsync(sealedPayload, {
+      forceAllNotes: true,
+      verifyFullContent: true,
+    });
+    if (!writeRes.ok) {
+      throw new Error(writeRes.error || 'Failed to initialize IndexedDB workspace.');
+    }
+    await setMigrationStateInIdb({
+      id: 'migration_v1',
+      status: 'completed',
+      startedAt: Date.now(),
+      completedAt: Date.now(),
+      expectedCounts: {
+        notes: initial.notes.length,
+        notebooks: initial.notebooks.length,
+        tags: initial.tags.length,
+        workspaces: initial.workspaces?.length ?? 0,
+      },
+    });
+    setActiveStorageEngine('indexeddb');
+    primeIdbCommittedCache(sealedPayload);
+    // Also populate noteSaveCacheById for the unsealed initial notes
+    for (let i = 0; i < initial.notes.length; i++) {
+      const plain = initial.notes[i];
+      const sealed = sealedPayload.notes[i];
+      if (plain && sealed && plain.id === sealed.id) {
+        noteSaveCacheById.set(plain.id, {
+          plainRef: plain,
+          sealedRef: sealed,
+        });
+      }
+    }
+    void masterKey;
+    appLog.info('storage', 'WORKSPACE_IDB_INIT', 'Initialized new IndexedDB workspace', {
+      ok: 1,
+      noteCount: initial.notes.length,
+    });
+    return {
+      ok: true,
+      data: initial,
+      unreadableNoteIds: [],
+      initialSaveResult: writeRes,
+      storageEngine: 'indexeddb',
+    };
+  } catch (err) {
+    const errMsg =
+      err instanceof Error ? err.message : 'IndexedDB initialization failed.';
+    setActiveStorageEngine('localStorage');
+    const notice = `Could not initialize IndexedDB (${errMsg}). Using localStorage fallback.`;
+    reportStorageFailure('IndexedDB Migration', notice, {
+      quotaExceeded: isQuotaExceededError(err),
+    });
+    const fallbackSave = saveWorkspaceData(initial, {
+      storageKey: WORKSPACE_STORAGE_KEY,
+    });
+    return {
+      ok: true,
+      data: initial,
+      unreadableNoteIds: [],
+      initialSaveResult: fallbackSave,
+      storageEngine: 'localStorage',
+      migrationFailed: true,
+      migrationNotice: notice,
     };
   }
 }
@@ -951,7 +1448,43 @@ export function startFreshWorkspace(): {
   saveResult: StorageWriteResult;
 } {
   const initial = createInitialWorkspaceData();
-  const saveResult = saveWorkspaceData(initial);
+  const saveResult = saveWorkspaceData(initial, {
+    storageKey: WORKSPACE_STORAGE_KEY,
+  });
+  return { data: initial, saveResult };
+}
+
+export async function startFreshWorkspaceAsync(): Promise<{
+  data: JivanlekhWorkspaceData;
+  saveResult: StorageWriteResult;
+}> {
+  if (!isIndexedDbAvailable() || getActiveStorageEngine() !== 'indexeddb') {
+    return startFreshWorkspace();
+  }
+  const initial = createInitialWorkspaceData();
+  const saveResult = await saveWorkspaceDataAsync(initial, {
+    forceAllNotes: true,
+    verifyFullContent: true,
+  });
+  if (saveResult.ok) {
+    try {
+      await setMigrationStateInIdb({
+        id: 'migration_v1',
+        status: 'completed',
+        startedAt: Date.now(),
+        completedAt: Date.now(),
+        expectedCounts: {
+          notes: initial.notes.length,
+          notebooks: initial.notebooks.length,
+          tags: initial.tags.length,
+          workspaces: initial.workspaces?.length ?? 0,
+        },
+      });
+    } catch {
+      // Ignore secondary metadata error if primary workspace saved
+    }
+    removeLegacyWorkspaceKeysAfterVerifiedMigration();
+  }
   return { data: initial, saveResult };
 }
 
@@ -970,6 +1503,7 @@ export function resetWorkspaceSerializeCache(): void {
   noteSaveCacheById.clear();
   workspaceSerializeCount = 0;
   workspaceCacheHitCount = 0;
+  resetIdbCommittedCache();
 }
 
 export function getWorkspaceSerializeCacheStats(): {
@@ -1069,30 +1603,41 @@ function getOrSealCachedNote(
   return sealed;
 }
 
+function validateWorkspaceForSave(data: JivanlekhWorkspaceData): string | null {
+  if (
+    !data ||
+    typeof data !== 'object' ||
+    !Array.isArray(data.notes) ||
+    !Array.isArray(data.notebooks) ||
+    data.notes.some(
+      (n) =>
+        !n ||
+        typeof n !== 'object' ||
+        typeof n.id !== 'string' ||
+        !n.id ||
+        typeof n.content !== 'string' ||
+        typeof n.title !== 'string'
+    )
+  ) {
+    return 'Refused to overwrite workspace with invalid or corrupted note data.';
+  }
+  return null;
+}
+
 export function saveWorkspaceData(
   data: JivanlekhWorkspaceData,
-  opts?: { storageKey?: string; stringifyNote?: (note: NoteItem) => string }
+  opts?: {
+    storageKey?: string;
+    stringifyNote?: (note: NoteItem) => string;
+    spoolForClose?: boolean;
+    onAsyncResult?: (res: StorageWriteResult) => void;
+  }
 ): StorageWriteResult {
   const storageKey = opts?.storageKey ?? WORKSPACE_STORAGE_KEY;
   return measure('save:total', () => {
     try {
-      if (
-        !data ||
-        typeof data !== 'object' ||
-        !Array.isArray(data.notes) ||
-        !Array.isArray(data.notebooks) ||
-        data.notes.some(
-          (n) =>
-            !n ||
-            typeof n !== 'object' ||
-            typeof n.id !== 'string' ||
-            !n.id ||
-            typeof n.content !== 'string' ||
-            typeof n.title !== 'string'
-        )
-      ) {
-        const invalidMsg =
-          'Refused to overwrite workspace with invalid or corrupted note data.';
+      const invalidMsg = validateWorkspaceForSave(data);
+      if (invalidMsg) {
         appLog.error('storage', 'WORKSPACE_SAVE_INVALID', invalidMsg);
         reportStorageFailure('workspace', invalidMsg, { quotaExceeded: false });
         return {
@@ -1102,24 +1647,31 @@ export function saveWorkspaceData(
           bytesWritten: 0,
         };
       }
+
       beginPerfContext('autosave-serialize', 'serialize', 1500);
-      const storageReady = offloadLargeAttachmentsForStorage(data);
-      const liveIds = new Set<string>();
-      const sealedPayload: JivanlekhWorkspaceData = measure('save:seal', () => {
-        const masterKey = getOrCreateSessionMasterKey();
-        return {
-          ...storageReady,
-          schemaVersion: CURRENT_WORKSPACE_SCHEMA_VERSION,
-          notes: storageReady.notes.map((n) =>
-            getOrSealCachedNote(n, masterKey, liveIds)
-          ),
-        };
-      });
-      for (const cachedId of noteSaveCacheById.keys()) {
-        if (!liveIds.has(cachedId)) {
-          noteSaveCacheById.delete(cachedId);
+      const { sealedPayload } = buildSealedWorkspacePayload(data);
+
+      // Route to IndexedDB when active and no explicit localStorage override key was requested
+      if (
+        !opts?.storageKey &&
+        isIndexedDbAvailable() &&
+        getActiveStorageEngine() === 'indexeddb'
+      ) {
+        beginPerfContext('autosave-write', 'storage', 1500);
+        const res = startWorkspaceIdbSaveFromSyncFlush(sealedPayload, {
+          spoolForClose: opts?.spoolForClose,
+          onResult: opts?.onAsyncResult,
+        });
+        if (res.ok) {
+          appLog.debug('storage', 'WORKSPACE_SAVE_IDB_KICKOFF', 'Workspace saved to IndexedDB', {
+            bytesWritten: res.bytesWritten,
+            noteCount: data.notes.length,
+          });
+          clearStorageFailure('Device encryption key');
         }
+        return res;
       }
+
       const serialized = measure('save:stringify', () =>
         serializeSealedWorkspacePayload(sealedPayload, {
           stringifyNote: opts?.stringifyNote,
@@ -1174,6 +1726,60 @@ export function saveWorkspaceData(
       };
     }
   });
+}
+
+export async function saveWorkspaceDataAsync(
+  data: JivanlekhWorkspaceData,
+  opts?: {
+    storageKey?: string;
+    forceAllNotes?: boolean;
+    verifyFullContent?: boolean;
+  }
+): Promise<StorageWriteResult> {
+  if (
+    opts?.storageKey ||
+    !isIndexedDbAvailable() ||
+    getActiveStorageEngine() !== 'indexeddb'
+  ) {
+    return saveWorkspaceData(data, { storageKey: opts?.storageKey });
+  }
+
+  try {
+    const invalidMsg = validateWorkspaceForSave(data);
+    if (invalidMsg) {
+      appLog.error('storage', 'WORKSPACE_SAVE_INVALID', invalidMsg);
+      reportStorageFailure('workspace', invalidMsg, { quotaExceeded: false });
+      return {
+        ok: false,
+        error: invalidMsg,
+        quotaExceeded: false,
+        bytesWritten: 0,
+      };
+    }
+
+    const { sealedPayload } = buildSealedWorkspacePayload(data);
+    const res = await writeWorkspaceToIdbAsync(sealedPayload, {
+      forceAllNotes: opts?.forceAllNotes,
+      verifyFullContent: opts?.verifyFullContent,
+    });
+    if (res.ok) {
+      clearStorageFailure('Device encryption key');
+    }
+    return res;
+  } catch (err) {
+    const quotaExceeded = isQuotaExceededError(err);
+    const error =
+      err instanceof Error
+        ? err.message
+        : 'Failed to encrypt or save workspace data.';
+    reportStorageFailure('workspace', error, { quotaExceeded });
+    return {
+      ok: false,
+      quotaExceeded,
+      error,
+      bytesWritten: 0,
+    };
+  }
 }
 
 export const DEFAULT_SYNC_RULES: SyncRulesConfig = {

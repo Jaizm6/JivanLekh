@@ -110,6 +110,12 @@ import {
   STORAGE_WARNING_THRESHOLD_PERCENT,
   measureLocalStorageUsage,
 } from '../lib/storage';
+import {
+  getActiveStorageEngine,
+  measureIdbAndBrowserStorageUsage,
+  requestPersistentStorage,
+  type StorageUsageReport,
+} from '../lib/workspaceIdb';
 import { hashAppLockPin, normalizeBackupPassword } from '../lib/cryptoBackup';
 import {
   APP_LICENSE,
@@ -656,6 +662,25 @@ export function SettingsView({
     () => measureLocalStorageUsage(),
     [workspace, syncRules, backupRules, providers, activeSection]
   );
+
+  const [idbStorageReport, setIdbStorageReport] = useState<StorageUsageReport | null>(
+    null
+  );
+  const [requestingPersistence, setRequestingPersistence] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    void measureIdbAndBrowserStorageUsage(localStorageUsage.usedBytes).then(
+      (report) => {
+        if (active) {
+          setIdbStorageReport(report);
+        }
+      }
+    );
+    return () => {
+      active = false;
+    };
+  }, [localStorageUsage.usedBytes, workspace, activeSection]);
 
   const settingsRows: SettingsRowDef[] = useMemo(
     () => [
@@ -2646,53 +2671,137 @@ export function SettingsView({
                           ))}
                         </div>
 
-                        <div className="pt-3 border-t border-[var(--jl-outline-variant)] space-y-2">
-                          <div className="flex items-baseline justify-between gap-2">
-                            <div>
-                              <p className="text-[12.5px] font-semibold text-[var(--jl-heading)]">
-                                Browser Storage Quota (~5 MB Limit)
-                              </p>
-                              <p className="text-[11px] text-[var(--jl-muted)]">
-                                Actual saved browser storage across workspace &amp; local keys
-                              </p>
-                            </div>
-                            <span
-                              style={{
-                                color:
-                                  localStorageUsage.percentUsed >= 90
-                                    ? 'var(--jl-danger)'
-                                    : localStorageUsage.isWarning
-                                      ? 'var(--jl-warning)'
-                                      : 'var(--jl-success)',
-                              }}
-                              className="text-xs font-bold tabular-nums shrink-0"
-                            >
-                              {vaultStorageBreakdown.formatBytes(
-                                localStorageUsage.usedBytes
-                              )}{' '}
-                              /{' '}
-                              {vaultStorageBreakdown.formatBytes(
-                                localStorageUsage.limitBytes
-                              )}{' '}
-                              ({localStorageUsage.percentUsed}%)
-                            </span>
-                          </div>
+                        <div className="pt-3 border-t border-[var(--jl-outline-variant)] space-y-2.5">
+                          {(() => {
+                            const activeEngine =
+                              idbStorageReport?.engine ?? getActiveStorageEngine();
+                            const isIdb = activeEngine === 'indexeddb';
+                            const spaceUsedBytes =
+                              idbStorageReport?.totalSpaceUsedBytes ??
+                              localStorageUsage.usedBytes;
+                            const quotaBytes = isIdb
+                              ? idbStorageReport?.browserQuotaBytes ?? null
+                              : localStorageUsage.limitBytes;
+                            const pctUsed =
+                              quotaBytes && quotaBytes > 0
+                                ? Math.min(
+                                    100,
+                                    Math.round((spaceUsedBytes / quotaBytes) * 100)
+                                  )
+                                : isIdb
+                                  ? 0
+                                  : localStorageUsage.percentUsed;
+                            const persistentState =
+                              idbStorageReport?.persistentState ?? 'unsupported';
+                            const persistentLabel =
+                              persistentState === 'granted'
+                                ? 'Granted'
+                                : persistentState === 'not-granted'
+                                  ? 'Not granted'
+                                  : 'Unsupported';
 
-                          <div className="h-2.5 w-full rounded-full bg-[var(--jl-surface-container)] overflow-hidden p-0.5">
-                            <div
-                              style={{
-                                transform: `scaleX(${Math.max(0.02, Math.min(1, localStorageUsage.percentUsed / 100))})`,
-                                transformOrigin: 'left center',
-                                backgroundColor:
-                                  localStorageUsage.percentUsed >= 90
-                                    ? 'var(--jl-danger)'
-                                    : localStorageUsage.isWarning
-                                      ? 'var(--jl-warning)'
-                                      : 'var(--jl-success)',
-                              }}
-                              className="h-full rounded-full jl-progress-fill"
-                            />
-                          </div>
+                            return (
+                              <>
+                                <div className="flex items-baseline justify-between gap-2">
+                                  <div>
+                                    <p className="text-[12.5px] font-semibold text-[var(--jl-heading)]">
+                                      {isIdb
+                                        ? 'IndexedDB Device Storage'
+                                        : 'Browser Storage Quota (~5 MB Limit)'}
+                                    </p>
+                                    <p className="text-[11px] text-[var(--jl-muted)]">
+                                      {isIdb && idbStorageReport
+                                        ? `IndexedDB: ${vaultStorageBreakdown.formatBytes(idbStorageReport.idbTotalBytes)} · localStorage: ${vaultStorageBreakdown.formatBytes(idbStorageReport.localStorageUsedBytes)}`
+                                        : 'Actual saved browser storage across workspace & local keys'}
+                                    </p>
+                                  </div>
+                                  <span
+                                    data-testid="storage-space-used"
+                                    style={{
+                                      color:
+                                        pctUsed >= 90
+                                          ? 'var(--jl-danger)'
+                                          : pctUsed >= STORAGE_WARNING_THRESHOLD_PERCENT
+                                            ? 'var(--jl-warning)'
+                                            : 'var(--jl-success)',
+                                    }}
+                                    className="text-xs font-bold tabular-nums shrink-0"
+                                  >
+                                    {vaultStorageBreakdown.formatBytes(spaceUsedBytes)}
+                                    {quotaBytes
+                                      ? ` / ${vaultStorageBreakdown.formatBytes(quotaBytes)} (${pctUsed}%)`
+                                      : ' used'}
+                                  </span>
+                                </div>
+
+                                <div className="h-2.5 w-full rounded-full bg-[var(--jl-surface-container)] overflow-hidden p-0.5">
+                                  <div
+                                    style={{
+                                      transform: `scaleX(${Math.max(0.02, Math.min(1, pctUsed / 100))})`,
+                                      transformOrigin: 'left center',
+                                      backgroundColor:
+                                        pctUsed >= 90
+                                          ? 'var(--jl-danger)'
+                                          : pctUsed >= STORAGE_WARNING_THRESHOLD_PERCENT
+                                            ? 'var(--jl-warning)'
+                                            : 'var(--jl-success)',
+                                    }}
+                                    className="h-full rounded-full jl-progress-fill"
+                                  />
+                                </div>
+
+                                <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                                  <div className="min-w-0">
+                                    <p className="text-[12px] font-medium text-[var(--jl-heading)]">
+                                      Persistent storage
+                                    </p>
+                                    <p className="text-[11px] text-[var(--jl-muted)]">
+                                      Browser protection against automatic storage eviction
+                                    </p>
+                                  </div>
+                                  <div className="flex items-center gap-2 shrink-0">
+                                    <span
+                                      data-testid="persistent-storage-status"
+                                      className="text-xs font-semibold tabular-nums"
+                                      style={{
+                                        color:
+                                          persistentState === 'granted'
+                                            ? 'var(--jl-success)'
+                                            : persistentState === 'not-granted'
+                                              ? 'var(--jl-warning)'
+                                              : 'var(--jl-muted)',
+                                      }}
+                                    >
+                                      {persistentLabel}
+                                    </span>
+                                    {persistentState === 'not-granted' && (
+                                      <button
+                                        type="button"
+                                        data-testid="request-persistent-storage-btn"
+                                        disabled={requestingPersistence}
+                                        onClick={async () => {
+                                          setRequestingPersistence(true);
+                                          try {
+                                            await requestPersistentStorage();
+                                            const refreshed =
+                                              await measureIdbAndBrowserStorageUsage(
+                                                localStorageUsage.usedBytes
+                                              );
+                                            setIdbStorageReport(refreshed);
+                                          } finally {
+                                            setRequestingPersistence(false);
+                                          }
+                                        }}
+                                        className="h-8 px-3 rounded-full border border-slate-300 dark:border-slate-600 text-xs font-semibold text-[var(--jl-heading)] hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-50"
+                                      >
+                                        {requestingPersistence ? 'Checking...' : 'Allow'}
+                                      </button>
+                                    )}
+                                  </div>
+                                </div>
+                              </>
+                            );
+                          })()}
                         </div>
 
                         <div className="pt-3 border-t border-[var(--jl-outline-variant)] space-y-2.5">

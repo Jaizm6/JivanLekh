@@ -12,7 +12,7 @@ import {
   unsealNoteFromStorage,
 } from './cryptoXChaCha';
 import { getSnapshotStore, type SnapshotStore } from './snapshotStore';
-import { measureLocalStorageUsage } from './storage';
+import { getActiveStorageEngine, measureLocalStorageUsage } from './storage';
 import { writeLocalStorageVerified } from './storageErrors';
 import { createWorkspaceAutosaveController } from './workspaceAutosave';
 import { formatDateTime } from './dateFormat';
@@ -387,24 +387,30 @@ export async function runSelfTest(
       'quota_estimate',
       'Storage quota estimate',
       async () => {
+        const activeEngine = getActiveStorageEngine();
         const localUsage = measureLocalStorageUsage();
         const limitPct = overrides.storageQuotaPercentLimit ?? 98;
-        if (localUsage.percentUsed >= limitPct) {
-          throw new Error(`Local storage nearly full (${localUsage.percentUsed}%)`);
-        }
         let idbDetail = '';
+        let idbPct: number | null = null;
         if (typeof navigator !== 'undefined' && navigator.storage?.estimate) {
           try {
             const est = await navigator.storage.estimate();
             if (typeof est.quota === 'number' && est.quota > 0 && typeof est.usage === 'number') {
-              const pct = Math.round((est.usage / est.quota) * 100);
-              idbDetail = `, IndexedDB ${pct}%`;
+              idbPct = Math.round((est.usage / est.quota) * 100);
+              idbDetail = `, IndexedDB ${idbPct}%`;
             }
           } catch {
             // Ignore restricted StorageManager estimate
           }
         }
-        return `Local storage ${localUsage.percentUsed}% used${idbDetail}`;
+        if (activeEngine === 'indexeddb' && idbPct !== null) {
+          if (idbPct >= limitPct) {
+            throw new Error(`IndexedDB storage nearly full (${idbPct}%)`);
+          }
+        } else if (localUsage.percentUsed >= limitPct) {
+          throw new Error(`Local storage nearly full (${localUsage.percentUsed}%)`);
+        }
+        return `Engine: ${activeEngine === 'indexeddb' ? 'IndexedDB' : 'localStorage'}, localStorage ${localUsage.percentUsed}%${idbDetail}`;
       },
       forceFail
     )
