@@ -39,6 +39,7 @@ portable:
   artifactName: "JivanLekh-Windows-Portable-${version}.${ext}"
 
 linux:
+  maintainer: Jaizm6 <jaiprakashog@gmail.com>
   icon: public/assets/aistudio/JivanLekh-Orange-Cream_27525b69.png
   category: Office
   synopsis: Local-first cross-platform note-taking workspace with note locks and optional encrypted sync

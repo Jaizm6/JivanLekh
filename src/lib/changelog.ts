@@ -9,6 +9,27 @@ export interface ChangelogRelease {
 
 export const CHANGELOG_RELEASES: ChangelogRelease[] = [
   {
+    version: '3.4.13',
+    date: '29-12-2026',
+    sections: [
+      {
+        heading: 'Storage & Stability',
+        items: [
+          'Moved workspace storage from localStorage to IndexedDB with verified automatic migration, fallback protection, close/background save safety, and persistent storage status in Settings.',
+          'Fixed drawing preview sync across all six drawing block types and Zen mode, plus newer-note overwrite protection during backup restore.',
+        ],
+      },
+      {
+        heading: 'Build & Release Fixes',
+        items: [
+          'Fixed Windows CI missing native bindings (npm optional dependency bug) after npm ci.',
+          'Added package description, author email, and Linux .deb maintainer metadata for electron-builder.',
+          'Bumped version to 3.4.13 and added the DD-MM-YYYY release date to GitHub Release notes.',
+        ],
+      },
+    ],
+  },
+  {
     version: '3.4.12',
     date: '25-12-2026',
     sections: [

@@ -2,6 +2,17 @@
 
 All notable changes to **JivanLekh-Next** are documented in this file.
 
+## [3.4.13] - 29-12-2026
+
+### Storage & Stability
+- Moved workspace storage (`notes`, `notebooks`, `tags`, `settings`) from `localStorage` to **IndexedDB** with automatic verified migration, fallback protection, interrupted-migration recovery, close/background save safety, and persistent storage status/usage display in Settings.
+- Fixed drawing preview sync after erasing or editing across all six drawing block types and Zen mode, added newer-note restore overwrite protection, and verified full backup/restore and import flows.
+
+### Build & Release Fixes
+- Fixed Windows CI startup crash (`Cannot find native binding` / `npm/cli#4828`) by installing missing platform optional native bindings (`rolldown`, `esbuild`, `@tailwindcss/oxide`, `lightningcss`) at pinned versions after `npm ci`.
+- Added `description`, `author` email, and Linux `maintainer` metadata required by `electron-builder` for `.deb` packaging.
+- Bumped version to `3.4.13` (`29-12-2026`) so GitHub Releases publishes a fresh dated release instead of overwriting `v3.4.12`, and included the `DD-MM-YYYY` release date in generated release notes.
+
 ## [3.4.12] - 25-12-2026
 
 ### Automatic Native Builds & Direct Releases

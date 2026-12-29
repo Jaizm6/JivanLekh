@@ -379,3 +379,12 @@
   - Forbidden-token grep (`console.log`, `TODO`, `backdrop-blur`, `window.alert`, `window.open`) on touched files: 0 matches.
 - **NOT VERIFIED**: Real browser/Android WebView IndexedDB persistence across OS force-stop/background kill, browser-specific `navigator.storage.persist()` grant prompts, actual disk-full `QuotaExceededError` behavior outside mocks, and live cloud sync round-trips with IndexedDB-backed data.
 - **Files touched**: `src/lib/workspaceIdb.ts` (new), `src/lib/workspaceAutosave.ts`, `src/lib/storage.ts`, `src/lib/selfTest.ts`, `src/App.tsx`, `src/components/SettingsView.tsx`, `src/lib/__tests__/stable2.test.tsx` (new), `docs/BUILD_LOG.md`.
+
+
+## 29-12-2026 — CI & Release Fix (v3.4.13)
+- **What changed**:
+  1. **Windows CI `npm ci` native binding fix (`.github/workflows/build-native-apps.yml`)**: After `npm ci` in `build-desktop`, detects missing platform-specific optional native bindings (`rolldown`, `esbuild`, `@tailwindcss/oxide`, `lightningcss`) caused by npm/cli#4828 in Linux-generated `package-lock.json` and installs exact pinned versions with `--no-save --no-package-lock`.
+  2. **Linux `.deb` packaging fix (`package.json`, `electron-builder.yml`)**: Added `description`, `author` (`Jaizm6` / `jaiprakashog@gmail.com`), and `linux.maintainer` so `electron-builder` FpmTarget builds `.deb` packages cleanly.
+  3. **Release version & date bump (`package.json`, `CHANGELOG.md`, `src/lib/changelog.ts`, `.github/workflows/build-native-apps.yml`)**: Bumped version `3.4.12` -> `3.4.13` (`29-12-2026`) so GitHub Releases creates a new dated release instead of updating the old `v3.4.12` (`25-12-2026`) release, and included `**Release Date**: DD-MM-YYYY` in generated release notes.
+  4. **Regression tests (`src/lib/__tests__/releasePipeline.test.ts`)**: Added assertions for `description`, `author.email`, `linux.maintainer`, missing-binding recovery, and `RELEASE_DATE`.
+- **Files touched**: `package.json`, `electron-builder.yml`, `.github/workflows/build-native-apps.yml`, `CHANGELOG.md`, `src/lib/changelog.ts`, `src/lib/__tests__/releasePipeline.test.ts`, `docs/BUILD_LOG.md`.

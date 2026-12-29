@@ -159,4 +159,21 @@ describe('Part 3: Release pipeline hardening & static security checks', () => {
     expect(settingsSrc).toContain('automatic app backup, if enabled in your phone settings, may copy this app');
     expect(settingsSrc).toContain('including the device key, to your Google account backup.');
   });
+
+  it('package metadata, Linux deb maintainer, Windows optional bindings recovery, and release date are configured', () => {
+    const pkg = JSON.parse(readRoot('package.json')) as {
+      description?: string;
+      author?: { name?: string; email?: string };
+    };
+    expect(pkg.description && pkg.description.trim().length > 0).toBe(true);
+    expect(pkg.author?.email && pkg.author.email.includes('@')).toBe(true);
+
+    const eb = readRoot('electron-builder.yml');
+    expect(eb).toMatch(/maintainer:\s*.+<[^>]+@[^>]+>/);
+
+    const wf = readRoot('.github/workflows/build-native-apps.yml');
+    expect(wf).toContain('const parents = ["rolldown", "esbuild", "@tailwindcss/oxide", "lightningcss"]');
+    expect(wf).toContain('RELEASE_DATE=$(date -u +%d-%m-%Y)');
+    expect(wf).toContain('- **Release Date**: ${releaseDate}');
+  });
 });

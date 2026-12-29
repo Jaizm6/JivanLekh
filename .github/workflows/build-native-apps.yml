@@ -319,6 +319,35 @@ jobs:
           CAP_ANDROID_CLIENT_ID: ${{ secrets.VITE_GOOGLE_ANDROID_CLIENT_ID || vars.VITE_GOOGLE_ANDROID_CLIENT_ID || '' }}
         run: |
           npm ci
+          node -e '
+            const fs = require("fs");
+            const path = require("path");
+            const { execFileSync } = require("child_process");
+            const target = process.platform + "-" + process.arch;
+            const parents = ["rolldown", "esbuild", "@tailwindcss/oxide", "lightningcss"];
+            const missing = [];
+            for (const parent of parents) {
+              const pkgPath = path.join("node_modules", parent, "package.json");
+              if (!fs.existsSync(pkgPath)) continue;
+              const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf8"));
+              const opt = pkg.optionalDependencies || {};
+              for (const [dep, ver] of Object.entries(opt)) {
+                if (!dep.includes(target)) continue;
+                if (process.platform === "linux" && dep.endsWith("-musl")) continue;
+                const depDir = path.join("node_modules", ...dep.split("/"));
+                if (!fs.existsSync(depDir)) {
+                  missing.push(`${dep}@${ver}`);
+                }
+              }
+            }
+            if (missing.length > 0) {
+              console.log("Installing missing platform optional deps:", missing.join(", "));
+              execFileSync("npm", ["install", "--no-save", "--no-package-lock", "--no-audit", "--no-fund", ...missing], {
+                stdio: "inherit",
+                shell: process.platform === "win32",
+              });
+            }
+          '
           export VITE_GOOGLE_WEB_CLIENT_ID="${CAP_WEB_CLIENT_ID:-$(node -p "require('./capacitor.config.json').plugins?.GoogleAuth?.serverClientId || ''")}"
           export VITE_GOOGLE_ANDROID_CLIENT_ID="${CAP_ANDROID_CLIENT_ID:-$(node -p "require('./capacitor.config.json').plugins?.GoogleAuth?.androidClientId || ''")}"
           npm test
@@ -399,13 +428,16 @@ jobs:
             TAG_NAME="v${APP_VERSION}"
           fi
           REL_TITLE="JivanLekh ${TAG_NAME}"
+          RELEASE_DATE=$(date -u +%d-%m-%Y)
           echo "app_version=${APP_VERSION}" >> "$GITHUB_OUTPUT"
           echo "tag_name=${TAG_NAME}" >> "$GITHUB_OUTPUT"
           echo "release_title=${REL_TITLE}" >> "$GITHUB_OUTPUT"
+          echo "release_date=${RELEASE_DATE}" >> "$GITHUB_OUTPUT"
 
           node -e '
             const fs = require("fs");
             const ver = process.argv[1];
+            const releaseDate = process.argv[2];
             let notes = "";
             if (fs.existsSync("CHANGELOG.md")) {
               const md = fs.readFileSync("CHANGELOG.md", "utf8");
@@ -417,6 +449,7 @@ jobs:
             const body = [
               `### JivanLekh v${ver} — Android, Windows & Linux Release`,
               "",
+              `- **Release Date**: ${releaseDate}`,
               "- **Android**: `JivanLekh-Android-Universal-v" + ver + ".apk` (signed direct install) / `JivanLekh-Android-Bundle-v" + ver + ".aab` (signed bundle)",
               "- **Windows**: `JivanLekh-Windows-Setup-" + ver + ".exe` (installer) / `JivanLekh-Windows-Portable-" + ver + ".exe` (portable)",
               "- **Linux**: `JivanLekh-Linux-" + ver + "-x86_64.AppImage` / `JivanLekh-Linux-" + ver + "-amd64.deb`",
@@ -424,7 +457,7 @@ jobs:
               ...(notes ? ["### Changelog", "", notes] : []),
             ].join("\n");
             fs.writeFileSync("release-body.md", body, "utf8");
-          ' "$APP_VERSION"
+          ' "$APP_VERSION" "$RELEASE_DATE"
 
       - name: Publish Installable Files to GitHub Releases
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2

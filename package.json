@@ -2,7 +2,12 @@
   "name": "jivanlekh-next",
   "private": true,
   "license": "MIT",
-  "version": "3.4.12",
+  "version": "3.4.13",
+  "description": "Local-first cross-platform note-taking workspace with note locks and optional encrypted sync",
+  "author": {
+    "name": "Jaizm6",
+    "email": "jaiprakashog@gmail.com"
+  },
   "type": "module",
   "main": "electron/main.cjs",
   "scripts": {
