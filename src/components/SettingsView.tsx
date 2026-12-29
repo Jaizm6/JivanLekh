@@ -82,7 +82,7 @@ import {
   BackupImportError,
   exportNotesAsMarkdownBundleFile,
   exportWorkspaceAsEncryptedFile,
-  exportWorkspaceAsJsonFile,
+  exportWorkspaceAsJsonFileFull,
   exportWorkspaceAsMarkdownZipFile,
   exportWorkspaceAsMdzFile,
   formatBackupPreviewCounts,
@@ -909,9 +909,35 @@ export function SettingsView({
         ? activePalette
         : BUILT_IN_DARK_THEMES[1];
 
+  const newerLocalNotesCount = useMemo(() => {
+    if (!pendingBackupPreview) return 0;
+    const incomingById = new Map(
+      (pendingBackupPreview.workspace.notes || []).map((n) => [n.id, n])
+    );
+    const backupCreatedMs = pendingBackupPreview.createdAt
+      ? Date.parse(pendingBackupPreview.createdAt)
+      : NaN;
+    let count = 0;
+    for (const localNote of workspace.notes) {
+      if (localNote.deletedAt) continue;
+      const localTs = Date.parse(localNote.updatedAt || '');
+      if (!Number.isFinite(localTs)) continue;
+      const incoming = incomingById.get(localNote.id);
+      if (incoming) {
+        const incomingTs = Date.parse(incoming.updatedAt || '');
+        if (!Number.isFinite(incomingTs) || localTs > incomingTs) {
+          count += 1;
+        }
+      } else if (Number.isFinite(backupCreatedMs) && localTs > backupCreatedMs) {
+        count += 1;
+      }
+    }
+    return count;
+  }, [pendingBackupPreview, workspace.notes]);
+
   const handleExportAllJson = () => {
     onFlushWorkspaceSave?.();
-    exportWorkspaceAsJsonFile(workspace);
+    void exportWorkspaceAsJsonFileFull(workspace);
   };
 
   const handleExportEncryptedBackup = async () => {
@@ -2477,7 +2503,10 @@ export function SettingsView({
                     localStorageUsage.percentUsed >= 90 ? 'red' : 'amber',
                   message: `Storage is ${localStorageUsage.percentUsed}% full (warning at ${STORAGE_WARNING_THRESHOLD_PERCENT}%). Export a backup or free up space to prevent save failures.`,
                   actionLabel: 'Export now',
-                  onAction: () => exportWorkspaceAsJsonFile(workspace),
+                  onAction: () => {
+                    onFlushWorkspaceSave?.();
+                    void exportWorkspaceAsJsonFileFull(workspace);
+                  },
                 });
               }
 
@@ -2927,6 +2956,7 @@ export function SettingsView({
                       <WorkspaceBackupPreviewCard
                         preview={pendingBackupPreview}
                         pendingEncrypted={pendingEncryptedBackup}
+                        newerLocalNotesCount={newerLocalNotesCount}
                         onUnlockEncrypted={async (pw) => {
                           if (!pendingEncryptedBackup) return;
                           await inspectBackupPayload(

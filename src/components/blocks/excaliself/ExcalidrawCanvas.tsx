@@ -125,6 +125,7 @@ import {
   createNetworkDeviceElement,
   createNetworkLabStarterElements,
   exportToOfficialExcalidrawJson,
+  hasVisibleExcaliContent,
   importOfficialExcalidrawJson,
   makeExcaliId,
   makeSeed,
@@ -1508,12 +1509,31 @@ export function ExcalidrawCanvas({
   }, []);
 
   const exitFullscreen = useCallback(() => {
-    // Save a lightweight cached WebP preview thumbnail (stored via attachmentStore) so inline note view opens fast
+    // Save or clear cached WebP preview thumbnail so inline note view always reflects latest edit immediately
     try {
-      const srcCanvas = elementsBufferCanvasRef.current || canvasRef.current;
+      renderCanvasRef.current?.();
       const curScene = sceneRef.current;
-      if (srcCanvas && curScene.elements.length > 0) {
-        const previewDataUrl = buildCanvasPreviewDataUrl(srcCanvas);
+      const hasVisible = hasVisibleExcaliContent(curScene);
+      if (!hasVisible) {
+        if (curScene.previewAttachmentId) {
+          void deleteAttachmentData(curScene.previewAttachmentId);
+        }
+        if (
+          curScene.previewAttachmentId !== undefined ||
+          curScene.previewDataUrl !== undefined
+        ) {
+          const clearedScene: ExcaliScene = {
+            ...curScene,
+            previewAttachmentId: undefined,
+            previewDataUrl: undefined,
+            previewUpdatedAt: Date.now(),
+          };
+          sceneRef.current = clearedScene;
+          onChangeSceneRef.current(clearedScene);
+        }
+      } else {
+        const srcCanvas = elementsBufferCanvasRef.current || canvasRef.current;
+        const previewDataUrl = srcCanvas ? buildCanvasPreviewDataUrl(srcCanvas) : null;
         if (previewDataUrl) {
           const prevAttId =
             curScene.previewAttachmentId || `att_preview_${makeExcaliId()}`;
@@ -1522,18 +1542,38 @@ export function ExcalidrawCanvas({
             onSaveAttachment({
               id: prevAttId,
               filename: `drawing-preview-${prevAttId}.webp`,
-              mimeType: previewDataUrl.startsWith('data:image/webp') ? 'image/webp' : 'image/png',
+              mimeType: previewDataUrl.startsWith('data:image/webp')
+                ? 'image/webp'
+                : 'image/png',
               size: Math.floor((previewDataUrl.length * 3) / 4),
               dataUrl: previewDataUrl,
             });
           }
-          onChangeSceneRef.current({
+          const nextScene: ExcaliScene = {
             ...curScene,
             previewAttachmentId: prevAttId,
+            previewUpdatedAt: Date.now(),
             ...(previewDataUrl.length <= 12 * 1024 && !onSaveAttachment
               ? { previewDataUrl }
               : { previewDataUrl: undefined }),
-          });
+          };
+          sceneRef.current = nextScene;
+          onChangeSceneRef.current(nextScene);
+        } else if (
+          curScene.previewAttachmentId !== undefined ||
+          curScene.previewDataUrl !== undefined
+        ) {
+          if (curScene.previewAttachmentId) {
+            void deleteAttachmentData(curScene.previewAttachmentId);
+          }
+          const invalidatedScene: ExcaliScene = {
+            ...curScene,
+            previewAttachmentId: undefined,
+            previewDataUrl: undefined,
+            previewUpdatedAt: Date.now(),
+          };
+          sceneRef.current = invalidatedScene;
+          onChangeSceneRef.current(invalidatedScene);
         }
       }
     } catch {
@@ -1718,25 +1758,35 @@ export function ExcalidrawCanvas({
   const commitViewport = useCallback((nextVp: { x: number; y: number; zoom: number }) => {
     liveViewportRef.current = nextVp;
     panCacheMetaRef.current.valid = false;
-    onChangeSceneRef.current({ ...sceneRef.current, viewport: nextVp });
+    const nextScene = { ...sceneRef.current, viewport: nextVp };
+    sceneRef.current = nextScene;
+    onChangeSceneRef.current(nextScene);
   }, []);
 
   const handleUndo = useCallback(() => {
     if (past.length === 0 || effectiveReadOnly) return;
+    const cur = sceneRef.current;
     const prev = past[past.length - 1];
+    const redoSnap = snapshotFromScene(cur);
+    const restored = applySnapshotToScene(cur, prev);
     setPast((p) => p.slice(0, -1));
-    setFuture((f) => [snapshotFromScene(sceneRef.current), ...f.slice(0, 49)]);
-    onChangeSceneRef.current(applySnapshotToScene(sceneRef.current, prev));
+    setFuture((f) => [redoSnap, ...f.slice(0, 49)]);
+    sceneRef.current = restored;
+    onChangeSceneRef.current(restored);
     setSelectedIds([]);
     setHoldActionMenu(null);
   }, [past, effectiveReadOnly]);
 
   const handleRedo = useCallback(() => {
     if (future.length === 0 || effectiveReadOnly) return;
+    const cur = sceneRef.current;
     const next = future[0];
+    const undoSnap = snapshotFromScene(cur);
+    const restored = applySnapshotToScene(cur, next);
     setFuture((f) => f.slice(1));
-    setPast((p) => [...p.slice(-49), snapshotFromScene(sceneRef.current)]);
-    onChangeSceneRef.current(applySnapshotToScene(sceneRef.current, next));
+    setPast((p) => [...p.slice(-49), undoSnap]);
+    sceneRef.current = restored;
+    onChangeSceneRef.current(restored);
     setSelectedIds([]);
     setHoldActionMenu(null);
   }, [future, effectiveReadOnly]);
@@ -2385,10 +2435,14 @@ export function ExcalidrawCanvas({
     ctx.fillStyle = resolvedBgColor;
     ctx.fillRect(0, 0, width, height);
 
+    const curRenderScene = sceneRef.current;
+
     // Reference tracing background image (supports synced attachment ID or legacy inline URL)
     const resolvedBgImgSrc =
-      scene.viewBgImage ||
-      (scene.viewBgAttachmentId ? getCachedAttachmentData(scene.viewBgAttachmentId) : undefined);
+      curRenderScene.viewBgImage ||
+      (curRenderScene.viewBgAttachmentId
+        ? getCachedAttachmentData(curRenderScene.viewBgAttachmentId)
+        : undefined);
     if (resolvedBgImgSrc) {
       let bgImg = imageCacheRef.current.get(resolvedBgImgSrc);
       if (!bgImg) {
@@ -2399,7 +2453,7 @@ export function ExcalidrawCanvas({
       }
       if (bgImg.complete && bgImg.naturalWidth > 0) {
         ctx.save();
-        ctx.globalAlpha = scene.viewBgOpacity ?? 0.4;
+        ctx.globalAlpha = curRenderScene.viewBgOpacity ?? 0.4;
         const scale = Math.min(width / bgImg.width, height / bgImg.height);
         const dw = bgImg.width * scale;
         const dh = bgImg.height * scale;
@@ -2486,8 +2540,9 @@ export function ExcalidrawCanvas({
         );
       }
     }
+    const liveSceneElements = curRenderScene.elements;
     const allToRender =
-      liveDrafts.length > 0 ? [...scene.elements, ...liveDrafts] : scene.elements;
+      liveDrafts.length > 0 ? [...liveSceneElements, ...liveDrafts] : liveSceneElements;
     const visibleEls = allToRender.filter(
       (e) => !hiddenLayersSet.has(e.layerId ?? 2) && isOnActivePage(e)
     );
@@ -2565,18 +2620,18 @@ export function ExcalidrawCanvas({
           prevMeta.editingTextId === editingTextId &&
           prevMeta.croppingElementId === croppingElementId &&
           prevMeta.elements.length > 0 &&
-          scene.elements.length > prevMeta.elements.length &&
-          scene.elements.length <= prevMeta.elements.length + 8
+          liveSceneElements.length > prevMeta.elements.length &&
+          liveSceneElements.length <= prevMeta.elements.length + 8
         ) {
           let prefixMatch = true;
           for (let i = 0; i < prevMeta.elements.length; i++) {
-            if (scene.elements[i] !== prevMeta.elements[i]) {
+            if (liveSceneElements[i] !== prevMeta.elements[i]) {
               prefixMatch = false;
               break;
             }
           }
           if (prefixMatch) {
-            const tail = scene.elements.slice(prevMeta.elements.length);
+            const tail = liveSceneElements.slice(prevMeta.elements.length);
             const allTailSafeOnTop = tail.every(
               (el) =>
                 !hiddenLayersSet.has(el.layerId ?? 2) &&
@@ -2678,7 +2733,7 @@ export function ExcalidrawCanvas({
             if (rk > maxPresentRank) maxPresentRank = rk;
           }
           renderedBufMetaRef.current = {
-            elements: scene.elements,
+            elements: liveSceneElements,
             targetW,
             targetH,
             vpX,
@@ -3641,12 +3696,14 @@ export function ExcalidrawCanvas({
     if (effectiveReadOnly) {
       const topHit = frontToBackVisible.find((el) => hitTestElement(el, pt.x, pt.y));
       if (topHit?.brushKind === 'tape') {
-        onChangeSceneRef.current({
+        const nextScene = {
           ...sceneRef.current,
           elements: sceneRef.current.elements.map((el) =>
             el.id === topHit.id ? { ...el, tapeRevealed: !el.tapeRevealed } : el
           ),
-        });
+        };
+        sceneRef.current = nextScene;
+        onChangeSceneRef.current(nextScene);
         return;
       }
       if (topHit?.type === 'note_card' && topHit.noteId && onOpenWorkspaceNote) {
@@ -5059,7 +5116,9 @@ export function ExcalidrawCanvas({
           y: snapOffsetY !== 0 ? Math.round(targetY) : snapCoord(targetY),
         };
       });
-      onChangeSceneRef.current({ ...sceneRef.current, elements: syncBoundArrows(next) });
+      const nextScene = { ...sceneRef.current, elements: syncBoundArrows(next) };
+      sceneRef.current = nextScene;
+      onChangeSceneRef.current(nextScene);
       return;
     }
 
@@ -5142,7 +5201,9 @@ export function ExcalidrawCanvas({
           snapCoord
         );
       });
-      onChangeSceneRef.current({ ...sceneRef.current, elements: syncBoundArrows(next) });
+      const nextScene = { ...sceneRef.current, elements: syncBoundArrows(next) };
+      sceneRef.current = nextScene;
+      onChangeSceneRef.current(nextScene);
       return;
     }
 
@@ -5171,7 +5232,9 @@ export function ExcalidrawCanvas({
           angle: origAngle + deltaAngle,
         };
       });
-      onChangeSceneRef.current({ ...sceneRef.current, elements: syncBoundArrows(next) });
+      const nextScene = { ...sceneRef.current, elements: syncBoundArrows(next) };
+      sceneRef.current = nextScene;
+      onChangeSceneRef.current(nextScene);
       return;
     }
 
@@ -5464,10 +5527,11 @@ export function ExcalidrawCanvas({
 
     if (inter.mode === 'erase') {
       if (inter.erasedIds.size > 0) {
-        setPast((p) => [
-          ...p.slice(-49),
-          snapshotFromScene({ ...sceneRef.current, elements: inter.origElements }),
-        ]);
+        const prevSnap = snapshotFromScene({
+          ...sceneRef.current,
+          elements: inter.origElements,
+        });
+        setPast((p) => [...p.slice(-49), prevSnap]);
         setFuture([]);
       }
       renderCanvas();
@@ -5795,10 +5859,8 @@ export function ExcalidrawCanvas({
         const prevElements = sceneRef.current.elements.map(
           (el) => inter.origElements.get(el.id) ?? el
         );
-        setPast((p) => [
-          ...p.slice(-49),
-          snapshotFromScene({ ...sceneRef.current, elements: prevElements }),
-        ]);
+        const prevSnap = snapshotFromScene({ ...sceneRef.current, elements: prevElements });
+        setPast((p) => [...p.slice(-49), prevSnap]);
         setFuture([]);
       } else if (inter.origElements.size === 1) {
         const onlyEl = Array.from(inter.origElements.values())[0];
@@ -5819,10 +5881,8 @@ export function ExcalidrawCanvas({
       const prevElements = sceneRef.current.elements.map(
         (el) => inter.origElements.get(el.id) ?? el
       );
-      setPast((p) => [
-        ...p.slice(-49),
-        snapshotFromScene({ ...sceneRef.current, elements: prevElements }),
-      ]);
+      const prevSnap = snapshotFromScene({ ...sceneRef.current, elements: prevElements });
+      setPast((p) => [...p.slice(-49), prevSnap]);
       setFuture([]);
       renderCanvas();
       return;
@@ -5890,7 +5950,9 @@ export function ExcalidrawCanvas({
         const rawSnap = snapshotFromScene({ ...sceneRef.current, elements: rawList });
         setPast((p) => [...p.slice(-48), preSnap, rawSnap]);
         setFuture([]);
-        onChangeSceneRef.current({ ...sceneRef.current, elements: nextList });
+        const nextScene = { ...sceneRef.current, elements: nextList };
+        sceneRef.current = nextScene;
+        onChangeSceneRef.current(nextScene);
       } else {
         commitElements(nextList);
       }

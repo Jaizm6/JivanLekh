@@ -5,6 +5,7 @@ import { ExcalidrawCanvas } from './excaliself/ExcalidrawCanvas';
 import {
   createDefaultExcaliScene,
   extractWorkspaceBoards,
+  hasVisibleExcaliContent,
   makeExcaliId,
   makeSeed,
   sanitizeExcaliScene,
@@ -394,8 +395,14 @@ export function CanvasBlock({
     };
   }, [data.excaliScene, data.title, spatialFallbackElements]);
 
+  const hasVisibleContent = useMemo(
+    () => hasVisibleExcaliContent(activeScene),
+    [activeScene]
+  );
+
   const [editorOpened, setEditorOpened] = useState(defaultFullscreen);
   const [cachedPreviewUrl, setCachedPreviewUrl] = useState<string | undefined>(() => {
+    if (!hasVisibleContent) return undefined;
     if (activeScene.previewDataUrl) return activeScene.previewDataUrl;
     if (activeScene.previewAttachmentId) {
       return getCachedAttachmentData(activeScene.previewAttachmentId);
@@ -408,6 +415,10 @@ export function CanvasBlock({
   }, [defaultFullscreen]);
 
   useEffect(() => {
+    if (!hasVisibleContent) {
+      setCachedPreviewUrl(undefined);
+      return;
+    }
     if (activeScene.previewDataUrl) {
       setCachedPreviewUrl(activeScene.previewDataUrl);
       return;
@@ -422,10 +433,20 @@ export function CanvasBlock({
       setCachedPreviewUrl(sync);
       return;
     }
+    let cancelled = false;
+    setCachedPreviewUrl(undefined);
     subscribeAttachmentLoad(pid, (loaded) => {
-      setCachedPreviewUrl(loaded);
+      if (!cancelled) setCachedPreviewUrl(loaded);
     });
-  }, [activeScene.previewAttachmentId, activeScene.previewDataUrl]);
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    hasVisibleContent,
+    activeScene.previewAttachmentId,
+    activeScene.previewDataUrl,
+    activeScene.previewUpdatedAt,
+  ]);
 
   const handleSavePayload = (nextScene: ExcaliScene) =>
     onChangePayload(
@@ -441,7 +462,8 @@ export function CanvasBlock({
     );
 
   // Fast inline preview mode: render cached WebP thumbnail and mount full editor only when opened
-  const showFastPreview = !editorOpened && !defaultFullscreen && Boolean(cachedPreviewUrl);
+  const showFastPreview =
+    !editorOpened && !defaultFullscreen && hasVisibleContent && Boolean(cachedPreviewUrl);
   if (showFastPreview && cachedPreviewUrl) {
     const isInlineZen = Boolean(activeScene.inlineZen);
     return (

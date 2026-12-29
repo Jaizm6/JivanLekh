@@ -24,6 +24,7 @@ export interface PendingEncryptedBackupFile {
 interface Props {
   preview: WorkspaceBackupPreview | null;
   pendingEncrypted?: PendingEncryptedBackupFile | null;
+  newerLocalNotesCount?: number;
   busy?: boolean;
   onUnlockEncrypted?: (password: string) => Promise<void>;
   onConfirm: (mode: 'merge' | 'replace') => Promise<void> | void;
@@ -33,6 +34,7 @@ interface Props {
 export function WorkspaceBackupPreviewCard({
   preview,
   pendingEncrypted = null,
+  newerLocalNotesCount = 0,
   busy = false,
   onUnlockEncrypted,
   onConfirm,
@@ -43,6 +45,7 @@ export function WorkspaceBackupPreviewCard({
   const [confirmingMode, setConfirmingMode] = useState<
     'merge' | 'replace' | null
   >(null);
+  const [armedReplaceOverwrite, setArmedReplaceOverwrite] = useState(false);
 
   if (!preview && !pendingEncrypted) return null;
 
@@ -127,6 +130,11 @@ export function WorkspaceBackupPreviewCard({
   const isWorking = busy || confirmingMode !== null;
 
   const handleAction = async (mode: 'merge' | 'replace') => {
+    if (mode === 'replace' && newerLocalNotesCount > 0 && !armedReplaceOverwrite) {
+      setArmedReplaceOverwrite(true);
+      return;
+    }
+    setArmedReplaceOverwrite(false);
     setConfirmingMode(mode);
     try {
       await onConfirm(mode);
@@ -169,6 +177,20 @@ export function WorkspaceBackupPreviewCard({
         </p>
       </div>
 
+      {newerLocalNotesCount > 0 && (
+        <div
+          role="alert"
+          data-testid="backup-newer-notes-warning"
+          className="p-2.5 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-800/70 flex items-start gap-2 text-[11.5px] text-amber-900 dark:text-amber-200"
+        >
+          <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+          <span>
+            {newerLocalNotesCount} note(s) on this device are newer than this backup. Merge keeps
+            your newer notes; Replace everything will overwrite them.
+          </span>
+        </div>
+      )}
+
       {/* Automatic safety snapshot notice */}
       <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700/70 flex items-start gap-2 text-[11.5px] text-slate-600 dark:text-slate-300">
         <ShieldCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
@@ -182,7 +204,10 @@ export function WorkspaceBackupPreviewCard({
         <button
           type="button"
           disabled={isWorking}
-          onClick={onCancel}
+          onClick={() => {
+            setArmedReplaceOverwrite(false);
+            onCancel();
+          }}
           className="h-9 px-3 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50"
         >
           Cancel
@@ -203,6 +228,7 @@ export function WorkspaceBackupPreviewCard({
         <button
           type="button"
           disabled={isWorking}
+          data-testid="backup-replace-btn"
           onClick={() => void handleAction('replace')}
           className="h-9 px-3.5 rounded-xl border border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 hover:bg-rose-100 dark:hover:bg-rose-950/70 text-rose-700 dark:text-rose-300 text-xs font-semibold inline-flex items-center justify-center gap-1.5 disabled:opacity-50"
         >
@@ -211,7 +237,9 @@ export function WorkspaceBackupPreviewCard({
           ) : (
             <RefreshCcw className="w-3.5 h-3.5" />
           )}
-          Replace everything
+          {armedReplaceOverwrite
+            ? `Confirm overwrite (${newerLocalNotesCount} newer)`
+            : 'Replace everything'}
         </button>
       </div>
     </div>

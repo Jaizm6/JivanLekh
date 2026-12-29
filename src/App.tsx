@@ -107,9 +107,10 @@ import {
   subscribeStorageFailures,
 } from './lib/storageErrors';
 import {
-  exportWorkspaceAsJsonFile,
+  exportWorkspaceAsJsonFileFull,
   triggerBlobDownload,
 } from './lib/backupExportImport';
+import { cacheAttachmentMetadataPayloads } from './lib/attachmentStore';
 import {
   mergeBackupIntoWorkspace,
   mergeJivanlekhData,
@@ -1154,6 +1155,7 @@ function AppWorkspace({
   const navigateTo = useCallback(
     (next: Partial<NavSnapshot> & { activeSection: ActiveNavSection }) => {
       discardDraftIfActive();
+      autosaveControllerRef.current?.flush();
       const current: NavSnapshot = {
         activeSection,
         selectedNotebookId,
@@ -1218,6 +1220,7 @@ function AppWorkspace({
 
   const handleNavigateBack = useCallback(() => {
     discardDraftIfActive();
+    autosaveControllerRef.current?.flush();
     if (activeSection === 'settings' && settingsSubSection !== null) {
       if (
         settingsSubSection === 'about_privacy' ||
@@ -2692,6 +2695,9 @@ function AppWorkspace({
       setBackupStorageWarning(safety.warning);
     }
 
+    cacheAttachmentMetadataPayloads(restored.attachments);
+    flushNextSaveImmediatelyRef.current = true;
+
     if (mode === 'replace') {
       setWorkspace((prev) => {
         const nowIso = new Date().toISOString();
@@ -3207,6 +3213,7 @@ function AppWorkspace({
   const handleCloseTab = useCallback(
     (tabNoteId: string, e?: React.MouseEvent) => {
       if (e) e.stopPropagation();
+      flushPendingWorkspaceSave();
       const next = openTabNoteIds.filter((id) => id !== tabNoteId);
       setOpenTabNoteIds(next);
       if (selectedNoteId === tabNoteId) {
@@ -3214,11 +3221,12 @@ function AppWorkspace({
         setSelectedNoteId(fallback);
       }
     },
-    [openTabNoteIds, selectedNoteId]
+    [flushPendingWorkspaceSave, openTabNoteIds, selectedNoteId]
   );
 
   const handleOpenOrCreateDayNote = useCallback(
     (isoDate: string) => {
+      flushPendingWorkspaceSave();
       const existing = activeNotes.find(
         (n) =>
           (n.kind === 'journal' && n.dateKey === isoDate) ||
@@ -3259,6 +3267,7 @@ function AppWorkspace({
 
   const handleCreateJournalEntry = useCallback(
     (dateKey?: string) => {
+      flushPendingWorkspaceSave();
       const targetKey = dateKey || computeLocalDateKey(new Date());
       const entry = createJournalNoteItem({
         title: '',
@@ -3322,6 +3331,7 @@ function AppWorkspace({
   );
 
   const handleCreateNote = () => {
+    flushPendingWorkspaceSave();
     const now = new Date();
     const nowIso = now.toISOString();
     const fmt = workspace.settings?.defaultTitleFormat?.trim() || '';
@@ -3368,6 +3378,7 @@ function AppWorkspace({
   const [autoFullscreenCanvasNoteId, setAutoFullscreenCanvasNoteId] = useState<string | null>(null);
 
   const handleCreateInkNote = () => {
+    flushPendingWorkspaceSave();
     const now = new Date();
     const nowIso = now.toISOString();
     const canvasPayload = {
@@ -3424,6 +3435,15 @@ function AppWorkspace({
   };
 
   const handleUpdateNote = useCallback((id: string, patch: Partial<NoteItem>) => {
+    if (typeof id !== 'string' || !id || !patch || typeof patch !== 'object') {
+      return;
+    }
+    if (
+      (patch.content !== undefined && typeof patch.content !== 'string') ||
+      (patch.title !== undefined && typeof patch.title !== 'string')
+    ) {
+      return;
+    }
     if (patch.locked !== undefined) {
       flushNextSaveImmediatelyRef.current = true;
     }
@@ -3468,11 +3488,14 @@ function AppWorkspace({
       return {
         ...prev,
         tags: nextTags,
-        notes: prev.notes.map((n) =>
-          n.id === id && !n.unreadable
-            ? { ...n, ...patch, updatedAt: nowIso }
-            : n
-        ),
+        notes: prev.notes.map((n) => {
+          if (n.id !== id || n.unreadable) return n;
+          // Guard against clobbering an encrypted/locked note with a stale plaintext patch
+          if (n.locked && n.encryptedPayload && patch.locked !== false && patch.content !== undefined) {
+            return n;
+          }
+          return { ...n, ...patch, updatedAt: nowIso };
+        }),
       };
     };
 
@@ -3505,6 +3528,7 @@ function AppWorkspace({
   }, []);
 
   const handleOpenPinnedNote = (noteId: string) => {
+    flushPendingWorkspaceSave();
     setActiveSection('all_notes');
     setSelectedNotebookId(null);
     setSelectedTagName(null);
@@ -4954,7 +4978,7 @@ function AppWorkspace({
               type="button"
               onClick={() => {
                 flushPendingWorkspaceSave();
-                exportWorkspaceAsJsonFile(workspaceRef.current);
+                void exportWorkspaceAsJsonFileFull(workspaceRef.current);
               }}
               className="h-7 px-3 rounded-lg bg-white text-rose-700 hover:bg-rose-50 text-xs font-bold inline-flex items-center gap-1.5 shrink-0 shadow-xs transition-colors"
             >
@@ -4981,7 +5005,7 @@ function AppWorkspace({
               type="button"
               onClick={() => {
                 flushPendingWorkspaceSave();
-                exportWorkspaceAsJsonFile(workspaceRef.current);
+                void exportWorkspaceAsJsonFileFull(workspaceRef.current);
               }}
               className="h-7 px-2.5 rounded-lg bg-white text-slate-900 hover:bg-amber-50 text-xs font-bold inline-flex items-center gap-1"
             >
@@ -5799,6 +5823,8 @@ function AppWorkspace({
                     }));
                   }}
                   onSelectNote={(id) => {
+                    flushPendingWorkspaceSave();
+                    discardDraftIfActive();
                     setSelectedNoteId(id);
                     setMobileShowEditor(true);
                   }}
@@ -5933,6 +5959,8 @@ function AppWorkspace({
                       <div
                         key={tabId}
                         onClick={() => {
+                          flushPendingWorkspaceSave();
+                          discardDraftIfActive();
                           setSelectedNoteId(tabId);
                           setMobileShowEditor(true);
                         }}
@@ -5992,10 +6020,12 @@ function AppWorkspace({
                     onToggleFocusMode={() => setFocusMode((f) => !f)}
                     onOpenSidebar={() => setSidebarOpen(true)}
                     onBackMobile={() => {
+                      flushPendingWorkspaceSave();
                       discardDraftIfActive();
                       setMobileShowEditor(false);
                     }}
                     onOpenLinkedNote={(targetNoteId) => {
+                      flushPendingWorkspaceSave();
                       discardDraftIfActive();
                       setSelectedNoteId(targetNoteId);
                       setMobileShowEditor(true);
@@ -6004,7 +6034,10 @@ function AppWorkspace({
                     autoFullscreenCanvas={Boolean(
                       autoFullscreenCanvasNoteId && autoFullscreenCanvasNoteId === selectedNoteId
                     )}
-                    onExitFullscreenCanvas={() => setAutoFullscreenCanvasNoteId(null)}
+                    onExitFullscreenCanvas={() => {
+                      flushPendingWorkspaceSave();
+                      setAutoFullscreenCanvasNoteId(null);
+                    }}
                     onDuplicateNote={handleDuplicateNote}
                     onCreateNoteFromTemplate={handleCreateNoteFromTemplate}
                     syncLabel={activeSyncLabel}

@@ -21,6 +21,7 @@ import { stripLinkMarkers } from './linkMarker';
 import {
   attachCachedAttachmentPayloadsSync,
   cacheAttachmentMetadataPayloads,
+  hydrateWorkspaceAttachments,
 } from './attachmentStore';
 
 // ============================================================================
@@ -296,6 +297,17 @@ export function exportWorkspaceAsJsonFile(workspace: JivanlekhWorkspaceData): st
 }
 
 /**
+ * Exports the entire workspace after hydrating all IndexedDB-offloaded drawings, images,
+ * and attachments into the `.json` backup file (`jivanlekh-backup-v2`).
+ */
+export async function exportWorkspaceAsJsonFileFull(
+  workspace: JivanlekhWorkspaceData
+): Promise<string> {
+  const hydrated = await hydrateWorkspaceAttachments(workspace);
+  return exportWorkspaceAsJsonFile(hydrated);
+}
+
+/**
  * Exports the entire workspace encrypted with XChaCha20-Poly1305 using the user's passphrase.
  */
 export async function exportWorkspaceAsEncryptedFile(
@@ -306,11 +318,12 @@ export async function exportWorkspaceAsEncryptedFile(
   if (!normalized) {
     throw new Error('Enter a passphrase to encrypt the XChaCha20-Poly1305 backup export.');
   }
+  const hydrated = await hydrateWorkspaceAttachments(workspace);
   const now = new Date();
   const dateStamp = formatFilenameDateStamp(now);
   const filename = `JivanLekh-encrypted-${dateStamp}.jlbackup.json`;
   const { plaintextJson } = serializeWorkspaceBackupManifest(
-    workspace,
+    hydrated,
     'manual_export',
     now
   );

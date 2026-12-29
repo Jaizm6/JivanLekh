@@ -7,6 +7,11 @@
  */
 
 import type { AttachmentMeta, JivanlekhWorkspaceData } from '../types/jivanlekh';
+import {
+  clearStorageFailure,
+  isQuotaExceededError,
+  reportStorageFailure,
+} from './storageErrors';
 
 const ATTACHMENT_DB_NAME = 'jivanlekh_attachments_db_v1';
 const ATTACHMENT_STORE_NAME = 'attachments';
@@ -130,8 +135,16 @@ export async function putAttachmentData(id: string, dataUrl: string): Promise<vo
         }),
       'put'
     );
-  } catch {
-    // Keep in-memory cache intact if IDB is unavailable in tests or restricted contexts
+    clearStorageFailure('Attachments');
+  } catch (err) {
+    // Keep in-memory cache intact if IDB fails, and alert the user on real write/quota errors
+    const msg =
+      err instanceof Error
+        ? err.message
+        : 'Failed to save drawing or image attachment.';
+    reportStorageFailure('Attachments', msg, {
+      quotaExceeded: isQuotaExceededError(err),
+    });
   } finally {
     try {
       db?.close();

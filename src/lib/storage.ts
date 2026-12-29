@@ -1076,6 +1076,32 @@ export function saveWorkspaceData(
   const storageKey = opts?.storageKey ?? WORKSPACE_STORAGE_KEY;
   return measure('save:total', () => {
     try {
+      if (
+        !data ||
+        typeof data !== 'object' ||
+        !Array.isArray(data.notes) ||
+        !Array.isArray(data.notebooks) ||
+        data.notes.some(
+          (n) =>
+            !n ||
+            typeof n !== 'object' ||
+            typeof n.id !== 'string' ||
+            !n.id ||
+            typeof n.content !== 'string' ||
+            typeof n.title !== 'string'
+        )
+      ) {
+        const invalidMsg =
+          'Refused to overwrite workspace with invalid or corrupted note data.';
+        appLog.error('storage', 'WORKSPACE_SAVE_INVALID', invalidMsg);
+        reportStorageFailure('workspace', invalidMsg, { quotaExceeded: false });
+        return {
+          ok: false,
+          error: invalidMsg,
+          quotaExceeded: false,
+          bytesWritten: 0,
+        };
+      }
       beginPerfContext('autosave-serialize', 'serialize', 1500);
       const storageReady = offloadLargeAttachmentsForStorage(data);
       const liveIds = new Set<string>();

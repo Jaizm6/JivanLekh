@@ -326,3 +326,30 @@
 - **NOT VERIFIED**: Physical desktop GPU rendering frame pacing & mouse/stylus cursor lag at `1920x1080` and `4K (3840x2160)` maximised full screen with `1,000+` strokes, visual layout of the Note Info size breakdown on phone (`360px`) & desktop, physical phone touch hold/tap interaction for Fill Bucket, and live visual bucket flood fill inside hand-drawn loops in a real browser.
 - **Files touched**: `src/components/blocks/excaliself/inkEngine.ts`, `src/components/blocks/excaliself/freeSelectMath.ts`, `src/components/blocks/excaliself/penBoxConfig.ts`, `src/components/blocks/excaliself/PenBoxIcons.tsx`, `src/components/blocks/excaliself/FloatingPenBox.tsx`, `src/components/blocks/excaliself/ExcalidrawCanvas.tsx`, `src/lib/noteSize.ts`, `src/components/NoteEditor.tsx`, `src/lib/__tests__/penBoxPart2.test.tsx`, `src/lib/__tests__/hotfixInk45.test.tsx`, `docs/BUILD_LOG.md`.
 
+## 29-12-2026 — STABLE-1 — Daily-use stability, preview sync, save safety, full backup/restore & import audit
+- **What changed**:
+  1. **Preview bug across all 6 drawing block types & Zen (`types.ts`, `ExcalidrawCanvas.tsx`, `CanvasBlock.tsx`, `BlockEditor.tsx`)**:
+     - Added `previewUpdatedAt` and shared `hasVisibleExcaliContent(scene)` helper (checks active page, skips hidden layers and `eraser_paint` masks, includes background image).
+     - Updated `renderCanvas` to read live `sceneRef.current` elements/bg, synchronized `sceneRef.current` before `onChangeScene` across `handleUndo`, `handleRedo`, `commitViewport`, tape toggle, move/resize/rotate, and freehand finalization (capturing undo/redo snapshots synchronously before mutating `sceneRef.current`).
+     - On `exitFullscreen`, synchronously redraws live canvas and either clears `previewAttachmentId`/`previewDataUrl` + deletes the cached attachment (when canvas is empty) or writes the refreshed WebP preview and bumps `previewUpdatedAt`.
+     - `CanvasBlock` clears stale previews immediately when `!hasVisibleContent`, subscribes cleanly to `previewUpdatedAt` refreshes, and `BlockEditor` forwards `onExitFullscreen` to all 6 drawing block types (`canvas`, `sketch`, `mindmap`, `network`, `mermaid`, `chart`) top-level and inside `ColumnsBlock`.
+  2. **Save safety & anti-clobber (`App.tsx`, `storage.ts`, `attachmentStore.ts`)**:
+     - Flushed pending workspace saves (`flushPendingWorkspaceSave()` / `autosaveControllerRef.current?.flush()`) + active editor drafts before note/view navigation, tab switches, Back, new-note creation, and exiting fullscreen canvas, in addition to existing `visibilitychange`, `pagehide`, and `beforeunload` flushes.
+     - Added structural validation guard in `saveWorkspaceData` (rejects invalid/non-array/corrupted notes, never overwrites existing saved notes) and `handleUpdateNote` (refuses overwriting locked encrypted content or non-string payloads).
+     - Propagated IndexedDB attachment write/quota errors in `putAttachmentData` via `reportStorageFailure('Attachments', ..., { quotaExceeded })`.
+  3. **Full backup & overwrite guard (`backupExportImport.ts`, `WorkspaceBackupPreviewCard.tsx`, `SettingsView.tsx`, `App.tsx`)**:
+     - Added `exportWorkspaceAsJsonFileFull` (and awaited `hydrateWorkspaceAttachments` in encrypted backups) so offloaded IndexedDB drawings/images/attachments are always bundled; switched Settings & error banners to full export.
+     - Cached restored attachment payloads immediately (`cacheAttachmentMetadataPayloads`) and flagged `flushNextSaveImmediatelyRef` on restore.
+     - Surfaced an explicit `newerLocalNotesCount` warning (`backup-newer-notes-warning`) and 2-step confirmation (`Confirm overwrite (N newer)`) in `WorkspaceBackupPreviewCard` before `replace` overwrites newer local notes; Merge preserves newer notes via LWW.
+  4. **Import fixes & verification (`notesImporter.ts`, `stable1.test.tsx`)**:
+     - Preserved explicit `title` in `processSnList` (`json_notes`) and handled direct block-level `<img>` elements in `htmlToJivanlekhMarkdown` (`serializeBlocks`) for HTML/ENEX imports.
+     - Added `src/lib/__tests__/stable1.test.tsx` (15 tests): all 6 block types + inline/fullscreen Zen preview clearing & live edit refresh; `visibilitychange`/`pagehide`/flush reload survival, quota error surfacing, and anti-clobber protection; full hydrated backup -> wipe -> restore count/content/attachment parity + Merge/Replace newer-note protection; and all 18 `IMPORT_PROVIDERS` tested with Hindi + English text, tables, and images.
+- **Verification**:
+  - `npx tsc --noEmit`: ok (0 errors).
+  - `npm run build` (`vite build`): ok (`dist/assets/index-C9lRVE0r.js` = `454,980 B`, gzip `111.39 kB`, ceiling `702,971 B`).
+  - `npm run test:unit -- --reporter=dot`: **57/57 files, 427/427 tests passed**.
+  - `npm run test:perf -- --reporter=dot` (serial, alone): **6/6 files, 24/24 tests passed** (`[2B2:a] keystrokeMedian=1.11ms`, `[2B2:5k] bundle=454982B`, `[2C-PERF 100KB] maxChunkMs=1.59ms`).
+- **NOT VERIFIED**: Physical Android WebView & browser reload/OS process-kill behavior, real browser quota exhaustion prompts, and live Google Drive / Dropbox / WebDAV cloud sync round-trips in this offline test environment.
+- **Files touched**: `src/components/blocks/excaliself/types.ts`, `src/components/blocks/excaliself/ExcalidrawCanvas.tsx`, `src/components/blocks/CanvasBlock.tsx`, `src/components/BlockEditor.tsx`, `src/App.tsx`, `src/lib/storage.ts`, `src/lib/attachmentStore.ts`, `src/lib/backupExportImport.ts`, `src/components/WorkspaceBackupPreviewCard.tsx`, `src/components/SettingsView.tsx`, `src/lib/notesImporter.ts`, `src/lib/__tests__/stable1.test.tsx`, `docs/BUILD_LOG.md`.
+
+

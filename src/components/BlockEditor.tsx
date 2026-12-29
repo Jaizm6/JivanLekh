@@ -2979,6 +2979,7 @@ interface ColumnsBlockProps {
     size: number;
     dataUrl: string;
   }) => void;
+  onExitFullscreenCanvas?: () => void;
 }
 
 const COLUMN_SLASH_TYPES: BlockType[] = [
@@ -3059,6 +3060,7 @@ function ColumnsBlock({
   noteId,
   onOpenLinkedNote,
   onSaveCanvasAttachment,
+  onExitFullscreenCanvas,
 }: ColumnsBlockProps) {
   const otherNotesForColumns = useMemo(
     () =>
@@ -4345,6 +4347,7 @@ function ColumnsBlock({
                                   readOnly={readOnly}
                                   onRequestUnlockEdit={onRequestUnlockEdit}
                                   onSaveAttachment={onSaveCanvasAttachment}
+                                  onExitFullscreen={onExitFullscreenCanvas}
                                   onChangePayload={(nextJson) =>
                                     updateInnerBlock(colIdx, child.id, {
                                       type: 'canvas',
@@ -4434,6 +4437,7 @@ function ColumnsBlock({
                                   readOnly={readOnly}
                                   onRequestUnlockEdit={onRequestUnlockEdit}
                                   onSaveAttachment={onSaveCanvasAttachment}
+                                  onExitFullscreen={onExitFullscreenCanvas}
                                   onChangePayload={(nextJson) =>
                                     updateInnerBlock(colIdx, child.id, {
                                       type: 'canvas',
@@ -4471,6 +4475,7 @@ function ColumnsBlock({
                                   readOnly={readOnly}
                                   onRequestUnlockEdit={onRequestUnlockEdit}
                                   onSaveAttachment={onSaveCanvasAttachment}
+                                  onExitFullscreen={onExitFullscreenCanvas}
                                   onChangePayload={(nextJson) =>
                                     updateInnerBlock(colIdx, child.id, {
                                       type: 'canvas',
@@ -4532,6 +4537,7 @@ function ColumnsBlock({
                                   readOnly={readOnly}
                                   onRequestUnlockEdit={onRequestUnlockEdit}
                                   onSaveAttachment={onSaveCanvasAttachment}
+                                  onExitFullscreen={onExitFullscreenCanvas}
                                   onChangePayload={(nextJson) =>
                                     updateInnerBlock(colIdx, child.id, {
                                       type: 'canvas',
@@ -4569,6 +4575,7 @@ function ColumnsBlock({
                                   readOnly={readOnly}
                                   onRequestUnlockEdit={onRequestUnlockEdit}
                                   onSaveAttachment={onSaveCanvasAttachment}
+                                  onExitFullscreen={onExitFullscreenCanvas}
                                   onChangePayload={(nextJson) =>
                                     updateInnerBlock(colIdx, child.id, {
                                       type: 'canvas',
@@ -4648,6 +4655,7 @@ function ColumnsBlock({
                                   readOnly={readOnly}
                                   onRequestUnlockEdit={onRequestUnlockEdit}
                                   onSaveAttachment={onSaveCanvasAttachment}
+                                  onExitFullscreen={onExitFullscreenCanvas}
                                   onChangePayload={(nextJson) =>
                                     updateInnerBlock(colIdx, child.id, {
                                       text: nextJson,
@@ -5519,6 +5527,7 @@ const BlockRow = memo(function BlockRow({
                 readOnly={readOnly}
                 onRequestUnlockEdit={onRequestUnlockEdit}
                 onSaveAttachment={onSaveCanvasAttachment}
+                onExitFullscreen={onExitFullscreenCanvas}
                 onChangePayload={(nextJson) =>
                   onUpdateBlock(block.id, {
                     type: 'canvas',
@@ -5595,6 +5604,7 @@ const BlockRow = memo(function BlockRow({
                 readOnly={readOnly}
                 onRequestUnlockEdit={onRequestUnlockEdit}
                 onSaveAttachment={onSaveCanvasAttachment}
+                onExitFullscreen={onExitFullscreenCanvas}
                 onChangePayload={(nextJson) =>
                   onUpdateBlock(block.id, {
                     type: 'canvas',
@@ -5630,6 +5640,7 @@ const BlockRow = memo(function BlockRow({
                 readOnly={readOnly}
                 onRequestUnlockEdit={onRequestUnlockEdit}
                 onSaveAttachment={onSaveCanvasAttachment}
+                onExitFullscreen={onExitFullscreenCanvas}
                 onChangePayload={(nextJson) =>
                   onUpdateBlock(block.id, {
                     type: 'canvas',
@@ -5688,6 +5699,7 @@ const BlockRow = memo(function BlockRow({
                 readOnly={readOnly}
                 onRequestUnlockEdit={onRequestUnlockEdit}
                 onSaveAttachment={onSaveCanvasAttachment}
+                onExitFullscreen={onExitFullscreenCanvas}
                 onChangePayload={(nextJson) =>
                   onUpdateBlock(block.id, {
                     type: 'canvas',
@@ -5723,6 +5735,7 @@ const BlockRow = memo(function BlockRow({
                 readOnly={readOnly}
                 onRequestUnlockEdit={onRequestUnlockEdit}
                 onSaveAttachment={onSaveCanvasAttachment}
+                onExitFullscreen={onExitFullscreenCanvas}
                 onChangePayload={(nextJson) =>
                   onUpdateBlock(block.id, {
                     type: 'canvas',
@@ -5834,6 +5847,7 @@ const BlockRow = memo(function BlockRow({
             noteId={noteId}
             onOpenLinkedNote={onOpenLinkedNote}
             onSaveCanvasAttachment={onSaveCanvasAttachment}
+            onExitFullscreenCanvas={onExitFullscreenCanvas}
           />
         ) : block.type === 'math' ? (
           <Suspense fallback={BlockLoadingFallback}>

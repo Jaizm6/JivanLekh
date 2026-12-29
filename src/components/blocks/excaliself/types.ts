@@ -367,6 +367,7 @@ export interface ExcaliScene {
   // INK-4.3 cached inline preview (prefer attachment ID so note JSON stays tiny)
   previewAttachmentId?: string;
   previewDataUrl?: string;
+  previewUpdatedAt?: number;
   elements: ExcaliElement[];
 }
 
@@ -1542,8 +1543,39 @@ export function sanitizeExcaliScene(raw: unknown, fallbackTitle = 'Jeevan Draw')
     ...(typeof obj.previewDataUrl === 'string' && obj.previewDataUrl.startsWith('data:image/')
       ? { previewDataUrl: obj.previewDataUrl }
       : {}),
+    ...(Number.isFinite(Number(obj.previewUpdatedAt))
+      ? { previewUpdatedAt: Number(obj.previewUpdatedAt) }
+      : {}),
     elements,
   };
+}
+
+export function hasVisibleExcaliContent(scene: ExcaliScene): boolean {
+  if (scene.viewBgImage || scene.viewBgAttachmentId) return true;
+  const hiddenSet = new Set<ExcaliLayerId>(scene.hiddenLayers ?? []);
+  if (scene.layers) {
+    for (const l of scene.layers) {
+      if (l.hidden) hiddenSet.add(l.id);
+    }
+  }
+  const pageMode = scene.pageMode ?? 'infinite';
+  const pages =
+    scene.pages && scene.pages.length > 0
+      ? scene.pages
+      : [{ id: 'page_1', label: 'Page 1' }];
+  const firstPageId = pages[0].id;
+  const activePageId =
+    scene.activePageId && pages.some((pg) => pg.id === scene.activePageId)
+      ? scene.activePageId
+      : firstPageId;
+  return scene.elements.some((el) => {
+    if (hiddenSet.has(el.layerId ?? 2)) return false;
+    if (pageMode === 'paged') {
+      const onPage = !el.pageId ? activePageId === firstPageId : el.pageId === activePageId;
+      if (!onPage) return false;
+    }
+    return el.brushKind !== 'eraser_paint';
+  });
 }
 
 /**

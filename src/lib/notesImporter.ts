@@ -1358,6 +1358,12 @@ export function htmlToJivanlekhMarkdown(html: string): {
         continue;
       }
 
+      if (tag === 'img') {
+        const mdImg = serializeInline(el).trim();
+        if (mdImg) out.push(mdImg);
+        continue;
+      }
+
       if (tag === 'pre') {
         const langAttr =
           el.getAttribute('data-language') ||
@@ -2333,12 +2339,21 @@ export async function parseImportFilesForProvider(
                   continue;
                 }
                 const rec = item as Record<string, unknown>;
+                const explicitTitle =
+                  typeof rec.title === 'string'
+                    ? rec.title.replace(/^#+\s*/, '').slice(0, 120).trim()
+                    : '';
                 const rawContent = sanitizeImportedMarkdown(String(rec.content || '').trim());
                 const lines = rawContent.split(/\r?\n/);
                 const title =
+                  explicitTitle ||
                   lines[0]?.replace(/^#+\s*/, '').slice(0, 80).trim() ||
                   'Imported Note';
-                const body = lines.length > 1 ? lines.slice(1).join('\n').trim() : rawContent;
+                const body = explicitTitle
+                  ? rawContent
+                  : lines.length > 1
+                    ? lines.slice(1).join('\n').trim()
+                    : rawContent;
                 notes.push({
                   title,
                   content: body,
