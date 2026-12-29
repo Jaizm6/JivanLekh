@@ -804,6 +804,31 @@ export function ShapeVariantPreviewSvg({
             <line x1="7" y1="17.5" x2="29" y2="16" strokeWidth="1" strokeDasharray="2 2" opacity="0.6" />
           </>
         );
+      case 'hemisphere_top':
+        return (
+          <>
+            <path d="M 7 15 A 11 10 0 0 1 29 15" strokeWidth={sw} strokeLinejoin="round" />
+            <path d="M 7 15 A 11 3.4 0 0 0 29 15" strokeWidth={sw} />
+            <path d="M 7 15 A 11 3.4 0 0 1 29 15" strokeWidth="1.1" strokeDasharray="2.5 2" opacity="0.65" />
+          </>
+        );
+      case 'hemisphere_bottom':
+        return (
+          <>
+            <path d="M 7 9 A 11 10 0 0 0 29 9" strokeWidth={sw} strokeLinejoin="round" />
+            <path d="M 7 9 A 11 3.4 0 0 0 29 9" strokeWidth={sw} />
+            <path d="M 7 9 A 11 3.4 0 0 1 29 9" strokeWidth="1.1" strokeDasharray="2.5 2" opacity="0.65" />
+          </>
+        );
+      case 'stacked_ovals':
+        return (
+          <>
+            <ellipse cx="18" cy="5.5" rx="11" ry="2.6" strokeWidth="1.2" strokeDasharray="2 1.8" />
+            <ellipse cx="18" cy="11.5" rx="11" ry="2.6" strokeWidth="1.2" strokeDasharray="2 1.8" />
+            <path d="M 7 17.5 A 11 2.8 0 0 0 29 17.5" strokeWidth={sw} />
+            <path d="M 7 17.5 A 11 2.8 0 0 1 29 17.5" strokeWidth="1.1" strokeDasharray="2.5 2" opacity="0.65" />
+          </>
+        );
       default:
         return <rect x="6" y="4" width="24" height="16" strokeWidth={sw} />;
     }

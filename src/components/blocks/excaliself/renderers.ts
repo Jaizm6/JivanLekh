@@ -25,16 +25,24 @@ import {
   traceInkOutlineOnCanvas,
 } from './inkEngine';
 
-export function getFontCss(family: ExcaliFontFamily = 'hand', size = 16): string {
+export function getFontCss(
+  family: ExcaliFontFamily = 'hand',
+  size = 16,
+  options?: { bold?: boolean; italic?: boolean }
+): string {
   const devanagariFallbacks =
     '"Noto Sans Devanagari", "Kohinoor Devanagari", "Mangal", "Nirmala UI"';
+  const stylePrefix = options?.italic ? 'italic ' : '';
   if (family === 'mono') {
-    return `500 ${size}px "JetBrains Mono", ui-monospace, SFMono-Regular, ${devanagariFallbacks}, monospace`;
+    const w = options?.bold ? 700 : 500;
+    return `${stylePrefix}${w} ${size}px "JetBrains Mono", ui-monospace, SFMono-Regular, ${devanagariFallbacks}, monospace`;
   }
   if (family === 'sans') {
-    return `600 ${size}px "DM Sans", "Plus Jakarta Sans", ${devanagariFallbacks}, system-ui, sans-serif`;
+    const w = options?.bold ? 800 : 600;
+    return `${stylePrefix}${w} ${size}px "DM Sans", "Plus Jakarta Sans", ${devanagariFallbacks}, system-ui, sans-serif`;
   }
-  return `600 ${size}px "Caveat", "Segoe Print", "Bradley Hand", "Chalkboard SE", ${devanagariFallbacks}, cursive, sans-serif`;
+  const w = options?.bold ? 700 : 600;
+  return `${stylePrefix}${w} ${size}px "Caveat", "Segoe Print", "Bradley Hand", "Chalkboard SE", ${devanagariFallbacks}, cursive, sans-serif`;
 }
 
 export function resolveDisplayColor(color: string, isDarkBoard: boolean): string {
@@ -170,22 +178,37 @@ export function drawMultilineText(
   fontSize: number,
   fontFamily: ExcaliFontFamily,
   align: 'left' | 'center' | 'right',
-  color: string
+  color: string,
+  options?: { bold?: boolean; italic?: boolean; underline?: boolean; lineHeight?: number }
 ) {
   ctx.save();
-  ctx.font = getFontCss(fontFamily, fontSize);
+  ctx.font = getFontCss(fontFamily, fontSize, { bold: options?.bold, italic: options?.italic });
   ctx.fillStyle = color;
   ctx.textBaseline = 'middle';
   ctx.textAlign = align;
   const wrapWidth = maxWidth > 24 ? maxWidth : undefined;
   const lines = wrapTextLines(text, fontSize, fontFamily, wrapWidth, ctx);
-  const lh = fontSize * 1.38;
+  const lhFactor = options?.lineHeight && options.lineHeight >= 0.8 ? options.lineHeight : 1.38;
+  const lh = fontSize * lhFactor;
   const totalH = lines.length * lh;
   const startY = cy - totalH / 2 + lh / 2;
   const drawX =
     align === 'left' ? cx - maxWidth / 2 : align === 'right' ? cx + maxWidth / 2 : cx;
   lines.forEach((ln, idx) => {
-    ctx.fillText(ln, drawX, startY + idx * lh, maxWidth + 10);
+    const ly = startY + idx * lh;
+    ctx.fillText(ln, drawX, ly, maxWidth + 10);
+    if (options?.underline && ln.trim().length > 0) {
+      const mW = Math.min(maxWidth + 10, estimateTextLineWidth(ln, fontSize, fontFamily, ctx));
+      const ux = align === 'left' ? drawX : align === 'right' ? drawX - mW : drawX - mW / 2;
+      ctx.save();
+      ctx.strokeStyle = color;
+      ctx.lineWidth = Math.max(1, fontSize * 0.065);
+      ctx.beginPath();
+      ctx.moveTo(ux, ly + fontSize * 0.45);
+      ctx.lineTo(ux + mW, ly + fontSize * 0.45);
+      ctx.stroke();
+      ctx.restore();
+    }
   });
   ctx.restore();
 }
@@ -466,7 +489,14 @@ export function getGraphAxesSvgPaths(b: {
 }
 
 export function get3DShapeSvgData(
-  kind: 'cube_3d' | 'sphere_3d' | 'cone_3d' | 'pyramid_3d',
+  kind:
+    | 'cube_3d'
+    | 'sphere_3d'
+    | 'cone_3d'
+    | 'pyramid_3d'
+    | 'hemisphere_top'
+    | 'hemisphere_bottom'
+    | 'stacked_ovals',
   b: { minX: number; minY: number; maxX: number; maxY: number; w: number; h: number }
 ): { solidPaths: string[]; dashedPaths: string[]; fillPath: string } {
   const { minX, minY, maxX, maxY, w, h } = b;
@@ -522,6 +552,49 @@ export function get3DShapeSvgData(
       `M ${mx} ${minY} L ${minX} ${cy} A ${rx} ${baseRy} 0 0 0 ${maxX} ${cy} Z`,
     ];
     const dashedPaths = [`M ${minX} ${cy} A ${rx} ${baseRy} 0 0 1 ${maxX} ${cy}`];
+    return { solidPaths, dashedPaths, fillPath };
+  }
+
+  if (kind === 'hemisphere_top') {
+    const rx = Math.max(8, w / 2);
+    const baseRy = Math.max(6, Math.min(24, h * 0.2));
+    const baseY = maxY - baseRy;
+    const domeRy = Math.max(8, baseY - minY);
+    const fillPath = `M ${minX} ${baseY} A ${rx} ${domeRy} 0 0 1 ${maxX} ${baseY} A ${rx} ${baseRy} 0 0 1 ${minX} ${baseY} Z`;
+    const solidPaths = [
+      `M ${minX} ${baseY} A ${rx} ${domeRy} 0 0 1 ${maxX} ${baseY}`,
+      `M ${minX} ${baseY} A ${rx} ${baseRy} 0 0 0 ${maxX} ${baseY}`,
+    ];
+    const dashedPaths = [`M ${minX} ${baseY} A ${rx} ${baseRy} 0 0 1 ${maxX} ${baseY}`];
+    return { solidPaths, dashedPaths, fillPath };
+  }
+
+  if (kind === 'hemisphere_bottom') {
+    const rx = Math.max(8, w / 2);
+    const topRy = Math.max(6, Math.min(24, h * 0.2));
+    const topY = minY + topRy;
+    const bowlRy = Math.max(8, maxY - topY);
+    const fillPath = `M ${minX} ${topY} A ${rx} ${topRy} 0 0 1 ${maxX} ${topY} A ${rx} ${bowlRy} 0 0 1 ${minX} ${topY} Z`;
+    const solidPaths = [
+      `M ${minX} ${topY} A ${rx} ${topRy} 0 0 1 ${maxX} ${topY}`,
+      `M ${minX} ${topY} A ${rx} ${topRy} 0 0 0 ${maxX} ${topY}`,
+      `M ${minX} ${topY} A ${rx} ${bowlRy} 0 0 0 ${maxX} ${topY}`,
+    ];
+    const dashedPaths = [`M ${minX} ${topY} A ${rx} ${topRy} 0 0 1 ${maxX} ${topY}`];
+    return { solidPaths, dashedPaths, fillPath };
+  }
+
+  if (kind === 'stacked_ovals') {
+    const rx = Math.max(8, w / 2);
+    const ringRy = Math.max(5, Math.min(18, h * 0.14));
+    const ys = [minY + ringRy, minY + h * 0.42, maxY - ringRy];
+    const solidPaths = ys.map(
+      (ry) => `M ${minX} ${ry} A ${rx} ${ringRy} 0 0 0 ${maxX} ${ry}`
+    );
+    const dashedPaths = ys.map(
+      (ry) => `M ${minX} ${ry} A ${rx} ${ringRy} 0 0 1 ${maxX} ${ry}`
+    );
+    const fillPath = `M ${minX} ${ys[0]} A ${rx} ${ringRy} 0 0 1 ${maxX} ${ys[0]} L ${maxX} ${ys[2]} A ${rx} ${ringRy} 0 0 1 ${minX} ${ys[2]} Z`;
     return { solidPaths, dashedPaths, fillPath };
   }
 
@@ -748,7 +821,6 @@ export function drawFreedrawBrush(
     const tapeHex = el.strokeColor || '#fbbf24';
     const pattern = el.tapePattern ?? 'striped';
     const endStyle = el.tapeEndStyle ?? 'straight';
-    const isSheer = pattern === 'sheer';
     ctx.lineCap = 'butt';
     ctx.lineJoin = 'round';
 
@@ -793,12 +865,146 @@ export function drawFreedrawBrush(
       return;
     }
 
+    const isSheer = pattern === 'sheer' || Boolean(el.tapeTransparent);
     const tapeAlpha = isSheer
       ? Math.max(0.18, Math.min(0.45, baseAlpha * 0.42))
       : Math.max(0.28, Math.min(1, baseAlpha));
+
+    // Rectangle tape mode renders a clean rounded masked strip filling (el.x, el.y, el.width, el.height)
+    if (el.tapeDrawMode === 'rectangle' && el.width >= 6 && el.height >= 6) {
+      const rx = el.x;
+      const ry = el.y;
+      const rw = el.width;
+      const rh = el.height;
+      if (el.tapeRevealed) {
+        ctx.globalAlpha = 0.2;
+        ctx.strokeStyle = tapeHex;
+        ctx.lineWidth = 2;
+        ctx.setLineDash([6, 6]);
+        ctx.beginPath();
+        ctx.roundRect(rx, ry, rw, rh, 10);
+        ctx.stroke();
+        ctx.restore();
+        return;
+      }
+      ctx.globalAlpha = tapeAlpha;
+      ctx.beginPath();
+      ctx.roundRect(rx, ry, rw, rh, Math.min(12, Math.min(rw, rh) * 0.28));
+      if (pattern === 'ribbon') {
+        ctx.fillStyle = 'rgba(255,255,255,0.72)';
+        ctx.fill();
+        ctx.strokeStyle = tapeHex;
+        ctx.lineWidth = 2.5;
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.roundRect(rx + 4, ry + 4, Math.max(2, rw - 8), Math.max(2, rh - 8), 8);
+        ctx.lineWidth = 1.2;
+        ctx.stroke();
+        ctx.restore();
+        return;
+      }
+      ctx.fillStyle = tapeHex;
+      ctx.fill();
+      ctx.save();
+      ctx.clip();
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.56)';
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.56)';
+      if (pattern === 'striped') {
+        ctx.lineWidth = 2.2;
+        for (let d = -rh; d < rw + rh; d += 7) {
+          ctx.beginPath();
+          ctx.moveTo(rx + d, ry + rh);
+          ctx.lineTo(rx + d + rh, ry);
+          ctx.stroke();
+        }
+      } else if (pattern === 'checkered') {
+        const cell = 10;
+        for (let gx = rx; gx < rx + rw; gx += cell) {
+          for (let gy = ry; gy < ry + rh; gy += cell) {
+            if ((Math.floor((gx - rx) / cell) + Math.floor((gy - ry) / cell)) % 2 === 0) {
+              ctx.fillRect(gx, gy, cell, cell);
+            }
+          }
+        }
+      } else if (pattern === 'dotted') {
+        for (let gx = rx + 6; gx < rx + rw; gx += 12) {
+          for (let gy = ry + 6; gy < ry + rh; gy += 12) {
+            ctx.beginPath();
+            ctx.arc(gx, gy, 2.2, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+      } else if (pattern === 'grid') {
+        ctx.lineWidth = 1.3;
+        for (let gx = rx + 10; gx < rx + rw; gx += 12) {
+          ctx.beginPath();
+          ctx.moveTo(gx, ry);
+          ctx.lineTo(gx, ry + rh);
+          ctx.stroke();
+        }
+        for (let gy = ry + 10; gy < ry + rh; gy += 12) {
+          ctx.beginPath();
+          ctx.moveTo(rx, gy);
+          ctx.lineTo(rx + rw, gy);
+          ctx.stroke();
+        }
+      } else if (pattern === 'chevron') {
+        ctx.lineWidth = 2;
+        for (let gy = ry + 4; gy < ry + rh + 12; gy += 12) {
+          ctx.beginPath();
+          for (let gx = rx - 6; gx < rx + rw + 12; gx += 14) {
+            ctx.moveTo(gx, gy + 5);
+            ctx.lineTo(gx + 7, gy - 2);
+            ctx.lineTo(gx + 14, gy + 5);
+          }
+          ctx.stroke();
+        }
+      } else if (pattern === 'floral') {
+        for (let gx = rx + 14; gx < rx + rw; gx += 24) {
+          for (let gy = ry + 14; gy < ry + rh; gy += 24) {
+            for (let p = 0; p < 5; p++) {
+              const ang = (p * Math.PI * 2) / 5;
+              ctx.beginPath();
+              ctx.arc(gx + Math.cos(ang) * 4, gy + Math.sin(ang) * 4, 2.6, 0, Math.PI * 2);
+              ctx.fill();
+            }
+            ctx.save();
+            ctx.fillStyle = '#fef08a';
+            ctx.beginPath();
+            ctx.arc(gx, gy, 2.2, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.restore();
+          }
+        }
+      } else if (pattern === 'sheer') {
+        ctx.strokeStyle = 'rgba(255,255,255,0.4)';
+        ctx.lineWidth = 2;
+        ctx.setLineDash([12, 8]);
+        ctx.beginPath();
+        ctx.moveTo(rx, ry + rh / 2);
+        ctx.lineTo(rx + rw, ry + rh / 2);
+        ctx.stroke();
+      }
+      ctx.restore();
+      ctx.restore();
+      return;
+    }
+
     ctx.globalAlpha = tapeAlpha;
     ctx.strokeStyle = tapeHex;
     ctx.lineWidth = w;
+    if (pattern === 'ribbon') {
+      ctx.lineCap = 'round';
+      ctx.strokeStyle = tapeHex;
+      tracePath();
+      ctx.stroke();
+      ctx.strokeStyle = isDarkBoard ? '#0f172a' : '#ffffff';
+      ctx.lineWidth = Math.max(2, w - 4.5);
+      tracePath();
+      ctx.stroke();
+      ctx.restore();
+      return;
+    }
     tracePath();
     ctx.stroke();
     drawTornEnds();
@@ -857,6 +1063,24 @@ export function drawFreedrawBrush(
           ctx.restore();
         }
       }
+    } else if (pattern === 'checkered') {
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.72)';
+      ctx.lineWidth = w * 0.5;
+      ctx.setLineDash([Math.max(5, w * 0.35), Math.max(5, w * 0.35)]);
+      tracePath();
+      ctx.stroke();
+      ctx.lineDashOffset = Math.max(5, w * 0.35);
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.32)';
+      tracePath();
+      ctx.stroke();
+      ctx.lineDashOffset = 0;
+    } else if (pattern === 'chevron') {
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.72)';
+      ctx.lineWidth = Math.max(1.8, w * 0.14);
+      ctx.setLineDash([Math.max(4, w * 0.25), Math.max(5, w * 0.25)]);
+      ctx.lineCap = 'round';
+      tracePath();
+      ctx.stroke();
     } else if (pattern === 'sheer') {
       ctx.strokeStyle = 'rgba(255, 255, 255, 0.35)';
       ctx.lineWidth = Math.max(1.2, w * 0.08);
@@ -872,7 +1096,7 @@ export function drawFreedrawBrush(
     ctx.globalAlpha = Math.min(0.42, baseAlpha * 0.45);
     ctx.strokeStyle = el.strokeColor === '#1e1e1e' ? '#fde047' : stroke;
     ctx.lineWidth = Math.max(12, el.strokeWidth * 4);
-    ctx.lineCap = 'butt';
+    ctx.lineCap = el.highlighterTip === 'round' ? 'round' : 'butt';
     ctx.lineJoin = 'round';
     tracePath();
     ctx.stroke();
@@ -971,12 +1195,28 @@ export function drawFreedrawBrush(
   if (brush === 'pencil_hb') {
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
-    ctx.strokeStyle = stroke;
-    ctx.globalAlpha = baseAlpha * 0.56;
-    ctx.lineWidth = Math.max(0.75, el.strokeWidth * 0.65);
+    if (el.isRainbow && pts.length >= 2) {
+      const grad = ctx.createLinearGradient(
+        el.x,
+        el.y,
+        el.x + Math.max(24, el.width),
+        el.y + Math.max(24, el.height)
+      );
+      grad.addColorStop(0, '#ef4444');
+      grad.addColorStop(0.25, '#f97316');
+      grad.addColorStop(0.5, '#facc15');
+      grad.addColorStop(0.75, '#10b981');
+      grad.addColorStop(1, '#6366f1');
+      ctx.strokeStyle = grad;
+      ctx.fillStyle = grad;
+    } else {
+      ctx.strokeStyle = stroke;
+      ctx.fillStyle = stroke;
+    }
+    ctx.globalAlpha = baseAlpha * 0.58;
+    ctx.lineWidth = Math.max(0.75, el.strokeWidth * 0.68);
     tracePath();
     ctx.stroke();
-    ctx.fillStyle = stroke;
     const rad = Math.max(0.9, el.strokeWidth * 0.45);
     for (let i = 0; i < pts.length; i++) {
       const px = el.x + pts[i].x;

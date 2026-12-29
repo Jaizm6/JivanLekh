@@ -95,8 +95,8 @@ export const PEN_BOX_TOOLS: PenBoxToolMeta[] = [
     label: 'Laser Pointer',
     shortLabel: 'Laser',
     shortcut: '7',
-    supportsColor: false,
-    supportsThickness: false,
+    supportsColor: true,
+    supportsThickness: true,
     supportsOpacity: false,
   },
   {
@@ -149,6 +149,29 @@ export interface PerToolBrushSettings {
   presetsMm: [number, number, number];
   activePreset: 0 | 1 | 2;
   opacity: number;
+  // Additive per-tool controls (all optional for full backward compatibility)
+  strokeStyle?: 'solid' | 'dashed' | 'dotted';
+  autoShape?: boolean;
+  pressurePct?: number;
+  inkFlowPct?: number;
+  stabilityPct?: number;
+  nibAngleDeg?: number;
+  nibWidthPct?: number;
+  pencilMode?: 'pencil' | 'rainbow';
+  highlighterTip?: 'flat' | 'round';
+  highlighterStraight?: boolean;
+  tapeDrawMode?: 'rectangle' | 'line' | 'free';
+  tapePattern?:
+    | 'solid'
+    | 'checkered'
+    | 'striped'
+    | 'dotted'
+    | 'grid'
+    | 'chevron'
+    | 'ribbon'
+    | 'floral'
+    | 'sheer';
+  tapeTransparent?: boolean;
 }
 
 export interface FavoritePen {
@@ -183,7 +206,27 @@ export function createDefaultPerToolSettings(toolId: PenBoxToolId): PerToolBrush
     case 'highlighter':
       return { color: '#facc15', colors: baseColors, widthMm: 1.8, presetsMm: [1.0, 1.8, 2.8], activePreset: 1, opacity: 60 };
     case 'tape':
-      return { color: '#f97316', colors: baseColors, widthMm: 2.0, presetsMm: [1.2, 2.0, 3.0], activePreset: 1, opacity: 95 };
+      return {
+        color: '#60a5fa',
+        colors: baseColors,
+        widthMm: 2.0,
+        presetsMm: [1.0, 2.0, 3.0],
+        activePreset: 1,
+        opacity: 95,
+        tapeDrawMode: 'rectangle',
+        tapePattern: 'striped',
+        tapeTransparent: false,
+        autoShape: false,
+      };
+    case 'laser':
+      return {
+        color: '#ef4444',
+        colors: ['#1e1e1e', '#ef4444', '#f97316', '#facc15', '#10b981', '#0ea5e9', '#6366f1', '#ec4899', '#a855f7', '#ffffff'],
+        widthMm: 0.8,
+        presetsMm: [0.8, 1.2, 1.6],
+        activePreset: 0,
+        opacity: 100,
+      };
     case 'bucket':
       return { color: '#3b4cca', colors: baseColors, widthMm: 0.6, presetsMm: [0.2, 0.6, 1.0], activePreset: 1, opacity: 100 };
     default:
@@ -245,6 +288,17 @@ export function sanitizeInkBoxPreferences(raw: unknown): InkBoxPreferences {
         entry.activePreset === 0 || entry.activePreset === 1 || entry.activePreset === 2
           ? entry.activePreset
           : def.activePreset;
+      const validTapePatterns = new Set([
+        'solid',
+        'checkered',
+        'striped',
+        'dotted',
+        'grid',
+        'chevron',
+        'ribbon',
+        'floral',
+        'sheer',
+      ]);
       perTool[meta.id] = {
         color: isValidHexOrColor(entry.color) ? entry.color : def.color,
         colors,
@@ -252,6 +306,49 @@ export function sanitizeInkBoxPreferences(raw: unknown): InkBoxPreferences {
         presetsMm,
         activePreset,
         opacity: Math.max(10, Math.min(100, Math.round(Number(entry.opacity ?? def.opacity) || def.opacity))),
+        ...(entry.strokeStyle === 'solid' || entry.strokeStyle === 'dashed' || entry.strokeStyle === 'dotted'
+          ? { strokeStyle: entry.strokeStyle }
+          : {}),
+        ...(typeof entry.autoShape === 'boolean' ? { autoShape: entry.autoShape } : {}),
+        ...(Number.isFinite(Number(entry.pressurePct))
+          ? { pressurePct: Math.max(0, Math.min(100, Math.round(Number(entry.pressurePct)))) }
+          : {}),
+        ...(Number.isFinite(Number(entry.inkFlowPct))
+          ? { inkFlowPct: Math.max(10, Math.min(100, Math.round(Number(entry.inkFlowPct)))) }
+          : {}),
+        ...(Number.isFinite(Number(entry.stabilityPct))
+          ? { stabilityPct: Math.max(0, Math.min(100, Math.round(Number(entry.stabilityPct)))) }
+          : {}),
+        ...(Number.isFinite(Number(entry.nibAngleDeg))
+          ? { nibAngleDeg: Math.max(-90, Math.min(90, Math.round(Number(entry.nibAngleDeg)))) }
+          : {}),
+        ...(Number.isFinite(Number(entry.nibWidthPct))
+          ? { nibWidthPct: Math.max(5, Math.min(100, Math.round(Number(entry.nibWidthPct)))) }
+          : {}),
+        ...(entry.pencilMode === 'pencil' || entry.pencilMode === 'rainbow'
+          ? { pencilMode: entry.pencilMode }
+          : {}),
+        ...(entry.highlighterTip === 'flat' || entry.highlighterTip === 'round'
+          ? { highlighterTip: entry.highlighterTip }
+          : {}),
+        ...(typeof entry.highlighterStraight === 'boolean'
+          ? { highlighterStraight: entry.highlighterStraight }
+          : {}),
+        ...(entry.tapeDrawMode === 'rectangle' ||
+        entry.tapeDrawMode === 'line' ||
+        entry.tapeDrawMode === 'free'
+          ? { tapeDrawMode: entry.tapeDrawMode }
+          : def.tapeDrawMode
+            ? { tapeDrawMode: def.tapeDrawMode }
+            : {}),
+        ...(entry.tapePattern && validTapePatterns.has(entry.tapePattern)
+          ? { tapePattern: entry.tapePattern }
+          : def.tapePattern
+            ? { tapePattern: def.tapePattern }
+            : {}),
+        ...(typeof entry.tapeTransparent === 'boolean'
+          ? { tapeTransparent: entry.tapeTransparent }
+          : {}),
       };
     }
   }

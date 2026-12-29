@@ -102,14 +102,22 @@ export function RulerOverlaySvg({
   cy,
   angle,
   radius,
+  hideDigits = false,
+  unit = 'cm',
+  measuringAngle = false,
+  hidden = false,
 }: {
   mode: RulerToolKind;
   cx: number;
   cy: number;
   angle: number;
   radius: number;
+  hideDigits?: boolean;
+  unit?: 'cm' | 'in';
+  measuringAngle?: boolean;
+  hidden?: boolean;
 }) {
-  if (mode === 'off') return null;
+  if (mode === 'off' || hidden) return null;
 
   const rotHandle = getRulerRotateHandleLocalPos(mode, radius);
   const renderRotateHandle = () =>
@@ -146,44 +154,90 @@ export function RulerOverlaySvg({
     ) : null;
 
   if (mode === 'straight') {
+    const unitStep = unit === 'in' ? 64 : 25;
+    const tickCount = Math.floor(900 / unitStep);
+    const startX = -Math.floor((tickCount * unitStep) / 2);
     return (
       <g transform={`translate(${cx}, ${cy}) rotate(${angle})`} pointerEvents="none">
         <rect
           x={-460}
-          y={-18}
+          y={-22}
           width={920}
-          height={36}
+          height={44}
           rx={6}
-          fill="rgba(254, 243, 199, 0.78)"
-          stroke="rgba(217, 119, 6, 0.8)"
+          fill={measuringAngle ? 'rgba(219, 234, 254, 0.88)' : 'rgba(254, 243, 199, 0.82)'}
+          stroke={measuringAngle ? 'rgba(37, 99, 235, 0.9)' : 'rgba(217, 119, 6, 0.85)'}
           strokeWidth="1.5"
         />
-        {Array.from({ length: 37 }, (_, i) => {
-          const tickX = -450 + i * 25;
-          const major = i % 2 === 0;
+        {Array.from({ length: tickCount + 1 }, (_, i) => {
+          const tickX = startX + i * unitStep;
+          const major = unit === 'in' ? true : i % 2 === 0;
+          const labelVal = unit === 'in' ? i : Math.floor(i / 2);
           return (
-            <line
-              key={i}
-              x1={tickX}
-              y1={-18}
-              x2={tickX}
-              y2={major ? -6 : -11}
-              stroke="rgba(180, 83, 9, 0.78)"
-              strokeWidth={major ? 1.4 : 0.9}
-            />
+            <g key={i}>
+              <line
+                x1={tickX}
+                y1={-22}
+                x2={tickX}
+                y2={major ? -9 : -15}
+                stroke={measuringAngle ? 'rgba(30, 64, 175, 0.82)' : 'rgba(180, 83, 9, 0.78)'}
+                strokeWidth={major ? 1.4 : 0.9}
+              />
+              {!hideDigits && major && Math.abs(tickX) > 28 && (
+                <text
+                  x={tickX}
+                  y={-1}
+                  textAnchor="middle"
+                  fill={measuringAngle ? 'rgba(30, 58, 138, 0.85)' : 'rgba(146, 64, 14, 0.85)'}
+                  fontSize="8.5"
+                  fontFamily="monospace"
+                >
+                  {labelVal}
+                </text>
+              )}
+              <line
+                x1={tickX}
+                y1={22}
+                x2={tickX}
+                y2={major ? 12 : 16}
+                stroke={measuringAngle ? 'rgba(30, 64, 175, 0.72)' : 'rgba(180, 83, 9, 0.65)'}
+                strokeWidth={major ? 1.2 : 0.8}
+              />
+            </g>
           );
         })}
+        {/* Center interactive angle dial badge */}
+        <circle
+          cx={0}
+          cy={0}
+          r={16}
+          fill={measuringAngle ? '#2563eb' : 'rgba(255,255,255,0.92)'}
+          stroke={measuringAngle ? '#1d4ed8' : 'rgba(217, 119, 6, 0.85)'}
+          strokeWidth="1.6"
+        />
         <text
           x={0}
-          y={6}
+          y={4}
           textAnchor="middle"
-          fill="rgba(146, 64, 14, 0.92)"
-          fontSize="12"
+          fill={measuringAngle ? '#ffffff' : 'rgba(146, 64, 14, 0.95)'}
+          fontSize="10"
           fontWeight="700"
           fontFamily="monospace"
         >
-          STRAIGHT-EDGE RULER · {angle}°
+          {Math.round(angle)}°
         </text>
+        {!hideDigits && (
+          <text
+            x={42}
+            y={15}
+            fill={measuringAngle ? 'rgba(30, 58, 138, 0.75)' : 'rgba(146, 64, 14, 0.7)'}
+            fontSize="8"
+            fontWeight="700"
+            fontFamily="monospace"
+          >
+            {unit}
+          </text>
+        )}
         {renderRotateHandle()}
       </g>
     );

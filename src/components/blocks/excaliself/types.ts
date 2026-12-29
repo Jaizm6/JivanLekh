@@ -37,6 +37,9 @@ export type ExcaliTool =
   | 'sphere_3d'
   | 'cone_3d'
   | 'pyramid_3d'
+  | 'hemisphere_top'
+  | 'hemisphere_bottom'
+  | 'stacked_ovals'
   | 'net_cable'
   | 'freedraw'
   | 'pen_fine'
@@ -102,6 +105,9 @@ export type ExcaliElementType =
   | 'sphere_3d'
   | 'cone_3d'
   | 'pyramid_3d'
+  | 'hemisphere_top'
+  | 'hemisphere_bottom'
+  | 'stacked_ovals'
   | 'freedraw'
   | 'text'
   | 'frame'
@@ -125,8 +131,18 @@ export interface ExcaliLayerMeta {
   color?: string;
 }
 
-export type ExcaliTapePattern = 'solid' | 'striped' | 'dotted' | 'grid' | 'floral' | 'sheer';
+export type ExcaliTapePattern =
+  | 'solid'
+  | 'checkered'
+  | 'striped'
+  | 'dotted'
+  | 'grid'
+  | 'chevron'
+  | 'ribbon'
+  | 'floral'
+  | 'sheer';
 export type ExcaliTapeEndStyle = 'straight' | 'torn';
+export type ExcaliTapeDrawMode = 'rectangle' | 'line' | 'free';
 
 export interface ExcaliImageCrop {
   x: number;
@@ -339,6 +355,16 @@ export interface ExcaliElement {
   cutMaskPoly?: ExcaliPoint[];
   isCutout?: boolean;
   cutoutPoly?: ExcaliPoint[];
+  // Draw UX enhancements (strictly optional additive fields)
+  tapeDrawMode?: ExcaliTapeDrawMode;
+  tapeTransparent?: boolean;
+  textBold?: boolean;
+  textItalic?: boolean;
+  textUnderline?: boolean;
+  lineHeight?: number;
+  isRainbow?: boolean;
+  highlighterTip?: 'flat' | 'round';
+  laserColor?: string;
 }
 
 export interface ExcaliScene {
@@ -1175,6 +1201,9 @@ export function sanitizeExcaliScene(raw: unknown, fallbackTitle = 'Jeevan Draw')
     'sphere_3d',
     'cone_3d',
     'pyramid_3d',
+    'hemisphere_top',
+    'hemisphere_bottom',
+    'stacked_ovals',
     'freedraw',
     'text',
     'frame',
@@ -1377,15 +1406,34 @@ export function sanitizeExcaliScene(raw: unknown, fallbackTitle = 'Jeevan Draw')
               : 'normal',
           tapeRevealed: Boolean(el.tapeRevealed),
           ...(el.tapePattern === 'solid' ||
+          el.tapePattern === 'checkered' ||
           el.tapePattern === 'striped' ||
           el.tapePattern === 'dotted' ||
           el.tapePattern === 'grid' ||
+          el.tapePattern === 'chevron' ||
+          el.tapePattern === 'ribbon' ||
           el.tapePattern === 'floral' ||
           el.tapePattern === 'sheer'
             ? { tapePattern: el.tapePattern }
             : {}),
           ...(el.tapeEndStyle === 'straight' || el.tapeEndStyle === 'torn'
             ? { tapeEndStyle: el.tapeEndStyle }
+            : {}),
+          ...(el.tapeDrawMode === 'rectangle' ||
+          el.tapeDrawMode === 'line' ||
+          el.tapeDrawMode === 'free'
+            ? { tapeDrawMode: el.tapeDrawMode }
+            : {}),
+          ...(el.tapeTransparent ? { tapeTransparent: true } : {}),
+          ...(el.textBold ? { textBold: true } : {}),
+          ...(el.textItalic ? { textItalic: true } : {}),
+          ...(el.textUnderline ? { textUnderline: true } : {}),
+          ...(Number.isFinite(Number(el.lineHeight)) && Number(el.lineHeight) >= 0.8
+            ? { lineHeight: Math.max(0.8, Math.min(3, Number(el.lineHeight))) }
+            : {}),
+          ...(el.isRainbow ? { isRainbow: true } : {}),
+          ...(el.highlighterTip === 'flat' || el.highlighterTip === 'round'
+            ? { highlighterTip: el.highlighterTip }
             : {}),
           noteId: typeof el.noteId === 'string' ? el.noteId : undefined,
           noteSnippet: typeof el.noteSnippet === 'string' ? el.noteSnippet : undefined,
@@ -1789,7 +1837,10 @@ export function exportToOfficialExcalidrawJson(scene: ExcaliScene): string {
       el.type === 'cube_3d' ||
       el.type === 'sphere_3d' ||
       el.type === 'cone_3d' ||
-      el.type === 'pyramid_3d'
+      el.type === 'pyramid_3d' ||
+      el.type === 'hemisphere_top' ||
+      el.type === 'hemisphere_bottom' ||
+      el.type === 'stacked_ovals'
         ? 'rectangle'
         : el.type === 'curve' || el.type === 's_curve' || el.type === 'step_line' || el.type === 'wavy_line'
           ? 'line'

@@ -45,6 +45,7 @@ export function FloatingPenBox({
 }: FloatingPenBoxProps) {
   const [dragOffset, setDragOffset] = useState<{ x: number; y: number } | null>(null);
   const [isDragging, setIsDragging] = useState(false);
+  const [previewEdge, setPreviewEdge] = useState<PenBoxDockEdge | null>(null);
   const dragStartRef = useRef<{
     pointerId: number;
     startX: number;
@@ -166,6 +167,11 @@ export function FloatingPenBox({
       start.moved = true;
     }
     setDragOffset({ x: dx, y: dy });
+    const rect = containerRef.current?.getBoundingClientRect();
+    if (rect && rect.width > 0 && rect.height > 0 && start.moved) {
+      const snapped = resolvePenBoxDropTarget(e.clientX - rect.left, e.clientY - rect.top, rect.width, rect.height);
+      setPreviewEdge(snapped.collapsedCorner ? null : snapped.dockEdge);
+    }
   };
 
   const handleDockPointerUp = (e: React.PointerEvent<HTMLElement>) => {
@@ -174,6 +180,7 @@ export function FloatingPenBox({
     dragStartRef.current = null;
     setIsDragging(false);
     setDragOffset(null);
+    setPreviewEdge(null);
 
     if (!start.moved) {
       // Double-tap on collapsed corner expands back to nearest edge middle
@@ -380,6 +387,23 @@ export function FloatingPenBox({
 
   return (
     <>
+      {/* Translucent Dock Edge Preview while dragging */}
+      {isDragging && previewEdge && (
+        <div
+          aria-hidden="true"
+          data-testid="pen-box-dock-preview"
+          className={`pointer-events-none absolute z-10 rounded-full bg-indigo-500/25 border-2 border-dashed border-indigo-400 transition-opacity duration-150 ${
+            previewEdge === 'bottom'
+              ? 'bottom-2 left-1/2 -translate-x-1/2 w-[min(360px,84%)] h-12'
+              : previewEdge === 'top'
+                ? 'top-16 left-1/2 -translate-x-1/2 w-[min(360px,84%)] h-12'
+                : previewEdge === 'left'
+                  ? 'left-2 top-1/2 -translate-y-1/2 w-12 h-[min(340px,68%)]'
+                  : 'right-2 top-1/2 -translate-y-1/2 w-12 h-[min(340px,68%)]'
+          }`}
+        />
+      )}
+
       {/* Anchored Per-Tool Brush Settings Popover */}
       {popoverOpen && activeMeta.supportsColor && (
         <div
@@ -395,7 +419,7 @@ export function FloatingPenBox({
           }}
           className="absolute z-30 rounded-2xl border shadow-2xl p-3 space-y-2.5 overflow-y-auto no-scrollbar"
         >
-          {/* Header */}
+          {/* Header with Favorite Star */}
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2 min-w-0">
               <span
@@ -407,15 +431,152 @@ export function FloatingPenBox({
               />
               <span className="text-xs font-bold truncate">{activeMeta.label}</span>
             </div>
-            <button
-              type="button"
-              onClick={() => onChangePopoverOpen(false)}
-              aria-label="Close brush settings"
-              className="min-w-[44px] min-h-[44px] -m-2 rounded-xl flex items-center justify-center opacity-70 hover:opacity-100"
-            >
-              <X className="w-4 h-4" />
-            </button>
+            <div className="flex items-center gap-0.5 shrink-0">
+              <button
+                type="button"
+                aria-label={activeMatchingFav ? 'Remove from favourites' : 'Add to favourites'}
+                onClick={() =>
+                  activeMatchingFav ? handleRemoveFavorite(activeMatchingFav.id) : handleAddFavorite()
+                }
+                className="min-w-[40px] min-h-[40px] -my-1.5 rounded-xl flex items-center justify-center hover:bg-slate-500/10"
+              >
+                <Star
+                  className={`w-4 h-4 ${
+                    activeMatchingFav ? 'fill-amber-400 text-amber-400' : 'opacity-60'
+                  }`}
+                />
+              </button>
+              <button
+                type="button"
+                onClick={() => onChangePopoverOpen(false)}
+                aria-label="Close brush settings"
+                className="min-w-[40px] min-h-[40px] -m-1.5 rounded-xl flex items-center justify-center opacity-70 hover:opacity-100"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
           </div>
+
+          {/* Live Stroke Preview (for pens & pencils) */}
+          {(activeBoxToolId === 'fountain_pen' ||
+            activeBoxToolId === 'ballpoint' ||
+            activeBoxToolId === 'calligraphy' ||
+            activeBoxToolId === 'pencil_hb' ||
+            activeBoxToolId === 'highlighter') && (
+            <div
+              aria-hidden="true"
+              className="rounded-xl border px-3 py-2 flex items-center justify-center bg-slate-500/5"
+              style={{ borderColor: 'var(--jl-border, #cbd5e1)' }}
+            >
+              <svg viewBox="0 0 220 30" className="w-full h-7">
+                {activeBoxToolId === 'pencil_hb' && activeSettings.pencilMode === 'rainbow' && (
+                  <defs>
+                    <linearGradient id="jlPreviewRainbow" x1="0" y1="0" x2="1" y2="0">
+                      <stop offset="0%" stopColor="#ef4444" />
+                      <stop offset="33%" stopColor="#facc15" />
+                      <stop offset="66%" stopColor="#10b981" />
+                      <stop offset="100%" stopColor="#6366f1" />
+                    </linearGradient>
+                  </defs>
+                )}
+                <path
+                  d="M 10 20 C 55 2, 110 30, 160 12 C 185 4, 200 18, 212 15"
+                  fill="none"
+                  stroke={
+                    activeBoxToolId === 'pencil_hb' && activeSettings.pencilMode === 'rainbow'
+                      ? 'url(#jlPreviewRainbow)'
+                      : activeSettings.color
+                  }
+                  strokeOpacity={activeSettings.opacity / 100}
+                  strokeWidth={Math.max(1.5, Math.min(12, activeSettings.widthMm * (activeBoxToolId === 'highlighter' ? 4.5 : 2.6)))}
+                  strokeLinecap={
+                    activeBoxToolId === 'highlighter' && activeSettings.highlighterTip !== 'round'
+                      ? 'butt'
+                      : 'round'
+                  }
+                  strokeDasharray={
+                    activeSettings.strokeStyle === 'dashed'
+                      ? '9 6'
+                      : activeSettings.strokeStyle === 'dotted'
+                        ? '1 7'
+                        : undefined
+                  }
+                />
+              </svg>
+            </div>
+          )}
+
+          {/* Mode Tabs: Pencil / Rainbow, Highlighter Flat / Round, Tape Rectangle / Line / Free */}
+          {activeBoxToolId === 'pencil_hb' && (
+            <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-slate-500/10">
+              {(['pencil', 'rainbow'] as const).map((m) => (
+                <button
+                  key={m}
+                  type="button"
+                  data-testid={`pencil-mode-${m}`}
+                  onClick={() => updateToolSettings('pencil_hb', { pencilMode: m })}
+                  className={`min-h-[36px] rounded-lg text-xs font-semibold capitalize transition-colors ${
+                    (activeSettings.pencilMode ?? 'pencil') === m
+                      ? 'bg-indigo-600 text-white'
+                      : 'opacity-75 hover:opacity-100'
+                  }`}
+                >
+                  {m}
+                </button>
+              ))}
+            </div>
+          )}
+
+          {activeBoxToolId === 'highlighter' && (
+            <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-slate-500/10">
+              {(
+                [
+                  { id: 'flat', label: 'Flat-tip' },
+                  { id: 'round', label: 'Round-tip' },
+                ] as const
+              ).map((tip) => (
+                <button
+                  key={tip.id}
+                  type="button"
+                  data-testid={`highlighter-tip-${tip.id}`}
+                  onClick={() => updateToolSettings('highlighter', { highlighterTip: tip.id })}
+                  className={`min-h-[36px] rounded-lg text-xs font-semibold transition-colors ${
+                    (activeSettings.highlighterTip ?? 'flat') === tip.id
+                      ? 'bg-indigo-600 text-white'
+                      : 'opacity-75 hover:opacity-100'
+                  }`}
+                >
+                  {tip.label}
+                </button>
+              ))}
+            </div>
+          )}
+
+          {activeBoxToolId === 'tape' && (
+            <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-slate-500/10">
+              {(
+                [
+                  { id: 'rectangle', label: 'Rectangle' },
+                  { id: 'line', label: 'Line' },
+                  { id: 'free', label: 'Free' },
+                ] as const
+              ).map((tm) => (
+                <button
+                  key={tm.id}
+                  type="button"
+                  data-testid={`tape-mode-${tm.id}`}
+                  onClick={() => updateToolSettings('tape', { tapeDrawMode: tm.id })}
+                  className={`min-h-[36px] rounded-lg text-xs font-semibold transition-colors ${
+                    (activeSettings.tapeDrawMode ?? 'rectangle') === tm.id
+                      ? 'bg-indigo-600 text-white'
+                      : 'opacity-75 hover:opacity-100'
+                  }`}
+                >
+                  {tm.label}
+                </button>
+              ))}
+            </div>
+          )}
 
           {/* 10 Colours (2x5 grid) + Custom Colour Picker */}
           <div className="space-y-1.5">
@@ -550,26 +711,233 @@ export function FloatingPenBox({
           )}
 
           {/* Opacity Slider */}
-          <div className="space-y-1">
-            <div className="flex items-center justify-between text-[11px] font-semibold">
-              <span>Opacity</span>
-              <span className="font-mono tabular-nums">{activeSettings.opacity}%</span>
+          {activeMeta.supportsOpacity && (
+            <div className="space-y-1">
+              <div className="flex items-center justify-between text-[11px] font-semibold">
+                <span>Opacity</span>
+                <span className="font-mono tabular-nums">{activeSettings.opacity}%</span>
+              </div>
+              <input
+                type="range"
+                aria-label="Brush opacity"
+                min={10}
+                max={100}
+                step={1}
+                value={activeSettings.opacity}
+                onChange={(e) =>
+                  updateToolSettings(activeBoxToolId, {
+                    opacity: Math.max(10, Math.min(100, Number(e.target.value))),
+                  })
+                }
+                className="w-full h-8 accent-indigo-600 cursor-pointer"
+              />
             </div>
-            <input
-              type="range"
-              aria-label="Brush opacity"
-              min={10}
-              max={100}
-              step={1}
-              value={activeSettings.opacity}
-              onChange={(e) =>
-                updateToolSettings(activeBoxToolId, {
-                  opacity: Math.max(10, Math.min(100, Number(e.target.value))),
-                })
-              }
-              className="w-full h-8 accent-indigo-600 cursor-pointer"
-            />
-          </div>
+          )}
+
+          {/* Tape Pattern Visual Swatch Picker & Transparent Toggle */}
+          {activeBoxToolId === 'tape' && (
+            <div className="space-y-2 pt-1 border-t" style={{ borderColor: 'var(--jl-border, #e2e8f0)' }}>
+              <span className="text-[10px] font-bold uppercase tracking-wider opacity-65 block">
+                Pattern
+              </span>
+              <div className="grid grid-cols-5 gap-1">
+                {(
+                  [
+                    'solid',
+                    'checkered',
+                    'striped',
+                    'dotted',
+                    'grid',
+                    'chevron',
+                    'ribbon',
+                    'floral',
+                    'sheer',
+                  ] as const
+                ).map((pat) => {
+                  const selectedPat = (activeSettings.tapePattern ?? 'striped') === pat;
+                  return (
+                    <button
+                      key={pat}
+                      type="button"
+                      data-testid={`penbox-tape-pattern-${pat}`}
+                      title={pat}
+                      aria-label={`Tape pattern ${pat}`}
+                      aria-pressed={selectedPat}
+                      onClick={() => updateToolSettings('tape', { tapePattern: pat })}
+                      className={`min-h-[38px] rounded-xl border flex items-center justify-center transition-colors ${
+                        selectedPat
+                          ? 'border-indigo-500 ring-2 ring-indigo-500/40 bg-indigo-500/10'
+                          : 'border-slate-500/25 hover:bg-slate-500/10'
+                      }`}
+                    >
+                      <PenBoxToolSvg
+                        toolId="tape"
+                        color={activeSettings.color}
+                        tapePattern={pat}
+                        className="w-4 h-6"
+                      />
+                    </button>
+                  );
+                })}
+              </div>
+              <label className="flex items-center justify-between text-xs font-semibold min-h-[36px] cursor-pointer">
+                <span>Transparent Tape</span>
+                <input
+                  type="checkbox"
+                  checked={Boolean(activeSettings.tapeTransparent)}
+                  onChange={(e) =>
+                    updateToolSettings('tape', { tapeTransparent: e.target.checked })
+                  }
+                  className="w-4 h-4 accent-indigo-600"
+                />
+              </label>
+            </div>
+          )}
+
+          {/* Tool-Specific Sliders: Pressure, Ink Flow, Nib Angle/Width, Stability */}
+          {activeBoxToolId === 'fountain_pen' && (
+            <div className="space-y-1.5 pt-1 border-t" style={{ borderColor: 'var(--jl-border, #e2e8f0)' }}>
+              <div className="flex items-center justify-between text-[11px] font-semibold">
+                <span>Pressure Sensitivity</span>
+                <span className="font-mono tabular-nums">{activeSettings.pressurePct ?? 100}%</span>
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={100}
+                value={activeSettings.pressurePct ?? 100}
+                onChange={(e) => updateToolSettings('fountain_pen', { pressurePct: Number(e.target.value) })}
+                className="w-full h-6 accent-indigo-600 cursor-pointer"
+              />
+              <div className="flex items-center justify-between text-[11px] font-semibold">
+                <span>Ink Flow</span>
+                <span className="font-mono tabular-nums">{activeSettings.inkFlowPct ?? 100}%</span>
+              </div>
+              <input
+                type="range"
+                min={10}
+                max={100}
+                value={activeSettings.inkFlowPct ?? 100}
+                onChange={(e) => updateToolSettings('fountain_pen', { inkFlowPct: Number(e.target.value) })}
+                className="w-full h-6 accent-indigo-600 cursor-pointer"
+              />
+            </div>
+          )}
+
+          {activeBoxToolId === 'calligraphy' && (
+            <div className="space-y-1.5 pt-1 border-t" style={{ borderColor: 'var(--jl-border, #e2e8f0)' }}>
+              <div className="flex items-center justify-between text-[11px] font-semibold">
+                <span>Nib Angle</span>
+                <span className="font-mono tabular-nums">{activeSettings.nibAngleDeg ?? -35}°</span>
+              </div>
+              <input
+                type="range"
+                min={-90}
+                max={90}
+                value={activeSettings.nibAngleDeg ?? -35}
+                onChange={(e) => updateToolSettings('calligraphy', { nibAngleDeg: Number(e.target.value) })}
+                className="w-full h-6 accent-indigo-600 cursor-pointer"
+              />
+              <div className="flex items-center justify-between text-[11px] font-semibold">
+                <span>Nib Width</span>
+                <span className="font-mono tabular-nums">{activeSettings.nibWidthPct ?? 10}%</span>
+              </div>
+              <input
+                type="range"
+                min={5}
+                max={100}
+                value={activeSettings.nibWidthPct ?? 10}
+                onChange={(e) => updateToolSettings('calligraphy', { nibWidthPct: Number(e.target.value) })}
+                className="w-full h-6 accent-indigo-600 cursor-pointer"
+              />
+            </div>
+          )}
+
+          {(activeBoxToolId === 'fountain_pen' ||
+            activeBoxToolId === 'ballpoint' ||
+            activeBoxToolId === 'calligraphy' ||
+            activeBoxToolId === 'pencil_hb') && (
+            <div className="space-y-2 pt-1 border-t" style={{ borderColor: 'var(--jl-border, #e2e8f0)' }}>
+              <div className="space-y-0.5">
+                <div className="flex items-center justify-between text-[11px] font-semibold">
+                  <span>Stability</span>
+                  <span className="font-mono tabular-nums">{activeSettings.stabilityPct ?? 50}%</span>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={100}
+                  value={activeSettings.stabilityPct ?? 50}
+                  onChange={(e) =>
+                    updateToolSettings(activeBoxToolId, { stabilityPct: Number(e.target.value) })
+                  }
+                  className="w-full h-6 accent-indigo-600 cursor-pointer"
+                />
+              </div>
+              <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-slate-500/10">
+                {(['solid', 'dashed', 'dotted'] as const).map((st) => (
+                  <button
+                    key={st}
+                    type="button"
+                    aria-label={`Stroke style ${st}`}
+                    aria-pressed={(activeSettings.strokeStyle ?? 'solid') === st}
+                    onClick={() => updateToolSettings(activeBoxToolId, { strokeStyle: st })}
+                    className={`min-h-[34px] rounded-lg flex items-center justify-center transition-colors ${
+                      (activeSettings.strokeStyle ?? 'solid') === st
+                        ? 'bg-indigo-600 text-white'
+                        : 'opacity-75 hover:opacity-100'
+                    }`}
+                  >
+                    <svg viewBox="0 0 36 8" className="w-7 h-2">
+                      <line
+                        x1="2"
+                        y1="4"
+                        x2="34"
+                        y2="4"
+                        stroke="currentColor"
+                        strokeWidth="2.4"
+                        strokeLinecap="round"
+                        strokeDasharray={st === 'dashed' ? '7 5' : st === 'dotted' ? '1 5.5' : undefined}
+                      />
+                    </svg>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {activeBoxToolId === 'highlighter' && (
+            <label className="flex items-center justify-between text-xs font-semibold min-h-[36px] pt-1 border-t cursor-pointer" style={{ borderColor: 'var(--jl-border, #e2e8f0)' }}>
+              <span>Draw Straight Lines</span>
+              <input
+                type="checkbox"
+                checked={Boolean(activeSettings.highlighterStraight)}
+                onChange={(e) =>
+                  updateToolSettings('highlighter', { highlighterStraight: e.target.checked })
+                }
+                className="w-4 h-4 accent-indigo-600"
+              />
+            </label>
+          )}
+
+          {(activeBoxToolId === 'fountain_pen' ||
+            activeBoxToolId === 'ballpoint' ||
+            activeBoxToolId === 'calligraphy' ||
+            activeBoxToolId === 'pencil_hb' ||
+            activeBoxToolId === 'highlighter' ||
+            (activeBoxToolId === 'tape' && activeSettings.tapeDrawMode === 'free')) && (
+            <label className="flex items-center justify-between text-xs font-semibold min-h-[36px] cursor-pointer">
+              <span>Auto Shape Recognition</span>
+              <input
+                type="checkbox"
+                checked={activeSettings.autoShape !== false}
+                onChange={(e) =>
+                  updateToolSettings(activeBoxToolId, { autoShape: e.target.checked })
+                }
+                className="w-4 h-4 accent-indigo-600"
+              />
+            </label>
+          )}
 
           {/* Favourites (up to 20) */}
           <div className="space-y-1.5 pt-1 border-t" style={{ borderColor: 'var(--jl-border, #e2e8f0)' }}>
@@ -783,6 +1151,9 @@ export function FloatingPenBox({
                   <PenBoxToolSvg
                     toolId={meta.id}
                     color={toolSettings.color}
+                    tapePattern={toolSettings.tapePattern}
+                    pencilMode={toolSettings.pencilMode}
+                    highlighterTip={toolSettings.highlighterTip}
                     className={isVertical ? 'w-5 h-7' : 'w-[20px] h-7 sm:w-6 sm:h-8'}
                   />
                   {isSelected && meta.supportsColor && (

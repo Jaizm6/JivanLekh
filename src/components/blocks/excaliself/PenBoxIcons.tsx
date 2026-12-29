@@ -4,13 +4,32 @@ interface ToolIconProps {
   toolId: PenBoxToolId;
   color: string;
   className?: string;
+  tapePattern?:
+    | 'solid'
+    | 'checkered'
+    | 'striped'
+    | 'dotted'
+    | 'grid'
+    | 'chevron'
+    | 'ribbon'
+    | 'floral'
+    | 'sheer';
+  pencilMode?: 'pencil' | 'rainbow';
+  highlighterTip?: 'flat' | 'round';
 }
 
 /**
  * Original JivanLekh vertical illustrated SVG tool artwork for the movable Pen Box.
  * Designed for crisp rendering on both light and dark skins without external assets.
  */
-export function PenBoxToolSvg({ toolId, color, className = 'w-6 h-9' }: ToolIconProps) {
+export function PenBoxToolSvg({
+  toolId,
+  color,
+  className = 'w-6 h-9',
+  tapePattern = 'striped',
+  pencilMode = 'pencil',
+  highlighterTip = 'flat',
+}: ToolIconProps) {
   const safeColor = color || '#3b4cca';
   const isVeryLight =
     safeColor.toLowerCase() === '#ffffff' ||
@@ -76,13 +95,23 @@ export function PenBoxToolSvg({ toolId, color, className = 'w-6 h-9' }: ToolIcon
     case 'pencil_hb':
       return (
         <svg viewBox="0 0 28 42" fill="none" className={className} aria-hidden="true">
+          {pencilMode === 'rainbow' && (
+            <defs>
+              <linearGradient id="jlRainbowPencil" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stopColor="#ef4444" />
+                <stop offset="33%" stopColor="#facc15" />
+                <stop offset="66%" stopColor="#10b981" />
+                <stop offset="100%" stopColor="#6366f1" />
+              </linearGradient>
+            </defs>
+          )}
           {/* Graphite tip */}
-          <path d="M14 2.5L16.3 8.2H11.7L14 2.5Z" fill={safeColor} stroke="#1e293b" strokeWidth="0.8" strokeLinejoin="round" />
+          <path d="M14 2.5L16.3 8.2H11.7L14 2.5Z" fill={pencilMode === 'rainbow' ? 'url(#jlRainbowPencil)' : safeColor} stroke="#1e293b" strokeWidth="0.8" strokeLinejoin="round" />
           {/* Wood cone */}
           <path d="M11.7 8.2H16.3L19.6 16.5H8.4L11.7 8.2Z" fill="#f3d5b5" stroke="#8d6e63" strokeWidth="0.9" strokeLinejoin="round" />
           {/* Scalloped hex pencil edge */}
           <path d="M8.4 16.5Q10.3 15 12.1 16.5Q14 15 15.9 16.5Q17.7 15 19.6 16.5V40.5H8.4V16.5Z" fill="#475569" stroke="#1e293b" strokeWidth="0.9" />
-          <rect x="11.8" y="16.2" width="4.4" height="24.2" fill={safeColor} fillOpacity="0.88" />
+          <rect x="11.8" y="16.2" width="4.4" height="24.2" fill={pencilMode === 'rainbow' ? 'url(#jlRainbowPencil)' : safeColor} fillOpacity="0.88" />
           <rect x="8.8" y="16.8" width="2.4" height="23.4" fill="rgba(255,255,255,0.16)" />
         </svg>
       );
@@ -90,14 +119,23 @@ export function PenBoxToolSvg({ toolId, color, className = 'w-6 h-9' }: ToolIcon
     case 'highlighter':
       return (
         <svg viewBox="0 0 28 42" fill="none" className={className} aria-hidden="true">
-          {/* Wide beveled chisel felt tip */}
-          <path
-            d="M9.5 7.5L18.5 3.5V14H9.5V7.5Z"
-            fill={safeColor}
-            stroke={strokeOutline}
-            strokeWidth="0.9"
-            strokeLinejoin="round"
-          />
+          {/* Beveled chisel felt tip (flat) or rounded nib (round) */}
+          {highlighterTip === 'round' ? (
+            <path
+              d="M9.5 14V8.5C9.5 5.2 11.5 3.2 14 3.2C16.5 3.2 18.5 5.2 18.5 8.5V14H9.5Z"
+              fill={safeColor}
+              stroke={strokeOutline}
+              strokeWidth="0.9"
+            />
+          ) : (
+            <path
+              d="M9.5 7.5L18.5 3.5V14H9.5V7.5Z"
+              fill={safeColor}
+              stroke={strokeOutline}
+              strokeWidth="0.9"
+              strokeLinejoin="round"
+            />
+          )}
           {/* Collar */}
           <rect x="7.5" y="14" width="13" height="4.8" rx="1.2" fill="#334155" />
           {/* Chunky marker body */}
@@ -110,20 +148,64 @@ export function PenBoxToolSvg({ toolId, color, className = 'w-6 h-9' }: ToolIcon
     case 'tape':
       return (
         <svg viewBox="0 0 28 42" fill="none" className={className} aria-hidden="true">
-          {/* Diagonal striped masking tape strip */}
+          {/* Live masking tape icon matching active pattern */}
           <rect
             x="7"
             y="8"
             width="14"
             height="31"
-            rx="2.5"
-            fill={safeColor}
-            stroke={strokeOutline}
-            strokeWidth="0.9"
+            rx="3.5"
+            fill={tapePattern === 'ribbon' ? '#f8fafc' : safeColor}
+            fillOpacity={tapePattern === 'sheer' ? 0.5 : 1}
+            stroke={tapePattern === 'ribbon' ? safeColor : strokeOutline}
+            strokeWidth={tapePattern === 'ribbon' ? 1.8 : 0.9}
           />
-          <path d="M7 15L14 8M7 22L21 8M7 29L21 15M7 36L21 22M11 39L21 29" stroke="rgba(255,255,255,0.52)" strokeWidth="2.2" strokeLinecap="round" />
-          {/* Torn edge notch at top */}
-          <path d="M7 9.5L9.5 8L12 9.4L14.5 8L17 9.4L19.5 8L21 9.2" stroke="rgba(15,23,42,0.28)" strokeWidth="0.8" />
+          {tapePattern === 'striped' && (
+            <path d="M7.5 14.5L13.5 8.5M7.5 21.5L20.5 8.5M7.5 28.5L20.5 15.5M7.5 35.5L20.5 22.5M11.5 38.5L20.5 29.5" stroke="rgba(255,255,255,0.62)" strokeWidth="1.9" strokeLinecap="round" />
+          )}
+          {tapePattern === 'checkered' && (
+            <g fill="rgba(255,255,255,0.82)">
+              <rect x="7.5" y="10" width="6.5" height="6" />
+              <rect x="14" y="16" width="6.5" height="6" />
+              <rect x="7.5" y="22" width="6.5" height="6" />
+              <rect x="14" y="28" width="6.5" height="6" />
+              <rect x="7.5" y="34" width="6.5" height="4.5" />
+            </g>
+          )}
+          {tapePattern === 'dotted' && (
+            <g fill="rgba(255,255,255,0.8)">
+              <circle cx="11" cy="14" r="1.5" />
+              <circle cx="17" cy="14" r="1.5" />
+              <circle cx="14" cy="20" r="1.5" />
+              <circle cx="11" cy="26" r="1.5" />
+              <circle cx="17" cy="26" r="1.5" />
+              <circle cx="14" cy="32" r="1.5" />
+            </g>
+          )}
+          {tapePattern === 'grid' && (
+            <path d="M11.5 8.5V38.5M16.5 8.5V38.5M7.5 15H20.5M7.5 22H20.5M7.5 29H20.5M7.5 35H20.5" stroke="rgba(255,255,255,0.65)" strokeWidth="1.1" />
+          )}
+          {tapePattern === 'chevron' && (
+            <path d="M7.5 15L14 10L20.5 15M7.5 22L14 17L20.5 22M7.5 29L14 24L20.5 29M7.5 36L14 31L20.5 36" stroke="rgba(255,255,255,0.72)" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+          )}
+          {tapePattern === 'ribbon' && (
+            <rect x="9.5" y="10.5" width="9" height="26" rx="2" fill="none" stroke={safeColor} strokeWidth="0.9" strokeOpacity="0.65" />
+          )}
+          {tapePattern === 'floral' && (
+            <g fill="rgba(255,255,255,0.82)">
+              <circle cx="14" cy="16" r="2.2" />
+              <circle cx="14" cy="25" r="2.2" />
+              <circle cx="14" cy="34" r="2.2" />
+              <circle cx="14" cy="16" r="0.9" fill="#fef08a" />
+              <circle cx="14" cy="25" r="0.9" fill="#fef08a" />
+              <circle cx="14" cy="34" r="0.9" fill="#fef08a" />
+            </g>
+          )}
+          {tapePattern === 'sheer' && (
+            <path d="M10 11V36" stroke="rgba(255,255,255,0.65)" strokeWidth="2" strokeLinecap="round" />
+          )}
+          {/* Subtle top cap rim */}
+          <path d="M8.5 9.5Q14 7.5 19.5 9.5" stroke="rgba(15,23,42,0.22)" strokeWidth="0.8" />
         </svg>
       );
 
@@ -176,14 +258,14 @@ export function PenBoxToolSvg({ toolId, color, className = 'w-6 h-9' }: ToolIcon
     case 'laser':
       return (
         <svg viewBox="0 0 28 42" fill="none" className={className} aria-hidden="true">
-          {/* Glowing emitter aura */}
-          <circle cx="14" cy="6.2" r="5" fill="#ef4444" fillOpacity="0.22" />
-          <path d="M12.2 6.8L14 2.6L15.8 6.8H12.2Z" fill="#ef4444" />
-          <rect x="10.2" y="7" width="7.6" height="4.2" rx="1" fill="#dc2626" />
+          {/* Glowing emitter aura in live laser color */}
+          <circle cx="14" cy="6.2" r="5" fill={safeColor} fillOpacity="0.26" />
+          <path d="M12.2 6.8L14 2.6L15.8 6.8H12.2Z" fill={safeColor} />
+          <rect x="10.2" y="7" width="7.6" height="4.2" rx="1" fill={safeColor} />
           {/* Sleek metallic body */}
           <rect x="8.5" y="11.2" width="11" height="29.3" rx="2" fill="#e2e8f0" stroke="#475569" strokeWidth="0.9" />
           <rect x="11.5" y="13.5" width="5" height="24.5" rx="1" fill="#334155" />
-          <circle cx="14" cy="21" r="1.9" fill="#ef4444" />
+          <circle cx="14" cy="21" r="1.9" fill={safeColor} />
         </svg>
       );
 
