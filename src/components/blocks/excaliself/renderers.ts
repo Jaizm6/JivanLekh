@@ -87,6 +87,7 @@ function estimateTextLineWidth(
 }
 
 let cachedMeasureCtx: CanvasRenderingContext2D | null | undefined;
+const tapePatternCache = new Map<string, CanvasPattern>();
 function getMeasureCtx(): CanvasRenderingContext2D | null {
   if (cachedMeasureCtx !== undefined) return cachedMeasureCtx;
   try {
@@ -817,12 +818,36 @@ export function drawFreedrawBrush(
   const baseAlpha = Math.max(0.08, Math.min(1, (el.opacity ?? 100) / 100));
 
   if (brush === 'tape') {
-    const w = Math.max(18, el.strokeWidth * 4.5);
-    const tapeHex = el.strokeColor || '#fbbf24';
+    const w = Math.max(8, Math.min(64, Math.round(el.strokeWidth * 2.95)));
+    const tapeHex = el.strokeColor || '#60a5fa';
     const pattern = el.tapePattern ?? 'striped';
     const endStyle = el.tapeEndStyle ?? 'straight';
-    ctx.lineCap = 'butt';
+    const isRectTape = el.tapeDrawMode === 'rectangle' && el.width >= 6 && el.height >= 6;
+    ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
+
+    if (el.tapeRevealed) {
+      ctx.globalAlpha = 0.24;
+      ctx.strokeStyle = tapeHex;
+      ctx.setLineDash([6, 6]);
+      if (isRectTape) {
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.roundRect(el.x, el.y, el.width, el.height, Math.min(10, Math.min(el.width, el.height) * 0.25));
+        ctx.stroke();
+      } else {
+        ctx.lineWidth = w;
+        tracePath();
+        ctx.stroke();
+      }
+      ctx.restore();
+      return;
+    }
+
+    const isSheer = pattern === 'sheer' || Boolean(el.tapeTransparent);
+    const tapeAlpha = isSheer
+      ? Math.max(0.2, Math.min(0.5, baseAlpha * 0.48))
+      : Math.max(0.28, Math.min(1, baseAlpha));
 
     const drawTornEnds = () => {
       if (endStyle !== 'torn' || pts.length < 2) return;
@@ -846,248 +871,252 @@ export function drawFreedrawBrush(
       };
       const p0 = pts[0];
       const p1 = pts[1];
-      const a0 = Math.atan2(p0.y - p1.y, p0.x - p1.x);
-      drawCap(el.x + p0.x, el.y + p0.y, a0);
+      drawCap(el.x + p0.x, el.y + p0.y, Math.atan2(p0.y - p1.y, p0.x - p1.x));
       const pn = pts[pts.length - 1];
       const pm = pts[pts.length - 2];
-      const an = Math.atan2(pn.y - pm.y, pn.x - pm.x);
-      drawCap(el.x + pn.x, el.y + pn.y, an);
+      drawCap(el.x + pn.x, el.y + pn.y, Math.atan2(pn.y - pm.y, pn.x - pm.x));
     };
 
-    if (el.tapeRevealed) {
-      ctx.globalAlpha = 0.22;
+    const makeTapePatternStyle = (): string | CanvasPattern => {
+      if (pattern === 'solid') return tapeHex;
+      if (typeof document === 'undefined' || typeof ctx.createPattern !== 'function') {
+        return tapeHex;
+      }
+      const cacheKey = `${pattern}:${tapeHex}`;
+      const cached = tapePatternCache.get(cacheKey);
+      if (cached) return cached;
+
+      const tile = document.createElement('canvas');
+      let sizeX = 16;
+      let sizeY = 16;
+      if (pattern === 'grid') {
+        sizeX = 14;
+        sizeY = 14;
+      } else if (pattern === 'chevron') {
+        sizeX = 20;
+        sizeY = 16;
+      } else if (pattern === 'floral') {
+        sizeX = 28;
+        sizeY = 28;
+      } else if (pattern === 'sheer') {
+        sizeX = 24;
+        sizeY = 24;
+      }
+      tile.width = sizeX;
+      tile.height = sizeY;
+      const tctx = tile.getContext('2d');
+      if (!tctx) return tapeHex;
+
+      tctx.fillStyle = tapeHex;
+      tctx.fillRect(0, 0, sizeX, sizeY);
+      tctx.fillStyle = 'rgba(255, 255, 255, 0.72)';
+      tctx.strokeStyle = 'rgba(255, 255, 255, 0.72)';
+
+      if (pattern === 'striped') {
+        tctx.strokeStyle = 'rgba(255, 255, 255, 0.62)';
+        tctx.lineWidth = 3.2;
+        tctx.beginPath();
+        tctx.moveTo(-4, 12);
+        tctx.lineTo(12, -4);
+        tctx.moveTo(0, 16);
+        tctx.lineTo(16, 0);
+        tctx.moveTo(4, 20);
+        tctx.lineTo(20, 4);
+        tctx.stroke();
+      } else if (pattern === 'checkered') {
+        tctx.fillStyle = 'rgba(255, 255, 255, 0.88)';
+        tctx.fillRect(0, 0, 8, 8);
+        tctx.fillRect(8, 8, 8, 8);
+      } else if (pattern === 'dotted') {
+        tctx.fillStyle = 'rgba(255, 255, 255, 0.82)';
+        tctx.beginPath();
+        tctx.arc(4, 4, 2.1, 0, Math.PI * 2);
+        tctx.arc(12, 12, 2.1, 0, Math.PI * 2);
+        tctx.fill();
+      } else if (pattern === 'grid') {
+        tctx.strokeStyle = 'rgba(255, 255, 255, 0.68)';
+        tctx.lineWidth = 1.25;
+        tctx.beginPath();
+        tctx.moveTo(0.6, 0);
+        tctx.lineTo(0.6, sizeY);
+        tctx.moveTo(0, 0.6);
+        tctx.lineTo(sizeX, 0.6);
+        tctx.stroke();
+      } else if (pattern === 'chevron') {
+        tctx.strokeStyle = 'rgba(255, 255, 255, 0.82)';
+        tctx.lineWidth = 2.6;
+        tctx.lineJoin = 'round';
+        tctx.lineCap = 'round';
+        tctx.beginPath();
+        tctx.moveTo(-2, 10);
+        tctx.lineTo(10, 2);
+        tctx.lineTo(22, 10);
+        tctx.moveTo(-2, 18);
+        tctx.lineTo(10, 10);
+        tctx.lineTo(22, 18);
+        tctx.stroke();
+      } else if (pattern === 'floral') {
+        const drawFlower = (fx: number, fy: number) => {
+          tctx.fillStyle = 'rgba(255, 255, 255, 0.88)';
+          for (let p = 0; p < 5; p++) {
+            const ang = (p * Math.PI * 2) / 5;
+            tctx.beginPath();
+            tctx.arc(fx + Math.cos(ang) * 3.6, fy + Math.sin(ang) * 3.6, 2.4, 0, Math.PI * 2);
+            tctx.fill();
+          }
+          tctx.fillStyle = '#fef08a';
+          tctx.beginPath();
+          tctx.arc(fx, fy, 2.1, 0, Math.PI * 2);
+          tctx.fill();
+        };
+        drawFlower(7, 7);
+        drawFlower(21, 21);
+      } else if (pattern === 'sheer') {
+        tctx.strokeStyle = 'rgba(255, 255, 255, 0.28)';
+        tctx.lineWidth = 5;
+        tctx.beginPath();
+        tctx.moveTo(-6, 18);
+        tctx.lineTo(18, -6);
+        tctx.moveTo(6, 30);
+        tctx.lineTo(30, 6);
+        tctx.stroke();
+      }
+
+      const patObj = ctx.createPattern(tile, 'repeat');
+      if (!patObj) return tapeHex;
+      if (tapePatternCache.size >= 64) {
+        const firstKey = tapePatternCache.keys().next().value;
+        if (firstKey) tapePatternCache.delete(firstKey);
+      }
+      tapePatternCache.set(cacheKey, patObj);
+      return patObj;
+    };
+
+    const drawHollowRibbonStroke = () => {
+      // True hollow transparent interior so canvas grid/content remains visible inside the tape outline
+      if (typeof document !== 'undefined' && pts.length >= 2) {
+        let minX = Infinity;
+        let minY = Infinity;
+        let maxX = -Infinity;
+        let maxY = -Infinity;
+        for (const p of pts) {
+          if (p.x < minX) minX = p.x;
+          if (p.y < minY) minY = p.y;
+          if (p.x > maxX) maxX = p.x;
+          if (p.y > maxY) maxY = p.y;
+        }
+        const pad = w + 6;
+        const offW = Math.max(8, Math.ceil(maxX - minX + pad * 2));
+        const offH = Math.max(8, Math.ceil(maxY - minY + pad * 2));
+        if (offW <= 4096 && offH <= 4096) {
+          const off = document.createElement('canvas');
+          off.width = offW;
+          off.height = offH;
+          const octx = off.getContext('2d');
+          if (octx) {
+            const ox = pad - minX;
+            const oy = pad - minY;
+            octx.lineCap = 'round';
+            octx.lineJoin = 'round';
+            const traceLocal = () => {
+              octx.beginPath();
+              if (pts.length === 2) {
+                octx.moveTo(pts[0].x + ox, pts[0].y + oy);
+                octx.lineTo(pts[1].x + ox, pts[1].y + oy);
+              } else {
+                octx.moveTo(pts[0].x + ox, pts[0].y + oy);
+                for (let i = 1; i < pts.length - 1; i++) {
+                  const mx = (pts[i].x + pts[i + 1].x) / 2 + ox;
+                  const my = (pts[i].y + pts[i + 1].y) / 2 + oy;
+                  octx.quadraticCurveTo(pts[i].x + ox, pts[i].y + oy, mx, my);
+                }
+                const last = pts[pts.length - 1];
+                octx.lineTo(last.x + ox, last.y + oy);
+              }
+            };
+            octx.strokeStyle = tapeHex;
+            octx.lineWidth = w;
+            traceLocal();
+            octx.stroke();
+
+            octx.globalCompositeOperation = 'destination-out';
+            octx.lineWidth = Math.max(2, w - 3.6);
+            traceLocal();
+            octx.stroke();
+
+            ctx.globalAlpha = tapeAlpha;
+            ctx.drawImage(off, el.x + minX - pad, el.y + minY - pad);
+            return;
+          }
+        }
+      }
+      ctx.globalAlpha = tapeAlpha;
       ctx.strokeStyle = tapeHex;
-      ctx.lineWidth = w;
-      ctx.setLineDash([6, 6]);
+      ctx.lineWidth = Math.max(2, w * 0.2);
       tracePath();
       ctx.stroke();
-      ctx.restore();
-      return;
-    }
+    };
 
-    const isSheer = pattern === 'sheer' || Boolean(el.tapeTransparent);
-    const tapeAlpha = isSheer
-      ? Math.max(0.18, Math.min(0.45, baseAlpha * 0.42))
-      : Math.max(0.28, Math.min(1, baseAlpha));
+    ctx.globalAlpha = tapeAlpha;
 
-    // Rectangle tape mode renders a clean rounded masked strip filling (el.x, el.y, el.width, el.height)
-    if (el.tapeDrawMode === 'rectangle' && el.width >= 6 && el.height >= 6) {
+    if (isRectTape) {
       const rx = el.x;
       const ry = el.y;
       const rw = el.width;
       const rh = el.height;
-      if (el.tapeRevealed) {
-        ctx.globalAlpha = 0.2;
-        ctx.strokeStyle = tapeHex;
-        ctx.lineWidth = 2;
-        ctx.setLineDash([6, 6]);
-        ctx.beginPath();
-        ctx.roundRect(rx, ry, rw, rh, 10);
-        ctx.stroke();
-        ctx.restore();
-        return;
-      }
-      ctx.globalAlpha = tapeAlpha;
+      const radius = Math.min(12, Math.min(rw, rh) * 0.28);
       ctx.beginPath();
-      ctx.roundRect(rx, ry, rw, rh, Math.min(12, Math.min(rw, rh) * 0.28));
+      ctx.roundRect(rx, ry, rw, rh, radius);
       if (pattern === 'ribbon') {
-        ctx.fillStyle = 'rgba(255,255,255,0.72)';
-        ctx.fill();
         ctx.strokeStyle = tapeHex;
-        ctx.lineWidth = 2.5;
+        ctx.lineWidth = 2.2;
         ctx.stroke();
-        ctx.beginPath();
-        ctx.roundRect(rx + 4, ry + 4, Math.max(2, rw - 8), Math.max(2, rh - 8), 8);
-        ctx.lineWidth = 1.2;
-        ctx.stroke();
+        if (rw > 10 && rh > 10) {
+          ctx.beginPath();
+          ctx.roundRect(rx + 3.5, ry + 3.5, rw - 7, rh - 7, Math.max(2, radius - 3));
+          ctx.lineWidth = 1.1;
+          ctx.globalAlpha = tapeAlpha * 0.72;
+          ctx.stroke();
+        }
         ctx.restore();
         return;
       }
-      ctx.fillStyle = tapeHex;
+      ctx.fillStyle = makeTapePatternStyle();
       ctx.fill();
-      ctx.save();
-      ctx.clip();
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.56)';
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.56)';
-      if (pattern === 'striped') {
-        ctx.lineWidth = 2.2;
-        for (let d = -rh; d < rw + rh; d += 7) {
-          ctx.beginPath();
-          ctx.moveTo(rx + d, ry + rh);
-          ctx.lineTo(rx + d + rh, ry);
-          ctx.stroke();
-        }
-      } else if (pattern === 'checkered') {
-        const cell = 10;
-        for (let gx = rx; gx < rx + rw; gx += cell) {
-          for (let gy = ry; gy < ry + rh; gy += cell) {
-            if ((Math.floor((gx - rx) / cell) + Math.floor((gy - ry) / cell)) % 2 === 0) {
-              ctx.fillRect(gx, gy, cell, cell);
-            }
-          }
-        }
-      } else if (pattern === 'dotted') {
-        for (let gx = rx + 6; gx < rx + rw; gx += 12) {
-          for (let gy = ry + 6; gy < ry + rh; gy += 12) {
-            ctx.beginPath();
-            ctx.arc(gx, gy, 2.2, 0, Math.PI * 2);
-            ctx.fill();
-          }
-        }
-      } else if (pattern === 'grid') {
-        ctx.lineWidth = 1.3;
-        for (let gx = rx + 10; gx < rx + rw; gx += 12) {
-          ctx.beginPath();
-          ctx.moveTo(gx, ry);
-          ctx.lineTo(gx, ry + rh);
-          ctx.stroke();
-        }
-        for (let gy = ry + 10; gy < ry + rh; gy += 12) {
-          ctx.beginPath();
-          ctx.moveTo(rx, gy);
-          ctx.lineTo(rx + rw, gy);
-          ctx.stroke();
-        }
-      } else if (pattern === 'chevron') {
-        ctx.lineWidth = 2;
-        for (let gy = ry + 4; gy < ry + rh + 12; gy += 12) {
-          ctx.beginPath();
-          for (let gx = rx - 6; gx < rx + rw + 12; gx += 14) {
-            ctx.moveTo(gx, gy + 5);
-            ctx.lineTo(gx + 7, gy - 2);
-            ctx.lineTo(gx + 14, gy + 5);
-          }
-          ctx.stroke();
-        }
-      } else if (pattern === 'floral') {
-        for (let gx = rx + 14; gx < rx + rw; gx += 24) {
-          for (let gy = ry + 14; gy < ry + rh; gy += 24) {
-            for (let p = 0; p < 5; p++) {
-              const ang = (p * Math.PI * 2) / 5;
-              ctx.beginPath();
-              ctx.arc(gx + Math.cos(ang) * 4, gy + Math.sin(ang) * 4, 2.6, 0, Math.PI * 2);
-              ctx.fill();
-            }
-            ctx.save();
-            ctx.fillStyle = '#fef08a';
-            ctx.beginPath();
-            ctx.arc(gx, gy, 2.2, 0, Math.PI * 2);
-            ctx.fill();
-            ctx.restore();
-          }
-        }
-      } else if (pattern === 'sheer') {
-        ctx.strokeStyle = 'rgba(255,255,255,0.4)';
-        ctx.lineWidth = 2;
-        ctx.setLineDash([12, 8]);
-        ctx.beginPath();
-        ctx.moveTo(rx, ry + rh / 2);
-        ctx.lineTo(rx + rw, ry + rh / 2);
-        ctx.stroke();
-      }
-      ctx.restore();
       ctx.restore();
       return;
     }
 
-    ctx.globalAlpha = tapeAlpha;
-    ctx.strokeStyle = tapeHex;
-    ctx.lineWidth = w;
     if (pattern === 'ribbon') {
-      ctx.lineCap = 'round';
-      ctx.strokeStyle = tapeHex;
-      tracePath();
-      ctx.stroke();
-      ctx.strokeStyle = isDarkBoard ? '#0f172a' : '#ffffff';
-      ctx.lineWidth = Math.max(2, w - 4.5);
-      tracePath();
-      ctx.stroke();
+      drawHollowRibbonStroke();
       ctx.restore();
       return;
     }
+
+    const tapeStyle = makeTapePatternStyle();
+    ctx.strokeStyle = tapeStyle;
+    ctx.lineWidth = w;
+    ctx.lineCap = endStyle === 'torn' ? 'butt' : 'round';
+    ctx.lineJoin = 'round';
     tracePath();
     ctx.stroke();
     drawTornEnds();
 
-    if (pattern === 'striped') {
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.48)';
-      ctx.lineWidth = Math.max(2, w * 0.16);
-      ctx.setLineDash([6, 8]);
-      tracePath();
-      ctx.stroke();
-    } else if (pattern === 'dotted') {
-      ctx.lineCap = 'round';
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.65)';
-      ctx.lineWidth = Math.max(2.5, w * 0.18);
-      ctx.setLineDash([0.5, Math.max(9, w * 0.46)]);
-      tracePath();
-      ctx.stroke();
-    } else if (pattern === 'grid') {
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.45)';
-      ctx.lineWidth = Math.max(1.2, w * 0.06);
-      ctx.setLineDash([]);
-      tracePath();
-      ctx.stroke();
-      ctx.lineWidth = w * 0.88;
-      ctx.setLineDash([1.5, Math.max(8, w * 0.45)]);
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.34)';
-      tracePath();
-      ctx.stroke();
-    } else if (pattern === 'floral') {
-      const step = Math.max(18, w * 0.9);
-      let acc = 0;
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.72)';
-      for (let i = 1; i < pts.length; i++) {
-        const ax = el.x + pts[i - 1].x;
-        const ay = el.y + pts[i - 1].y;
-        const bx = el.x + pts[i].x;
-        const by = el.y + pts[i].y;
-        const seg = Math.hypot(bx - ax, by - ay);
-        acc += seg;
-        if (acc >= step || i === 1) {
-          acc = 0;
-          const fx = (ax + bx) / 2;
-          const fy = (ay + by) / 2;
-          const pr = Math.max(2, w * 0.13);
-          for (let p = 0; p < 5; p++) {
-            const ang = (p * Math.PI * 2) / 5;
-            ctx.beginPath();
-            ctx.arc(fx + Math.cos(ang) * pr * 1.15, fy + Math.sin(ang) * pr * 1.15, pr * 0.78, 0, Math.PI * 2);
-            ctx.fill();
-          }
-          ctx.save();
-          ctx.fillStyle = '#fef08a';
-          ctx.beginPath();
-          ctx.arc(fx, fy, pr * 0.65, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.restore();
-        }
+    // Subtle fallback hint only when CanvasPattern isn't available (e.g. jsdom unit tests)
+    if (typeof tapeStyle === 'string' && pattern !== 'solid') {
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.55)';
+      ctx.lineWidth = Math.max(1.8, w * (pattern === 'checkered' ? 0.45 : 0.16));
+      if (pattern === 'striped' || pattern === 'chevron' || pattern === 'checkered') {
+        ctx.setLineDash([6, 6]);
+      } else if (pattern === 'dotted') {
+        ctx.setLineDash([1, 8]);
+      } else if (pattern === 'grid') {
+        ctx.setLineDash([2, 6]);
       }
-    } else if (pattern === 'checkered') {
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.72)';
-      ctx.lineWidth = w * 0.5;
-      ctx.setLineDash([Math.max(5, w * 0.35), Math.max(5, w * 0.35)]);
-      tracePath();
-      ctx.stroke();
-      ctx.lineDashOffset = Math.max(5, w * 0.35);
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.32)';
-      tracePath();
-      ctx.stroke();
-      ctx.lineDashOffset = 0;
-    } else if (pattern === 'chevron') {
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.72)';
-      ctx.lineWidth = Math.max(1.8, w * 0.14);
-      ctx.setLineDash([Math.max(4, w * 0.25), Math.max(5, w * 0.25)]);
-      ctx.lineCap = 'round';
-      tracePath();
-      ctx.stroke();
-    } else if (pattern === 'sheer') {
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.35)';
-      ctx.lineWidth = Math.max(1.2, w * 0.08);
-      ctx.setLineDash([12, 6]);
       tracePath();
       ctx.stroke();
     }
+
     ctx.restore();
     return;
   }
@@ -1213,16 +1242,48 @@ export function drawFreedrawBrush(
       ctx.strokeStyle = stroke;
       ctx.fillStyle = stroke;
     }
-    ctx.globalAlpha = baseAlpha * 0.58;
-    ctx.lineWidth = Math.max(0.75, el.strokeWidth * 0.68);
-    tracePath();
-    ctx.stroke();
-    const rad = Math.max(0.9, el.strokeWidth * 0.45);
+    const baseW = Math.max(0.85, el.strokeWidth * 0.72);
+    const hasPressure = pts.some(
+      (pt) => typeof pt.p === 'number' && Number.isFinite(pt.p) && Math.abs(pt.p - 0.5) > 0.02
+    );
+    if (hasPressure && pts.length >= 2) {
+      // Pressure-responsive graphite pass (Notein pencil feel)
+      for (let i = 1; i < pts.length; i++) {
+        const a = pts[i - 1];
+        const b = pts[i];
+        const pAvg = Math.max(
+          0.12,
+          Math.min(1, ((typeof a.p === 'number' ? a.p : 0.5) + (typeof b.p === 'number' ? b.p : 0.5)) / 2)
+        );
+        ctx.globalAlpha = baseAlpha * (0.34 + pAvg * 0.48);
+        ctx.lineWidth = Math.max(0.6, baseW * (0.55 + pAvg * 0.95));
+        ctx.beginPath();
+        ctx.moveTo(el.x + a.x, el.y + a.y);
+        ctx.lineTo(el.x + b.x, el.y + b.y);
+        ctx.stroke();
+      }
+    } else {
+      ctx.globalAlpha = baseAlpha * 0.62;
+      ctx.lineWidth = baseW;
+      tracePath();
+      ctx.stroke();
+    }
+    // Fine toothy graphite grain pass
+    const rad = Math.max(0.95, el.strokeWidth * 0.52);
     for (let i = 0; i < pts.length; i++) {
+      const pVal = typeof pts[i].p === 'number' ? pts[i].p! : 0.5;
       const px = el.x + pts[i].x;
       const py = el.y + pts[i].y;
-      ctx.globalAlpha = baseAlpha * (0.14 + rand() * 0.25);
-      ctx.fillRect(px + (rand() - 0.5) * rad * 1.8, py + (rand() - 0.5) * rad * 1.8, 1, 1);
+      const grains = pVal > 0.65 ? 3 : 2;
+      for (let g = 0; g < grains; g++) {
+        ctx.globalAlpha = baseAlpha * (0.12 + rand() * 0.24) * (0.65 + pVal * 0.6);
+        ctx.fillRect(
+          px + (rand() - 0.5) * rad * 2.1,
+          py + (rand() - 0.5) * rad * 2.1,
+          1.05,
+          1.05
+        );
+      }
     }
     ctx.restore();
     return;

@@ -145,9 +145,15 @@ export function PenBoxToolSvg({
         </svg>
       );
 
-    case 'tape':
+    case 'tape': {
+      const clipId = `jl-tape-clip-${tapePattern}`;
       return (
         <svg viewBox="0 0 28 42" fill="none" className={className} aria-hidden="true">
+          <defs>
+            <clipPath id={clipId}>
+              <rect x="7" y="8" width="14" height="31" rx="3.5" />
+            </clipPath>
+          </defs>
           {/* Live masking tape icon matching active pattern */}
           <rect
             x="7"
@@ -155,59 +161,93 @@ export function PenBoxToolSvg({
             width="14"
             height="31"
             rx="3.5"
-            fill={tapePattern === 'ribbon' ? '#f8fafc' : safeColor}
-            fillOpacity={tapePattern === 'sheer' ? 0.5 : 1}
+            fill={tapePattern === 'ribbon' ? 'transparent' : safeColor}
+            fillOpacity={tapePattern === 'sheer' ? 0.42 : 1}
             stroke={tapePattern === 'ribbon' ? safeColor : strokeOutline}
             strokeWidth={tapePattern === 'ribbon' ? 1.8 : 0.9}
           />
-          {tapePattern === 'striped' && (
-            <path d="M7.5 14.5L13.5 8.5M7.5 21.5L20.5 8.5M7.5 28.5L20.5 15.5M7.5 35.5L20.5 22.5M11.5 38.5L20.5 29.5" stroke="rgba(255,255,255,0.62)" strokeWidth="1.9" strokeLinecap="round" />
-          )}
-          {tapePattern === 'checkered' && (
-            <g fill="rgba(255,255,255,0.82)">
-              <rect x="7.5" y="10" width="6.5" height="6" />
-              <rect x="14" y="16" width="6.5" height="6" />
-              <rect x="7.5" y="22" width="6.5" height="6" />
-              <rect x="14" y="28" width="6.5" height="6" />
-              <rect x="7.5" y="34" width="6.5" height="4.5" />
-            </g>
-          )}
-          {tapePattern === 'dotted' && (
-            <g fill="rgba(255,255,255,0.8)">
-              <circle cx="11" cy="14" r="1.5" />
-              <circle cx="17" cy="14" r="1.5" />
-              <circle cx="14" cy="20" r="1.5" />
-              <circle cx="11" cy="26" r="1.5" />
-              <circle cx="17" cy="26" r="1.5" />
-              <circle cx="14" cy="32" r="1.5" />
-            </g>
-          )}
-          {tapePattern === 'grid' && (
-            <path d="M11.5 8.5V38.5M16.5 8.5V38.5M7.5 15H20.5M7.5 22H20.5M7.5 29H20.5M7.5 35H20.5" stroke="rgba(255,255,255,0.65)" strokeWidth="1.1" />
-          )}
-          {tapePattern === 'chevron' && (
-            <path d="M7.5 15L14 10L20.5 15M7.5 22L14 17L20.5 22M7.5 29L14 24L20.5 29M7.5 36L14 31L20.5 36" stroke="rgba(255,255,255,0.72)" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
-          )}
+          <g clipPath={`url(#${clipId})`}>
+            {tapePattern === 'striped' && (
+              <path
+                d="M5 13L13 5M5 20L20 5M5 27L22 10M5 34L22 17M5 41L22 24M11 42L22 31"
+                stroke="rgba(255,255,255,0.68)"
+                strokeWidth="2.1"
+              />
+            )}
+            {tapePattern === 'checkered' && (
+              <g fill="rgba(255,255,255,0.88)">
+                <rect x="7" y="8" width="7" height="7.5" />
+                <rect x="14" y="15.5" width="7" height="7.5" />
+                <rect x="7" y="23" width="7" height="7.5" />
+                <rect x="14" y="30.5" width="7" height="8.5" />
+              </g>
+            )}
+            {tapePattern === 'dotted' && (
+              <g fill="rgba(255,255,255,0.86)">
+                <circle cx="10.5" cy="13.5" r="1.5" />
+                <circle cx="17.5" cy="13.5" r="1.5" />
+                <circle cx="14" cy="20" r="1.5" />
+                <circle cx="10.5" cy="26.5" r="1.5" />
+                <circle cx="17.5" cy="26.5" r="1.5" />
+                <circle cx="14" cy="33" r="1.5" />
+              </g>
+            )}
+            {tapePattern === 'grid' && (
+              <path
+                d="M11.6 8V39M16.4 8V39M7 14H21M7 20H21M7 26H21M7 32H21"
+                stroke="rgba(255,255,255,0.68)"
+                strokeWidth="1"
+              />
+            )}
+            {tapePattern === 'chevron' && (
+              <path
+                d="M6.5 15L14 9.5L21.5 15M6.5 22L14 16.5L21.5 22M6.5 29L14 23.5L21.5 29M6.5 36L14 30.5L21.5 36"
+                stroke="rgba(255,255,255,0.84)"
+                strokeWidth="1.9"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            )}
+            {tapePattern === 'floral' && (
+              <g>
+                {[15, 25, 34].map((cy) => (
+                  <g key={cy}>
+                    <circle cx="14" cy={cy - 2.3} r="1.4" fill="rgba(255,255,255,0.88)" />
+                    <circle cx="16.2" cy={cy - 0.7} r="1.4" fill="rgba(255,255,255,0.88)" />
+                    <circle cx="15.3" cy={cy + 1.9} r="1.4" fill="rgba(255,255,255,0.88)" />
+                    <circle cx="12.7" cy={cy + 1.9} r="1.4" fill="rgba(255,255,255,0.88)" />
+                    <circle cx="11.8" cy={cy - 0.7} r="1.4" fill="rgba(255,255,255,0.88)" />
+                    <circle cx="14" cy={cy} r="1.2" fill="#fef08a" />
+                  </g>
+                ))}
+              </g>
+            )}
+            {tapePattern === 'sheer' && (
+              <path
+                d="M4 16L18 2M4 30L24 10M8 42L24 26"
+                stroke="rgba(255,255,255,0.38)"
+                strokeWidth="3.5"
+              />
+            )}
+          </g>
           {tapePattern === 'ribbon' && (
-            <rect x="9.5" y="10.5" width="9" height="26" rx="2" fill="none" stroke={safeColor} strokeWidth="0.9" strokeOpacity="0.65" />
-          )}
-          {tapePattern === 'floral' && (
-            <g fill="rgba(255,255,255,0.82)">
-              <circle cx="14" cy="16" r="2.2" />
-              <circle cx="14" cy="25" r="2.2" />
-              <circle cx="14" cy="34" r="2.2" />
-              <circle cx="14" cy="16" r="0.9" fill="#fef08a" />
-              <circle cx="14" cy="25" r="0.9" fill="#fef08a" />
-              <circle cx="14" cy="34" r="0.9" fill="#fef08a" />
-            </g>
-          )}
-          {tapePattern === 'sheer' && (
-            <path d="M10 11V36" stroke="rgba(255,255,255,0.65)" strokeWidth="2" strokeLinecap="round" />
+            <rect
+              x="9.6"
+              y="10.6"
+              width="8.8"
+              height="25.8"
+              rx="1.8"
+              fill="none"
+              stroke={safeColor}
+              strokeWidth="0.95"
+              strokeOpacity="0.72"
+            />
           )}
           {/* Subtle top cap rim */}
           <path d="M8.5 9.5Q14 7.5 19.5 9.5" stroke="rgba(15,23,42,0.22)" strokeWidth="0.8" />
         </svg>
       );
+    }
 
     case 'bucket':
       return (

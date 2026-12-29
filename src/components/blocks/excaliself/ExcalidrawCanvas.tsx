@@ -614,6 +614,14 @@ function hitTestElement(el: ExcaliElement, rawWx: number, rawWy: number, pad = 1
     wy = rotated.y;
   }
   if (isConnectorOrPathType(el.type)) {
+    if (el.brushKind === 'tape' && el.tapeDrawMode === 'rectangle' && el.width >= 6 && el.height >= 6) {
+      return (
+        wx >= el.x - pad &&
+        wx <= el.x + el.width + pad &&
+        wy >= el.y - pad &&
+        wy <= el.y + el.height + pad
+      );
+    }
     const pts = el.points || [
       { x: 0, y: 0 },
       { x: el.width, y: el.height },
@@ -1255,6 +1263,7 @@ export function ExcalidrawCanvas({
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const liveStrokeCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const suppressDraftRenderRef = useRef(false);
   const draftElementRef = useRef<ExcaliElement | null>(null);
   const liveLassoPointsRef = useRef<ExcaliPoint[] | null>(null);
   const liveStrokeRafRef = useRef<number | null>(null);
@@ -1674,6 +1683,9 @@ export function ExcalidrawCanvas({
     }
   }, []);
 
+  const commitElementsRef = useRef<((next: ExcaliElement[], recordHistory?: boolean) => void) | null>(null);
+  const isElementLockedRef = useRef<((el: ExcaliElement) => boolean) | null>(null);
+
   const handleUpdatePenBoxPrefs = useCallback(
     (next: InkBoxPreferences) => {
       setPenBoxPrefs(next);
@@ -1682,8 +1694,35 @@ export function ExcalidrawCanvas({
       if (activeSettings) {
         syncPerToolSettings(next.activeToolId, activeSettings);
       }
+      if (next.activeToolId === 'tape' && activeSettings && selectedIds.length > 0 && !effectiveReadOnly) {
+        const idSet = new Set(selectedIds);
+        const lockedFn = isElementLockedRef.current;
+        const commitFn = commitElementsRef.current;
+        if (lockedFn && commitFn) {
+          const hasSelectedTape = sceneRef.current.elements.some(
+            (el) => idSet.has(el.id) && el.brushKind === 'tape' && !lockedFn(el)
+          );
+          if (hasSelectedTape) {
+            commitFn(
+              sceneRef.current.elements.map((el) =>
+                idSet.has(el.id) && el.brushKind === 'tape' && !lockedFn(el)
+                  ? {
+                      ...el,
+                      strokeColor: activeSettings.color,
+                      tapePattern: activeSettings.tapePattern ?? el.tapePattern ?? 'striped',
+                      tapeDrawMode: activeSettings.tapeDrawMode ?? el.tapeDrawMode ?? 'rectangle',
+                      tapeTransparent: Boolean(activeSettings.tapeTransparent),
+                      strokeWidth: Math.max(4, Number(mmToCanvasPx(activeSettings.widthMm).toFixed(2))),
+                      opacity: activeSettings.opacity,
+                    }
+                  : el
+              )
+            );
+          }
+        }
+      }
     },
-    [syncPerToolSettings]
+    [syncPerToolSettings, selectedIds, effectiveReadOnly]
   );
 
   const applyPenToolSettings = useCallback(
@@ -1821,6 +1860,8 @@ export function ExcalidrawCanvas({
     },
     [commitScene]
   );
+  commitElementsRef.current = commitElements;
+  isElementLockedRef.current = isElementLocked;
 
   const commitViewport = useCallback((nextVp: { x: number; y: number; zoom: number }) => {
     liveViewportRef.current = nextVp;
@@ -2610,7 +2651,7 @@ export function ExcalidrawCanvas({
     const bCtx = bufCanvas.getContext('2d');
     const rc = getCachedRoughCanvas(bufCanvas);
     const liveDrafts: ExcaliElement[] = [];
-    if (draftElement) {
+    if (draftElement && !suppressDraftRenderRef.current) {
       liveDrafts.push(draftElement);
       if (
         draftElement.type === 'freedraw' &&
@@ -2688,6 +2729,27 @@ export function ExcalidrawCanvas({
         }
         let didIncremental = false;
         if (
+          prevMeta &&
+          liveDrafts.length === 0 &&
+          !hasCutMasks &&
+          !prevMeta.hasCutMasks &&
+          prevMeta.targetW === targetW &&
+          prevMeta.targetH === targetH &&
+          prevMeta.vpX === vpX &&
+          prevMeta.vpY === vpY &&
+          prevMeta.zoom === zoom &&
+          prevMeta.bg === resolvedBgColor &&
+          prevMeta.hiddenKey === hiddenKey &&
+          prevMeta.activePageId === activePageId &&
+          prevMeta.pageMode === pageMode &&
+          prevMeta.editingTextId === editingTextId &&
+          prevMeta.croppingElementId === croppingElementId &&
+          prevMeta.elements.length === liveSceneElements.length &&
+          prevMeta.elements === liveSceneElements &&
+          prevMeta.hasCutMasks === hasCutMasks
+        ) {
+          didIncremental = true;
+        } else if (
           prevMeta &&
           liveDrafts.length === 0 &&
           !hasCutMasks &&
@@ -4803,7 +4865,12 @@ export function ExcalidrawCanvas({
           : activeTool === 'tape'
             ? Math.max(4, styleDefaults.strokeWidth)
             : styleDefaults.strokeWidth,
-      strokeStyle: activeTool === 'frame' ? 'dashed' : styleDefaults.strokeStyle,
+      strokeStyle:
+        activeTool === 'frame'
+          ? 'dashed'
+          : activeTool === 'tape'
+            ? 'solid'
+            : styleDefaults.strokeStyle,
       roughness: activeTool === 'frame' ? 0 : styleDefaults.roughness,
       opacity: styleDefaults.opacity,
       roundness:
@@ -4889,7 +4956,10 @@ export function ExcalidrawCanvas({
         if (isRotatableRuler(rulerMode)) {
           const curAngleRad = Math.atan2(pts2[1].y - pts2[0].y, pts2[1].x - pts2[0].x);
           const deltaDeg = ((curAngleRad - rp.startAngleRad) * 180) / Math.PI;
-          setRulerAngle(Math.round((rp.origAngle + deltaDeg + 360) % 360));
+          const rawDeg = (rp.origAngle + deltaDeg + 360) % 360;
+          const snapTargets = [0, 30, 45, 60, 90, 120, 135, 150, 180, 210, 225, 240, 270, 300, 315, 330, 360];
+          const near = snapTargets.find((t) => Math.abs(rawDeg - t) <= 2.2);
+          setRulerAngle(near !== undefined ? near % 360 : Math.round(rawDeg));
         }
         return;
       }
@@ -5021,7 +5091,10 @@ export function ExcalidrawCanvas({
     if (inter.mode === 'rotate_ruler') {
       const curAngleRad = Math.atan2(pt.y - inter.center.y, pt.x - inter.center.x);
       const deltaDeg = ((curAngleRad - inter.startAngleRad) * 180) / Math.PI;
-      setRulerAngle(Math.round((inter.origAngle + deltaDeg + 360) % 360));
+      const rawDeg = (inter.origAngle + deltaDeg + 360) % 360;
+      const snapTargets = [0, 30, 45, 60, 90, 120, 135, 150, 180, 210, 225, 240, 270, 300, 315, 330, 360];
+      const near = snapTargets.find((t) => Math.abs(rawDeg - t) <= 2.2);
+      setRulerAngle(near !== undefined ? near % 360 : Math.round(rawDeg));
       return;
     }
 
@@ -5706,8 +5779,6 @@ export function ExcalidrawCanvas({
 
     if (inter.mode === 'paint_erase') {
       const el = inter.element;
-      clearLiveStrokeOverlay();
-      setDraftElement(null);
       if (el.points && el.points.length > 0) {
         const b = getElementBounds(el);
         const absNorm = el.points.map((p) =>
@@ -5727,7 +5798,13 @@ export function ExcalidrawCanvas({
           points: simpErase,
         };
         commitElements([...sceneRef.current.elements, finalized]);
+        panCacheMetaRef.current.valid = false;
+        suppressDraftRenderRef.current = true;
+        renderCanvas();
+        suppressDraftRenderRef.current = false;
       }
+      clearLiveStrokeOverlay();
+      setDraftElement(null);
       return;
     }
 
@@ -5760,6 +5837,34 @@ export function ExcalidrawCanvas({
       const poly = inter.points;
       clearLiveStrokeOverlay();
       setLassoPoints(null);
+      const polyBounds = poly.length > 0 ? computePolygonBounds(poly) : null;
+      const isTap =
+        poly.length < 3 ||
+        (polyBounds !== null && polyBounds.width < 6 && polyBounds.height < 6);
+      if (isTap && poly.length >= 1) {
+        const tapPt = poly[0];
+        const hit = [...sceneRef.current.elements]
+          .reverse()
+          .find(
+            (el) =>
+              isOnActivePage(el) &&
+              !hiddenLayersSet.has(el.layerId ?? 2) &&
+              !isElementLocked(el) &&
+              el.brushKind !== 'eraser_paint' &&
+              hitTestElement(el, tapPt.x, tapPt.y, 12)
+          );
+        if (hit) {
+          const clusterIds = hit.groupId
+            ? sceneRef.current.elements
+                .filter((x) => x.groupId === hit.groupId)
+                .map((x) => x.id)
+            : [hit.id];
+          setSelectedIds(clusterIds);
+        } else if (!e.shiftKey) {
+          setSelectedIds([]);
+        }
+        return;
+      }
       if (poly.length >= 3) {
         const picked = sceneRef.current.elements
           .filter(
@@ -6056,10 +6161,12 @@ export function ExcalidrawCanvas({
 
     if (inter.mode === 'draw') {
       const el = inter.element;
-      clearLiveStrokeOverlay();
-      setDraftElement(null);
       const b = getElementBounds(el);
-      if (b.w < 6 && b.h < 6 && el.type !== 'freedraw') return;
+      if (b.w < 6 && b.h < 6 && el.type !== 'freedraw') {
+        clearLiveStrokeOverlay();
+        setDraftElement(null);
+        return;
+      }
 
       let finalized = el;
       if (el.brushKind === 'tape' && el.tapeDrawMode === 'rectangle') {
@@ -6128,6 +6235,13 @@ export function ExcalidrawCanvas({
       } else {
         commitElements(nextList);
       }
+      // Paint committed stroke to main canvas via O(1) tail-append BEFORE clearing live overlay so strokes never vanish/flash
+      panCacheMetaRef.current.valid = false;
+      suppressDraftRenderRef.current = true;
+      renderCanvas();
+      suppressDraftRenderRef.current = false;
+      clearLiveStrokeOverlay();
+      setDraftElement(null);
       // Scribble-to-erase (opt-in): compact zigzag stroke erases overlapping strokes
       if (
         scribbleToErase &&
@@ -9111,9 +9225,9 @@ export function ExcalidrawCanvas({
               }}
               className={`${
                 isActivelyDrawing ? 'pointer-events-none' : 'pointer-events-auto'
-              } relative px-1 py-0.5 rounded-full border shadow-lg flex items-center gap-0.5 max-w-full`}
+              } relative px-1.5 py-0 h-9 sm:h-10 rounded-full border shadow-lg flex items-center gap-0 w-fit max-w-[calc(100%-0.5rem)]`}
             >
-              <div className="flex items-center gap-0.5 overflow-x-auto no-scrollbar min-w-0 flex-1">
+              <div className="flex items-center gap-0 overflow-x-auto no-scrollbar min-w-0 flex-1 h-full">
               {/* Undo / Redo (single home — removed duplicate from outer header) */}
               <button
                 type="button"
@@ -9121,9 +9235,9 @@ export function ExcalidrawCanvas({
                 onClick={handleUndo}
                 title="Undo (Ctrl+Z)"
                 aria-label="Undo"
-                className="min-w-[36px] sm:min-w-[44px] min-h-[44px] rounded-full hover:bg-slate-500/10 disabled:opacity-35 flex items-center justify-center shrink-0 transition-colors"
+                className="w-[30px] sm:w-[34px] min-h-[44px] -my-1 rounded-full hover:bg-slate-500/10 disabled:opacity-35 flex items-center justify-center shrink-0 transition-colors"
               >
-                <Undo2 className="w-4 h-4" />
+                <Undo2 className="w-[15px] h-[15px]" />
               </button>
               <button
                 type="button"
@@ -9131,13 +9245,13 @@ export function ExcalidrawCanvas({
                 onClick={handleRedo}
                 title="Redo (Ctrl+Y)"
                 aria-label="Redo"
-                className="min-w-[36px] sm:min-w-[44px] min-h-[44px] rounded-full hover:bg-slate-500/10 disabled:opacity-35 flex items-center justify-center shrink-0 transition-colors"
+                className="w-[30px] sm:w-[34px] min-h-[44px] -my-1 rounded-full hover:bg-slate-500/10 disabled:opacity-35 flex items-center justify-center shrink-0 transition-colors"
               >
-                <Redo2 className="w-4 h-4" />
+                <Redo2 className="w-[15px] h-[15px]" />
               </button>
 
               <span
-                className="w-px h-5 mx-0.5 shrink-0"
+                className="w-px h-4 mx-0.5 shrink-0"
                 style={{ backgroundColor: 'var(--jl-border, #cbd5e1)' }}
               />
 
@@ -9190,13 +9304,13 @@ export function ExcalidrawCanvas({
                   title="Brush (tap to toggle · hold/right-click/arrow for settings)"
                   aria-label="Brush settings"
                   aria-pressed={paintMenuActive}
-                  className={`min-w-[36px] sm:min-w-[40px] min-h-[44px] rounded-l-full flex items-center justify-center shrink-0 transition-colors ${
+                  className={`w-[28px] sm:w-[32px] min-h-[44px] -my-1 rounded-l-full flex items-center justify-center shrink-0 transition-colors ${
                     penBoxPopoverOpen || paintMenuActive
                       ? 'bg-indigo-600 text-white'
                       : 'hover:bg-slate-500/10'
                   }`}
                 >
-                  <Paintbrush className="w-4 h-4" />
+                  <Paintbrush className="w-[15px] h-[15px]" />
                 </button>
                 <button
                   type="button"
@@ -9210,13 +9324,13 @@ export function ExcalidrawCanvas({
                       setPenBoxPopoverOpen((v) => !v);
                     }
                   }}
-                  className={`w-4 min-h-[44px] rounded-r-full flex items-center justify-center shrink-0 transition-colors ${
+                  className={`w-2.5 min-h-[44px] -my-1 rounded-r-full flex items-center justify-center shrink-0 transition-colors ${
                     penBoxPopoverOpen || paintMenuActive
                       ? 'bg-indigo-700 text-white'
-                      : 'hover:bg-slate-500/10 opacity-75'
+                      : 'hover:bg-slate-500/10 opacity-70'
                   }`}
                 >
-                  <ChevronDown className="w-2.5 h-2.5" />
+                  <ChevronDown className="w-2 h-2" />
                 </button>
               </div>
 
@@ -9250,11 +9364,11 @@ export function ExcalidrawCanvas({
                   title="Text box (T) — tap to toggle"
                   aria-label="Text tool"
                   aria-pressed={tool === 'text'}
-                  className={`min-w-[36px] sm:min-w-[40px] min-h-[44px] rounded-l-full flex items-center justify-center shrink-0 transition-colors ${
+                  className={`w-[28px] sm:w-[32px] min-h-[44px] -my-1 rounded-l-full flex items-center justify-center shrink-0 transition-colors ${
                     tool === 'text' ? 'bg-indigo-600 text-white' : 'hover:bg-slate-500/10'
                   }`}
                 >
-                  <Type className="w-4 h-4" />
+                  <Type className="w-[15px] h-[15px]" />
                 </button>
                 <button
                   type="button"
@@ -9265,11 +9379,11 @@ export function ExcalidrawCanvas({
                     setTool('text');
                     setOpenMenu((cur) => (cur === 'style' ? null : 'style'));
                   }}
-                  className={`w-4 min-h-[44px] rounded-r-full flex items-center justify-center shrink-0 transition-colors ${
-                    tool === 'text' ? 'bg-indigo-700 text-white' : 'hover:bg-slate-500/10 opacity-75'
+                  className={`w-2.5 min-h-[44px] -my-1 rounded-r-full flex items-center justify-center shrink-0 transition-colors ${
+                    tool === 'text' ? 'bg-indigo-700 text-white' : 'hover:bg-slate-500/10 opacity-70'
                   }`}
                 >
-                  <ChevronDown className="w-2.5 h-2.5" />
+                  <ChevronDown className="w-2 h-2" />
                 </button>
               </div>
 
@@ -9283,9 +9397,9 @@ export function ExcalidrawCanvas({
                 }}
                 title="Insert image"
                 aria-label="Insert image"
-                className="min-w-[44px] min-h-[44px] rounded-full hover:bg-slate-500/10 flex items-center justify-center shrink-0 transition-colors"
+                className="w-[30px] sm:w-[34px] min-h-[44px] -my-1 rounded-full hover:bg-slate-500/10 flex items-center justify-center shrink-0 transition-colors"
               >
-                <ImageIcon className="w-4 h-4" />
+                <ImageIcon className="w-[15px] h-[15px]" />
               </button>
 
               {/* Shapes & Curves: tap selects/unselects last shape; hold, right-click, or arrow opens Shapes panel */}
@@ -9321,14 +9435,14 @@ export function ExcalidrawCanvas({
                   title="Shapes & Curves (tap to toggle · hold/right-click/arrow for panel)"
                   aria-label="Shapes and curves"
                   aria-pressed={shapeMenuActive}
-                  className={`min-w-[36px] sm:min-w-[40px] min-h-[44px] rounded-l-full flex items-center justify-center shrink-0 transition-colors ${
+                  className={`w-[28px] sm:w-[32px] min-h-[44px] -my-1 rounded-l-full flex items-center justify-center shrink-0 transition-colors ${
                     shapeMenuActive ? 'bg-indigo-600 text-white' : 'hover:bg-slate-500/10'
                   }`}
                 >
                   <ShapeVariantPreviewSvg
                     shapeId={activeShapePreviewId}
                     roughness={activeRoughness}
-                    className="w-4.5 h-3.5"
+                    className="w-4 h-3"
                   />
                 </button>
                 <button
@@ -9339,11 +9453,11 @@ export function ExcalidrawCanvas({
                     setPenBoxPopoverOpen(false);
                     setOpenMenu(openMenu === 'shapes' ? null : 'shapes');
                   }}
-                  className={`w-4 min-h-[44px] rounded-r-full flex items-center justify-center shrink-0 transition-colors ${
-                    shapeMenuActive ? 'bg-indigo-700 text-white' : 'hover:bg-slate-500/10 opacity-75'
+                  className={`w-2.5 min-h-[44px] -my-1 rounded-r-full flex items-center justify-center shrink-0 transition-colors ${
+                    shapeMenuActive ? 'bg-indigo-700 text-white' : 'hover:bg-slate-500/10 opacity-70'
                   }`}
                 >
-                  <ChevronDown className="w-2.5 h-2.5" />
+                  <ChevronDown className="w-2 h-2" />
                 </button>
               </div>
 
@@ -9362,11 +9476,11 @@ export function ExcalidrawCanvas({
                 title="Insert Sticky, Card, Mind Map, Chart or Diagram"
                 aria-label="Insert items"
                 aria-pressed={insertMenuActive}
-                className={`min-w-[44px] min-h-[44px] rounded-full flex items-center justify-center shrink-0 transition-colors ${
+                className={`w-[30px] sm:w-[34px] min-h-[44px] -my-1 rounded-full flex items-center justify-center shrink-0 transition-colors ${
                   insertMenuActive ? 'bg-emerald-600 text-white' : 'hover:bg-slate-500/10'
                 }`}
               >
-                <Plus className="w-4 h-4" />
+                <Plus className="w-[15px] h-[15px]" />
               </button>
 
               {/* Layers */}
@@ -9384,11 +9498,11 @@ export function ExcalidrawCanvas({
                 title={`Layers (Active: ${resolvedLayers.find((l) => l.id === activeLayer)?.name || 'Layer'})`}
                 aria-label="Layers"
                 aria-pressed={layersMenuActive}
-                className={`min-w-[44px] min-h-[44px] rounded-full flex items-center justify-center shrink-0 transition-colors ${
+                className={`w-[30px] sm:w-[34px] min-h-[44px] -my-1 rounded-full flex items-center justify-center shrink-0 transition-colors ${
                   layersMenuActive ? 'bg-sky-600 text-white' : 'hover:bg-slate-500/10'
                 }`}
               >
-                <Layers className="w-4 h-4" />
+                <Layers className="w-[15px] h-[15px]" />
               </button>
 
               {/* Pan / Hand: tap selects/unselects */}
@@ -9402,11 +9516,11 @@ export function ExcalidrawCanvas({
                 title="Pan Canvas (H / Space) — tap to toggle"
                 aria-label="Pan tool"
                 aria-pressed={tool === 'hand'}
-                className={`min-w-[44px] min-h-[44px] rounded-full flex items-center justify-center shrink-0 transition-colors ${
+                className={`w-[30px] sm:w-[34px] min-h-[44px] -my-1 rounded-full flex items-center justify-center shrink-0 transition-colors ${
                   tool === 'hand' ? 'bg-indigo-600 text-white' : 'hover:bg-slate-500/10'
                 }`}
               >
-                <Hand className="w-4 h-4" />
+                <Hand className="w-[15px] h-[15px]" />
               </button>
 
               {/* Fill with colour (Bucket): tap selects/unselects; hold, right-click, or arrow opens colour settings */}
@@ -9469,11 +9583,11 @@ export function ExcalidrawCanvas({
                   title="Fill with colour (Bucket) — tap to toggle · hold/right-click/arrow for colour"
                   aria-label="Fill bucket tool"
                   aria-pressed={tool === 'bucket'}
-                  className={`min-w-[36px] sm:min-w-[40px] min-h-[44px] rounded-l-full flex items-center justify-center shrink-0 transition-colors ${
+                  className={`w-[28px] sm:w-[32px] min-h-[44px] -my-1 rounded-l-full flex items-center justify-center shrink-0 transition-colors ${
                     tool === 'bucket' ? 'bg-indigo-600 text-white' : 'hover:bg-slate-500/10'
                   }`}
                 >
-                  <PaintBucket className="w-4 h-4" />
+                  <PaintBucket className="w-[15px] h-[15px]" />
                 </button>
                 <button
                   type="button"
@@ -9495,13 +9609,13 @@ export function ExcalidrawCanvas({
                       setPenBoxPopoverOpen((v) => !v);
                     }
                   }}
-                  className={`w-4 min-h-[44px] rounded-r-full flex items-center justify-center shrink-0 transition-colors ${
+                  className={`w-2.5 min-h-[44px] -my-1 rounded-r-full flex items-center justify-center shrink-0 transition-colors ${
                     tool === 'bucket'
                       ? 'bg-indigo-700 text-white'
-                      : 'hover:bg-slate-500/10 opacity-75'
+                      : 'hover:bg-slate-500/10 opacity-70'
                   }`}
                 >
-                  <ChevronDown className="w-2.5 h-2.5" />
+                  <ChevronDown className="w-2 h-2" />
                 </button>
               </div>
 
@@ -9520,7 +9634,7 @@ export function ExcalidrawCanvas({
                 title="Color Tools: Fill, Eyedropper & Swatches"
                 aria-label="Color Tools"
                 aria-pressed={openMenu === 'color' || tool === 'bucket' || tool === 'eyedropper'}
-                className={`min-w-[44px] min-h-[44px] rounded-full flex items-center justify-center shrink-0 transition-colors ${
+                className={`w-[30px] sm:w-[34px] min-h-[44px] -my-1 rounded-full flex items-center justify-center shrink-0 transition-colors ${
                   openMenu === 'color' || tool === 'bucket' || tool === 'eyedropper'
                     ? 'bg-indigo-600 text-white'
                     : 'hover:bg-slate-500/10'
@@ -9529,7 +9643,7 @@ export function ExcalidrawCanvas({
                 <PhotoshopColorToolIcon
                   strokeColor={activeStroke}
                   bgColor={activeBg}
-                  className="w-4.5 h-4.5"
+                  className="w-4 h-4"
                 />
               </button>
 
@@ -9562,13 +9676,13 @@ export function ExcalidrawCanvas({
                   title="Ruler & Stencils (tap to show/hide · hold/right-click/arrow to pick type)"
                   aria-label="Ruler & Stencils"
                   aria-pressed={rulerMode !== 'off'}
-                  className={`min-w-[44px] min-h-[44px] rounded-l-full flex items-center justify-center shrink-0 transition-colors ${
+                  className={`min-w-[44px] min-h-[44px] -my-1 rounded-l-full flex items-center justify-center shrink-0 transition-colors ${
                     rulerMode !== 'off' || openMenu === 'ruler'
                       ? 'bg-amber-500 text-white'
                       : 'hover:bg-slate-500/10'
                   }`}
                 >
-                  <Ruler className="w-4 h-4" />
+                  <Ruler className="w-[15px] h-[15px]" />
                 </button>
                 <button
                   type="button"
@@ -9579,13 +9693,13 @@ export function ExcalidrawCanvas({
                     setPenBoxPopoverOpen(false);
                     setOpenMenu(openMenu === 'ruler' ? null : 'ruler');
                   }}
-                  className={`w-4 min-h-[44px] rounded-r-full flex items-center justify-center shrink-0 transition-colors ${
+                  className={`w-2.5 min-h-[44px] -my-1 rounded-r-full flex items-center justify-center shrink-0 transition-colors ${
                     rulerMode !== 'off' || openMenu === 'ruler'
                       ? 'bg-amber-600 text-white'
-                      : 'hover:bg-slate-500/10 opacity-75'
+                      : 'hover:bg-slate-500/10 opacity-70'
                   }`}
                 >
-                  <ChevronDown className="w-2.5 h-2.5" />
+                  <ChevronDown className="w-2 h-2" />
                 </button>
               </div>
               <FloatingPortalMenu
@@ -9646,16 +9760,16 @@ export function ExcalidrawCanvas({
                 }}
                 title="Properties, Paper Templates, Paged Mode & Minimap"
                 aria-label="Inspector & Settings"
-                className={`min-w-[36px] sm:min-w-[44px] min-h-[44px] rounded-full flex items-center justify-center shrink-0 transition-colors ${
+                className={`w-[30px] sm:w-[34px] min-h-[44px] -my-1 rounded-full flex items-center justify-center shrink-0 transition-colors ${
                   openMenu === 'style' ? 'bg-slate-800 dark:bg-slate-100 text-white dark:text-slate-900' : 'hover:bg-slate-500/10'
                 }`}
               >
-                <SlidersHorizontal className="w-4 h-4" />
+                <SlidersHorizontal className="w-[15px] h-[15px]" />
               </button>
               </div>
 
               <span
-                className="w-px h-5 mx-0.5 shrink-0"
+                className="w-px h-4 mx-0.5 shrink-0"
                 style={{ backgroundColor: 'var(--jl-border, #cbd5e1)' }}
               />
 
@@ -9669,9 +9783,9 @@ export function ExcalidrawCanvas({
                 }}
                 title="Minimise toolbar"
                 aria-label="Minimise toolbar"
-                className="min-w-[36px] sm:min-w-[44px] min-h-[44px] rounded-full hover:bg-slate-500/10 flex items-center justify-center shrink-0 transition-colors opacity-75 hover:opacity-100"
+                className="w-[28px] sm:w-[32px] min-h-[44px] -my-1 rounded-full hover:bg-slate-500/10 flex items-center justify-center shrink-0 transition-colors opacity-75 hover:opacity-100"
               >
-                <ChevronUp className="w-4 h-4" />
+                <ChevronUp className="w-[15px] h-[15px]" />
               </button>
             </div>
             )}
@@ -10238,6 +10352,14 @@ export function ExcalidrawCanvas({
                     onClick={() => {
                       setTapeColor(hex);
                       setTool('tape');
+                      setPenBoxPrefs((prev) => {
+                        const next: InkBoxPreferences = {
+                          ...prev,
+                          perTool: { ...prev.perTool, tape: { ...prev.perTool.tape, color: hex } },
+                        };
+                        saveInkBoxPreferences(next);
+                        return next;
+                      });
                       if (selectedIds.length > 0) {
                         const idSet = new Set(selectedIds);
                         commitElements(
@@ -10265,6 +10387,14 @@ export function ExcalidrawCanvas({
                   onChange={(hex) => {
                     setTapeColor(hex);
                     setTool('tape');
+                    setPenBoxPrefs((prev) => {
+                      const next: InkBoxPreferences = {
+                        ...prev,
+                        perTool: { ...prev.perTool, tape: { ...prev.perTool.tape, color: hex } },
+                      };
+                      saveInkBoxPreferences(next);
+                      return next;
+                    });
                     if (selectedIds.length > 0) {
                       const idSet = new Set(selectedIds);
                       commitElements(
@@ -10335,6 +10465,14 @@ export function ExcalidrawCanvas({
                         onClick={() => {
                           setTapePattern(pat);
                           setTool('tape');
+                          setPenBoxPrefs((prev) => {
+                            const next: InkBoxPreferences = {
+                              ...prev,
+                              perTool: { ...prev.perTool, tape: { ...prev.perTool.tape, tapePattern: pat } },
+                            };
+                            saveInkBoxPreferences(next);
+                            return next;
+                          });
                           if (selectedIds.length > 0) {
                             const idSet = new Set(selectedIds);
                             commitElements(
@@ -13736,7 +13874,7 @@ export function ExcalidrawCanvas({
               className="h-7 px-2 rounded-lg bg-white/95 dark:bg-slate-900/95 border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-[10.5px] font-semibold shadow-md inline-flex items-center gap-1 shrink-0"
             >
               <Clipboard className="w-3 h-3" />
-              <span className="hidden sm:inline">Copy</span>
+              <span>Copy</span>
             </button>
             {clipboardElements.length > 0 && (
               <button

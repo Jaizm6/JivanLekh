@@ -53,6 +53,10 @@ import {
 import { VoiceMemoBlock } from './blocks/VoiceMemoBlock';
 import type { ExpenseChecklistRow } from '../lib/expenseParser';
 import {
+  computeSlashMenuPlacement,
+  useKeyboardViewport,
+} from '../lib/mobileKeyboard';
+import {
   type InlineMarkKind,
   applyFontSizeAtSelection,
   applyInlineMarkAtSelection,
@@ -1190,7 +1194,10 @@ export const NotionBlockEditor = forwardRef<NotionBlockEditorHandle, Props>(
     query: string;
     activeIndex: number;
     openedByButton?: boolean;
+    placement?: 'up' | 'down';
+    maxHeight?: number;
   } | null>(null);
+  const kbViewport = useKeyboardViewport();
   const [blockMenuId, setBlockMenuId] = useState<string | null>(null);
   const [draggedId, setDraggedId] = useState<string | null>(null);
   const [dropInsertSlot, setDropInsertSlot] = useState<number | null>(null);
@@ -1584,14 +1591,52 @@ export const NotionBlockEditor = forwardRef<NotionBlockEditorHandle, Props>(
     commitBlocks(next);
     focusBlock(fresh.id);
     if (openSlash) {
+      const rowEl = blockRowRefs.current[fresh.id];
+      const r = rowEl?.getBoundingClientRect();
+      const { placement, maxHeight } = computeSlashMenuPlacement({
+        rowTop: r ? r.top : 200,
+        rowBottom: r ? r.bottom : 240,
+        blockIndex: index + 1,
+      });
       setSlashMenu({
         blockId: fresh.id,
         query: '',
         activeIndex: 0,
         openedByButton: true,
+        placement,
+        maxHeight,
       });
     }
   };
+
+  useEffect(() => {
+    if (!slashMenu || !kbViewport.isKeyboardOpen) return;
+    const rowEl = blockRowRefs.current[slashMenu.blockId];
+    if (!rowEl) return;
+    const r = rowEl.getBoundingClientRect();
+    const kbBottom = kbViewport.viewportTop + kbViewport.viewportHeight;
+    if (r.bottom > kbBottom - 16) {
+      rowEl.scrollIntoView?.({ block: 'center', behavior: 'auto' });
+    }
+    const rAfter = rowEl.getBoundingClientRect();
+    const blockIdx = blocks.findIndex((b) => b.id === slashMenu.blockId);
+    const { placement, maxHeight } = computeSlashMenuPlacement({
+      rowTop: rAfter.top,
+      rowBottom: rAfter.bottom,
+      blockIndex: blockIdx,
+    });
+    setSlashMenu((cur) => {
+      if (!cur || cur.blockId !== slashMenu.blockId) return cur;
+      if (cur.placement === placement && cur.maxHeight === maxHeight) return cur;
+      return { ...cur, placement, maxHeight };
+    });
+  }, [
+    slashMenu?.blockId,
+    kbViewport.isKeyboardOpen,
+    kbViewport.viewportHeight,
+    kbViewport.viewportTop,
+    blocks,
+  ]);
 
   const duplicateBlock = (index: number) => {
     const src = blocks[index];
@@ -1811,11 +1856,20 @@ export const NotionBlockEditor = forwardRef<NotionBlockEditorHandle, Props>(
 
     const slashMatch = /(?:^|\s)[\/\\]([a-z0-9_-]*)$/i.exec(plain);
     if (slashMatch && block.type !== 'code' && block.type !== 'math') {
+      const rowEl = blockRowRefs.current[block.id];
+      const r = rowEl?.getBoundingClientRect();
+      const { placement, maxHeight } = computeSlashMenuPlacement({
+        rowTop: r ? r.top : 200,
+        rowBottom: r ? r.bottom : 240,
+        blockIndex: blocks.findIndex((b) => b.id === block.id),
+      });
       setSlashMenu({
         blockId: block.id,
         query: slashMatch[1] || '',
         activeIndex: 0,
         openedByButton: false,
+        placement,
+        maxHeight,
       });
     } else if (slashMenu?.blockId === block.id) {
       // If user clicked '+' to open menu and starts typing regular text, close menu cleanly
@@ -1950,7 +2004,14 @@ export const NotionBlockEditor = forwardRef<NotionBlockEditorHandle, Props>(
   let lastRunNumStyle: NumberedListStyle | null = null;
 
   return (
-    <div className="flex-1 space-y-1.5 pb-16">
+    <div
+      style={
+        kbViewport.isKeyboardOpen
+          ? { paddingBottom: `${kbViewport.keyboardInset + 64}px` }
+          : undefined
+      }
+      className="flex-1 space-y-1.5 pb-16"
+    >
       {blocks.map((block, index) => {
         if (block.type === 'numbered') {
           const curNumStyle: NumberedListStyle =
@@ -2663,7 +2724,19 @@ export const NotionBlockEditor = forwardRef<NotionBlockEditorHandle, Props>(
 
               {/* Floating Sectioned "/" Slash Command Palette (JivanLekh-Next style) */}
               {isSlashHere && (
-                <div className="absolute left-0 top-full mt-1 w-68 max-w-[85vw] rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-2xl py-1.5 z-50 max-h-80 overflow-y-auto">
+                <div
+                  data-slash-menu="true"
+                  style={
+                    slashMenu?.maxHeight
+                      ? { maxHeight: `${slashMenu.maxHeight}px` }
+                      : undefined
+                  }
+                  className={`absolute left-0 ${
+                    slashMenu?.placement === 'up'
+                      ? 'bottom-full mb-1'
+                      : 'top-full mt-1'
+                  } w-68 max-w-[85vw] rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-2xl py-1.5 z-50 max-h-80 overflow-y-auto`}
+                >
                   <div className="px-3 py-1 flex items-center justify-between border-b border-slate-100 dark:border-slate-800">
                     <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
                       Insert Block

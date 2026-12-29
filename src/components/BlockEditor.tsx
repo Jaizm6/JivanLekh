@@ -98,6 +98,10 @@ import {
   convertSketchStrokesToExcaliScene,
 } from './blocks/excaliself/legacyBridge';
 import { spawnCompletionBurst } from '../utils/motion';
+import {
+  computeSlashMenuPlacement,
+  useKeyboardViewport,
+} from '../lib/mobileKeyboard';
 export {
   BULLET_LIST_STYLES,
   type BlockType,
@@ -6463,6 +6467,7 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
   } | null>(null);
   const slashMenuRef = useRef(slashMenu);
   slashMenuRef.current = slashMenu;
+  const kbViewport = useKeyboardViewport();
   const [blockMenuId, setBlockMenuId] = useState<string | null>(null);
   const [blockMenuPoint, setBlockMenuPoint] = useState<{
     x: number;
@@ -8435,32 +8440,15 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
     const editorRect = editorContainerRef.current?.getBoundingClientRect();
     const scrollPane = rowEl?.closest('.overflow-y-auto') as HTMLElement | null;
     const scrollRect = scrollPane?.getBoundingClientRect();
-    const winH =
-      typeof window !== 'undefined'
-        ? window.visualViewport?.height ?? window.innerHeight
-        : 800;
-
-    // Respect the top of the editor container and sticky toolbars so upward placement never clips at the start of a note
-    const visibleTop = Math.max(
-      scrollRect ? scrollRect.top + 8 : 0,
-      editorRect ? editorRect.top + 4 : 0,
-      164
-    );
-    const spaceAbove = r ? Math.max(0, r.top - visibleTop) : 0;
-    const spaceBelow = r ? Math.max(0, winH - r.bottom - 14) : 400;
     const blockIdx = blocksRef.current.findIndex((b) => b.id === blockId);
 
-    const placement: 'up' | 'down' =
-      r &&
-      blockIdx > 1 &&
-      spaceBelow < 235 &&
-      spaceAbove >= 225 &&
-      spaceAbove > spaceBelow
-        ? 'up'
-        : 'down';
-
-    const availableSpace = placement === 'up' ? spaceAbove : spaceBelow;
-    const maxHeight = Math.max(176, Math.min(276, availableSpace - 6));
+    const { placement, maxHeight } = computeSlashMenuPlacement({
+      rowTop: r ? r.top : 200,
+      rowBottom: r ? r.bottom : 240,
+      blockIndex: blockIdx,
+      editorTop: editorRect?.top,
+      scrollTop: scrollRect?.top,
+    });
 
     setSlashMenu({
       blockId,
@@ -8472,6 +8460,44 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
       rect: r ? { top: r.top, bottom: r.bottom, left: r.left } : undefined,
     });
   };
+
+  useEffect(() => {
+    if (!slashMenu || !kbViewport.isKeyboardOpen) return;
+    const rowEl = blockRowRefs.current[slashMenu.blockId];
+    if (!rowEl) return;
+    const r = rowEl.getBoundingClientRect();
+    const editorRect = editorContainerRef.current?.getBoundingClientRect();
+    const scrollPane = rowEl.closest('.overflow-y-auto') as HTMLElement | null;
+    const scrollRect = scrollPane?.getBoundingClientRect();
+    const kbBottom = kbViewport.viewportTop + kbViewport.viewportHeight;
+    if (r.bottom > kbBottom - 16) {
+      rowEl.scrollIntoView?.({ block: 'center', behavior: 'auto' });
+    }
+    const rAfter = rowEl.getBoundingClientRect();
+    const blockIdx = blocksRef.current.findIndex((b) => b.id === slashMenu.blockId);
+    const { placement, maxHeight } = computeSlashMenuPlacement({
+      rowTop: rAfter.top,
+      rowBottom: rAfter.bottom,
+      blockIndex: blockIdx,
+      editorTop: editorRect?.top,
+      scrollTop: scrollRect?.top,
+    });
+    setSlashMenu((cur) => {
+      if (!cur || cur.blockId !== slashMenu.blockId) return cur;
+      if (cur.placement === placement && cur.maxHeight === maxHeight) return cur;
+      return {
+        ...cur,
+        placement,
+        maxHeight,
+        rect: { top: rAfter.top, bottom: rAfter.bottom, left: rAfter.left },
+      };
+    });
+  }, [
+    slashMenu?.blockId,
+    kbViewport.isKeyboardOpen,
+    kbViewport.viewportHeight,
+    kbViewport.viewportTop,
+  ]);
 
   const convertBlockType = (
     id: string,
@@ -11171,6 +11197,9 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
           '--jl-body-fs': `${fontSize}px`,
           '--jl-body-lh': String(lineHeight),
           '--jl-marker-lh': `${Math.max(20, Math.round(fontSize * lineHeight) + 4)}px`,
+          ...(kbViewport.isKeyboardOpen
+            ? { paddingBottom: `${kbViewport.keyboardInset + 64}px` }
+            : {}),
         } as React.CSSProperties
       }
       onBlur={(e) => {
@@ -11903,7 +11932,7 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
       {codePasteToast && !readOnly && (
         <div
           data-code-paste-toast="true"
-          className="fixed bottom-[max(1rem,var(--jl-safe-bottom))] left-1/2 -translate-x-1/2 z-50 px-3 py-1.5 rounded-xl bg-slate-900/95 dark:bg-slate-100/95 text-white dark:text-slate-900 shadow-lg border border-slate-700/60 dark:border-slate-300 flex items-center gap-2 text-xs font-medium max-w-[92vw]"
+          className="fixed bottom-[calc(max(1rem,var(--jl-safe-bottom))+var(--jl-kb-inset,0px))] left-1/2 -translate-x-1/2 z-50 px-3 py-1.5 rounded-xl bg-slate-900/95 dark:bg-slate-100/95 text-white dark:text-slate-900 shadow-lg border border-slate-700/60 dark:border-slate-300 flex items-center gap-2 text-xs font-medium max-w-[92vw]"
         >
           <span>Pasted as code block</span>
           <span aria-hidden="true" className="opacity-50">
@@ -11951,7 +11980,15 @@ export const BlockEditor = forwardRef<BlockEditorHandle, Props>(
         <div
           data-link-action-bar="true"
           style={{
-            top: `${Math.max(56, Math.min(window.innerHeight - 60, activeLinkBar.top))}px`,
+            top: `${Math.max(
+              56,
+              Math.min(
+                (kbViewport.isKeyboardOpen
+                  ? kbViewport.viewportTop + kbViewport.viewportHeight
+                  : window.innerHeight) - 60,
+                activeLinkBar.top
+              )
+            )}px`,
             left: `${activeLinkBar.left}px`,
           }}
           className="fixed z-50 max-w-[calc(100vw-24px)] rounded-xl border border-slate-200/90 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-xl px-2 py-1.5 flex items-center gap-1.5 text-xs"

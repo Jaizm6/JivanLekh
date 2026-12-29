@@ -10,8 +10,11 @@ import {
 import { PenBoxToolSvg } from '../../components/blocks/excaliself/PenBoxIcons';
 import { RulerQuickMenu } from '../../components/blocks/excaliself/RulerQuickMenu';
 import { FloatingTextBar } from '../../components/blocks/excaliself/FloatingTextBar';
-import { get3DShapeSvgData } from '../../components/blocks/excaliself/renderers';
+import { drawFreedrawBrush, get3DShapeSvgData } from '../../components/blocks/excaliself/renderers';
 import { ExcalidrawCanvas } from '../../components/blocks/excaliself/ExcalidrawCanvas';
+import { FloatingPenBox } from '../../components/blocks/excaliself/FloatingPenBox';
+import { RulerOverlaySvg } from '../../components/blocks/excaliself/RulerOverlaySvg';
+import { computeSlashMenuPlacement } from '../mobileKeyboard';
 
 describe('Draw UX enhancements (compact dock, tape/3D shapes, ruler menu, text bar)', () => {
   let host: HTMLDivElement;
@@ -294,5 +297,179 @@ describe('Draw UX enhancements (compact dock, tape/3D shapes, ruler menu, text b
     });
     expect(onChangeScene).not.toHaveBeenCalled();
     expect(document.body.querySelector('textarea')).toBeNull();
+  });
+
+  it('renders FloatingPenBox as a compact capsule with live tape preview matching mode and pattern', () => {
+    const prefs = createDefaultInkBoxPreferences();
+    prefs.activeToolId = 'tape';
+    prefs.perTool.tape.tapePattern = 'striped';
+    prefs.perTool.tape.tapeDrawMode = 'line';
+    root = createRoot(host);
+    act(() => {
+      root!.render(
+        <FloatingPenBox
+          prefs={prefs}
+          activeTool="tape"
+          popoverOpen
+          onChangePopoverOpen={vi.fn()}
+          onChangePrefs={vi.fn()}
+          onSelectPenTool={vi.fn()}
+          containerRef={{ current: host }}
+        />
+      );
+    });
+    const dock = host.querySelector('[data-testid="floating-pen-box"]') as HTMLElement;
+    expect(dock).not.toBeNull();
+    expect(dock.className).toContain('rounded-[22px]');
+    expect(dock.className).toContain('h-[46px]');
+    const preview = host.querySelector('[data-testid="tape-live-preview"]') as HTMLElement;
+    expect(preview).not.toBeNull();
+    expect(preview.getAttribute('data-tape-mode')).toBe('line');
+    expect(preview.getAttribute('data-tape-pattern')).toBe('striped');
+    expect(preview.querySelector('pattern#jl-live-tape-pat-striped')).not.toBeNull();
+  });
+
+  it('draws tape with linear width scaling, rectangle revealed dashed outline, hollow ribbon, and pressure pencil', () => {
+    const makeMockCtx = () => {
+      const ctx = {
+        save: vi.fn(),
+        restore: vi.fn(),
+        beginPath: vi.fn(),
+        moveTo: vi.fn(),
+        lineTo: vi.fn(),
+        quadraticCurveTo: vi.fn(),
+        roundRect: vi.fn(),
+        stroke: vi.fn(),
+        fill: vi.fn(),
+        fillRect: vi.fn(),
+        setLineDash: vi.fn(),
+        drawImage: vi.fn(),
+        createPattern: vi.fn(() => ({ __pattern: true })),
+        globalAlpha: 1,
+        lineWidth: 1,
+        lineCap: 'round',
+        lineJoin: 'round',
+        strokeStyle: '',
+        fillStyle: '',
+        globalCompositeOperation: 'source-over',
+      };
+      return ctx as unknown as CanvasRenderingContext2D;
+    };
+
+    const thinLineCtx = makeMockCtx();
+    const baseTape: ExcaliElement = {
+      id: 't_1',
+      type: 'freedraw',
+      x: 10,
+      y: 20,
+      width: 100,
+      height: 10,
+      strokeColor: '#60a5fa',
+      backgroundColor: 'transparent',
+      fillStyle: 'solid',
+      strokeWidth: 3.7,
+      strokeStyle: 'solid',
+      roughness: 0,
+      opacity: 100,
+      seed: 1,
+      brushKind: 'tape',
+      tapePattern: 'striped',
+      tapeDrawMode: 'line',
+      points: [{ x: 0, y: 0 }, { x: 100, y: 0 }],
+    };
+    drawFreedrawBrush(thinLineCtx, baseTape, false);
+    const thinWidth = (thinLineCtx as unknown as { lineWidth: number }).lineWidth;
+
+    const thickLineCtx = makeMockCtx();
+    drawFreedrawBrush(thickLineCtx, { ...baseTape, strokeWidth: 11 }, false);
+    const thickWidth = (thickLineCtx as unknown as { lineWidth: number }).lineWidth;
+    expect(thickWidth).toBeGreaterThan(thinWidth * 2);
+
+    const revRectCtx = makeMockCtx();
+    drawFreedrawBrush(
+      revRectCtx,
+      { ...baseTape, tapeDrawMode: 'rectangle', width: 120, height: 48, tapeRevealed: true },
+      false
+    );
+    expect(revRectCtx.roundRect).toHaveBeenCalled();
+    expect(revRectCtx.setLineDash).toHaveBeenCalledWith([6, 6]);
+
+    const ribbonRectCtx = makeMockCtx();
+    drawFreedrawBrush(
+      ribbonRectCtx,
+      { ...baseTape, tapeDrawMode: 'rectangle', tapePattern: 'ribbon', width: 120, height: 48 },
+      false
+    );
+    expect(ribbonRectCtx.fill).not.toHaveBeenCalled();
+    expect(ribbonRectCtx.stroke).toHaveBeenCalled();
+
+    const pencilCtx = makeMockCtx();
+    drawFreedrawBrush(
+      pencilCtx,
+      {
+        ...baseTape,
+        brushKind: 'pencil_hb',
+        points: [
+          { x: 0, y: 0, p: 0.2 },
+          { x: 40, y: 12, p: 0.85 },
+          { x: 80, y: 4, p: 0.4 },
+        ],
+      },
+      false
+    );
+    expect(pencilCtx.stroke).toHaveBeenCalledTimes(2);
+    expect(pencilCtx.fillRect).toHaveBeenCalled();
+  });
+
+  it('highlights straight ruler badge on snapped angles and repositions slash menu only when keyboard is open', () => {
+    root = createRoot(host);
+    act(() => {
+      root!.render(
+        <svg>
+          <RulerOverlaySvg mode="straight" cx={200} cy={200} angle={45} radius={100} />
+        </svg>
+      );
+    });
+    const badge45 = host.querySelector('circle') as SVGCircleElement;
+    expect(badge45.getAttribute('fill')).toContain('217, 119, 6');
+
+    act(() => {
+      root!.render(
+        <svg>
+          <RulerOverlaySvg mode="straight" cx={200} cy={200} angle={17} radius={100} />
+        </svg>
+      );
+    });
+    const badge17 = host.querySelector('circle') as SVGCircleElement;
+    expect(badge17.getAttribute('fill')).toContain('255,255,255');
+
+    const origInnerH = window.innerHeight;
+    const origVV = window.visualViewport;
+    Object.defineProperty(window, 'innerHeight', { configurable: true, value: 800 });
+    Object.defineProperty(window, 'visualViewport', {
+      configurable: true,
+      value: { height: 420, offsetTop: 0 },
+    });
+    const kbOpen = computeSlashMenuPlacement({
+      rowTop: 340,
+      rowBottom: 380,
+      blockIndex: 0,
+    });
+    expect(kbOpen.placement).toBe('up');
+    expect(kbOpen.maxHeight).toBeLessThanOrEqual(276);
+
+    Object.defineProperty(window, 'visualViewport', {
+      configurable: true,
+      value: { height: 800, offsetTop: 0 },
+    });
+    const kbClosed = computeSlashMenuPlacement({
+      rowTop: 340,
+      rowBottom: 380,
+      blockIndex: 0,
+    });
+    expect(kbClosed.placement).toBe('down');
+
+    Object.defineProperty(window, 'innerHeight', { configurable: true, value: origInnerH });
+    Object.defineProperty(window, 'visualViewport', { configurable: true, value: origVV });
   });
 });

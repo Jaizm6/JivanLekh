@@ -157,6 +157,8 @@ export function RulerOverlaySvg({
     const unitStep = unit === 'in' ? 64 : 25;
     const tickCount = Math.floor(900 / unitStep);
     const startX = -Math.floor((tickCount * unitStep) / 2);
+    const normDeg = ((Math.round(angle) % 360) + 360) % 360;
+    const isSnappedAngle = normDeg % 45 === 0 || normDeg % 30 === 0;
     return (
       <g transform={`translate(${cx}, ${cy}) rotate(${angle})`} pointerEvents="none">
         <rect
@@ -166,8 +168,31 @@ export function RulerOverlaySvg({
           height={44}
           rx={6}
           fill={measuringAngle ? 'rgba(219, 234, 254, 0.88)' : 'rgba(254, 243, 199, 0.82)'}
-          stroke={measuringAngle ? 'rgba(37, 99, 235, 0.9)' : 'rgba(217, 119, 6, 0.85)'}
-          strokeWidth="1.5"
+          stroke={
+            measuringAngle
+              ? 'rgba(37, 99, 235, 0.9)'
+              : isSnappedAngle
+                ? 'rgba(217, 119, 6, 0.95)'
+                : 'rgba(217, 119, 6, 0.72)'
+          }
+          strokeWidth={isSnappedAngle ? '1.8' : '1.4'}
+        />
+        {/* Crisp Notein-style frosted edge highlight line */}
+        <line
+          x1={-454}
+          y1={-20}
+          x2={454}
+          y2={-20}
+          stroke="rgba(255,255,255,0.72)"
+          strokeWidth="1"
+        />
+        <line
+          x1={-454}
+          y1={20}
+          x2={454}
+          y2={20}
+          stroke="rgba(255,255,255,0.5)"
+          strokeWidth="1"
         />
         {Array.from({ length: tickCount + 1 }, (_, i) => {
           const tickX = startX + i * unitStep;
@@ -211,20 +236,32 @@ export function RulerOverlaySvg({
           cx={0}
           cy={0}
           r={16}
-          fill={measuringAngle ? '#2563eb' : 'rgba(255,255,255,0.92)'}
-          stroke={measuringAngle ? '#1d4ed8' : 'rgba(217, 119, 6, 0.85)'}
+          fill={
+            measuringAngle
+              ? '#2563eb'
+              : isSnappedAngle
+                ? 'rgba(217, 119, 6, 0.96)'
+                : 'rgba(255,255,255,0.94)'
+          }
+          stroke={
+            measuringAngle
+              ? '#1d4ed8'
+              : isSnappedAngle
+                ? '#b45309'
+                : 'rgba(217, 119, 6, 0.85)'
+          }
           strokeWidth="1.6"
         />
         <text
           x={0}
           y={4}
           textAnchor="middle"
-          fill={measuringAngle ? '#ffffff' : 'rgba(146, 64, 14, 0.95)'}
+          fill={measuringAngle || isSnappedAngle ? '#ffffff' : 'rgba(146, 64, 14, 0.95)'}
           fontSize="10"
           fontWeight="700"
           fontFamily="monospace"
         >
-          {Math.round(angle)}°
+          {normDeg}°
         </text>
         {!hideDigits && (
           <text

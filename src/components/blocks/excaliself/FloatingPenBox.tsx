@@ -340,7 +340,7 @@ export function FloatingPenBox({
   const getPopoverStyle = (): React.CSSProperties => {
     const vvHeight = typeof window !== 'undefined' ? window.visualViewport?.height : undefined;
     const base: React.CSSProperties = {
-      width: 'min(292px, calc(100% - 1rem))',
+      width: 'min(276px, calc(100% - 1rem))',
       maxHeight:
         vvHeight && vvHeight > 0
           ? `min(calc(100% - 5.5rem), ${Math.max(160, Math.floor(vvHeight - 88))}px)`
@@ -417,7 +417,7 @@ export function FloatingPenBox({
             borderColor: 'var(--jl-border, #cbd5e1)',
             color: 'var(--jl-text, #0f172a)',
           }}
-          className="absolute z-30 rounded-2xl border shadow-2xl p-3 space-y-2.5 overflow-y-auto no-scrollbar"
+          className="absolute z-30 rounded-2xl border shadow-2xl p-2.5 space-y-2 overflow-y-auto no-scrollbar"
         >
           {/* Header with Favorite Star */}
           <div className="flex items-center justify-between gap-2">
@@ -457,15 +457,136 @@ export function FloatingPenBox({
             </div>
           </div>
 
-          {/* Live Stroke Preview (for pens & pencils) */}
-          {(activeBoxToolId === 'fountain_pen' ||
+          {/* Live Stroke Preview (for pens, pencils & tape) */}
+          {activeBoxToolId === 'tape' ? (() => {
+            const pat = activeSettings.tapePattern ?? 'striped';
+            const mode = activeSettings.tapeDrawMode ?? 'rectangle';
+            const hex = activeSettings.color || '#60a5fa';
+            const isSheer = pat === 'sheer' || Boolean(activeSettings.tapeTransparent);
+            const alpha = isSheer
+              ? Math.max(0.22, Math.min(0.5, (activeSettings.opacity / 100) * 0.48))
+              : Math.max(0.32, Math.min(1, activeSettings.opacity / 100));
+            const strokeW = Math.max(8, Math.min(28, Math.round(activeSettings.widthMm * 8.5)));
+            const patId = `jl-live-tape-pat-${pat}`;
+            const paintFill = pat === 'solid' || pat === 'ribbon' ? hex : `url(#${patId})`;
+            return (
+              <div
+                aria-hidden="true"
+                data-testid="tape-live-preview"
+                data-tape-mode={mode}
+                data-tape-pattern={pat}
+                className="rounded-xl border px-2.5 py-2 flex items-center justify-center bg-slate-500/5"
+                style={{ borderColor: 'var(--jl-border, #cbd5e1)' }}
+              >
+                <svg viewBox="0 0 220 44" className="w-full h-10">
+                  <defs>
+                    {pat === 'striped' && (
+                      <pattern id={patId} width="12" height="12" patternUnits="userSpaceOnUse">
+                        <rect width="12" height="12" fill={hex} />
+                        <path d="M-3 9L9 -3M0 12L12 0M3 15L15 3" stroke="rgba(255,255,255,0.62)" strokeWidth="2.4" />
+                      </pattern>
+                    )}
+                    {pat === 'checkered' && (
+                      <pattern id={patId} width="12" height="12" patternUnits="userSpaceOnUse">
+                        <rect width="12" height="12" fill={hex} />
+                        <rect x="0" y="0" width="6" height="6" fill="rgba(255,255,255,0.88)" />
+                        <rect x="6" y="6" width="6" height="6" fill="rgba(255,255,255,0.88)" />
+                      </pattern>
+                    )}
+                    {pat === 'dotted' && (
+                      <pattern id={patId} width="12" height="12" patternUnits="userSpaceOnUse">
+                        <rect width="12" height="12" fill={hex} />
+                        <circle cx="3" cy="3" r="1.6" fill="rgba(255,255,255,0.84)" />
+                        <circle cx="9" cy="9" r="1.6" fill="rgba(255,255,255,0.84)" />
+                      </pattern>
+                    )}
+                    {pat === 'grid' && (
+                      <pattern id={patId} width="10" height="10" patternUnits="userSpaceOnUse">
+                        <rect width="10" height="10" fill={hex} />
+                        <path d="M0.5 0V10M0 0.5H10" stroke="rgba(255,255,255,0.68)" strokeWidth="1" />
+                      </pattern>
+                    )}
+                    {pat === 'chevron' && (
+                      <pattern id={patId} width="16" height="12" patternUnits="userSpaceOnUse">
+                        <rect width="16" height="12" fill={hex} />
+                        <path d="M-2 8L8 2L18 8M-2 14L8 8L18 14" fill="none" stroke="rgba(255,255,255,0.82)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+                      </pattern>
+                    )}
+                    {pat === 'floral' && (
+                      <pattern id={patId} width="20" height="20" patternUnits="userSpaceOnUse">
+                        <rect width="20" height="20" fill={hex} />
+                        <circle cx="6" cy="4" r="1.8" fill="rgba(255,255,255,0.86)" />
+                        <circle cx="8" cy="6" r="1.8" fill="rgba(255,255,255,0.86)" />
+                        <circle cx="6" cy="8" r="1.8" fill="rgba(255,255,255,0.86)" />
+                        <circle cx="4" cy="6" r="1.8" fill="rgba(255,255,255,0.86)" />
+                        <circle cx="6" cy="6" r="1.4" fill="#fef08a" />
+                        <circle cx="15" cy="13" r="1.8" fill="rgba(255,255,255,0.86)" />
+                        <circle cx="17" cy="15" r="1.8" fill="rgba(255,255,255,0.86)" />
+                        <circle cx="15" cy="17" r="1.8" fill="rgba(255,255,255,0.86)" />
+                        <circle cx="13" cy="15" r="1.8" fill="rgba(255,255,255,0.86)" />
+                        <circle cx="15" cy="15" r="1.4" fill="#fef08a" />
+                      </pattern>
+                    )}
+                    {pat === 'sheer' && (
+                      <pattern id={patId} width="18" height="18" patternUnits="userSpaceOnUse">
+                        <rect width="18" height="18" fill={hex} />
+                        <path d="M-4 14L14 -4M4 22L22 4" stroke="rgba(255,255,255,0.32)" strokeWidth="4" />
+                      </pattern>
+                    )}
+                  </defs>
+                  {mode === 'rectangle' ? (
+                    pat === 'ribbon' ? (
+                      <g opacity={alpha}>
+                        <rect x="24" y="6" width="172" height="32" rx="9" fill="none" stroke={hex} strokeWidth="2.2" />
+                        <rect x="28" y="10" width="164" height="24" rx="6" fill="none" stroke={hex} strokeWidth="1" strokeOpacity="0.7" />
+                      </g>
+                    ) : (
+                      <rect x="24" y="6" width="172" height="32" rx="9" fill={paintFill} fillOpacity={alpha} />
+                    )
+                  ) : mode === 'line' ? (
+                    pat === 'ribbon' ? (
+                      <rect x="18" y={22 - strokeW / 2} width="184" height={strokeW} rx={strokeW / 2} fill="none" stroke={hex} strokeWidth="2" opacity={alpha} />
+                    ) : (
+                      <line x1="20" y1="22" x2="200" y2="22" stroke={paintFill} strokeOpacity={alpha} strokeWidth={strokeW} strokeLinecap="round" />
+                    )
+                  ) : pat === 'ribbon' ? (
+                    <g opacity={alpha}>
+                      <path
+                        d="M 18 28 C 58 6, 112 38, 160 16 C 182 7, 194 26, 204 20"
+                        fill="none"
+                        stroke={hex}
+                        strokeWidth={strokeW}
+                        strokeLinecap="round"
+                      />
+                      <path
+                        d="M 18 28 C 58 6, 112 38, 160 16 C 182 7, 194 26, 204 20"
+                        fill="none"
+                        stroke="var(--jl-surface, #ffffff)"
+                        strokeWidth={Math.max(2, strokeW - 3.6)}
+                        strokeLinecap="round"
+                      />
+                    </g>
+                  ) : (
+                    <path
+                      d="M 18 28 C 58 6, 112 38, 160 16 C 182 7, 194 26, 204 20"
+                      fill="none"
+                      stroke={paintFill}
+                      strokeOpacity={alpha}
+                      strokeWidth={strokeW}
+                      strokeLinecap="round"
+                    />
+                  )}
+                </svg>
+              </div>
+            );
+          })() : (activeBoxToolId === 'fountain_pen' ||
             activeBoxToolId === 'ballpoint' ||
             activeBoxToolId === 'calligraphy' ||
             activeBoxToolId === 'pencil_hb' ||
             activeBoxToolId === 'highlighter') && (
             <div
               aria-hidden="true"
-              className="rounded-xl border px-3 py-2 flex items-center justify-center bg-slate-500/5"
+              className="rounded-xl border px-3 py-1.5 flex items-center justify-center bg-slate-500/5"
               style={{ borderColor: 'var(--jl-border, #cbd5e1)' }}
             >
               <svg viewBox="0 0 220 30" className="w-full h-7">
@@ -1064,10 +1185,10 @@ export function FloatingPenBox({
             borderColor: 'var(--jl-border, #cbd5e1)',
             color: 'var(--jl-text, #0f172a)',
           }}
-          className={`absolute z-20 rounded-2xl border shadow-2xl flex items-center touch-none select-none ${
+          className={`absolute z-20 rounded-[22px] border shadow-2xl flex items-center touch-none select-none ${
             isVertical
-              ? 'flex-col py-1 px-0.5 overflow-y-auto no-scrollbar'
-              : 'flex-row px-0.5 sm:px-1 py-0.5 overflow-x-auto no-scrollbar w-[calc(100%-0.75rem)] sm:w-auto justify-between sm:justify-start'
+              ? 'flex-col py-1 px-0.5 overflow-visible w-[46px] sm:w-[50px]'
+              : 'flex-row px-1.5 sm:px-2 py-0 h-[46px] sm:h-[50px] overflow-visible w-fit max-w-[calc(100%-0.75rem)] gap-0 sm:gap-0.5'
           } ${isDragging ? 'opacity-90' : ''}`}
         >
           {/* Drag Handle */}
@@ -1079,12 +1200,14 @@ export function FloatingPenBox({
             onPointerCancel={handleDockPointerUp}
             title="Drag pen box to any edge or corner"
             aria-label="Move pen box"
-            className="w-6 sm:min-w-[44px] min-h-[44px] rounded-xl flex items-center justify-center opacity-55 hover:opacity-100 cursor-grab active:cursor-grabbing shrink-0"
+            className={`${
+              isVertical ? 'w-9 h-5' : 'w-4 sm:w-5 min-h-[44px]'
+            } rounded-lg flex items-center justify-center opacity-50 hover:opacity-100 cursor-grab active:cursor-grabbing shrink-0`}
           >
             {isVertical ? (
-              <GripHorizontal className="w-4 h-4" />
+              <GripHorizontal className="w-3.5 h-3.5" />
             ) : (
-              <GripVertical className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+              <GripVertical className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
             )}
           </button>
 
@@ -1109,7 +1232,7 @@ export function FloatingPenBox({
             };
             const hasSettings = meta.supportsColor || meta.id === 'eraser' || meta.id === 'select_lasso';
             return (
-              <div key={meta.id} className="relative flex-1 sm:flex-none flex items-end justify-center shrink-0">
+              <div key={meta.id} className="relative flex items-end justify-center shrink-0 h-full">
                 <button
                   type="button"
                   data-testid={`pen-box-tool-${meta.id}`}
@@ -1144,7 +1267,7 @@ export function FloatingPenBox({
                     }
                     onSelectPenTool(meta.id, toolSettings, isSelected);
                   }}
-                  className={`relative min-w-[26px] w-full sm:min-w-[44px] min-h-[44px] rounded-xl flex items-end justify-center shrink-0 transition-transform duration-150 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-indigo-500 ${getRaisedClass(
+                  className={`relative min-w-[26px] w-[26px] sm:w-auto sm:min-w-[44px] min-h-[44px] rounded-xl flex items-end justify-center pb-0.5 shrink-0 transition-transform duration-150 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-indigo-500 ${getRaisedClass(
                     isSelected
                   )}`}
                 >
@@ -1154,11 +1277,11 @@ export function FloatingPenBox({
                     tapePattern={toolSettings.tapePattern}
                     pencilMode={toolSettings.pencilMode}
                     highlighterTip={toolSettings.highlighterTip}
-                    className={isVertical ? 'w-5 h-7' : 'w-[20px] h-7 sm:w-6 sm:h-8'}
+                    className={isVertical ? 'w-5 h-7' : 'w-[18px] h-[30px] sm:w-[21px] sm:h-[34px]'}
                   />
                   {isSelected && meta.supportsColor && (
                     <span
-                      className="absolute bottom-0.5 right-0.5 w-2 h-2 sm:w-2.5 sm:h-2.5 rounded-full border"
+                      className="absolute bottom-0.5 right-0.5 w-1.5 h-1.5 sm:w-2 sm:h-2 rounded-full border"
                       style={{
                         backgroundColor: toolSettings.color,
                         borderColor: 'var(--jl-surface, #ffffff)',
@@ -1175,7 +1298,7 @@ export function FloatingPenBox({
                       e.stopPropagation();
                       openSettings();
                     }}
-                    className="absolute -top-0.5 right-0 w-3.5 h-3.5 rounded-full bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-200 flex items-center justify-center text-[7px] leading-none shadow-sm hover:bg-indigo-50"
+                    className="absolute -top-1.5 left-1/2 -translate-x-1/2 w-3.5 h-2.5 rounded-full bg-slate-900/75 dark:bg-slate-200/85 text-white dark:text-slate-900 flex items-center justify-center text-[7px] leading-none shadow-sm hover:opacity-100 opacity-85"
                   >
                     ▾
                   </button>
@@ -1195,10 +1318,10 @@ export function FloatingPenBox({
               title="Brush colour, thickness & favourites"
               aria-label="Brush settings"
               aria-expanded={popoverOpen}
-              className="w-8 sm:min-w-[44px] min-h-[44px] rounded-xl flex flex-col items-center justify-center gap-0.5 shrink-0"
+              className="w-7 sm:w-8 min-h-[44px] ml-0.5 rounded-xl flex flex-col items-center justify-center gap-0.5 shrink-0"
             >
               <span
-                className="w-5 h-5 sm:w-6 sm:h-6 rounded-full border-2 flex items-center justify-center"
+                className="w-4 h-4 sm:w-5 sm:h-5 rounded-full border-[1.5px] flex items-center justify-center"
                 style={{
                   borderColor: activeSettings.color,
                 }}
@@ -1207,12 +1330,12 @@ export function FloatingPenBox({
                   className="rounded-full block"
                   style={{
                     backgroundColor: activeSettings.color,
-                    width: `${Math.max(3, Math.min(12, activeSettings.widthMm * 4.5))}px`,
-                    height: `${Math.max(3, Math.min(12, activeSettings.widthMm * 4.5))}px`,
+                    width: `${Math.max(3, Math.min(10, activeSettings.widthMm * 4))}px`,
+                    height: `${Math.max(3, Math.min(10, activeSettings.widthMm * 4))}px`,
                   }}
                 />
               </span>
-              <span className="text-[8.5px] sm:text-[9.5px] font-mono tabular-nums font-bold leading-none">
+              <span className="text-[8px] sm:text-[9px] font-mono tabular-nums font-bold leading-none opacity-85">
                 {activeSettings.widthMm.toFixed(1)}
               </span>
             </button>
@@ -1226,16 +1349,16 @@ export function FloatingPenBox({
               title="Fill colour & opacity"
               aria-label="Fill colour settings"
               aria-expanded={popoverOpen}
-              className="w-8 sm:min-w-[44px] min-h-[44px] rounded-xl flex flex-col items-center justify-center gap-0.5 shrink-0"
+              className="w-7 sm:w-8 min-h-[44px] ml-0.5 rounded-xl flex flex-col items-center justify-center gap-0.5 shrink-0"
             >
               <span
-                className="w-5 h-5 sm:w-6 sm:h-6 rounded-full border-2 flex items-center justify-center"
+                className="w-4 h-4 sm:w-5 sm:h-5 rounded-full border-[1.5px] flex items-center justify-center"
                 style={{
                   backgroundColor: activeSettings.color,
                   borderColor: 'var(--jl-border, #94a3b8)',
                 }}
               />
-              <span className="text-[8px] sm:text-[9px] font-bold leading-none opacity-85">
+              <span className="text-[7.5px] sm:text-[8.5px] font-bold leading-none opacity-80">
                 Fill
               </span>
             </button>
@@ -1252,15 +1375,15 @@ export function FloatingPenBox({
                   : 'Selection modes (Rectangle, Lasso, Wand)'
               }
               aria-label={activeBoxToolId === 'eraser' ? 'Eraser options' : 'Selection options'}
-              className="w-8 sm:min-w-[44px] min-h-[44px] rounded-xl flex flex-col items-center justify-center gap-0.5 shrink-0 hover:bg-slate-500/10"
+              className="w-7 sm:w-8 min-h-[44px] ml-0.5 rounded-xl flex flex-col items-center justify-center gap-0.5 shrink-0 hover:bg-slate-500/10"
             >
               <SlidersHorizontal
-                className="w-4 h-4"
+                className="w-3.5 h-3.5"
                 style={{
                   color: activeBoxToolId === 'eraser' ? '#e11d48' : 'var(--jl-primary, #4f46e5)',
                 }}
               />
-              <span className="text-[8px] sm:text-[9px] font-bold leading-none opacity-80">
+              <span className="text-[7.5px] sm:text-[8.5px] font-bold leading-none opacity-80">
                 Mode
               </span>
             </button>
