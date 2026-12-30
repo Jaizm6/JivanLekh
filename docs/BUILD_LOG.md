@@ -438,3 +438,32 @@
 - **Single-active Fill Bucket & unified Color panel (`ExcalidrawCanvas.tsx`)**: Removed `'bucket'` and `'eyedropper'` from `PAINT_TOOLS` and removed `tool === 'bucket'` from the Color Tools active highlight so selecting Fill Bucket lights up only one button. Visually grouped Bucket and Color Tools together, routed Bucket options/hold to the unified `Color & Fill Bucket` panel, and added `aria-label="Color #..."` on palette swatches.
 - **Header Undo/Redo & deduplicated Hand icon (`ExcalidrawCanvas.tsx`)**: Moved the single Undo/Redo pair into the fullscreen header row, replaced the header `Input mode:` `<Hand />` icon with `<Fingerprint />`, and moved the Pan toggle (`Pan Canvas (H / Space)`) into the `More` menu so zero features are removed.
 - **Tests**: Updated `src/lib/__tests__/penBoxPart2.test.tsx` for header Undo/Redo placement and added regression tests in `src/lib/__tests__/drawUxEnhancements.test.tsx`.
+
+
+## 29-12-2026 — IMPORT-1 (Joplin `.jex` & Multi-Format Importer Fixes + Atomic Undo/Dedupe)
+- **What changed** (zero existing features removed):
+  1. **Joplin `.jex` (`src/lib/notesImporter.ts`)**: Strictly separated records by `type_` (`1` note, `2` notebook, `4` resource, `5` tag, `6` note-tag link); extracted title from first line and stripped trailing metadata blocks (plus pure metadata-only items with leading newlines) so `id:`/`type_:` never leak; added GNU LongLink (`L`) & PAX UTF-8 (`x`) tar support; imported `resources/*` binaries as attachments and rewrote `:/id` links in Markdown & HTML (`<img src>`, `<a href>`); preserved nested notebooks (`Parent / Child`), tags, created/updated dates, to-do state, tables, code fences, and Hindi UTF-8 text; reported encrypted notes/resources and missing resources by note title; returned matching `counts` (`notes`, `notebooks`, `tags`, `images`, `files`, `encryptedSkipped`, `missingMedia`).
+  2. **Other formats (`src/lib/notesImporter.ts`)**:
+     - **Evernote (`.enex`)**: Decoded embedded base64 `<resource>` items, matched `<en-media hash>` via pure-TS MD5, appended unreferenced resources, detected `<en-crypt>` by note title, and honestly counted non-attached `<img>` tags (including external URLs).
+     - **Google Keep (Takeout)**: Attached bundled image/audio files referenced in `attachments[]`, appended Markdown links, and reported missing files by note title.
+     - **TextBundle (`.textpack`/`.textbundle`)**: Parsed `info.json` tags and created/updated dates, rewrote `assets/*` references, and attached any unreferenced bundle assets.
+     - **Markdown / MDZip / Notion**: Rewrote relative/URL-encoded local media links to `attachment:<id>`, read `manifest.json` created/updated dates, preserved Notion 32-hex ID stripping and CSV skipping, and reported only unreferenced archive binaries in `lossReport`.
+     - **HTML (`.html`/`.htm`/`.zip`)**: Extracted `<meta>` dates/keywords, converted inline `data:image/*` (excluding SVG) into attachments, and rewrote relative archive media references.
+  3. **Safety, Dedupe & Undo (`src/types/jivanlekh.ts`, `src/lib/attachmentStore.ts`, `src/lib/inlineRichText.ts`, `src/lib/notesImporter.ts`, `src/App.tsx`, `src/components/NotesImporterPanel.tsx`, `src/components/SettingsView.tsx`)**:
+     - Added strict chunked attachment persistence (`putAttachmentData(..., { strict: true })`) with full rollback via `deleteAttachmentData` on cancel, IDB/quota error, or workspace save failure (never leaves a half-saved import).
+     - Tagged imported notes, notebooks, tags, and attachments with `importBatchId`/`importedAt` plus `importedSourceId`/`importedContentHash`.
+     - Normalized `attachment:<id>` -> `attachment:REF` inside `computeImportedNoteHash`, matched `importedSourceId`, and deduplicated intra-batch repeats.
+     - Computed live preview counts from `notesToImport` (notes, notebooks, tags, images, files) matching actual imported items.
+     - Renamed undo action to **"Undo this import"**, soft-deleting batch notes, batch attachments, and unused batch notebooks/tags while warning inline when `editedCount > 0`.
+  4. **Attachment Preview / Open (`src/components/NoteEditor.tsx`)**: Made attachment chips openable with inline image thumbnails, an in-app image preview modal (no `window.open`/`window.alert`), PDF IndexedDB fallback via `dataUrlToBlob`, blob download for non-image files, and delegated clicks on `a[data-attachment-id]` links.
+- **Updated test assertions** (`src/lib/__tests__/notesImporterPart4.test.tsx`):
+  - Test 5 (`enex`): updated obsolete expectation from `lossReport.attachments === 2` to `counts.files === 2` and `attachments.length === 2` because base64 ENEX resources are now imported instead of skipped.
+  - Test 6 (`jex`): updated obsolete expectation from `lossReport.attachments === 1` to `lossReport.attachments === 0` because the `type_: 4` metadata item is no longer double-counted alongside the unreferenced `resources/6666...png` image (`lossReport.images === 1`).
+  - Test 12 (UI): updated button matcher from `/Undo import/i` to `/Undo this import/i`.
+- **Verification**:
+  - Added synthetic fixture suite `src/lib/__tests__/import1Formats.test.tsx` (**7/7 passed**).
+  - Full `npm test -- --run`: **59/60 files, 454/455 tests passed** (single pre-existing unrelated failure in `src/lib/__tests__/hotfixInk42.test.tsx:717` from Draw toolbar Pan/Hand icon selector; not modified in IMPORT-1).
+  - `npx tsc --noEmit`: **0 errors**.
+  - `npm run build`: **OK (1.96s)**; main bundle `dist/assets/index-BK3-6v_J.js` = **478,366 bytes** (`<= 702,971` B budget); `notesImporter-C1p1aN2J.js` stays lazily split (`60.31 kB`).
+  - Code hygiene grep (`console.log`, `TODO`, `FIXME` on changed importer files): **CLEAN**.
+- **NOT VERIFIED**: Real-world large exports from desktop/mobile Joplin, Evernote, Google Keep Takeout, Bear/Craft TextBundle, Notion, and MDZip; Android/iOS IndexedDB quota limits and real-device attachment preview/download UX.

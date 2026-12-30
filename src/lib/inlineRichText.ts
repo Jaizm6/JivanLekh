@@ -88,6 +88,9 @@ export function sanitizeHref(raw: string): string | null {
   if (/^note:\/\/[a-zA-Z0-9_-]+(?:#[^\s)]+)?$/i.test(trimmed)) {
     return trimmed;
   }
+  if (/^attachment:[a-zA-Z0-9_-]+$/i.test(trimmed)) {
+    return trimmed;
+  }
   if (/^https?:\/\/[^\s]+$/i.test(trimmed)) {
     // Reject bare scheme like "https://" with no host/path
     const afterScheme = trimmed.replace(/^https?:\/\//i, '');
@@ -246,6 +249,10 @@ export function markdownInlineToSafeHtml(raw: string): string {
       if (noteLinkId) {
         return `<a href="${escapeHtml(safeHref)}" data-note-link="${escapeHtml(noteLinkId)}">${inner || 'Linked note'}</a>`;
       }
+      if (/^attachment:[a-zA-Z0-9_-]+$/i.test(safeHref)) {
+        const attId = safeHref.slice('attachment:'.length);
+        return `<a href="${escapeHtml(safeHref)}" data-attachment-id="${escapeHtml(attId)}">${inner || 'Attachment'}</a>`;
+      }
       return `<a href="${escapeHtml(safeHref)}" target="_blank" rel="noopener noreferrer">${inner || escapeHtml(safeHref)}</a>`;
     }
     if (tag === 'span') {
@@ -309,7 +316,7 @@ export function markdownInlineToSafeHtml(raw: string): string {
       }
     )
     .replace(
-      /\[([^\]]+)\]\((https?:\/\/[^)\s]+|mailto:[^)\s]+|tel:[^)\s]+|note:\/\/[a-zA-Z0-9_-]+(?:#[^)\s]+)?)\)/gi,
+      /\[([^\]]+)\]\((https?:\/\/[^)\s]+|mailto:[^)\s]+|tel:[^)\s]+|note:\/\/[a-zA-Z0-9_-]+(?:#[^)\s]+)?|attachment:[a-zA-Z0-9_-]+)\)/gi,
       (_, label, url) => {
         const safeHref = sanitizeHref(url);
         if (!safeHref) return label;
@@ -317,6 +324,12 @@ export function markdownInlineToSafeHtml(raw: string): string {
         if (noteLinkId) {
           return stash(
             `<a href="${escapeHtml(safeHref)}" data-note-link="${escapeHtml(noteLinkId)}">${label}</a>`
+          );
+        }
+        if (/^attachment:[a-zA-Z0-9_-]+$/i.test(safeHref)) {
+          const attId = safeHref.slice('attachment:'.length);
+          return stash(
+            `<a href="${escapeHtml(safeHref)}" data-attachment-id="${escapeHtml(attId)}">${label}</a>`
           );
         }
         return stash(

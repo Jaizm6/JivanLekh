@@ -112,11 +112,21 @@ export function subscribeAttachmentLoad(
   });
 }
 
-export async function putAttachmentData(id: string, dataUrl: string): Promise<void> {
+export async function putAttachmentData(
+  id: string,
+  dataUrl: string,
+  options?: { strict?: boolean }
+): Promise<void> {
   if (!id || !dataUrl) return;
-  memoryAttachmentCache.set(id, dataUrl);
-  notifyAttachmentLoaded(id, dataUrl);
-  if (typeof indexedDB === 'undefined') return;
+  if (!options?.strict) {
+    memoryAttachmentCache.set(id, dataUrl);
+    notifyAttachmentLoaded(id, dataUrl);
+  }
+  if (typeof indexedDB === 'undefined') {
+    memoryAttachmentCache.set(id, dataUrl);
+    notifyAttachmentLoaded(id, dataUrl);
+    return;
+  }
   let db: IDBDatabase | null = null;
   try {
     db = await withIdbTimeout(() => openAttachmentDb(), 'open-put');
@@ -135,9 +145,13 @@ export async function putAttachmentData(id: string, dataUrl: string): Promise<vo
         }),
       'put'
     );
+    if (options?.strict) {
+      memoryAttachmentCache.set(id, dataUrl);
+      notifyAttachmentLoaded(id, dataUrl);
+    }
     clearStorageFailure('Attachments');
   } catch (err) {
-    // Keep in-memory cache intact if IDB fails, and alert the user on real write/quota errors
+    // Keep in-memory cache intact if non-strict IDB fails, and alert the user on real write/quota errors
     const msg =
       err instanceof Error
         ? err.message
@@ -145,12 +159,35 @@ export async function putAttachmentData(id: string, dataUrl: string): Promise<vo
     reportStorageFailure('Attachments', msg, {
       quotaExceeded: isQuotaExceededError(err),
     });
+    if (options?.strict) {
+      throw err instanceof Error ? err : new Error(msg);
+    }
   } finally {
     try {
       db?.close();
     } catch {
       // ignore
     }
+  }
+}
+
+/** Converts a base64 data URL into a Blob for safe in-app viewing or download. */
+export function dataUrlToBlob(dataUrl: string, fallbackMime = 'application/octet-stream'): Blob | null {
+  try {
+    const commaIdx = dataUrl.indexOf(',');
+    if (!dataUrl.startsWith('data:') || commaIdx < 0) return null;
+    const header = dataUrl.slice(5, commaIdx);
+    const mimeMatch = /^([^;,]+)/.exec(header);
+    const mime = mimeMatch ? mimeMatch[1] : fallbackMime;
+    const b64 = dataUrl.slice(commaIdx + 1);
+    const binary = atob(b64);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+    return new Blob([bytes], { type: mime });
+  } catch {
+    return null;
   }
 }
 

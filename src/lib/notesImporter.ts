@@ -103,7 +103,7 @@ export const IMPORT_PROVIDERS: ImportProviderMeta[] = [
     supportsZip: true,
     instructions: [
       'Export your notebook or selected notes in ENEX format (.enex), or bundle multiple .enex files in a .zip.',
-      'Select your .enex or .zip file(s) below — notebooks, tags, checklists, and timestamps are preserved. Embedded <resource> attachments are counted in the preview and not copied.',
+      'Select your .enex or .zip file(s) below — notebooks, tags, checklists, timestamps, and embedded <resource> images/attachments are imported locally.',
     ],
   },
   {
@@ -158,7 +158,7 @@ export const IMPORT_PROVIDERS: ImportProviderMeta[] = [
     supportsZip: true,
     instructions: [
       'Select a Takeout .zip archive or individual exported .json / .html note files.',
-      'Checklists, note colors, pins, labels (tags), and trashed notes are automatically restored. Image/audio attachments are reported as skipped.',
+      'Checklists, note colors, pins, labels (tags), trashed notes, and bundled image/audio attachments are restored locally. Missing files are reported by note title.',
     ],
   },
   {
@@ -191,7 +191,7 @@ export const IMPORT_PROVIDERS: ImportProviderMeta[] = [
     supportsZip: true,
     instructions: [
       'Export your notes as a JEX (.jex) tar archive or Markdown + Front Matter (.md / .zip).',
-      'Select the .jex archive or .zip/.md files below — nested notebooks ("Parent / Child"), tags, and to-dos are reconstructed locally. Binary resources are reported in the preview.',
+      'Select the .jex archive or .zip/.md files below — nested notebooks ("Parent / Child"), tags, dates, to-dos, images, and attachments from resources/ are imported locally. Encrypted or missing items are reported by note title.',
     ],
   },
   {
@@ -285,6 +285,16 @@ export const IMPORT_PROVIDERS: ImportProviderMeta[] = [
   },
 ];
 
+export interface ParsedImportedAttachment {
+  id: string;
+  filename: string;
+  mimeType: string;
+  size: number;
+  dataUrl: string;
+  isImage: boolean;
+  sourceRef?: string;
+}
+
 export interface ParsedImportedNote {
   title: string;
   content: string;
@@ -296,6 +306,8 @@ export interface ParsedImportedNote {
   createdAt: string;
   updatedAt: string;
   deletedAt: string | null;
+  sourceId?: string | null;
+  attachments?: ParsedImportedAttachment[];
 }
 
 export interface ImportFileLoss {
@@ -315,6 +327,16 @@ export interface ImportLossReport {
   perFile: ImportFileLoss[];
 }
 
+export interface ImportPreviewCounts {
+  notes: number;
+  notebooks: number;
+  tags: number;
+  images: number;
+  files: number;
+  encryptedSkipped: number;
+  missingMedia: number;
+}
+
 export interface NotesImportParseResult {
   provider: ImportProviderMeta;
   notes: ParsedImportedNote[];
@@ -324,12 +346,17 @@ export interface NotesImportParseResult {
   filesProcessed: number;
   skippedNotesCount: number;
   lossReport: ImportLossReport;
+  counts: ImportPreviewCounts;
 }
 
 export interface RecentImportBatch {
   batchId: string;
   importedAt: string;
   noteCount: number;
+  editedCount: number;
+  notebookCount: number;
+  tagCount: number;
+  attachmentCount: number;
 }
 
 export interface DuplicatePartitionResult {
@@ -348,20 +375,34 @@ export interface ImportQuotaImpact {
   source: 'estimate' | 'localStorage-fallback' | 'unknown';
 }
 
+interface ArchiveAssetEntry {
+  archiveName: string;
+  path: string;
+  name: string;
+  ext: string;
+  getBytes: () => Promise<Uint8Array>;
+}
+
 interface VirtualFile {
   path: string;
   name: string;
   ext: string;
   getText: () => Promise<string>;
   getBytes: () => Promise<Uint8Array>;
+  archiveName?: string;
+  isBinaryAsset?: boolean;
   mdzMeta?: {
     title?: string;
     archiveTitle?: string;
     notebook?: string;
     tags?: string[];
+    createdAt?: string;
+    updatedAt?: string;
     isEntry?: boolean;
   };
   archiveAssetPaths?: Set<string>;
+  archiveAssets?: Map<string, ArchiveAssetEntry>;
+  usedAssetPaths?: Set<string>;
 }
 
 const VALID_NOTE_COLORS = new Set<NoteColorId>([
@@ -730,17 +771,374 @@ function classifyUnsupportedExt(
   });
 }
 
-/** Lightweight POSIX TAR reader (used for .jex archives). */
+const MIME_BY_EXT: Record<string, string> = {
+  png: 'image/png',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  gif: 'image/gif',
+  webp: 'image/webp',
+  bmp: 'image/bmp',
+  ico: 'image/x-icon',
+  avif: 'image/avif',
+  heic: 'image/heic',
+  heif: 'image/heif',
+  tif: 'image/tiff',
+  tiff: 'image/tiff',
+  svg: 'image/svg+xml',
+  pdf: 'application/pdf',
+  doc: 'application/msword',
+  docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  xls: 'application/vnd.ms-excel',
+  xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  ppt: 'application/vnd.ms-powerpoint',
+  pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+  mp3: 'audio/mpeg',
+  wav: 'audio/wav',
+  ogg: 'audio/ogg',
+  m4a: 'audio/mp4',
+  aac: 'audio/aac',
+  flac: 'audio/flac',
+  '3gp': 'audio/3gpp',
+  mp4: 'video/mp4',
+  mov: 'video/quicktime',
+  webm: 'video/webm',
+  txt: 'text/plain',
+  csv: 'text/csv',
+  json: 'application/json',
+  zip: 'application/zip',
+};
+
+function guessMimeType(filename: string, fallback?: string): string {
+  if (fallback && fallback.includes('/')) return fallback.split(';')[0].trim().toLowerCase();
+  const extMatch = /\.([^.]+)$/.exec(filename.toLowerCase());
+  const ext = extMatch ? extMatch[1] : '';
+  return MIME_BY_EXT[ext] || 'application/octet-stream';
+}
+
+function isImageMimeOrName(mimeType: string, filename: string): boolean {
+  if (mimeType.toLowerCase().startsWith('image/')) return true;
+  const extMatch = /\.([^.]+)$/.exec(filename.toLowerCase());
+  return Boolean(extMatch && IMAGE_EXTS.has(extMatch[1]));
+}
+
+function bytesToBase64(bytes: Uint8Array): string {
+  let binary = '';
+  const chunk = 8192;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    const sub = bytes.subarray(i, Math.min(i + chunk, bytes.length));
+    for (let j = 0; j < sub.length; j++) {
+      binary += String.fromCharCode(sub[j]);
+    }
+  }
+  return btoa(binary);
+}
+
+function bytesToDataUrl(bytes: Uint8Array, mimeType: string): string {
+  return `data:${mimeType || 'application/octet-stream'};base64,${bytesToBase64(bytes)}`;
+}
+
+function base64ToBytes(b64: string): Uint8Array {
+  const cleaned = b64.replace(/\s+/g, '');
+  const binary = atob(cleaned);
+  const out = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    out[i] = binary.charCodeAt(i);
+  }
+  return out;
+}
+
+function safeDecodeUri(raw: string): string {
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return raw;
+  }
+}
+
+function makeDeterministicAttachmentId(seed: string): string {
+  const digest = sha256(new TextEncoder().encode(seed));
+  let hex = '';
+  for (let i = 0; i < 8; i++) {
+    hex += digest[i].toString(16).padStart(2, '0');
+  }
+  return `att_imp_${hex}`;
+}
+
+/** Pure-TS RFC 1321 MD5 hex helper for matching Evernote `<en-media hash="...">` resources. */
+function md5Hex(input: Uint8Array): string {
+  const s = [
+    7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22,
+    5, 9, 14, 20, 5, 9, 14, 20, 5, 9, 14, 20, 5, 9, 14, 20,
+    4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23,
+    6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21,
+  ];
+  const k = new Uint32Array(64);
+  for (let i = 0; i < 64; i++) {
+    k[i] = Math.floor(Math.abs(Math.sin(i + 1)) * 0x100000000) >>> 0;
+  }
+  const origLen = input.length;
+  const paddedLen = (((origLen + 8) >> 6) + 1) << 6;
+  const buf = new Uint8Array(paddedLen);
+  buf.set(input, 0);
+  buf[origLen] = 0x80;
+  const bitLen = origLen * 8;
+  const dv = new DataView(buf.buffer);
+  dv.setUint32(paddedLen - 8, bitLen >>> 0, true);
+  dv.setUint32(paddedLen - 4, Math.floor(bitLen / 0x100000000) >>> 0, true);
+
+  let a0 = 0x67452301;
+  let b0 = 0xefcdab89;
+  let c0 = 0x98badcfe;
+  let d0 = 0x10325476;
+
+  for (let offset = 0; offset < paddedLen; offset += 64) {
+    let a = a0;
+    let b = b0;
+    let c = c0;
+    let d = d0;
+    for (let i = 0; i < 64; i++) {
+      let f = 0;
+      let g = 0;
+      if (i < 16) {
+        f = (b & c) | (~b & d);
+        g = i;
+      } else if (i < 32) {
+        f = (d & b) | (~d & c);
+        g = (5 * i + 1) % 16;
+      } else if (i < 48) {
+        f = b ^ c ^ d;
+        g = (3 * i + 5) % 16;
+      } else {
+        f = c ^ (b | ~d);
+        g = (7 * i) % 16;
+      }
+      const word = dv.getUint32(offset + g * 4, true);
+      const sum = (a + f + k[i] + word) >>> 0;
+      const rot = s[i];
+      const temp = d;
+      d = c;
+      c = b;
+      b = (b + (((sum << rot) | (sum >>> (32 - rot))) >>> 0)) >>> 0;
+      a = temp;
+    }
+    a0 = (a0 + a) >>> 0;
+    b0 = (b0 + b) >>> 0;
+    c0 = (c0 + c) >>> 0;
+    d0 = (d0 + d) >>> 0;
+  }
+
+  const out = new Uint8Array(16);
+  const outDv = new DataView(out.buffer);
+  outDv.setUint32(0, a0, true);
+  outDv.setUint32(4, b0, true);
+  outDv.setUint32(8, c0, true);
+  outDv.setUint32(12, d0, true);
+  let hex = '';
+  for (let i = 0; i < 16; i++) hex += out[i].toString(16).padStart(2, '0');
+  return hex;
+}
+
+function resolveArchiveAsset(
+  assets: Map<string, ArchiveAssetEntry> | undefined,
+  notePath: string,
+  rawRef: string
+): ArchiveAssetEntry | null {
+  if (!assets || assets.size === 0) return null;
+  const decodedRef = safeDecodeUri(rawRef.split(/[?#]/)[0].replace(/\\/g, '/').trim());
+  if (!decodedRef || /^https?:\/\//i.test(decodedRef) || /^data:/i.test(decodedRef) || /^attachment:/i.test(decodedRef)) {
+    return null;
+  }
+  const relResolved = resolveRelativeArchivePath(notePath, decodedRef);
+  if (relResolved) {
+    const exact = assets.get(relResolved.toLowerCase());
+    if (exact) return exact;
+  }
+  const direct = assets.get(decodedRef.replace(/^\.\//, '').toLowerCase());
+  if (direct) return direct;
+
+  // Unique basename fallback (handles Notion sibling folders & Obsidian [[image.png]])
+  const targetName = (decodedRef.split('/').pop() || decodedRef).toLowerCase();
+  if (!targetName) return null;
+  const matches: ArchiveAssetEntry[] = [];
+  for (const entry of assets.values()) {
+    if (entry.name.toLowerCase() === targetName) matches.push(entry);
+  }
+  if (matches.length === 1) return matches[0];
+  if (matches.length > 1) {
+    const noteDir = notePath.split('/').slice(0, -1).join('/').toLowerCase();
+    const sameSubtree = matches.find((m) => noteDir && m.path.toLowerCase().startsWith(noteDir));
+    if (sameSubtree) return sameSubtree;
+    return matches[0];
+  }
+  return null;
+}
+
+async function attachAssetToNote(
+  asset: ArchiveAssetEntry,
+  noteSeedKey: string,
+  attachments: ParsedImportedAttachment[],
+  usedAssetPaths: Set<string> | undefined,
+  preferredFilename?: string,
+  preferredMime?: string,
+  sourceRef?: string
+): Promise<ParsedImportedAttachment> {
+  const existing = attachments.find(
+    (a) => a.sourceRef && sourceRef && a.sourceRef === sourceRef
+  );
+  if (existing) {
+    usedAssetPaths?.add(asset.path.toLowerCase());
+    return existing;
+  }
+  const existingByPath = attachments.find(
+    (a) => a.sourceRef === `path:${asset.path.toLowerCase()}`
+  );
+  if (existingByPath) {
+    usedAssetPaths?.add(asset.path.toLowerCase());
+    return existingByPath;
+  }
+  const bytes = await asset.getBytes();
+  const filename = preferredFilename || asset.name;
+  const mimeType = guessMimeType(filename, preferredMime);
+  const att: ParsedImportedAttachment = {
+    id: makeDeterministicAttachmentId(`${noteSeedKey}:${sourceRef || asset.path.toLowerCase()}`),
+    filename,
+    mimeType,
+    size: bytes.byteLength,
+    dataUrl: bytesToDataUrl(bytes, mimeType),
+    isImage: isImageMimeOrName(mimeType, filename),
+    sourceRef: sourceRef || `path:${asset.path.toLowerCase()}`,
+  };
+  attachments.push(att);
+  usedAssetPaths?.add(asset.path.toLowerCase());
+  return att;
+}
+
+async function rewriteMarkdownLocalMedia(
+  markdown: string,
+  notePath: string,
+  noteTitle: string,
+  sourceFileName: string,
+  assets: Map<string, ArchiveAssetEntry> | undefined,
+  usedAssetPaths: Set<string> | undefined,
+  attachments: ParsedImportedAttachment[],
+  lossReport: ImportLossReport,
+  warnings: string[],
+  noteSeedKey: string
+): Promise<{ markdown: string; missingCount: number }> {
+  let out = markdown;
+  let missingCount = 0;
+  const missingNames: string[] = [];
+
+  // 1. Standard Markdown images/links: ![alt](path) and [label](path)
+  const linkRx = /(!?)\[([^\]]*)\]\(([^)\s]+(?:\s+[^)]+)?)\)/g;
+  const matches = Array.from(out.matchAll(linkRx));
+  for (let i = matches.length - 1; i >= 0; i--) {
+    const m = matches[i];
+    const full = m[0];
+    const bang = m[1];
+    const label = m[2];
+    const rawTarget = m[3].trim();
+    const urlPart = rawTarget.replace(/^<|>$/g, '').split(/\s+/)[0] || '';
+    if (
+      !urlPart ||
+      /^https?:\/\//i.test(urlPart) ||
+      /^mailto:/i.test(urlPart) ||
+      /^tel:/i.test(urlPart) ||
+      /^note:\/\//i.test(urlPart) ||
+      /^attachment:/i.test(urlPart) ||
+      /^#/i.test(urlPart) ||
+      /^:\//i.test(urlPart) ||
+      /^data:/i.test(urlPart)
+    ) {
+      continue;
+    }
+
+    const decoded = safeDecodeUri(urlPart);
+    const extMatch = /\.([^.?#]+)(?:[?#]|$)/.exec(decoded.toLowerCase());
+    const ext = extMatch ? extMatch[1] : '';
+    const looksLikeMedia =
+      Boolean(bang) ||
+      IMAGE_EXTS.has(ext) ||
+      ATTACHMENT_EXTS.has(ext) ||
+      /(^|\/)(assets|resources|media|files|attachments)\//i.test(decoded);
+
+    if (!looksLikeMedia) continue;
+
+    const asset = resolveArchiveAsset(assets, notePath, urlPart);
+    if (asset) {
+      const att = await attachAssetToNote(asset, noteSeedKey, attachments, usedAssetPaths);
+      const replacement = `${att.isImage ? '!' : ''}[${label || att.filename}](attachment:${att.id})`;
+      const idx = m.index ?? -1;
+      if (idx >= 0) {
+        out = out.slice(0, idx) + replacement + out.slice(idx + full.length);
+      }
+    } else {
+      missingCount += 1;
+      missingNames.push(decoded.split('/').pop() || decoded);
+      if (IMAGE_EXTS.has(ext) || bang) {
+        recordFileLoss(lossReport, sourceFileName, {
+          images: 1,
+          note: `${noteTitle}: missing image ${decoded.split('/').pop() || decoded}`,
+        });
+      } else {
+        recordFileLoss(lossReport, sourceFileName, {
+          attachments: 1,
+          note: `${noteTitle}: missing file ${decoded.split('/').pop() || decoded}`,
+        });
+      }
+    }
+  }
+
+  // 2. Obsidian wiki-embeds: ![[file.png]] or ![[file.pdf|Alias]]
+  const wikiRx = /!\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g;
+  const wikiMatches = Array.from(out.matchAll(wikiRx));
+  for (let i = wikiMatches.length - 1; i >= 0; i--) {
+    const m = wikiMatches[i];
+    const full = m[0];
+    const ref = m[1].trim();
+    const alias = m[2]?.trim();
+    const asset = resolveArchiveAsset(assets, notePath, ref);
+    const idx = m.index ?? -1;
+    if (idx < 0) continue;
+    if (asset) {
+      const att = await attachAssetToNote(asset, noteSeedKey, attachments, usedAssetPaths);
+      const replacement = `${att.isImage ? '!' : ''}[${alias || att.filename}](attachment:${att.id})`;
+      out = out.slice(0, idx) + replacement + out.slice(idx + full.length);
+    } else {
+      const extMatch = /\.([^.]+)$/.exec(ref.toLowerCase());
+      const isImg = Boolean(extMatch && IMAGE_EXTS.has(extMatch[1]));
+      missingCount += 1;
+      missingNames.push(ref);
+      recordFileLoss(lossReport, sourceFileName, {
+        ...(isImg ? { images: 1 } : { attachments: 1 }),
+        note: `${noteTitle}: missing embed ${ref}`,
+      });
+    }
+  }
+
+  if (missingNames.length > 0) {
+    warnings.push(
+      `Note "${noteTitle}": missing ${missingNames.length} media item(s) (${missingNames.slice(0, 4).join(', ')}${missingNames.length > 4 ? '…' : ''}).`
+    );
+  }
+
+  return { markdown: out, missingCount };
+}
+
+/** Lightweight POSIX TAR reader (used for .jex archives) with GNU LongLink & PAX UTF-8 support. */
 function extractTarEntries(
   buffer: ArrayBuffer,
   archiveName: string,
   lossReport: ImportLossReport,
   warnings: string[]
-): VirtualFile[] {
+): { entries: VirtualFile[]; assets: Map<string, ArchiveAssetEntry>; usedAssetPaths: Set<string> } {
   const bytes = new Uint8Array(buffer);
   const decoder = new TextDecoder('utf-8');
-  const out: VirtualFile[] = [];
+  const entries: VirtualFile[] = [];
+  const assets = new Map<string, ArchiveAssetEntry>();
+  const usedAssetPaths = new Set<string>();
   let offset = 0;
+  let pendingLongName: string | null = null;
 
   while (offset + 512 <= bytes.length) {
     const header = bytes.subarray(offset, offset + 512);
@@ -755,8 +1153,6 @@ function extractTarEntries(
 
     const rawName = decoder.decode(header.subarray(0, 100)).replace(/\0.*$/, '');
     const rawPrefix = decoder.decode(header.subarray(345, 500)).replace(/\0.*$/, '');
-    const fullPath = rawPrefix ? `${rawPrefix}/${rawName}` : rawName;
-
     const sizeStr = decoder
       .decode(header.subarray(124, 136))
       .replace(/\0.*$/, '')
@@ -765,48 +1161,102 @@ function extractTarEntries(
     const typeFlag = String.fromCharCode(header[156] || 48);
 
     offset += 512;
+    const paddedSize = Math.ceil(Math.max(0, size) / 512) * 512;
+
+    if (offset + size > bytes.length) {
+      break;
+    }
+
+    // GNU LongLink filename extension
+    if (typeFlag === 'L') {
+      pendingLongName = decoder.decode(bytes.subarray(offset, offset + size)).replace(/\0.*$/, '');
+      offset += paddedSize;
+      continue;
+    }
+    // PAX extended header (supports UTF-8 paths)
+    if (typeFlag === 'x') {
+      const paxText = decoder.decode(bytes.subarray(offset, offset + size));
+      const pathMatch = /^\d+ path=(.+)$/m.exec(paxText);
+      if (pathMatch) {
+        pendingLongName = pathMatch[1].trim();
+      }
+      offset += paddedSize;
+      continue;
+    }
+
+    const rawFullPath = pendingLongName ?? (rawPrefix ? `${rawPrefix}/${rawName}` : rawName);
+    pendingLongName = null;
 
     if (
-      size > 0 &&
-      offset + size <= bytes.length &&
+      size >= 0 &&
       (typeFlag === '0' || typeFlag === '\0' || header[156] === 0)
     ) {
+      const safePath = normalizeSafeArchiveEntryPath(rawFullPath);
+      if (!safePath) {
+        warnings.push(`Skipped unsafe path "${rawFullPath}" inside ${archiveName}.`);
+        recordFileLoss(lossReport, archiveName, {
+          unsupportedFiles: 1,
+          note: 'Unsafe path traversal entry skipped',
+        });
+        offset += paddedSize;
+        continue;
+      }
+
       const slice = bytes.slice(offset, offset + size);
-      const name = fullPath.split('/').pop() || fullPath;
+      const name = safePath.split('/').pop() || safePath;
       const extMatch = /\.([^.]+)$/.exec(name.toLowerCase());
       const ext = extMatch ? extMatch[1] : '';
-      const isJoplinResourcePath = /(^|\/)resources\//i.test(fullPath);
+      const isJoplinResourcePath = /(^|\/)resources\//i.test(safePath);
 
       if (isJoplinResourcePath) {
-        if (IMAGE_EXTS.has(ext)) {
-          recordFileLoss(lossReport, archiveName, {
-            images: 1,
-            note: 'Joplin image resource not imported',
-          });
-        } else {
-          recordFileLoss(lossReport, archiveName, {
-            attachments: 1,
-            note: 'Joplin resource file not imported',
-          });
-        }
-      } else if (!SUPPORTED_TEXT_EXTS.has(ext)) {
-        classifyUnsupportedExt(ext, archiveName, lossReport, warnings);
-      } else {
-        out.push({
-          path: fullPath,
+        assets.set(safePath.toLowerCase(), {
+          archiveName,
+          path: safePath,
           name,
           ext,
-          getText: async () => new TextDecoder('utf-8').decode(slice),
+          getBytes: async () => slice,
+        });
+        entries.push({
+          path: safePath,
+          name,
+          ext,
+          archiveName,
+          isBinaryAsset: true,
+          archiveAssets: assets,
+          usedAssetPaths,
+          getText: async () => decoder.decode(slice),
+          getBytes: async () => slice,
+        });
+      } else if (!SUPPORTED_TEXT_EXTS.has(ext)) {
+        if (IMAGE_EXTS.has(ext) || ATTACHMENT_EXTS.has(ext)) {
+          assets.set(safePath.toLowerCase(), {
+            archiveName,
+            path: safePath,
+            name,
+            ext,
+            getBytes: async () => slice,
+          });
+        } else {
+          classifyUnsupportedExt(ext, archiveName, lossReport, warnings);
+        }
+      } else {
+        entries.push({
+          path: safePath,
+          name,
+          ext,
+          archiveName,
+          archiveAssets: assets,
+          usedAssetPaths,
+          getText: async () => decoder.decode(slice),
           getBytes: async () => slice,
         });
       }
     }
 
-    const paddedSize = Math.ceil(size / 512) * 512;
     offset += paddedSize;
   }
 
-  return out;
+  return { entries, assets, usedAssetPaths };
 }
 
 async function decompressGzipBytes(bytes: Uint8Array): Promise<Uint8Array> {
@@ -881,15 +1331,25 @@ function resolveRelativeArchivePath(notePath: string, relRef: string): string | 
   return resolved.join('/');
 }
 
+interface ArchiveRegistry {
+  archiveName: string;
+  assets: Map<string, ArchiveAssetEntry>;
+  usedAssetPaths: Set<string>;
+}
+
 async function flattenUploadedFiles(
   files: FileList | File[],
   providerId: ImportProviderId,
   lossReport: ImportLossReport
 ): Promise<{
   virtualFiles: VirtualFile[];
+  archiveRegistries: ArchiveRegistry[];
   warnings: string[];
 }> {
   const virtualFiles: VirtualFile[] = [];
+  const archiveRegistries: ArchiveRegistry[] = [];
+  const looseAssets = new Map<string, ArchiveAssetEntry>();
+  const looseUsedAssetPaths = new Set<string>();
   const warnings: string[] = [];
 
   for (const file of Array.from(files)) {
@@ -950,6 +1410,8 @@ async function flattenUploadedFiles(
           title?: string;
           notebook?: string;
           tags?: string[];
+          createdAt?: string;
+          updatedAt?: string;
         } = { isMdz: lower.endsWith('.mdz') || providerId === 'mdzip' };
 
         let skipManifestFile = false;
@@ -987,6 +1449,14 @@ async function flattenUploadedFiles(
                     ? parsedManifest.notebook.trim()
                     : undefined,
                 tags: rawTags,
+                createdAt:
+                  typeof (parsedManifest.createdAt ?? parsedManifest.created) === 'string'
+                    ? String(parsedManifest.createdAt ?? parsedManifest.created)
+                    : undefined,
+                updatedAt:
+                  typeof (parsedManifest.updatedAt ?? parsedManifest.updated) === 'string'
+                    ? String(parsedManifest.updatedAt ?? parsedManifest.updated)
+                    : undefined,
               };
             }
           } catch (manifestErr) {
@@ -1011,6 +1481,8 @@ async function flattenUploadedFiles(
           markdownEntriesCount > 1;
 
         const archiveAssetPaths = new Set<string>();
+        const archiveAssets = new Map<string, ArchiveAssetEntry>();
+        const usedAssetPaths = new Set<string>();
         const pendingVirtuals: VirtualFile[] = [];
 
         for (const { entry, safePath, name, ext } of safeEntries) {
@@ -1038,15 +1510,19 @@ async function flattenUploadedFiles(
             continue;
           }
 
-          if (SUPPORTED_TEXT_EXTS.has(ext)) {
+          if (SUPPORTED_TEXT_EXTS.has(ext) && !(/(^|\/)resources\//i.test(safePath) && providerId === 'jex_archive')) {
             const isEntry =
               mdzManifest.isMdz && safePath.toLowerCase() === entryLookupPath;
             pendingVirtuals.push({
               path: safePath,
               name,
               ext,
+              archiveName: file.name,
               getText: () => entry.async('string'),
               getBytes: () => entry.async('uint8array'),
+              archiveAssetPaths,
+              archiveAssets,
+              usedAssetPaths,
               ...(mdzManifest.isMdz
                 ? {
                     mdzMeta: {
@@ -1054,18 +1530,50 @@ async function flattenUploadedFiles(
                       ...(isEntry ? { archiveTitle: baseNameWithoutExt(file.name) } : {}),
                       ...(mdzManifest.notebook ? { notebook: mdzManifest.notebook } : {}),
                       ...(isEntry && mdzManifest.tags ? { tags: mdzManifest.tags } : {}),
+                      ...(isEntry && mdzManifest.createdAt ? { createdAt: mdzManifest.createdAt } : {}),
+                      ...(isEntry && mdzManifest.updatedAt ? { updatedAt: mdzManifest.updatedAt } : {}),
                       isEntry,
                     },
-                    archiveAssetPaths,
                   }
                 : {}),
             });
+          } else if (
+            IMAGE_EXTS.has(ext) ||
+            ATTACHMENT_EXTS.has(ext) ||
+            ext === '3gp' ||
+            /(^|\/)(resources|assets)\//i.test(safePath)
+          ) {
+            archiveAssetPaths.add(safePath.toLowerCase());
+            archiveAssets.set(safePath.toLowerCase(), {
+              archiveName: file.name,
+              path: safePath,
+              name,
+              ext,
+              getBytes: () => entry.async('uint8array'),
+            });
+            if (providerId === 'jex_archive' && /(^|\/)resources\//i.test(safePath)) {
+              pendingVirtuals.push({
+                path: safePath,
+                name,
+                ext,
+                archiveName: file.name,
+                isBinaryAsset: true,
+                archiveAssetPaths,
+                archiveAssets,
+                usedAssetPaths,
+                getText: () => entry.async('string'),
+                getBytes: () => entry.async('uint8array'),
+              });
+            }
           } else {
             archiveAssetPaths.add(safePath.toLowerCase());
             classifyUnsupportedExt(ext, file.name, lossReport, warnings);
           }
         }
 
+        if (archiveAssets.size > 0) {
+          archiveRegistries.push({ archiveName: file.name, assets: archiveAssets, usedAssetPaths });
+        }
         virtualFiles.push(...pendingVirtuals);
       } catch (err) {
         if (lower.endsWith('.nnbackup')) {
@@ -1092,11 +1600,18 @@ async function flattenUploadedFiles(
     if (lower.endsWith('.jex')) {
       try {
         const buf = await file.arrayBuffer();
-        const tarEntries = extractTarEntries(buf, file.name, lossReport, warnings);
-        if (tarEntries.length === 0) {
+        const tarRes = extractTarEntries(buf, file.name, lossReport, warnings);
+        if (tarRes.entries.length === 0) {
           warnings.push(`No readable entries found inside ${file.name}.`);
         }
-        virtualFiles.push(...tarEntries);
+        if (tarRes.assets.size > 0) {
+          archiveRegistries.push({
+            archiveName: file.name,
+            assets: tarRes.assets,
+            usedAssetPaths: tarRes.usedAssetPaths,
+          });
+        }
+        virtualFiles.push(...tarRes.entries);
       } catch (err) {
         warnings.push(
           `Could not extract JEX archive ${file.name}: ${err instanceof Error ? err.message : 'invalid JEX'}`
@@ -1130,7 +1645,18 @@ async function flattenUploadedFiles(
     }
 
     if (ext && !SUPPORTED_TEXT_EXTS.has(ext) && ext !== 'nnbackup' && ext !== 'backup') {
-      classifyUnsupportedExt(ext, file.name, lossReport, warnings);
+      if (IMAGE_EXTS.has(ext) || ATTACHMENT_EXTS.has(ext) || ext === '3gp') {
+        const safeRel = normalizeSafeArchiveEntryPath(relPath) || file.name;
+        looseAssets.set(safeRel.toLowerCase(), {
+          archiveName: file.name,
+          path: safeRel,
+          name: file.name,
+          ext,
+          getBytes: async () => new Uint8Array(await file.arrayBuffer()),
+        });
+      } else {
+        classifyUnsupportedExt(ext, file.name, lossReport, warnings);
+      }
       continue;
     }
 
@@ -1138,12 +1664,23 @@ async function flattenUploadedFiles(
       path: relPath,
       name: file.name,
       ext,
+      archiveName: file.name,
+      archiveAssets: looseAssets,
+      usedAssetPaths: looseUsedAssetPaths,
       getText: () => file.text(),
       getBytes: async () => new Uint8Array(await file.arrayBuffer()),
     });
   }
 
-  return { virtualFiles, warnings };
+  if (looseAssets.size > 0) {
+    archiveRegistries.push({
+      archiveName: 'Selected folder files',
+      assets: looseAssets,
+      usedAssetPaths: looseUsedAssetPaths,
+    });
+  }
+
+  return { virtualFiles, archiveRegistries, warnings };
 }
 
 function countHtmlEmbeddedLosses(html: string): {
@@ -1513,8 +2050,8 @@ function parseFrontmatter(raw: string): {
     if (key === 'title' && val) title = val;
     else if ((key === 'notebook' || key === 'categories' || key === 'folder') && val) {
       notebook = val.replace(/^\[|\]$/g, '').split(',')[0].trim();
-    } else if (key === 'created' || key === 'date') createdAt = val;
-    else if (key === 'updated' || key === 'modified') updatedAt = val;
+    } else if (key === 'created' || key === 'date' || key === 'date_created' || key === 'created_at') createdAt = val;
+    else if (key === 'updated' || key === 'modified' || key === 'date_updated' || key === 'updated_at' || key === 'lastmod') updatedAt = val;
     else if (key === 'pinned') pinned = val.toLowerCase() === 'true';
     else if (key === 'favorite') favorite = val.toLowerCase() === 'true';
     else if (key === 'color' && val) color = mapExternalColor(val);
@@ -1608,14 +2145,82 @@ function summarizeSkipReasons(reasons: Map<string, number>): string[] {
   return out;
 }
 
+function extractHtmlMetadata(html: string): {
+  createdAt?: string;
+  updatedAt?: string;
+  tags: string[];
+} {
+  if (!html || typeof DOMParser === 'undefined') return { tags: [] };
+  const doc = new DOMParser().parseFromString(html, 'text/html');
+  let createdAt: string | undefined;
+  let updatedAt: string | undefined;
+  const tagSet = new Set<string>();
+  doc.querySelectorAll('meta').forEach((m) => {
+    const name = (m.getAttribute('name') || m.getAttribute('property') || '').trim().toLowerCase();
+    const content = (m.getAttribute('content') || '').trim();
+    if (!content) return;
+    if (!createdAt && (name === 'created' || name === 'date' || name === 'dcterms.created' || name === 'article:published_time')) {
+      createdAt = content;
+    } else if (!updatedAt && (name === 'updated' || name === 'modified' || name === 'dcterms.modified' || name === 'article:modified_time')) {
+      updatedAt = content;
+    } else if (name === 'keywords' || name === 'tags' || name === 'article:tag') {
+      content.split(/[,;]+/).forEach((t) => {
+        const norm = normalizeTag(t);
+        if (norm) tagSet.add(norm);
+      });
+    }
+  });
+  return { createdAt, updatedAt, tags: Array.from(tagSet) };
+}
+
+function extractInlineDataImagesFromHtml(
+  html: string,
+  noteSeedKey: string,
+  attachments: ParsedImportedAttachment[]
+): string {
+  if (!html || !/data:image\//i.test(html)) return html;
+  return html.replace(
+    /<img\b([^>]*?)\bsrc\s*=\s*(?:"(data:image\/[^"]+)"|'(data:image\/[^']+)')([^>]*)>/gi,
+    (full, before: string, dq: string | undefined, sq: string | undefined, after: string) => {
+      const dataUrl = dq ?? sq ?? '';
+      const headerMatch = /^data:(image\/[a-z0-9.+-]+)(?:;[^,]*)?;base64,([\s\S]+)$/i.exec(dataUrl);
+      if (!headerMatch) return full;
+      const mimeType = headerMatch[1].toLowerCase();
+      if (mimeType === 'image/svg+xml') return full;
+      try {
+        const bytes = base64ToBytes(headerMatch[2]);
+        const ext = mimeType === 'image/jpeg' ? 'jpg' : mimeType.split('/')[1]?.split('+')[0] || 'png';
+        const altMatch = /\balt\s*=\s*(?:"([^"]*)"|'([^']*)')/i.exec(`${before} ${after}`);
+        const alt = (altMatch?.[1] ?? altMatch?.[2] ?? '').trim();
+        const filename = alt ? (alt.includes('.') ? alt : `${alt}.${ext}`) : `image-${attachments.length + 1}.${ext}`;
+        const attId = makeDeterministicAttachmentId(`${noteSeedKey}:inline:${md5Hex(bytes)}`);
+        if (!attachments.some((a) => a.id === attId)) {
+          attachments.push({
+            id: attId,
+            filename,
+            mimeType,
+            size: bytes.byteLength,
+            dataUrl,
+            isImage: true,
+            sourceRef: `inline:${attId}`,
+          });
+        }
+        return `<img${before} src="attachment:${attId}"${after}>`;
+      } catch {
+        return full;
+      }
+    }
+  );
+}
+
 function parseEnexArchive(
   xmlText: string,
   fileName: string,
   nowIso: string,
   lossReport: ImportLossReport,
   warnings: string[]
-): ParsedImportedNote[] {
-  if (typeof DOMParser === 'undefined') return [];
+): { notes: ParsedImportedNote[]; encryptedSkipped: number; missingMedia: number } {
+  if (typeof DOMParser === 'undefined') return { notes: [], encryptedSkipped: 0, missingMedia: 0 };
   const doc = new DOMParser().parseFromString(xmlText, 'text/xml');
   const parserErr = doc.querySelector('parsererror');
   if (parserErr) {
@@ -1624,30 +2229,153 @@ function parseEnexArchive(
       unsupportedFiles: 1,
       note: 'Invalid ENEX XML',
     });
-    return [];
+    return { notes: [], encryptedSkipped: 0, missingMedia: 0 };
   }
 
   const noteNodes = Array.from(doc.querySelectorAll('note'));
   const defaultNotebook = baseNameWithoutExt(fileName);
-  let totalResources = 0;
+  let encryptedSkipped = 0;
+  let missingMedia = 0;
 
-  const parsed = noteNodes.map((node) => {
+  const parsed: ParsedImportedNote[] = noteNodes.map((node, noteIdx) => {
     const title = node.querySelector('title')?.textContent?.trim() || 'Imported Note';
     const rawContent = node.querySelector('content')?.textContent || '';
-    const resourceCount = node.querySelectorAll('resource').length;
-    totalResources += resourceCount;
+    const createdAt = safeIsoDate(node.querySelector('created')?.textContent, nowIso);
+    const updatedAt = safeIsoDate(node.querySelector('updated')?.textContent, createdAt);
+    const noteSeedKey = `enex:${title}:${createdAt}:${noteIdx}`;
+    const noteAttachments: ParsedImportedAttachment[] = [];
+    const resourceByHash = new Map<string, ParsedImportedAttachment>();
+    const unreferencedResources: ParsedImportedAttachment[] = [];
+    let noteFailedResources = 0;
 
-    const htmlLosses = countHtmlEmbeddedLosses(rawContent);
-    if (htmlLosses.images || htmlLosses.drawings) {
+    // Detect encrypted blocks (<en-crypt>) inside Evernote content
+    if (/<en-crypt\b/i.test(rawContent)) {
+      encryptedSkipped += 1;
+      warnings.push(`Note "${title}": contains encrypted Evernote content that cannot be decrypted locally.`);
       recordFileLoss(lossReport, fileName, {
-        images: htmlLosses.images,
+        unsupportedFiles: 1,
+        note: `${title}: encrypted content skipped`,
+      });
+    }
+
+    // Parse & store embedded <resource> items (base64)
+    const resourceNodes = Array.from(node.querySelectorAll('resource'));
+    resourceNodes.forEach((resNode, rIdx) => {
+      const dataEl = resNode.querySelector('data');
+      const b64 = dataEl?.textContent?.replace(/\s+/g, '') || '';
+      const rawMime = resNode.querySelector('mime')?.textContent?.trim() || '';
+      const rawFileName =
+        resNode.querySelector('resource-attributes > file-name')?.textContent?.trim() ||
+        resNode.querySelector('file-name')?.textContent?.trim() ||
+        '';
+
+      if (!b64) {
+        noteFailedResources += 1;
+        recordFileLoss(lossReport, fileName, {
+          attachments: 1,
+          note: `${title}: empty ENEX <resource>`,
+        });
+        return;
+      }
+
+      try {
+        const bytes = base64ToBytes(b64);
+        const hash = md5Hex(bytes).toLowerCase();
+        const mimeType = guessMimeType(rawFileName || 'file', rawMime || undefined);
+        const ext =
+          mimeType === 'image/jpeg'
+            ? 'jpg'
+            : Object.entries(MIME_BY_EXT).find(([, v]) => v === mimeType)?.[0] || 'bin';
+        const filename = rawFileName || `resource-${rIdx + 1}.${ext}`;
+        const isImg = isImageMimeOrName(mimeType, filename);
+        const att: ParsedImportedAttachment = {
+          id: makeDeterministicAttachmentId(`${noteSeedKey}:${hash}:${rIdx}`),
+          filename,
+          mimeType,
+          size: bytes.byteLength,
+          dataUrl: bytesToDataUrl(bytes, mimeType),
+          isImage: isImg,
+          sourceRef: `enex:${hash}`,
+        };
+        noteAttachments.push(att);
+        resourceByHash.set(hash, att);
+        unreferencedResources.push(att);
+      } catch {
+        noteFailedResources += 1;
+        recordFileLoss(lossReport, fileName, {
+          attachments: 1,
+          note: `${title}: unreadable ENEX <resource>`,
+        });
+      }
+    });
+
+    if (noteFailedResources > 0) {
+      missingMedia += noteFailedResources;
+      warnings.push(`Note "${title}": ${noteFailedResources} ENEX resource(s) could not be decoded.`);
+    }
+
+    // Replace <en-media hash="..."> tags with markdown attachment links
+    const usedHashes = new Set<string>();
+    const contentWithMedia = rawContent.replace(
+      /<en-media\b([^>]*?)\/?>(?:<\/en-media>)?/gi,
+      (_full, attrs: string) => {
+        const hashMatch = /\bhash\s*=\s*["']([a-f0-9]+)["']/i.exec(attrs);
+        const hash = hashMatch?.[1]?.toLowerCase() || '';
+        const matched = hash ? resourceByHash.get(hash) : undefined;
+        if (matched) {
+          usedHashes.add(hash);
+          const tag = matched.isImage
+            ? `<p>![${matched.filename}](attachment:${matched.id})</p>`
+            : `<p>[${matched.filename}](attachment:${matched.id})</p>`;
+          return tag;
+        }
+        missingMedia += 1;
+        warnings.push(`Note "${title}": missing embedded Evernote media (hash ${hash.slice(0, 8) || 'unknown'}).`);
+        recordFileLoss(lossReport, fileName, {
+          attachments: 1,
+          note: `${title}: missing <en-media> resource`,
+        });
+        return `<p>[Missing Evernote attachment]</p>`;
+      }
+    );
+
+    const contentWithInlineImgs = extractInlineDataImagesFromHtml(
+      contentWithMedia,
+      noteSeedKey,
+      noteAttachments
+    );
+
+    const htmlLosses = countHtmlEmbeddedLosses(contentWithInlineImgs);
+    const nonAttachedImgs = (() => {
+      if (typeof DOMParser === 'undefined') return 0;
+      const d = new DOMParser().parseFromString(contentWithInlineImgs, 'text/html');
+      return Array.from(d.querySelectorAll('img')).filter((img) => {
+        const s = (img.getAttribute('src') || '').trim();
+        return s && !/^attachment:/i.test(s);
+      }).length;
+    })();
+    if (nonAttachedImgs || htmlLosses.drawings) {
+      recordFileLoss(lossReport, fileName, {
+        images: nonAttachedImgs,
         drawings: htmlLosses.drawings,
       });
     }
 
-    const { markdown } = htmlToJivanlekhMarkdown(rawContent);
-    const createdAt = safeIsoDate(node.querySelector('created')?.textContent, nowIso);
-    const updatedAt = safeIsoDate(node.querySelector('updated')?.textContent, createdAt);
+    const { markdown } = htmlToJivanlekhMarkdown(contentWithInlineImgs);
+
+    // Append any <resource> that wasn't referenced via <en-media>
+    const extraLinks: string[] = [];
+    for (const att of unreferencedResources) {
+      const h = att.sourceRef?.replace(/^enex:/, '') || '';
+      if (!usedHashes.has(h)) {
+        extraLinks.push(
+          att.isImage
+            ? `![${att.filename}](attachment:${att.id})`
+            : `[${att.filename}](attachment:${att.id})`
+        );
+      }
+    }
+
     const tags = Array.from(node.querySelectorAll('tag'))
       .map((t) => normalizeTag(t.textContent || ''))
       .filter(Boolean);
@@ -1656,9 +2384,10 @@ function parseEnexArchive(
       sourceUrl && isSafeExternalUrl(sourceUrl) && !isDangerousProtocolUrl(sourceUrl)
         ? sourceUrl
         : null;
-    const content = sanitizeImportedMarkdown(
-      safeSource ? `${markdown}\n\n> Source: [${safeSource}](${safeSource})`.trim() : markdown
-    );
+    const parts = [markdown];
+    if (extraLinks.length > 0) parts.push(extraLinks.join('\n\n'));
+    if (safeSource) parts.push(`> Source: [${safeSource}](${safeSource})`);
+    const content = sanitizeImportedMarkdown(parts.filter(Boolean).join('\n\n').trim());
 
     return {
       title,
@@ -1671,20 +2400,66 @@ function parseEnexArchive(
       createdAt,
       updatedAt,
       deletedAt: null,
+      sourceId: `enex:${defaultNotebook}:${title}:${createdAt}`,
+      attachments: noteAttachments.length > 0 ? noteAttachments : undefined,
     };
   });
 
-  if (totalResources > 0) {
-    recordFileLoss(lossReport, fileName, {
-      attachments: totalResources,
-      note: `${totalResources} ENEX <resource> attachment${totalResources === 1 ? '' : 's'} not imported`,
-    });
-    warnings.push(
-      `${fileName}: ${totalResources} embedded ENEX resource(s) will not be imported.`
-    );
+  return { notes: parsed, encryptedSkipped, missingMedia };
+}
+
+/** Splits a Joplin raw export text into body + metadata map strictly from the trailing metadata block. */
+function splitJoplinRawItem(text: string): {
+  title: string;
+  body: string;
+  meta: Record<string, string>;
+} | null {
+  const normalized = text.replace(/\r\n/g, '\n');
+
+  // Case 1: entire file is a metadata block (e.g., blank-titled type 6 note-tag link)
+  let rawBody = '';
+  let metaText = '';
+  const leadingTrimmed = normalized.replace(/^\n+/, '');
+  if (/^id:\s*[a-f0-9-]{8,}\n/i.test(leadingTrimmed)) {
+    metaText = leadingTrimmed;
+  } else {
+    // Search backward for the final blank-line-separated `id:` metadata block that contains `type_:`
+    const re = /\n\nid:\s*([a-f0-9-]{8,})\n([\s\S]+)$/gi;
+    let lastMatch: RegExpExecArray | null = null;
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(normalized)) !== null) {
+      if (/\ntype_:\s*\d+/m.test(`\n${m[2]}`)) {
+        lastMatch = m;
+      }
+      // Avoid infinite loops
+      if (m.index === re.lastIndex) re.lastIndex++;
+    }
+    if (!lastMatch) return null;
+    rawBody = normalized.slice(0, lastMatch.index);
+    metaText = `id: ${lastMatch[1]}\n${lastMatch[2]}`;
   }
 
-  return parsed;
+  const meta: Record<string, string> = {};
+  for (const ln of metaText.split('\n')) {
+    const kv = /^([a-zA-Z0-9_]+):\s*(.*)$/.exec(ln);
+    if (kv) meta[kv[1].trim()] = kv[2].trim();
+  }
+  // Must have explicit `id` and numeric `type_`
+  if (!meta.id || !meta.type_ || !/^\d+$/.test(meta.type_)) {
+    return null;
+  }
+
+  const firstNewline = rawBody.indexOf('\n');
+  const titleLine =
+    firstNewline >= 0 ? rawBody.slice(0, firstNewline).trim() : rawBody.trim();
+  const bodyPart =
+    firstNewline >= 0 ? rawBody.slice(firstNewline + 1) : '';
+
+  return {
+    title: titleLine,
+    body: bodyPart.replace(/^\n+/, '').replace(/\s+$/, ''),
+    meta,
+  };
 }
 
 async function parseJexFiles(
@@ -1692,7 +2467,7 @@ async function parseJexFiles(
   nowIso: string,
   lossReport: ImportLossReport,
   warnings: string[]
-): Promise<ParsedImportedNote[]> {
+): Promise<{ notes: ParsedImportedNote[]; encryptedSkipped: number; missingMedia: number }> {
   interface JexRawItem {
     id: string;
     type: number;
@@ -1703,78 +2478,102 @@ async function parseJexFiles(
     todoCompleted: boolean;
     created: string;
     updated: string;
+    deletedAt: string | null;
+    encrypted: boolean;
+    mime?: string;
+    fileExtension?: string;
+    filename?: string;
+    size?: number;
     noteId?: string;
     tagId?: string;
     sourceFile: string;
+    sourcePath: string;
+    archiveName: string;
+    archiveAssets?: Map<string, ArchiveAssetEntry>;
+    usedAssetPaths?: Set<string>;
   }
 
   const items: JexRawItem[] = [];
   const fallbackMdFiles: VirtualFile[] = [];
+  const resourceBinById = new Map<string, ArchiveAssetEntry>();
 
+  // Index binary assets in resources/ by their Joplin 32-hex ID (filename without ext)
   for (const f of files) {
+    if (f.isBinaryAsset || /(^|\/)resources\//i.test(f.path)) {
+      const idKey = f.name.replace(/\.[^.]+$/, '').toLowerCase();
+      if (f.archiveAssets) {
+        const entry = f.archiveAssets.get(f.path.toLowerCase());
+        if (entry && idKey) {
+          resourceBinById.set(idKey, entry);
+        }
+      }
+      continue;
+    }
     if (f.ext !== 'md' && f.ext !== 'markdown' && f.ext !== 'txt') continue;
     const text = await f.getText();
 
-    // Raw JEX/raw-dir item ends with key: value metadata block
-    const splitMatch = /\r?\n\r?\nid:\s*([a-f0-9-]{8,})\r?\n([\s\S]+)$/i.exec(text);
-    if (!splitMatch) {
+    const split = splitJoplinRawItem(text);
+    if (!split) {
+      // Never convert metadata-only files into garbage notes
+      if (/^id:\s*[a-f0-9-]{8,}/im.test(text) && /^type_:\s*\d+/im.test(text)) {
+        continue;
+      }
       fallbackMdFiles.push(f);
       continue;
     }
 
-    const rawBody = text.slice(0, splitMatch.index);
-    const metaText = `id: ${splitMatch[1]}\n${splitMatch[2]}`;
-    const meta: Record<string, string> = {};
-    for (const ln of metaText.split(/\r?\n/)) {
-      const kv = /^([a-zA-Z0-9_]+):\s*(.*)$/.exec(ln);
-      if (kv) meta[kv[1].trim()] = kv[2].trim();
-    }
-
-    const firstNewline = rawBody.indexOf('\n');
-    const titleLine =
-      firstNewline >= 0 ? rawBody.slice(0, firstNewline).trim() : rawBody.trim();
-    const bodyPart =
-      firstNewline >= 0 ? rawBody.slice(firstNewline + 1).trim() : '';
+    const { title: titleLine, body: bodyPart, meta } = split;
+    const itemType = Number(meta.type_);
+    const isEncrypted =
+      meta.encryption_applied === '1' ||
+      Boolean(meta.encryption_cipher_text && meta.encryption_cipher_text.length > 0);
+    const deletedRaw = meta.deleted_time;
+    const hasDeleted = Boolean(deletedRaw && deletedRaw !== '0' && deletedRaw !== '');
+    const createdIso = safeIsoDate(meta.user_created_time || meta.created_time, nowIso);
+    const updatedIso = safeIsoDate(meta.user_updated_time || meta.updated_time, createdIso);
 
     items.push({
-      id: meta.id || f.name,
-      type: Number(meta.type_ || '1'),
-      title: titleLine || baseNameWithoutExt(f.name),
+      id: meta.id.toLowerCase(),
+      type: itemType,
+      title: titleLine,
       body: bodyPart,
-      parentId: meta.parent_id || '',
+      parentId: (meta.parent_id || '').toLowerCase(),
       isTodo: meta.is_todo === '1',
       todoCompleted: Boolean(meta.todo_completed && meta.todo_completed !== '0'),
-      created: safeIsoDate(meta.user_created_time || meta.created_time, nowIso),
-      updated: safeIsoDate(meta.user_updated_time || meta.updated_time, nowIso),
-      noteId: meta.note_id,
-      tagId: meta.tag_id,
+      created: createdIso,
+      updated: updatedIso,
+      deletedAt: hasDeleted ? safeIsoDate(deletedRaw, updatedIso) : null,
+      encrypted: isEncrypted,
+      mime: meta.mime || undefined,
+      fileExtension: meta.file_extension || undefined,
+      filename: meta.filename || undefined,
+      size: meta.size ? Number(meta.size) : undefined,
+      noteId: meta.note_id ? meta.note_id.toLowerCase() : undefined,
+      tagId: meta.tag_id ? meta.tag_id.toLowerCase() : undefined,
       sourceFile: f.name,
+      sourcePath: f.path,
+      archiveName: f.archiveName || f.name,
+      archiveAssets: f.archiveAssets,
+      usedAssetPaths: f.usedAssetPaths,
     });
   }
 
+  // Strictly separate records by Joplin `type_`:
+  // 1 = note, 2 = notebook/folder, 4 = resource, 5 = tag, 6 = note-tag link
   const folders = new Map<string, { title: string; parentId: string }>();
   const tagsById = new Map<string, string>();
+  const resourcesById = new Map<string, JexRawItem>();
   const noteTags = new Map<string, string[]>();
-  let resourceCount = 0;
 
   for (const it of items) {
-    if (it.type === 2) {
+    if (it.type === 2 && !it.deletedAt) {
       folders.set(it.id, { title: it.title.trim(), parentId: it.parentId });
-    } else if (it.type === 5) {
-      tagsById.set(it.id, normalizeTag(it.title));
+    } else if (it.type === 5 && !it.deletedAt) {
+      const tagName = normalizeTag(it.title);
+      if (tagName) tagsById.set(it.id, tagName);
     } else if (it.type === 4) {
-      resourceCount += 1;
-      recordFileLoss(lossReport, it.sourceFile, {
-        attachments: 1,
-        note: 'Joplin resource metadata not imported',
-      });
+      resourcesById.set(it.id, it);
     }
-  }
-
-  if (resourceCount > 0) {
-    warnings.push(
-      `${resourceCount} Joplin resource item(s) will not be imported.`
-    );
   }
 
   const resolveFolderPath = (folderId: string): string | null => {
@@ -1793,66 +2592,198 @@ async function parseJexFiles(
   };
 
   for (const it of items) {
-    if (it.type === 6 && it.noteId && it.tagId) {
+    if (it.type === 6 && it.noteId && it.tagId && !it.deletedAt) {
       const t = tagsById.get(it.tagId);
       if (t) {
         const arr = noteTags.get(it.noteId) ?? [];
-        arr.push(t);
+        if (!arr.includes(t)) arr.push(t);
         noteTags.set(it.noteId, arr);
       }
     }
   }
 
-  const parsed: ParsedImportedNote[] = items
-    .filter((it) => it.type === 1)
-    .map((it) => {
-      const rawContent = it.isTodo
-        ? `- [${it.todoCompleted ? 'x' : ' '}] ${it.title}\n\n${it.body}`.trim()
-        : it.body;
-      const sanitized = sanitizeImportedMarkdown(rawContent);
-      const mediaLosses = countMarkdownLocalMediaLosses(sanitized);
-      if (mediaLosses.images || mediaLosses.attachments) {
-        recordFileLoss(lossReport, it.sourceFile, mediaLosses);
+  let encryptedSkipped = 0;
+  let missingMedia = 0;
+  const parsed: ParsedImportedNote[] = [];
+
+  for (const it of items) {
+    if (it.type !== 1) continue;
+    const noteTitle = it.title.trim() || baseNameWithoutExt(it.sourceFile) || 'Imported Note';
+
+    if (it.encrypted) {
+      encryptedSkipped += 1;
+      warnings.push(`Note "${noteTitle}": encrypted in Joplin and skipped (cannot decrypt locally).`);
+      recordFileLoss(lossReport, it.archiveName, {
+        unsupportedFiles: 1,
+        note: `${noteTitle}: encrypted Joplin note`,
+      });
+      continue;
+    }
+
+    const noteAttachments: ParsedImportedAttachment[] = [];
+    let bodyContent = it.isTodo
+      ? `- [${it.todoCompleted ? 'x' : ' '}] ${noteTitle}${it.body ? `\n\n${it.body}` : ''}`
+      : it.body;
+
+    // Rewrite Joplin `:/<resourceId>` links in Markdown & HTML syntax
+    const resolveAndAttachJoplinResource = async (
+      resIdRaw: string,
+      label: string,
+      isBang: boolean
+    ): Promise<string> => {
+      const resId = resIdRaw.toLowerCase();
+      const meta = resourcesById.get(resId);
+      const asset = resourceBinById.get(resId);
+      const displayLabel = label.trim() || meta?.filename || meta?.title || resId;
+
+      if (meta?.encrypted) {
+        missingMedia += 1;
+        warnings.push(`Note "${noteTitle}": resource "${displayLabel}" is encrypted in Joplin and could not be imported.`);
+        recordFileLoss(lossReport, it.archiveName, {
+          ...(isBang ? { images: 1 } : { attachments: 1 }),
+          note: `${noteTitle}: encrypted resource ${displayLabel}`,
+        });
+        return `[Encrypted resource: ${displayLabel}]`;
       }
-      return {
-        title: it.title || 'Imported Note',
-        content: sanitized,
-        notebookName: resolveFolderPath(it.parentId) ?? 'Imported',
-        tags: noteTags.get(it.id) ?? [],
-        pinned: false,
-        favorite: false,
-        color: null,
-        createdAt: it.created,
-        updatedAt: it.updated,
-        deletedAt: null,
-      };
+
+      if (!asset) {
+        missingMedia += 1;
+        warnings.push(`Note "${noteTitle}": missing resource "${displayLabel}" (id ${resId.slice(0, 8)}).`);
+        recordFileLoss(lossReport, it.archiveName, {
+          ...(isBang ? { images: 1 } : { attachments: 1 }),
+          note: `${noteTitle}: missing resource ${displayLabel}`,
+        });
+        return `[Missing resource: ${displayLabel}]`;
+      }
+
+      const extFromMeta = meta?.fileExtension ? `.${meta.fileExtension.replace(/^\./, '')}` : '';
+      let preferredName = meta?.filename || meta?.title || asset.name;
+      if (!preferredName.includes('.') && extFromMeta) {
+        preferredName = `${preferredName}${extFromMeta}`;
+      } else if (!preferredName.includes('.') && asset.ext) {
+        preferredName = `${preferredName}.${asset.ext}`;
+      }
+      const att = await attachAssetToNote(
+        asset,
+        `joplin:${it.id}`,
+        noteAttachments,
+        it.usedAssetPaths,
+        preferredName,
+        meta?.mime,
+        `joplin:${resId}`
+      );
+      return `${att.isImage || isBang ? '!' : ''}[${displayLabel || att.filename}](attachment:${att.id})`;
+    };
+
+    // Markdown links/images pointing to :/id
+    const mdResRx = /(!?)\[([^\]]*)\]\(:\/([a-f0-9-]{8,})(?:\s+"[^"]*")?\)/gi;
+    const mdMatches = Array.from(bodyContent.matchAll(mdResRx));
+    for (let i = mdMatches.length - 1; i >= 0; i--) {
+      const m = mdMatches[i];
+      const repl = await resolveAndAttachJoplinResource(m[3], m[2], Boolean(m[1]));
+      const idx = m.index ?? -1;
+      if (idx >= 0) {
+        bodyContent = bodyContent.slice(0, idx) + repl + bodyContent.slice(idx + m[0].length);
+      }
+    }
+
+    // HTML <img src=":/id"> and <a href=":/id">
+    const htmlImgRx = /<img\b([^>]*?)\bsrc\s*=\s*["']:\/([a-f0-9-]{8,})["']([^>]*)>/gi;
+    const imgMatches = Array.from(bodyContent.matchAll(htmlImgRx));
+    for (let i = imgMatches.length - 1; i >= 0; i--) {
+      const m = imgMatches[i];
+      const altMatch = /\balt\s*=\s*["']([^"']*)["']/i.exec(`${m[1]} ${m[3]}`);
+      const repl = await resolveAndAttachJoplinResource(m[2], altMatch?.[1] || '', true);
+      const idx = m.index ?? -1;
+      if (idx >= 0) {
+        bodyContent = bodyContent.slice(0, idx) + repl + bodyContent.slice(idx + m[0].length);
+      }
+    }
+
+    const htmlLinkRx = /<a\b([^>]*?)\bhref\s*=\s*["']:\/([a-f0-9-]{8,})["']([^>]*)>([\s\S]*?)<\/a>/gi;
+    const aMatches = Array.from(bodyContent.matchAll(htmlLinkRx));
+    for (let i = aMatches.length - 1; i >= 0; i--) {
+      const m = aMatches[i];
+      const label = (m[4] || '').replace(/<[^>]+>/g, '').trim();
+      const repl = await resolveAndAttachJoplinResource(m[2], label, false);
+      const idx = m.index ?? -1;
+      if (idx >= 0) {
+        bodyContent = bodyContent.slice(0, idx) + repl + bodyContent.slice(idx + m[0].length);
+      }
+    }
+
+    // Also rewrite any standard relative media refs if present
+    const localMedia = await rewriteMarkdownLocalMedia(
+      bodyContent,
+      it.sourcePath,
+      noteTitle,
+      it.archiveName,
+      it.archiveAssets,
+      it.usedAssetPaths,
+      noteAttachments,
+      lossReport,
+      warnings,
+      `joplin:${it.id}`
+    );
+    missingMedia += localMedia.missingCount;
+
+    const sanitized = sanitizeImportedMarkdown(localMedia.markdown);
+    parsed.push({
+      title: noteTitle,
+      content: sanitized,
+      notebookName: resolveFolderPath(it.parentId) ?? 'Imported',
+      tags: noteTags.get(it.id) ?? [],
+      pinned: false,
+      favorite: false,
+      color: null,
+      createdAt: it.created,
+      updatedAt: it.updated,
+      deletedAt: it.deletedAt,
+      sourceId: `joplin:${it.id}`,
+      attachments: noteAttachments.length > 0 ? noteAttachments : undefined,
     });
+  }
 
   // Also handle plain MD export with frontmatter
   for (const f of fallbackMdFiles) {
     const text = await f.getText();
     const fm = parseFrontmatter(text);
-    const sanitized = sanitizeImportedMarkdown(fm.body.trim());
-    const firstH1 = /^#\s+(.+)$/m.exec(sanitized);
-    const mediaLosses = countMarkdownLocalMediaLosses(sanitized);
-    if (mediaLosses.images || mediaLosses.attachments) {
-      recordFileLoss(lossReport, f.name, mediaLosses);
-    }
+    const firstH1 = /^#\s+(.+)$/m.exec(fm.body.trim());
+    const noteTitle = stripNotionIdSuffix(
+      fm.title || firstH1?.[1]?.trim() || baseNameWithoutExt(f.name)
+    );
+    const noteAttachments: ParsedImportedAttachment[] = [];
+    const localMedia = await rewriteMarkdownLocalMedia(
+      fm.body.trim(),
+      f.path,
+      noteTitle,
+      f.archiveName || f.name,
+      f.archiveAssets,
+      f.usedAssetPaths,
+      noteAttachments,
+      lossReport,
+      warnings,
+      `jexmd:${f.path}`
+    );
+    missingMedia += localMedia.missingCount;
+    const sanitized = sanitizeImportedMarkdown(localMedia.markdown);
     parsed.push({
-      title: stripNotionIdSuffix(fm.title || firstH1?.[1]?.trim() || baseNameWithoutExt(f.name)),
+      title: noteTitle,
       content: sanitized,
       notebookName: fm.notebook ? stripNotionIdSuffix(fm.notebook) : folderToNotebookName(f.path) || 'Imported',
       tags: Array.from(new Set([...fm.tags, ...extractInlineHashtags(sanitized)])),
-      pinned: false,
-      favorite: false,
-      color: null,
+      pinned: fm.pinned ?? false,
+      favorite: fm.favorite ?? false,
+      color: fm.color ?? null,
       createdAt: safeIsoDate(fm.createdAt, nowIso),
       updatedAt: safeIsoDate(fm.updatedAt, nowIso),
       deletedAt: null,
+      sourceId: `jexmd:${f.path}`,
+      attachments: noteAttachments.length > 0 ? noteAttachments : undefined,
     });
   }
 
-  return parsed;
+  return { notes: parsed, encryptedSkipped, missingMedia };
 }
 
 function parseChecklistBackupText(
@@ -1965,13 +2896,15 @@ export async function parseImportFilesForProvider(
     IMPORT_PROVIDERS.find((p) => p.id === providerId) ?? IMPORT_PROVIDERS[0];
   const nowIso = new Date().toISOString();
   const lossReport = createEmptyLossReport();
-  const { virtualFiles, warnings } = await flattenUploadedFiles(
+  const { virtualFiles, archiveRegistries, warnings } = await flattenUploadedFiles(
     fileList,
     providerId,
     lossReport
   );
   const notes: ParsedImportedNote[] = [];
   let skippedNotesCount = 0;
+  let encryptedSkipped = 0;
+  let missingMedia = 0;
 
   if (virtualFiles.length === 0) {
     return {
@@ -1986,12 +2919,23 @@ export async function parseImportFilesForProvider(
       filesProcessed: 0,
       skippedNotesCount: 0,
       lossReport,
+      counts: {
+        notes: 0,
+        notebooks: 0,
+        tags: 0,
+        images: 0,
+        files: 0,
+        encryptedSkipped: 0,
+        missingMedia: 0,
+      },
     };
   }
 
   if (providerId === 'jex_archive') {
-    const jexNotes = await parseJexFiles(virtualFiles, nowIso, lossReport, warnings);
-    notes.push(...jexNotes);
+    const jexResult = await parseJexFiles(virtualFiles, nowIso, lossReport, warnings);
+    notes.push(...jexResult.notes);
+    encryptedSkipped += jexResult.encryptedSkipped;
+    missingMedia += jexResult.missingMedia;
   } else if (providerId === 'textbundle') {
     const bundleDirs = new Map<string, VirtualFile[]>();
     for (const f of virtualFiles) {
@@ -2014,12 +2958,29 @@ export async function parseImportFilesForProvider(
         dir.split('/').pop()?.replace(/\.textbundle$/i, '') ||
         baseNameWithoutExt(textFile.name);
       const tags: string[] = [];
+      let infoCreatedAt: string | undefined;
+      let infoUpdatedAt: string | undefined;
       if (infoFile) {
         try {
-          const info = JSON.parse(await infoFile.getText());
+          const info = JSON.parse(await infoFile.getText()) as Record<string, unknown>;
           if (typeof info.title === 'string' && info.title.trim()) {
             title = info.title.trim();
           }
+          if (Array.isArray(info.tags)) {
+            for (const rawTag of info.tags) {
+              const tName =
+                typeof rawTag === 'string'
+                  ? normalizeTag(rawTag)
+                  : rawTag && typeof rawTag === 'object' && 'name' in rawTag
+                    ? normalizeTag(String((rawTag as { name?: unknown }).name || ''))
+                    : '';
+              if (tName) tags.push(tName);
+            }
+          }
+          const cRaw = info.created ?? info.creationDate ?? info.createdAt;
+          const uRaw = info.updated ?? info.modificationDate ?? info.updatedAt;
+          if (cRaw !== undefined) infoCreatedAt = String(cRaw);
+          if (uRaw !== undefined) infoUpdatedAt = String(uRaw);
         } catch (err) {
           warnings.push(
             `Could not parse metadata ${infoFile.name}: ${
@@ -2031,20 +2992,62 @@ export async function parseImportFilesForProvider(
       const rawBody = await textFile.getText();
       const fm = parseFrontmatter(rawBody);
       if (fm.title) title = fm.title;
-      const sanitized = sanitizeImportedMarkdown(fm.body.trim());
+      const cleanTitle = stripNotionIdSuffix(title);
+      const noteAttachments: ParsedImportedAttachment[] = [];
+      const noteSeedKey = `textbundle:${dir || textFile.path}`;
+      const localMedia = await rewriteMarkdownLocalMedia(
+        fm.body.trim(),
+        textFile.path,
+        cleanTitle,
+        textFile.archiveName || textFile.name,
+        textFile.archiveAssets,
+        textFile.usedAssetPaths,
+        noteAttachments,
+        lossReport,
+        warnings,
+        noteSeedKey
+      );
+      missingMedia += localMedia.missingCount;
+      let bodyOut = localMedia.markdown;
+
+      // Attach any remaining unreferenced files inside this bundle's assets/ folder
+      if (textFile.archiveAssets && textFile.archiveAssets.size > 0) {
+        const assetPrefix = `${dir ? `${dir}/` : ''}assets/`.toLowerCase();
+        const extraLinks: string[] = [];
+        for (const [assetKey, asset] of textFile.archiveAssets.entries()) {
+          if (!assetKey.startsWith(assetPrefix)) continue;
+          if (textFile.usedAssetPaths?.has(assetKey)) continue;
+          const att = await attachAssetToNote(
+            asset,
+            noteSeedKey,
+            noteAttachments,
+            textFile.usedAssetPaths
+          );
+          extraLinks.push(`${att.isImage ? '!' : ''}[${att.filename}](attachment:${att.id})`);
+        }
+        if (extraLinks.length > 0) {
+          bodyOut = [bodyOut.trim(), extraLinks.join('\n')].filter(Boolean).join('\n\n');
+        }
+      }
+
+      const sanitized = sanitizeImportedMarkdown(bodyOut);
       tags.push(...fm.tags, ...extractInlineHashtags(sanitized));
+      const createdAt = safeIsoDate(fm.createdAt ?? infoCreatedAt, nowIso);
+      const updatedAt = safeIsoDate(fm.updatedAt ?? infoUpdatedAt, createdAt);
 
       notes.push({
-        title: stripNotionIdSuffix(title),
+        title: cleanTitle,
         content: sanitized,
         notebookName: fm.notebook ? stripNotionIdSuffix(fm.notebook) : 'TextBundle',
         tags: Array.from(new Set(tags)),
         pinned: false,
         favorite: false,
         color: null,
-        createdAt: safeIsoDate(fm.createdAt, nowIso),
-        updatedAt: safeIsoDate(fm.updatedAt, nowIso),
+        createdAt,
+        updatedAt,
         deletedAt: null,
+        sourceId: noteSeedKey,
+        attachments: noteAttachments.length > 0 ? noteAttachments : undefined,
       });
     }
   } else {
@@ -2160,7 +3163,10 @@ export async function parseImportFilesForProvider(
       }
 
       if (providerId === 'enex_archive' || f.ext === 'enex') {
-        notes.push(...parseEnexArchive(text, f.name, nowIso, lossReport, warnings));
+        const enexResult = parseEnexArchive(text, f.name, nowIso, lossReport, warnings);
+        notes.push(...enexResult.notes);
+        encryptedSkipped += enexResult.encryptedSkipped;
+        missingMedia += enexResult.missingMedia;
         continue;
       }
 
@@ -2401,29 +3407,57 @@ export async function parseImportFilesForProvider(
                 )
                 .join('\n')
             : '';
+          const noteTitle = String(dataObj.title || '').trim() || baseNameWithoutExt(f.name);
+          const noteSeedKey = `keep:${f.path}`;
+          const noteAttachments: ParsedImportedAttachment[] = [];
+          const attLinks: string[] = [];
+
+          if (Array.isArray(dataObj.attachments) && dataObj.attachments.length > 0) {
+            let missingImages = 0;
+            let missingOther = 0;
+            const missingNames: string[] = [];
+            for (const rawAtt of dataObj.attachments) {
+              const attObj = rawAtt as { filePath?: string; mimetype?: string } | null;
+              const rawPath = String(attObj?.filePath || '').trim();
+              const mime = String(attObj?.mimetype || '').toLowerCase();
+              const asset = rawPath ? resolveArchiveAsset(f.archiveAssets, f.path, rawPath) : null;
+              if (asset) {
+                const stored = await attachAssetToNote(
+                  asset,
+                  noteSeedKey,
+                  noteAttachments,
+                  f.usedAssetPaths,
+                  undefined,
+                  mime || undefined
+                );
+                attLinks.push(`${stored.isImage ? '!' : ''}[${stored.filename}](attachment:${stored.id})`);
+              } else {
+                missingMedia += 1;
+                if (mime.startsWith('image/') || isImageMimeOrName(mime, rawPath)) {
+                  missingImages += 1;
+                } else {
+                  missingOther += 1;
+                }
+                missingNames.push(rawPath || mime || 'unknown attachment');
+              }
+            }
+            if (missingImages || missingOther) {
+              recordFileLoss(lossReport, f.name, {
+                images: missingImages,
+                attachments: missingOther,
+                note: `${noteTitle}: missing Keep attachment(s): ${missingNames.join(', ')}`,
+              });
+              warnings.push(
+                `Note "${noteTitle}": missing ${missingImages + missingOther} Keep attachment(s) (${missingNames.join(', ')}).`
+              );
+            }
+          }
+
           const content = sanitizeImportedMarkdown(
-            [String(dataObj.textContent || '').trim(), checklistMd]
+            [String(dataObj.textContent || '').trim(), checklistMd, attLinks.join('\n')]
               .filter(Boolean)
               .join('\n\n')
           );
-
-          if (Array.isArray(dataObj.attachments) && dataObj.attachments.length > 0) {
-            let keepImages = 0;
-            let keepAttachments = 0;
-            for (const att of dataObj.attachments) {
-              const mime = String((att as { mimetype?: string })?.mimetype || '').toLowerCase();
-              if (mime.startsWith('image/')) keepImages += 1;
-              else keepAttachments += 1;
-            }
-            recordFileLoss(lossReport, f.name, {
-              images: keepImages,
-              attachments: keepAttachments,
-              note: 'Keep attachment(s) not imported',
-            });
-            warnings.push(
-              `${f.name}: ${dataObj.attachments.length} Keep attachment(s) will not be imported.`
-            );
-          }
 
           const labels: string[] = Array.isArray(dataObj.labels)
             ? dataObj.labels
@@ -2433,7 +3467,7 @@ export async function parseImportFilesForProvider(
           const createdAt = safeIsoDate(dataObj.createdTimestampUsec, nowIso);
           const updatedAt = safeIsoDate(dataObj.userEditedTimestampUsec, createdAt);
           notes.push({
-            title: String(dataObj.title || '').trim() || baseNameWithoutExt(f.name),
+            title: noteTitle,
             content,
             notebookName: dataObj.isArchived ? 'Archived Notes' : 'Takeout Notes',
             tags: labels,
@@ -2443,6 +3477,8 @@ export async function parseImportFilesForProvider(
             createdAt,
             updatedAt,
             deletedAt: dataObj.isTrashed ? updatedAt : null,
+            sourceId: noteSeedKey,
+            attachments: noteAttachments.length > 0 ? noteAttachments : undefined,
           });
           continue;
         }
@@ -2574,55 +3610,68 @@ export async function parseImportFilesForProvider(
       }
 
       if (f.ext === 'html' || f.ext === 'htm') {
-        const htmlLosses = countHtmlEmbeddedLosses(text);
-        if (htmlLosses.images || htmlLosses.drawings) {
+        const htmlMeta = extractHtmlMetadata(text);
+        const noteSeedKey = `html:${f.path}`;
+        const noteAttachments: ParsedImportedAttachment[] = [];
+        const htmlWithInlineExtracted = extractInlineDataImagesFromHtml(
+          text,
+          noteSeedKey,
+          noteAttachments
+        );
+        const htmlLosses = countHtmlEmbeddedLosses(htmlWithInlineExtracted);
+        if (htmlLosses.drawings > 0) {
           recordFileLoss(lossReport, f.name, {
-            images: htmlLosses.images,
             drawings: htmlLosses.drawings,
-            note: 'Embedded HTML media not copied',
+            note: 'Embedded SVG/canvas drawing not copied',
           });
         }
-        const { titleFromDoc, markdown } = htmlToJivanlekhMarkdown(text);
+        const { titleFromDoc, markdown } = htmlToJivanlekhMarkdown(htmlWithInlineExtracted);
+        const noteTitle =
+          titleFromDoc && titleFromDoc.toLowerCase() !== 'document'
+            ? stripNotionIdSuffix(titleFromDoc)
+            : baseNameWithoutExt(f.name);
+        const localMedia = await rewriteMarkdownLocalMedia(
+          markdown,
+          f.path,
+          noteTitle,
+          f.archiveName || f.name,
+          f.archiveAssets,
+          f.usedAssetPaths,
+          noteAttachments,
+          lossReport,
+          warnings,
+          noteSeedKey
+        );
+        missingMedia += localMedia.missingCount;
+        const finalMarkdown = sanitizeImportedMarkdown(localMedia.markdown);
+        const createdAt = safeIsoDate(htmlMeta.createdAt, nowIso);
+        const updatedAt = safeIsoDate(htmlMeta.updatedAt, createdAt);
         notes.push({
-          title:
-            titleFromDoc && titleFromDoc.toLowerCase() !== 'document'
-              ? stripNotionIdSuffix(titleFromDoc)
-              : baseNameWithoutExt(f.name),
-          content: markdown,
+          title: noteTitle,
+          content: finalMarkdown,
           notebookName:
             folderToNotebookName(f.path) ||
             (providerId === 'html' ? null : provider.name),
-          tags: extractInlineHashtags(markdown),
+          tags: Array.from(new Set([...htmlMeta.tags, ...extractInlineHashtags(finalMarkdown)])),
           pinned: false,
           favorite: false,
           color: null,
-          createdAt: nowIso,
-          updatedAt: nowIso,
+          createdAt,
+          updatedAt,
           deletedAt: null,
+          sourceId: noteSeedKey,
+          attachments: noteAttachments.length > 0 ? noteAttachments : undefined,
         });
         continue;
       }
 
-      // Markdown / Text (.md, .markdown, .txt, .text) & MDZip entries
+      // Markdown / Text (.md, .markdown, .txt, .text) & MDZip / Notion entries
       const fm = parseFrontmatter(text);
       const bodyWithEmbeds =
         providerId === 'vault_canvas'
           ? fm.body.replace(/!\[\[([^\]]+)\]\]/g, '[Attachment: $1]')
           : fm.body;
-      const bodyCleaned = sanitizeImportedMarkdown(bodyWithEmbeds);
-      const mediaLosses = countMarkdownLocalMediaLosses(
-        fm.body,
-        f.path,
-        f.archiveAssetPaths
-      );
-      if (mediaLosses.images || mediaLosses.attachments) {
-        recordFileLoss(lossReport, f.name, {
-          images: mediaLosses.images,
-          attachments: mediaLosses.attachments,
-          note: 'Local media reference not copied',
-        });
-      }
-      const firstH1 = /^#\s+(.+)$/m.exec(bodyCleaned);
+      const firstH1 = /^#\s+(.+)$/m.exec(bodyWithEmbeds);
       const fallbackTitle =
         f.mdzMeta?.isEntry && f.mdzMeta.archiveTitle && f.name.toLowerCase() === 'index.md'
           ? f.mdzMeta.archiveTitle
@@ -2633,6 +3682,22 @@ export async function parseImportFilesForProvider(
           firstH1?.[1]?.trim() ||
           fallbackTitle
       );
+      const noteSeedKey = `md:${f.path}`;
+      const noteAttachments: ParsedImportedAttachment[] = [];
+      const localMedia = await rewriteMarkdownLocalMedia(
+        bodyWithEmbeds,
+        f.path,
+        title,
+        f.archiveName || f.name,
+        f.archiveAssets,
+        f.usedAssetPaths,
+        noteAttachments,
+        lossReport,
+        warnings,
+        noteSeedKey
+      );
+      missingMedia += localMedia.missingCount;
+      const bodyCleaned = sanitizeImportedMarkdown(localMedia.markdown);
       const mergedTags = Array.from(
         new Set([
           ...fm.tags,
@@ -2640,6 +3705,8 @@ export async function parseImportFilesForProvider(
           ...extractInlineHashtags(bodyCleaned),
         ])
       );
+      const createdAt = safeIsoDate(fm.createdAt ?? f.mdzMeta?.createdAt, nowIso);
+      const updatedAt = safeIsoDate(fm.updatedAt ?? f.mdzMeta?.updatedAt, createdAt);
 
       notes.push({
         title,
@@ -2655,18 +3722,44 @@ export async function parseImportFilesForProvider(
         pinned: fm.pinned ?? false,
         favorite: fm.favorite ?? false,
         color: fm.color ?? null,
-        createdAt: safeIsoDate(fm.createdAt, nowIso),
-        updatedAt: safeIsoDate(fm.updatedAt, nowIso),
+        createdAt,
+        updatedAt,
         deletedAt: null,
+        sourceId: noteSeedKey,
+        attachments: noteAttachments.length > 0 ? noteAttachments : undefined,
       });
+    }
+  }
+
+  // Record ONLY unreferenced/unused binary assets from archives into lossReport
+  for (const reg of archiveRegistries) {
+    for (const [assetKey, asset] of reg.assets.entries()) {
+      if (reg.usedAssetPaths.has(assetKey)) continue;
+      if (IMAGE_EXTS.has(asset.ext)) {
+        recordFileLoss(lossReport, reg.archiveName, {
+          images: 1,
+          note: `Unreferenced image not imported: ${asset.path}`,
+        });
+      } else {
+        recordFileLoss(lossReport, reg.archiveName, {
+          attachments: 1,
+          note: `Unreferenced attachment not imported: ${asset.path}`,
+        });
+      }
     }
   }
 
   const notebookSet = new Set<string>();
   const tagSet = new Set<string>();
+  let imagesCount = 0;
+  let filesCount = 0;
   for (const n of notes) {
     if (n.notebookName) notebookSet.add(n.notebookName);
     for (const t of n.tags) tagSet.add(t);
+    for (const att of n.attachments ?? []) {
+      if (att.isImage) imagesCount += 1;
+      else filesCount += 1;
+    }
   }
 
   return {
@@ -2678,12 +3771,23 @@ export async function parseImportFilesForProvider(
     filesProcessed: virtualFiles.length,
     skippedNotesCount,
     lossReport,
+    counts: {
+      notes: notes.length,
+      notebooks: notebookSet.size,
+      tags: tagSet.size,
+      images: imagesCount,
+      files: filesCount,
+      encryptedSkipped,
+      missingMedia,
+    },
   };
 }
 
-/** Deterministic SHA-256 hex content hash (normalized line endings). */
+/** Deterministic SHA-256 hex content hash (normalized line endings and attachment IDs). */
 export function computeImportedNoteHash(content: string): string {
-  const normalized = content.replace(/\r\n/g, '\n');
+  const normalized = content
+    .replace(/\r\n/g, '\n')
+    .replace(/attachment:[a-zA-Z0-9_-]+/g, 'attachment:REF');
   const digest = sha256(new TextEncoder().encode(normalized));
   let hex = '';
   for (let i = 0; i < digest.length; i++) {
@@ -2700,25 +3804,30 @@ export function buildNoteDedupeKey(note: {
   return `${note.title.trim()}\u0000${note.createdAt}\u0000${computeImportedNoteHash(note.content)}`;
 }
 
-/** Splits incoming parsed notes into unique notes and exact duplicates against active workspace notes. */
+/** Splits incoming parsed notes into unique notes and exact duplicates against active workspace notes (and within the same batch). */
 export function partitionDuplicateNotes(
   incoming: ParsedImportedNote[],
   existing: NoteItem[]
 ): DuplicatePartitionResult {
   const existingKeys = new Set<string>();
+  const existingSourceIds = new Set<string>();
   for (const n of existing) {
     if (n.deletedAt || n.unreadable) continue;
     existingKeys.add(buildNoteDedupeKey(n));
+    if (n.importedSourceId) existingSourceIds.add(n.importedSourceId);
   }
 
   const uniqueNotes: ParsedImportedNote[] = [];
   const duplicateNotes: ParsedImportedNote[] = [];
   for (const note of incoming) {
     const key = buildNoteDedupeKey(note);
-    if (existingKeys.has(key)) {
+    const hasSourceMatch = Boolean(note.sourceId && existingSourceIds.has(note.sourceId));
+    if (existingKeys.has(key) || hasSourceMatch) {
       duplicateNotes.push(note);
     } else {
       uniqueNotes.push(note);
+      existingKeys.add(key);
+      if (note.sourceId) existingSourceIds.add(note.sourceId);
     }
   }
 
@@ -2729,12 +3838,35 @@ export function partitionDuplicateNotes(
   };
 }
 
+/** Counts active notes in an import batch that were edited after import. */
+export function getBatchEditedNotesCount(notes: NoteItem[], batchId: string): number {
+  let edited = 0;
+  for (const n of notes) {
+    if (n.deletedAt || n.importBatchId !== batchId) continue;
+    if (n.importedContentHash) {
+      const currentHash = computeImportedNoteHash(`${n.title}\u0000${n.content}`);
+      if (currentHash !== n.importedContentHash) edited += 1;
+    } else if (n.importedAt && n.updatedAt && n.updatedAt > n.importedAt) {
+      edited += 1;
+    }
+  }
+  return edited;
+}
+
 /** Returns import batches from active notes imported within the last 7 days. */
 export function getRecentImportBatches(
   notes: NoteItem[],
-  nowMs: number = Date.now()
+  nowMs: number = Date.now(),
+  extras?: {
+    notebooks?: { id: string; importBatchId?: string | null; deletedAt?: string | null }[];
+    tags?: { id: string; importBatchId?: string | null; deletedAt?: string | null }[];
+    attachments?: { id: string; importBatchId?: string | null; deletedAt?: string | null }[];
+  }
 ): RecentImportBatch[] {
-  const byBatch = new Map<string, { importedAt: string; importedMs: number; noteCount: number }>();
+  const byBatch = new Map<
+    string,
+    { importedAt: string; importedMs: number; noteCount: number; editedCount: number }
+  >();
 
   for (const n of notes) {
     if (n.deletedAt || !n.importBatchId) continue;
@@ -2743,15 +3875,44 @@ export function getRecentImportBatches(
     if (!Number.isFinite(ms)) continue;
     if (nowMs - ms > IMPORT_BATCH_UNDO_WINDOW_MS) continue;
 
+    const isEdited = n.importedContentHash
+      ? computeImportedNoteHash(`${n.title}\u0000${n.content}`) !== n.importedContentHash
+      : Boolean(n.importedAt && n.updatedAt && n.updatedAt > n.importedAt);
+
     const existing = byBatch.get(n.importBatchId);
     if (existing) {
       existing.noteCount += 1;
+      if (isEdited) existing.editedCount += 1;
       if (ms > existing.importedMs) {
         existing.importedMs = ms;
         existing.importedAt = ts;
       }
     } else {
-      byBatch.set(n.importBatchId, { importedAt: ts, importedMs: ms, noteCount: 1 });
+      byBatch.set(n.importBatchId, {
+        importedAt: ts,
+        importedMs: ms,
+        noteCount: 1,
+        editedCount: isEdited ? 1 : 0,
+      });
+    }
+  }
+
+  const nbCounts = new Map<string, number>();
+  for (const nb of extras?.notebooks ?? []) {
+    if (!nb.deletedAt && nb.importBatchId) {
+      nbCounts.set(nb.importBatchId, (nbCounts.get(nb.importBatchId) ?? 0) + 1);
+    }
+  }
+  const tagCounts = new Map<string, number>();
+  for (const t of extras?.tags ?? []) {
+    if (!t.deletedAt && t.importBatchId) {
+      tagCounts.set(t.importBatchId, (tagCounts.get(t.importBatchId) ?? 0) + 1);
+    }
+  }
+  const attCounts = new Map<string, number>();
+  for (const a of extras?.attachments ?? []) {
+    if (!a.deletedAt && a.importBatchId) {
+      attCounts.set(a.importBatchId, (attCounts.get(a.importBatchId) ?? 0) + 1);
     }
   }
 
@@ -2760,6 +3921,10 @@ export function getRecentImportBatches(
       batchId,
       importedAt: info.importedAt,
       noteCount: info.noteCount,
+      editedCount: info.editedCount,
+      notebookCount: nbCounts.get(batchId) ?? 0,
+      tagCount: tagCounts.get(batchId) ?? 0,
+      attachmentCount: attCounts.get(batchId) ?? 0,
     }))
     .sort((a, b) => new Date(b.importedAt).getTime() - new Date(a.importedAt).getTime());
 }
@@ -2891,6 +4056,8 @@ export interface ParsedNotesImportResult {
   notesCount: number;
   notebooksCreated: number;
   tagsCreated: number;
+  imagesCount?: number;
+  filesCount?: number;
   safetySnapshotFilename?: string;
   safetyWarning?: string;
   error?: string;
@@ -2899,5 +4066,9 @@ export interface ParsedNotesImportResult {
 export interface UndoImportBatchResult {
   ok: boolean;
   undoneCount: number;
+  editedCount?: number;
+  notebooksRemoved?: number;
+  tagsRemoved?: number;
+  attachmentsRemoved?: number;
   error?: string;
 }

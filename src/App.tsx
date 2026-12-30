@@ -119,7 +119,11 @@ import {
   exportWorkspaceAsJsonFileFull,
   triggerBlobDownload,
 } from './lib/backupExportImport';
-import { cacheAttachmentMetadataPayloads } from './lib/attachmentStore';
+import {
+  cacheAttachmentMetadataPayloads,
+  deleteAttachmentData,
+  putAttachmentData,
+} from './lib/attachmentStore';
 import {
   mergeBackupIntoWorkspace,
   mergeJivanlekhData,
@@ -4715,8 +4719,13 @@ function AppWorkspace({
     const nextNotebooks = [...prevWorkspace.notebooks];
     const nextTags = [...prevWorkspace.tags];
     const createdNotes: NoteItem[] = [];
+    const createdAttachments: AttachmentMeta[] = [];
+    const pendingAttachmentPayloads: Array<{ id: string; dataUrl: string }> = [];
+    const seenAttachmentIds = new Set(prevWorkspace.attachments.map((a) => a.id));
     let notebooksCreated = 0;
     let tagsCreated = 0;
+    let imagesCount = 0;
+    let filesCount = 0;
     let firstActiveNoteId: string | null = null;
 
     const findOrCreateNotebook = (name: string): string => {
@@ -4737,6 +4746,8 @@ function AppWorkspace({
         createdAt: nowIso,
         updatedAt: nowIso,
         deletedAt: null,
+        importBatchId: batchId,
+        importedAt: nowIso,
       };
       nextNotebooks.push(created);
       notebooksCreated += 1;
@@ -4756,12 +4767,14 @@ function AppWorkspace({
           createdAt: nowIso,
           updatedAt: nowIso,
           deletedAt: null,
+          importBatchId: batchId,
+          importedAt: nowIso,
         });
         tagsCreated += 1;
       }
     };
 
-    const { chunkedImportRunner } = await import('./lib/notesImporter');
+    const { chunkedImportRunner, computeImportedNoteHash } = await import('./lib/notesImporter');
     const chunkResult = await chunkedImportRunner(
       importedNotes,
       (chunk, startIndex) => {
@@ -4797,9 +4810,33 @@ function AppWorkspace({
             firstActiveNoteId = id;
           }
 
+          if (item.attachments && item.attachments.length > 0) {
+            for (const att of item.attachments) {
+              if (seenAttachmentIds.has(att.id)) continue;
+              seenAttachmentIds.add(att.id);
+              pendingAttachmentPayloads.push({ id: att.id, dataUrl: att.dataUrl });
+              createdAttachments.push({
+                id: att.id,
+                noteId: id,
+                filename: att.filename,
+                mimeType: att.mimeType,
+                size: att.size,
+                ...(att.dataUrl.length <= 16_000 ? { dataUrl: att.dataUrl } : {}),
+                createdAt: item.createdAt || nowIso,
+                updatedAt: item.updatedAt || nowIso,
+                deletedAt: item.deletedAt || null,
+                importBatchId: batchId,
+                importedAt: nowIso,
+              });
+              if (att.isImage) imagesCount += 1;
+              else filesCount += 1;
+            }
+          }
+
+          const noteTitle = item.title || 'Imported Note';
           createdNotes.push({
             id,
-            title: item.title || 'Imported Note',
+            title: noteTitle,
             content: item.content,
             workspaceId: activeWorkspaceId,
             notebookId: resolvedNotebookId,
@@ -4812,6 +4849,8 @@ function AppWorkspace({
             deletedAt: item.deletedAt || null,
             importBatchId: batchId,
             importedAt: nowIso,
+            importedSourceId: item.sourceId || null,
+            importedContentHash: computeImportedNoteHash(`${noteTitle}\u0000${item.content}`),
           });
         }
       },
@@ -4832,7 +4871,67 @@ function AppWorkspace({
         notesCount: 0,
         notebooksCreated: 0,
         tagsCreated: 0,
+        imagesCount: 0,
+        filesCount: 0,
       };
+    }
+
+    // Persist attachment payloads strictly in chunks so failures/cancellations roll back cleanly
+    const writtenAttachmentIds: string[] = [];
+    const rollbackAttachments = async () => {
+      for (const attId of writtenAttachmentIds) {
+        try {
+          await deleteAttachmentData(attId);
+        } catch {
+          // Best-effort cleanup during rollback
+        }
+      }
+    };
+
+    const ATT_CHUNK_SIZE = 10;
+    for (let i = 0; i < pendingAttachmentPayloads.length; i += ATT_CHUNK_SIZE) {
+      if (options.isCancelled?.()) {
+        await rollbackAttachments();
+        return {
+          ok: false,
+          cancelled: true,
+          notesCount: 0,
+          notebooksCreated: 0,
+          tagsCreated: 0,
+          imagesCount: 0,
+          filesCount: 0,
+        };
+      }
+      const slice = pendingAttachmentPayloads.slice(i, i + ATT_CHUNK_SIZE);
+      try {
+        for (const payload of slice) {
+          await putAttachmentData(payload.id, payload.dataUrl, { strict: true });
+          writtenAttachmentIds.push(payload.id);
+        }
+      } catch (attErr) {
+        await rollbackAttachments();
+        const errMsg =
+          attErr instanceof Error
+            ? `Import rolled back — could not store attachment (${attErr.message}).`
+            : 'Import rolled back — storage quota exceeded while saving attachments.';
+        appLog.error('import', 'IMPORT_ATTACHMENT_SAVE_FAILED', errMsg, {
+          storedBeforeFailure: writtenAttachmentIds.length,
+          totalAttachments: pendingAttachmentPayloads.length,
+        });
+        setStatusNote(errMsg);
+        return {
+          ok: false,
+          notesCount: 0,
+          notebooksCreated: 0,
+          tagsCreated: 0,
+          imagesCount: 0,
+          filesCount: 0,
+          error: errMsg,
+        };
+      }
+      if (i + ATT_CHUNK_SIZE < pendingAttachmentPayloads.length) {
+        await new Promise<void>((resolve) => setTimeout(resolve, 0));
+      }
     }
 
     const nextWorkspace: JivanlekhWorkspaceData = {
@@ -4840,6 +4939,10 @@ function AppWorkspace({
       notebooks: nextNotebooks,
       tags: nextTags,
       notes: [...createdNotes, ...prevWorkspace.notes],
+      attachments:
+        createdAttachments.length > 0
+          ? [...createdAttachments, ...prevWorkspace.attachments]
+          : prevWorkspace.attachments,
     };
 
     const ctrl = autosaveControllerRef.current;
@@ -4855,6 +4958,7 @@ function AppWorkspace({
     }
 
     if (!saveRes || !saveRes.ok) {
+      await rollbackAttachments();
       const errMsg =
         saveRes?.error ||
         'Could not save imported notes to local storage. No changes were applied.';
@@ -4868,6 +4972,8 @@ function AppWorkspace({
         notesCount: 0,
         notebooksCreated: 0,
         tagsCreated: 0,
+        imagesCount: 0,
+        filesCount: 0,
         error: errMsg,
       };
     }
@@ -4883,6 +4989,8 @@ function AppWorkspace({
       notesCount: createdNotes.length,
       notebooksCreated,
       tagsCreated,
+      imagesCount,
+      filesCount,
       bytesWritten: saveRes.bytesWritten,
     });
 
@@ -4892,6 +5000,8 @@ function AppWorkspace({
       notesCount: createdNotes.length,
       notebooksCreated,
       tagsCreated,
+      imagesCount,
+      filesCount,
       safetySnapshotFilename: safety.filename,
       safetyWarning: safety.warning,
     };
@@ -4902,10 +5012,15 @@ function AppWorkspace({
   ): Promise<UndoImportBatchResult> => {
     const nowIso = new Date().toISOString();
     const prevWorkspace = workspaceRef.current;
+    const { getBatchEditedNotesCount } = await import('./lib/notesImporter');
+    const editedCount = getBatchEditedNotesCount(prevWorkspace.notes, batchId);
+
     let undoneCount = 0;
+    const removedNoteIds = new Set<string>();
     const nextNotes = prevWorkspace.notes.map((n) => {
       if (n.importBatchId === batchId && !n.deletedAt) {
         undoneCount += 1;
+        removedNoteIds.add(n.id);
         return { ...n, deletedAt: nowIso, updatedAt: nowIso };
       }
       return n;
@@ -4915,13 +5030,58 @@ function AppWorkspace({
       return {
         ok: false,
         undoneCount: 0,
+        editedCount: 0,
+        notebooksRemoved: 0,
+        tagsRemoved: 0,
+        attachmentsRemoved: 0,
         error: 'No active notes found for that import batch.',
       };
     }
 
+    let attachmentsRemoved = 0;
+    const nextAttachments = prevWorkspace.attachments.map((att) => {
+      if (!att.deletedAt && (att.importBatchId === batchId || removedNoteIds.has(att.noteId))) {
+        attachmentsRemoved += 1;
+        return { ...att, deletedAt: nowIso, updatedAt: nowIso };
+      }
+      return att;
+    });
+
+    const activeNotebookIds = new Set<string>();
+    const activeTagKeys = new Set<string>();
+    for (const n of nextNotes) {
+      if (n.deletedAt) continue;
+      if (n.notebookId) activeNotebookIds.add(n.notebookId);
+      for (const t of n.tags) {
+        const k = normalizeTagKey(t);
+        if (k) activeTagKeys.add(k);
+      }
+    }
+
+    let notebooksRemoved = 0;
+    const nextNotebooks = prevWorkspace.notebooks.map((nb) => {
+      if (!nb.deletedAt && nb.importBatchId === batchId && !activeNotebookIds.has(nb.id)) {
+        notebooksRemoved += 1;
+        return { ...nb, deletedAt: nowIso, updatedAt: nowIso };
+      }
+      return nb;
+    });
+
+    let tagsRemoved = 0;
+    const nextTags = prevWorkspace.tags.map((t) => {
+      if (!t.deletedAt && t.importBatchId === batchId && !activeTagKeys.has(normalizeTagKey(t.name))) {
+        tagsRemoved += 1;
+        return { ...t, deletedAt: nowIso, updatedAt: nowIso };
+      }
+      return t;
+    });
+
     const nextWorkspace: JivanlekhWorkspaceData = {
       ...prevWorkspace,
       notes: nextNotes,
+      notebooks: nextNotebooks,
+      tags: nextTags,
+      attachments: nextAttachments,
     };
 
     const ctrl = autosaveControllerRef.current;
@@ -4940,16 +5100,42 @@ function AppWorkspace({
       const errMsg = saveRes?.error || 'Could not save undo changes to storage.';
       appLog.error('import', 'IMPORT_UNDO_FAILED', errMsg, { undoneCount });
       setStatusNote(errMsg);
-      return { ok: false, undoneCount: 0, error: errMsg };
+      return {
+        ok: false,
+        undoneCount: 0,
+        editedCount,
+        notebooksRemoved: 0,
+        tagsRemoved: 0,
+        attachmentsRemoved: 0,
+        error: errMsg,
+      };
     }
 
     workspaceRef.current = nextWorkspace;
     setWorkspace(nextWorkspace);
     appLog.info('import', 'IMPORT_UNDO_OK', 'Import batch moved to Trash', {
       undoneCount,
+      editedCount,
+      notebooksRemoved,
+      tagsRemoved,
+      attachmentsRemoved,
     });
-    setStatusNote(`Moved ${undoneCount} imported note(s) to Trash.`);
-    return { ok: true, undoneCount };
+    const extraParts = [
+      attachmentsRemoved > 0 ? `${attachmentsRemoved} attachment${attachmentsRemoved === 1 ? '' : 's'}` : '',
+      notebooksRemoved > 0 ? `${notebooksRemoved} notebook${notebooksRemoved === 1 ? '' : 's'}` : '',
+      tagsRemoved > 0 ? `${tagsRemoved} tag${tagsRemoved === 1 ? '' : 's'}` : '',
+    ].filter(Boolean);
+    setStatusNote(
+      `Moved ${undoneCount} imported note${undoneCount === 1 ? '' : 's'}${extraParts.length ? ` and ${extraParts.join(', ')}` : ''} to Trash.`
+    );
+    return {
+      ok: true,
+      undoneCount,
+      editedCount,
+      notebooksRemoved,
+      tagsRemoved,
+      attachmentsRemoved,
+    };
   };
 
   const activeSyncLabel =

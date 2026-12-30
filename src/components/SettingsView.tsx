@@ -3150,6 +3150,7 @@ export function SettingsView({
                 notes={workspace.notes}
                 notebooks={workspace.notebooks}
                 tags={workspace.tags}
+                attachments={workspace.attachments}
                 onImportWorkspace={onImportWorkspace}
                 onImportParsedNotes={onImportParsedNotes}
                 onUndoImportBatch={onUndoImportBatch}

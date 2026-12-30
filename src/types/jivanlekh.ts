@@ -129,6 +129,8 @@ export interface NoteItem {
   unreadableError?: string | null;
   importBatchId?: string | null;
   importedAt?: string | null;
+  importedSourceId?: string | null;
+  importedContentHash?: string | null;
 }
 
 export interface ReminderItem {
@@ -155,6 +157,8 @@ export interface NotebookItem {
   createdAt: string;
   updatedAt: string;
   deletedAt?: string | null;
+  importBatchId?: string | null;
+  importedAt?: string | null;
 }
 
 export interface WorkspaceSpaceItem {
@@ -174,6 +178,8 @@ export interface TagItem {
   createdAt: string;
   updatedAt: string;
   deletedAt?: string | null;
+  importBatchId?: string | null;
+  importedAt?: string | null;
 }
 
 export interface ShortcutItem {
@@ -196,6 +202,8 @@ export interface AttachmentMeta {
   createdAt: string;
   updatedAt: string;
   deletedAt?: string | null;
+  importBatchId?: string | null;
+  importedAt?: string | null;
 }
 
 export type AppLogoId =

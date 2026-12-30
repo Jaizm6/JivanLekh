@@ -168,6 +168,7 @@ import {
   formatTime,
 } from '../lib/dateFormat';
 import { computeNoteSizeBreakdown, formatNoteBytes } from '../lib/noteSize';
+import { dataUrlToBlob, getAttachmentData } from '../lib/attachmentStore';
 import type { BlockEditorHandle, MarkdownChangeMeta } from './BlockEditor';
 import {
   HISTORY_TYPING_IDLE_MS,
@@ -723,6 +724,10 @@ export const NoteEditor = React.memo(function NoteEditor({
     url?: string;
   } | null>(null);
   const [sessionFilesRef] = useState(() => new Map<string, File>());
+  const [previewAttachment, setPreviewAttachment] = useState<{
+    att: AttachmentMeta;
+    dataUrl: string;
+  } | null>(null);
   const [headerToastMsg, setHeaderToastMsg] = useState<string | null>(null);
   const [jivanosSendTarget, setJivanosSendTarget] =
     useState<JivanosSendSheetTarget | null>(null);
@@ -7032,6 +7037,73 @@ export const NoteEditor = React.memo(function NoteEditor({
                 const isPdf =
                   att.mimeType === 'application/pdf' ||
                   att.filename.toLowerCase().endsWith('.pdf');
+                const isImage =
+                  att.mimeType.startsWith('image/') ||
+                  /\.(png|jpe?g|gif|webp|bmp|avif)$/i.test(att.filename);
+
+                const handleOpenAttachment = async () => {
+                  const cachedFile = sessionFilesRef.get(att.filename);
+                  if (isPdf && cachedFile) {
+                    if (pdfOpenMode && pdfOpenMode !== 'ask') {
+                      const res = launchExternalPdfTarget({
+                        title: att.filename,
+                        file: cachedFile,
+                        option: pdfOpenMode,
+                      });
+                      showBriefToast(res.message);
+                    } else {
+                      setPdfPromptTarget({
+                        title: att.filename,
+                        file: cachedFile,
+                      });
+                    }
+                    return;
+                  }
+                  const dataUrl = att.dataUrl || (await getAttachmentData(att.id));
+                  if (!dataUrl) {
+                    showBriefToast(`"${att.filename}" is unavailable in local storage.`);
+                    return;
+                  }
+                  if (isImage) {
+                    setPreviewAttachment({ att, dataUrl });
+                    return;
+                  }
+                  const blob = dataUrlToBlob(dataUrl, att.mimeType);
+                  if (!blob) {
+                    showBriefToast(`Could not decode "${att.filename}".`);
+                    return;
+                  }
+                  if (isPdf) {
+                    const pdfFile = new File([blob], att.filename, {
+                      type: 'application/pdf',
+                    });
+                    sessionFilesRef.set(att.filename, pdfFile);
+                    if (pdfOpenMode && pdfOpenMode !== 'ask') {
+                      const res = launchExternalPdfTarget({
+                        title: att.filename,
+                        file: pdfFile,
+                        option: pdfOpenMode,
+                      });
+                      showBriefToast(res.message);
+                    } else {
+                      setPdfPromptTarget({
+                        title: att.filename,
+                        file: pdfFile,
+                      });
+                    }
+                    return;
+                  }
+                  const blobUrl = URL.createObjectURL(blob);
+                  const anchor = document.createElement('a');
+                  anchor.href = blobUrl;
+                  anchor.download = att.filename;
+                  document.body.appendChild(anchor);
+                  anchor.click();
+                  anchor.remove();
+                  setTimeout(() => URL.revokeObjectURL(blobUrl), 1500);
+                  showBriefToast(`Downloaded ${att.filename}`);
+                };
+
                 return (
                   <div
                     key={att.id}
@@ -7041,27 +7113,27 @@ export const NoteEditor = React.memo(function NoteEditor({
                         : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
                     }`}
                   >
-                    <Paperclip className="w-3 h-3 text-slate-400" />
-                    <span className="truncate max-w-44">{att.filename}</span>
+                    {isImage && att.dataUrl ? (
+                      <img
+                        src={att.dataUrl}
+                        alt={att.filename}
+                        className="w-5 h-5 rounded object-cover shrink-0 border border-slate-200 dark:border-slate-600"
+                      />
+                    ) : (
+                      <Paperclip className="w-3 h-3 text-slate-400 shrink-0" />
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => void handleOpenAttachment()}
+                      className="truncate max-w-44 hover:underline text-left font-medium"
+                      title={`Open ${att.filename}`}
+                    >
+                      {att.filename}
+                    </button>
                     {isPdf && (
                       <button
                         type="button"
-                        onClick={() => {
-                          const cachedFile = sessionFilesRef.get(att.filename);
-                          if (pdfOpenMode && pdfOpenMode !== 'ask') {
-                            const res = launchExternalPdfTarget({
-                              title: att.filename,
-                              file: cachedFile,
-                              option: pdfOpenMode,
-                            });
-                            showBriefToast(res.message);
-                          } else {
-                            setPdfPromptTarget({
-                              title: att.filename,
-                              file: cachedFile,
-                            });
-                          }
-                        }}
+                        onClick={() => void handleOpenAttachment()}
                         className="px-1.5 py-0.5 rounded bg-rose-600 hover:bg-rose-700 text-white text-[10px] font-semibold inline-flex items-center gap-0.5"
                       >
                         <span>Open in 3rd-Party App</span>
@@ -7081,6 +7153,49 @@ export const NoteEditor = React.memo(function NoteEditor({
               })}
             </div>
           )}
+
+          <div
+            className="contents"
+            onClickCapture={(e) => {
+              const target = e.target as HTMLElement | null;
+              const anchor = target?.closest?.('a[data-attachment-id]') as HTMLAnchorElement | null;
+              if (!anchor) return;
+              const attId = anchor.getAttribute('data-attachment-id');
+              if (!attId) return;
+              e.preventDefault();
+              e.stopPropagation();
+              const matched = attachments.find((a) => a.id === attId);
+              const isImg =
+                matched?.mimeType.startsWith('image/') ||
+                Boolean(matched && /\.(png|jpe?g|gif|webp|bmp|avif)$/i.test(matched.filename));
+              void (async () => {
+                const dataUrl = matched?.dataUrl || (await getAttachmentData(attId));
+                if (!dataUrl) {
+                  showBriefToast('Attachment is unavailable in local storage.');
+                  return;
+                }
+                if (isImg && matched) {
+                  setPreviewAttachment({ att: matched, dataUrl });
+                  return;
+                }
+                const blob = dataUrlToBlob(dataUrl, matched?.mimeType);
+                if (!blob) {
+                  showBriefToast('Could not decode attachment data.');
+                  return;
+                }
+                const filename = matched?.filename || `attachment-${attId.slice(-6)}`;
+                const blobUrl = URL.createObjectURL(blob);
+                const dl = document.createElement('a');
+                dl.href = blobUrl;
+                dl.download = filename;
+                document.body.appendChild(dl);
+                dl.click();
+                dl.remove();
+                setTimeout(() => URL.revokeObjectURL(blobUrl), 1500);
+                showBriefToast(`Downloaded ${filename}`);
+              })();
+            }}
+          >
 
           {editorMode === 'blocks' ? (
             <Suspense
@@ -7232,6 +7347,7 @@ export const NoteEditor = React.memo(function NoteEditor({
               }`}
             />
           )}
+          </div>
 
           {/* Bidirectional Backlinks & Connected Notes Strip */}
           {(backlinkNotes.length > 0 || outgoingLinkedNotes.length > 0) && (
@@ -7726,6 +7842,73 @@ export const NoteEditor = React.memo(function NoteEditor({
               >
                 {noteCompressRunning ? 'Compressing...' : 'Confirm & compress'}
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {previewAttachment && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Preview ${previewAttachment.att.filename}`}
+          className="fixed inset-0 z-[100] bg-slate-950/80 flex items-center justify-center p-4"
+          onClick={() => setPreviewAttachment(null)}
+        >
+          <div
+            className="w-full max-w-2xl max-h-[90vh] rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-2xl overflow-hidden flex flex-col"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <p className="text-xs font-bold text-slate-900 dark:text-slate-100 truncate">
+                  {previewAttachment.att.filename}
+                </p>
+                <p className="text-[10.5px] text-slate-500 dark:text-slate-400 tabular-nums">
+                  {formatNoteBytes(previewAttachment.att.size)}
+                </p>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const blob = dataUrlToBlob(
+                      previewAttachment.dataUrl,
+                      previewAttachment.att.mimeType
+                    );
+                    if (!blob) {
+                      showBriefToast('Could not decode attachment data.');
+                      return;
+                    }
+                    const blobUrl = URL.createObjectURL(blob);
+                    const dl = document.createElement('a');
+                    dl.href = blobUrl;
+                    dl.download = previewAttachment.att.filename;
+                    document.body.appendChild(dl);
+                    dl.click();
+                    dl.remove();
+                    setTimeout(() => URL.revokeObjectURL(blobUrl), 1500);
+                  }}
+                  className="h-8 px-3 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold inline-flex items-center gap-1"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  Download
+                </button>
+                <button
+                  type="button"
+                  aria-label="Close attachment preview"
+                  onClick={() => setPreviewAttachment(null)}
+                  className="h-8 w-8 rounded-full border border-slate-200 dark:border-slate-700 flex items-center justify-center text-slate-500 hover:text-slate-800 dark:hover:text-slate-100"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+            <div className="p-4 overflow-auto flex items-center justify-center bg-slate-100 dark:bg-slate-950">
+              <img
+                src={previewAttachment.dataUrl}
+                alt={previewAttachment.att.filename}
+                className="max-w-full max-h-[70vh] object-contain rounded-lg"
+              />
             </div>
           </div>
         </div>

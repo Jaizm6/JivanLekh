@@ -12,6 +12,7 @@ import {
   Upload,
 } from 'lucide-react';
 import type {
+  AttachmentMeta,
   JivanlekhWorkspaceData,
   NotebookItem,
   NoteItem,
@@ -57,6 +58,7 @@ interface Props {
   notes?: NoteItem[];
   notebooks: NotebookItem[];
   tags?: TagItem[];
+  attachments?: AttachmentMeta[];
   onImportWorkspace: (
     data: JivanlekhWorkspaceData,
     label: string,
@@ -79,6 +81,7 @@ export function NotesImporterPanel({
   notes = [],
   notebooks,
   tags = [],
+  attachments = [],
   onImportWorkspace,
   onImportParsedNotes,
   onUndoImportBatch,
@@ -99,6 +102,7 @@ export function NotesImporterPanel({
     total: number;
   } | null>(null);
   const [undoingBatchId, setUndoingBatchId] = useState<string | null>(null);
+  const [confirmUndoBatchId, setConfirmUndoBatchId] = useState<string | null>(null);
   const [parseResult, setParseResult] =
     useState<NotesImportParseResult | null>(null);
   const [quotaImpact, setQuotaImpact] = useState<ImportQuotaImpact | null>(null);
@@ -140,7 +144,47 @@ export function NotesImporterPanel({
     return duplicatePartition.uniqueNotes;
   }, [parseResult, importDuplicates, duplicatePartition]);
 
-  const recentBatches = useMemo(() => getRecentImportBatches(notes), [notes]);
+  const previewCounts = useMemo(() => {
+    const nbSet = new Set<string>();
+    const tagSet = new Set<string>();
+    const seenAttIds = new Set<string>();
+    let images = 0;
+    let files = 0;
+    for (const n of notesToImport) {
+      if (autoCreateNotebooks && n.notebookName) {
+        nbSet.add(n.notebookName.trim().toLowerCase());
+      }
+      if (preserveTags) {
+        for (const t of n.tags) {
+          const clean = t.trim().toLowerCase();
+          if (clean) tagSet.add(clean);
+        }
+      }
+      for (const att of n.attachments ?? []) {
+        if (seenAttIds.has(att.id)) continue;
+        seenAttIds.add(att.id);
+        if (att.isImage) images += 1;
+        else files += 1;
+      }
+    }
+    return {
+      notes: notesToImport.length,
+      notebooks: nbSet.size,
+      tags: tagSet.size,
+      images,
+      files,
+    };
+  }, [notesToImport, autoCreateNotebooks, preserveTags]);
+
+  const recentBatches = useMemo(
+    () =>
+      getRecentImportBatches(notes, Date.now(), {
+        notebooks,
+        tags,
+        attachments,
+      }),
+    [notes, notebooks, tags, attachments]
+  );
 
   useEffect(() => {
     let cancelled = false;
@@ -407,14 +451,16 @@ export function NotesImporterPanel({
       const skippedNote =
         skippedDupCount > 0 ? ` (${skippedDupCount} duplicates skipped)` : '';
 
+      const summaryParts = [
+        `${result.notesCount} note(s)`,
+        result.notebooksCreated > 0 ? `${result.notebooksCreated} notebook(s)` : '',
+        result.tagsCreated > 0 ? `${result.tagsCreated} tag(s)` : '',
+        (result.imagesCount ?? 0) > 0 ? `${result.imagesCount} image(s)` : '',
+        (result.filesCount ?? 0) > 0 ? `${result.filesCount} file(s)` : '',
+      ].filter(Boolean);
+
       setImportDoneSummary(
-        `Imported ${result.notesCount} note(s)${
-          result.notebooksCreated > 0
-            ? `, ${result.notebooksCreated} notebook(s)`
-            : ''
-        }${
-          result.tagsCreated > 0 ? `, and ${result.tagsCreated} tag(s)` : ''
-        } from ${parseResult.provider.name}${skippedNote}.${safetyNote}`
+        `Imported ${summaryParts.join(', ')} from ${parseResult.provider.name}${skippedNote}.${safetyNote}`
       );
       setLastImportedBatchId(result.batchId ?? null);
       setParseResult(null);
@@ -430,8 +476,14 @@ export function NotesImporterPanel({
     }
   };
 
-  const handleUndoBatch = async (batchId: string) => {
+  const handleUndoBatch = async (batchId: string, skipConfirm = false) => {
     if (!onUndoImportBatch) return;
+    const batchInfo = recentBatches.find((b) => b.batchId === batchId);
+    if (!skipConfirm && batchInfo && batchInfo.editedCount > 0) {
+      setConfirmUndoBatchId(batchId);
+      return;
+    }
+    setConfirmUndoBatchId(null);
     setUndoingBatchId(batchId);
     setImportError(null);
     try {
@@ -443,8 +495,14 @@ export function NotesImporterPanel({
       if (lastImportedBatchId === batchId) {
         setLastImportedBatchId(null);
       }
+      const undoParts = [
+        `${res.undoneCount} note(s)`,
+        (res.attachmentsRemoved ?? 0) > 0 ? `${res.attachmentsRemoved} attachment(s)` : '',
+        (res.notebooksRemoved ?? 0) > 0 ? `${res.notebooksRemoved} notebook(s)` : '',
+        (res.tagsRemoved ?? 0) > 0 ? `${res.tagsRemoved} tag(s)` : '',
+      ].filter(Boolean);
       setImportDoneSummary(
-        `Undid import: moved ${res.undoneCount} note(s) to Trash.`
+        `Undid import: moved ${undoParts.join(', ')} to Trash.`
       );
     } catch (err) {
       setImportError(
@@ -547,7 +605,7 @@ export function NotesImporterPanel({
                 <RotateCcw className="w-3.5 h-3.5" />
                 {undoingBatchId === lastImportedBatchId
                   ? 'Undoing…'
-                  : 'Undo import'}
+                  : 'Undo this import'}
               </button>
             )}
           </div>
@@ -783,16 +841,26 @@ export function NotesImporterPanel({
                   </div>
                   <div className="flex flex-wrap items-center gap-2 text-[11px] font-semibold tabular-nums">
                     <span className="px-2 py-0.5 rounded-md bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300">
-                      {notesToImport.length} note(s)
+                      {previewCounts.notes} note(s)
                     </span>
-                    {autoCreateNotebooks && parseResult.notebooks.length > 0 && (
+                    {autoCreateNotebooks && previewCounts.notebooks > 0 && (
                       <span className="px-2 py-0.5 rounded-md bg-sky-50 dark:bg-sky-950/50 text-sky-700 dark:text-sky-300">
-                        {parseResult.notebooks.length} notebook(s)
+                        {previewCounts.notebooks} notebook(s)
                       </span>
                     )}
-                    {preserveTags && parseResult.tags.length > 0 && (
+                    {preserveTags && previewCounts.tags > 0 && (
                       <span className="px-2 py-0.5 rounded-md bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-300">
-                        {parseResult.tags.length} tag(s)
+                        {previewCounts.tags} tag(s)
+                      </span>
+                    )}
+                    {previewCounts.images > 0 && (
+                      <span className="px-2 py-0.5 rounded-md bg-violet-50 dark:bg-violet-950/50 text-violet-700 dark:text-violet-300">
+                        {previewCounts.images} image(s)
+                      </span>
+                    )}
+                    {previewCounts.files > 0 && (
+                      <span className="px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300">
+                        {previewCounts.files} file(s)
                       </span>
                     )}
                   </div>
@@ -1051,27 +1119,58 @@ export function NotesImporterPanel({
           </div>
           <div className="divide-y divide-slate-100 dark:divide-slate-800 rounded-xl border border-slate-100 dark:border-slate-800">
             {recentBatches.map((batch) => (
-              <div
-                key={batch.batchId}
-                className="px-3 py-2.5 flex items-center justify-between gap-2"
-              >
-                <div className="min-w-0">
-                  <p className="text-xs font-semibold text-slate-800 dark:text-slate-100">
-                    {batch.noteCount} note{batch.noteCount === 1 ? '' : 's'} imported
-                  </p>
-                  <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                    {formatDateTime(batch.importedAt)}
-                  </p>
+              <div key={batch.batchId} className="px-3 py-2.5 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="text-xs font-semibold text-slate-800 dark:text-slate-100">
+                      {batch.noteCount} note{batch.noteCount === 1 ? '' : 's'} imported
+                      {batch.attachmentCount > 0
+                        ? ` · ${batch.attachmentCount} file${batch.attachmentCount === 1 ? '' : 's'}`
+                        : ''}
+                    </p>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                      {formatDateTime(batch.importedAt)}
+                      {batch.editedCount > 0
+                        ? ` · ${batch.editedCount} edited since import`
+                        : ''}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={undoingBatchId === batch.batchId}
+                    onClick={() => void handleUndoBatch(batch.batchId)}
+                    className="min-h-[44px] px-3.5 rounded-full border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1.5 hover:bg-rose-50 dark:hover:bg-rose-950/30 hover:text-rose-700 dark:hover:text-rose-300 hover:border-rose-300 dark:hover:border-rose-800 disabled:opacity-50 shrink-0"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    {undoingBatchId === batch.batchId ? 'Undoing…' : 'Undo this import'}
+                  </button>
                 </div>
-                <button
-                  type="button"
-                  disabled={undoingBatchId === batch.batchId}
-                  onClick={() => void handleUndoBatch(batch.batchId)}
-                  className="min-h-[44px] px-3.5 rounded-full border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1.5 hover:bg-rose-50 dark:hover:bg-rose-950/30 hover:text-rose-700 dark:hover:text-rose-300 hover:border-rose-300 dark:hover:border-rose-800 disabled:opacity-50 shrink-0"
-                >
-                  <RotateCcw className="w-3.5 h-3.5" />
-                  {undoingBatchId === batch.batchId ? 'Undoing…' : 'Undo import'}
-                </button>
+                {confirmUndoBatchId === batch.batchId && (
+                  <div
+                    role="alert"
+                    className="p-2.5 rounded-xl border border-amber-200 dark:border-amber-800/70 bg-amber-50 dark:bg-amber-950/35 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 text-xs text-amber-900 dark:text-amber-200"
+                  >
+                    <span>
+                      {batch.editedCount} note{batch.editedCount === 1 ? ' was' : 's were'} edited since this import. Undoing moves all items created by this batch to Trash.
+                    </span>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => setConfirmUndoBatchId(null)}
+                        className="min-h-[36px] px-3 rounded-full border border-amber-300 dark:border-amber-700 text-xs font-semibold"
+                      >
+                        Keep batch
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleUndoBatch(batch.batchId, true)}
+                        className="min-h-[36px] px-3 rounded-full bg-rose-600 text-white text-xs font-semibold"
+                      >
+                        Undo anyway
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
             ))}
           </div>

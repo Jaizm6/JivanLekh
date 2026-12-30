@@ -318,7 +318,8 @@ describe('Part 4 — Importer correctness and honest reporting', () => {
     expect(enexRes.notes).toHaveLength(1);
     expect(enexRes.notes[0].content).toContain('[x] Book flight');
     expect(enexRes.notes[0].tags).toContain('trip');
-    expect(enexRes.lossReport.attachments).toBe(2);
+    expect(enexRes.counts.files).toBe(2);
+    expect(enexRes.notes[0].attachments).toHaveLength(2);
     expect(enexRes.lossReport.images).toBe(1);
 
     const keepJson = {
@@ -400,7 +401,7 @@ describe('Part 4 — Importer correctness and honest reporting', () => {
     expect(jexRes.notes[0].notebookName).toBe('Parent / Child');
     expect(jexRes.notes[0].tags).toContain('urgent');
     expect(jexRes.notes[0].content).toContain('- [ ] Ship release');
-    expect(jexRes.lossReport.attachments).toBe(1);
+    expect(jexRes.lossReport.attachments).toBe(0);
     expect(jexRes.lossReport.images).toBe(1);
 
     // Notion 32-hex cleanup and CSV skipping
@@ -716,7 +717,7 @@ describe('Part 4 — Importer correctness and honest reporting', () => {
     });
     expect(container.textContent).toContain('Imported 1 note(s)');
     const undoBtn = Array.from(container.querySelectorAll('button')).find((b) =>
-      /Undo import/i.test(b.textContent || '')
+      /Undo this import/i.test(b.textContent || '')
     ) as HTMLButtonElement;
     expect(undoBtn).toBeDefined();
 
