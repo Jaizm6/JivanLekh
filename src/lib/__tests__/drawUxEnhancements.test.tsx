@@ -537,5 +537,159 @@ describe('Draw UX enhancements (compact dock, tape/3D shapes, ruler menu, text b
     expect(onOpenToolOptions).toHaveBeenCalledWith('eraser', true);
     vi.useRealTimers();
   });
+
+  it('keeps floating-top-toolbar vertically locked, moves Undo/Redo to header, swaps duplicate Hand icon, and highlights only Bucket', () => {
+    const onChangeScene = vi.fn();
+    root = createRoot(host);
+    act(() => {
+      root!.render(
+        <ExcalidrawCanvas
+          defaultFullscreen
+          scene={{
+            title: 'Toolbar Fixes',
+            viewport: { x: 0, y: 0, zoom: 1 },
+            showGrid: true,
+            snapToGrid: false,
+            viewBackgroundColor: 'auto',
+            paperPattern: 'dots',
+            elements: [],
+          }}
+          onChangeScene={onChangeScene}
+        />
+      );
+    });
+
+    const topBar = document.body.querySelector('[data-testid="floating-top-toolbar"]') as HTMLElement;
+    expect(topBar).not.toBeNull();
+    expect(topBar.className).toContain('h-[44px]');
+    expect(topBar.className).toContain('overflow-hidden');
+
+    const innerScroller = topBar.firstElementChild as HTMLElement;
+    expect(innerScroller.className).toContain('overflow-y-hidden');
+    expect(innerScroller.className).toContain('touch-pan-x');
+    topBar.querySelectorAll('button').forEach((btn) => {
+      expect(btn.className).not.toContain('-my-1');
+    });
+
+    // Undo/Redo sit in the fullscreen header, outside floating-top-toolbar
+    const undoBtn = document.body.querySelector('button[aria-label="Undo"]') as HTMLButtonElement;
+    const redoBtn = document.body.querySelector('button[aria-label="Redo"]') as HTMLButtonElement;
+    expect(undoBtn).not.toBeNull();
+    expect(redoBtn).not.toBeNull();
+    expect(topBar.contains(undoBtn)).toBe(false);
+    expect(topBar.contains(redoBtn)).toBe(false);
+
+    // Selecting Fill Bucket must highlight ONLY Bucket (not Brush or Color Tools)
+    const bucketBtn = document.body.querySelector('[data-testid="toolbar-bucket-btn"]') as HTMLButtonElement;
+    const brushBtn = topBar.querySelector('button[aria-label="Brush settings"]') as HTMLButtonElement;
+    const colorToolsBtn = topBar.querySelector('button[aria-label="Color Tools"]') as HTMLButtonElement;
+    act(() => {
+      bucketBtn.click();
+    });
+    expect(bucketBtn.getAttribute('aria-pressed')).toBe('true');
+    expect(brushBtn.getAttribute('aria-pressed')).toBe('false');
+    expect(colorToolsBtn.getAttribute('aria-pressed')).toBe('false');
+
+    // Opening Bucket options shows the unified Color & Fill Bucket panel
+    const bucketOptsBtn = document.body.querySelector('[data-testid="toolbar-bucket-options-btn"]') as HTMLButtonElement;
+    act(() => {
+      bucketOptsBtn.click();
+    });
+    expect(document.body.textContent).toContain('Color & Fill Bucket');
+    expect(document.body.querySelector('button[aria-label="Color #e03131"]')).not.toBeNull();
+
+    // Pan tool remains accessible via More menu
+    const moreBtn = document.body.querySelector('button[aria-label="Jeevan Draw options"]') as HTMLButtonElement;
+    act(() => {
+      moreBtn.click();
+    });
+    expect(document.body.textContent).toContain('Pan Canvas (H / Space)');
+  });
+
+  it('aligns chevron and dotted freedraw tape patterns along the stroke tangent using offscreen canvas rotation', () => {
+    const offCtx = {
+      save: vi.fn(),
+      restore: vi.fn(),
+      translate: vi.fn(),
+      rotate: vi.fn(),
+      beginPath: vi.fn(),
+      moveTo: vi.fn(),
+      lineTo: vi.fn(),
+      arc: vi.fn(),
+      rect: vi.fn(),
+      stroke: vi.fn(),
+      fill: vi.fn(),
+      fillRect: vi.fn(),
+      closePath: vi.fn(),
+      globalAlpha: 1,
+      lineWidth: 1,
+      lineCap: 'round',
+      lineJoin: 'round',
+      strokeStyle: '',
+      fillStyle: '',
+      globalCompositeOperation: 'source-over',
+    };
+    const origCreateElement = document.createElement.bind(document);
+    vi.spyOn(document, 'createElement').mockImplementation((tag: string, options?: ElementCreationOptions) => {
+      const el = origCreateElement(tag, options);
+      if (tag.toLowerCase() === 'canvas') {
+        vi.spyOn(el as HTMLCanvasElement, 'getContext').mockReturnValue(offCtx as unknown as CanvasRenderingContext2D);
+      }
+      return el;
+    });
+
+    const mainCtx = {
+      save: vi.fn(),
+      restore: vi.fn(),
+      drawImage: vi.fn(),
+      beginPath: vi.fn(),
+      moveTo: vi.fn(),
+      lineTo: vi.fn(),
+      quadraticCurveTo: vi.fn(),
+      stroke: vi.fn(),
+      fill: vi.fn(),
+      setLineDash: vi.fn(),
+      globalAlpha: 1,
+      lineWidth: 1,
+      lineCap: 'round',
+      lineJoin: 'round',
+      strokeStyle: '',
+      fillStyle: '',
+      globalCompositeOperation: 'source-over',
+    } as unknown as CanvasRenderingContext2D;
+
+    const baseTape: ExcaliElement = {
+      id: 't_spine',
+      type: 'freedraw',
+      x: 0,
+      y: 0,
+      width: 100,
+      height: 100,
+      strokeColor: '#3b82f6',
+      backgroundColor: 'transparent',
+      fillStyle: 'solid',
+      strokeWidth: 8,
+      strokeStyle: 'solid',
+      roughness: 0,
+      opacity: 100,
+      seed: 1,
+      brushKind: 'tape',
+      tapePattern: 'chevron',
+      tapeDrawMode: 'line',
+      points: [
+        { x: 0, y: 0 },
+        { x: 40, y: 40 },
+        { x: 80, y: 90 },
+      ],
+    };
+
+    drawFreedrawBrush(mainCtx, baseTape, false);
+    expect(offCtx.rotate).toHaveBeenCalled();
+    expect(mainCtx.drawImage).toHaveBeenCalled();
+
+    offCtx.arc.mockClear();
+    drawFreedrawBrush(mainCtx, { ...baseTape, tapePattern: 'dotted' }, false);
+    expect(offCtx.arc).toHaveBeenCalled();
+  });
 });
 

@@ -928,10 +928,10 @@ export function drawFreedrawBrush(
         tctx.fillRect(0, 0, 8, 8);
         tctx.fillRect(8, 8, 8, 8);
       } else if (pattern === 'dotted') {
-        tctx.fillStyle = 'rgba(255, 255, 255, 0.82)';
+        tctx.fillStyle = 'rgba(255, 255, 255, 0.9)';
         tctx.beginPath();
-        tctx.arc(4, 4, 2.1, 0, Math.PI * 2);
-        tctx.arc(12, 12, 2.1, 0, Math.PI * 2);
+        tctx.arc(4, 4, 2.7, 0, Math.PI * 2);
+        tctx.arc(12, 12, 2.7, 0, Math.PI * 2);
         tctx.fill();
       } else if (pattern === 'grid') {
         tctx.strokeStyle = 'rgba(255, 255, 255, 0.68)';
@@ -943,7 +943,7 @@ export function drawFreedrawBrush(
         tctx.lineTo(sizeX, 0.6);
         tctx.stroke();
       } else if (pattern === 'chevron') {
-        tctx.strokeStyle = 'rgba(255, 255, 255, 0.82)';
+        tctx.strokeStyle = 'rgba(255, 255, 255, 0.88)';
         tctx.lineWidth = 2.6;
         tctx.lineJoin = 'round';
         tctx.lineCap = 'round';
@@ -990,6 +990,191 @@ export function drawFreedrawBrush(
       }
       tapePatternCache.set(cacheKey, patObj);
       return patObj;
+    };
+
+    const drawSpineAlignedPatternStroke = (): boolean => {
+      if (pattern === 'solid' || pattern === 'ribbon' || typeof document === 'undefined' || pts.length < 2) {
+        return false;
+      }
+      let minX = Infinity;
+      let minY = Infinity;
+      let maxX = -Infinity;
+      let maxY = -Infinity;
+      for (const p of pts) {
+        if (p.x < minX) minX = p.x;
+        if (p.y < minY) minY = p.y;
+        if (p.x > maxX) maxX = p.x;
+        if (p.y > maxY) maxY = p.y;
+      }
+      const pad = w + 8;
+      const offW = Math.max(8, Math.ceil(maxX - minX + pad * 2));
+      const offH = Math.max(8, Math.ceil(maxY - minY + pad * 2));
+      if (offW > 4096 || offH > 4096) return false;
+      const off = document.createElement('canvas');
+      off.width = offW;
+      off.height = offH;
+      const octx = off.getContext('2d');
+      if (!octx || typeof octx.translate !== 'function' || typeof octx.rotate !== 'function') {
+        return false;
+      }
+      const ox = pad - minX;
+      const oy = pad - minY;
+      // Flatten path into dense polyline segments matching quadratic smoothing
+      const poly: Array<{ x: number; y: number }> = [{ x: pts[0].x + ox, y: pts[0].y + oy }];
+      if (pts.length === 2) {
+        poly.push({ x: pts[1].x + ox, y: pts[1].y + oy });
+      } else {
+        for (let i = 1; i < pts.length - 1; i++) {
+          const p0 = poly[poly.length - 1];
+          const cx = pts[i].x + ox;
+          const cy = pts[i].y + oy;
+          const mx = (pts[i].x + pts[i + 1].x) / 2 + ox;
+          const my = (pts[i].y + pts[i + 1].y) / 2 + oy;
+          const segLen = Math.hypot(cx - p0.x, cy - p0.y) + Math.hypot(mx - cx, my - cy);
+          const steps = Math.max(2, Math.min(8, Math.ceil(segLen / 6)));
+          for (let s = 1; s <= steps; s++) {
+            const t = s / steps;
+            const mt = 1 - t;
+            poly.push({
+              x: mt * mt * p0.x + 2 * mt * t * cx + t * t * mx,
+              y: mt * mt * p0.y + 2 * mt * t * cy + t * t * my,
+            });
+          }
+        }
+        const last = pts[pts.length - 1];
+        poly.push({ x: last.x + ox, y: last.y + oy });
+      }
+
+      const traceLocal = () => {
+        octx.beginPath();
+        octx.moveTo(poly[0].x, poly[0].y);
+        for (let i = 1; i < poly.length; i++) {
+          octx.lineTo(poly[i].x, poly[i].y);
+        }
+      };
+
+      // Base ribbon shape
+      octx.lineCap = endStyle === 'torn' ? 'butt' : 'round';
+      octx.lineJoin = 'round';
+      octx.strokeStyle = tapeHex;
+      octx.lineWidth = w;
+      traceLocal();
+      octx.stroke();
+
+      // Clip pattern strictly inside the rounded ribbon silhouette
+      octx.globalCompositeOperation = 'source-atop';
+      const step =
+        pattern === 'floral'
+          ? Math.max(14, w * 1.15)
+          : pattern === 'sheer'
+            ? Math.max(14, w * 1.1)
+            : pattern === 'dotted'
+              ? Math.max(7.5, w * 0.72)
+              : pattern === 'checkered'
+                ? Math.max(5.5, w * 0.5)
+                : Math.max(6.5, w * 0.62);
+
+      let carry = step * 0.45;
+      let stampIdx = 0;
+      const stampAt = (sx: number, sy: number, ang: number) => {
+        octx.save();
+        octx.translate(sx, sy);
+        octx.rotate(ang);
+        if (pattern === 'chevron') {
+          const halfSpan = w * 0.42;
+          const depth = Math.max(3, w * 0.28);
+          octx.strokeStyle = 'rgba(255, 255, 255, 0.88)';
+          octx.lineWidth = Math.max(1.5, w * 0.17);
+          octx.lineCap = 'round';
+          octx.lineJoin = 'round';
+          octx.beginPath();
+          octx.moveTo(-depth, -halfSpan);
+          octx.lineTo(depth * 0.5, 0);
+          octx.lineTo(-depth, halfSpan);
+          octx.stroke();
+        } else if (pattern === 'dotted') {
+          const dotR = Math.max(1.6, w * 0.17);
+          const offY = w >= 12 ? (stampIdx % 2 === 0 ? -w * 0.2 : w * 0.2) : 0;
+          octx.fillStyle = 'rgba(255, 255, 255, 0.9)';
+          octx.beginPath();
+          octx.arc(0, offY, dotR, 0, Math.PI * 2);
+          octx.fill();
+        } else if (pattern === 'striped') {
+          octx.strokeStyle = 'rgba(255, 255, 255, 0.72)';
+          octx.lineWidth = Math.max(1.6, w * 0.24);
+          octx.beginPath();
+          octx.moveTo(-w * 0.35, -w * 0.62);
+          octx.lineTo(w * 0.35, w * 0.62);
+          octx.stroke();
+        } else if (pattern === 'checkered') {
+          const cell = step;
+          octx.fillStyle = 'rgba(255, 255, 255, 0.9)';
+          if (stampIdx % 2 === 0) {
+            octx.fillRect(-cell / 2, -w * 0.55, cell, w * 0.55);
+          } else {
+            octx.fillRect(-cell / 2, 0, cell, w * 0.55);
+          }
+        } else if (pattern === 'grid') {
+          octx.strokeStyle = 'rgba(255, 255, 255, 0.72)';
+          octx.lineWidth = Math.max(1, w * 0.08);
+          octx.beginPath();
+          octx.moveTo(0, -w * 0.6);
+          octx.lineTo(0, w * 0.6);
+          octx.stroke();
+        } else if (pattern === 'floral') {
+          const petalDist = Math.max(2.2, w * 0.17);
+          const petalR = Math.max(1.4, w * 0.12);
+          octx.fillStyle = 'rgba(255, 255, 255, 0.9)';
+          for (let p = 0; p < 5; p++) {
+            const pa = (p * Math.PI * 2) / 5;
+            octx.beginPath();
+            octx.arc(Math.cos(pa) * petalDist, Math.sin(pa) * petalDist, petalR, 0, Math.PI * 2);
+            octx.fill();
+          }
+          octx.fillStyle = '#fef08a';
+          octx.beginPath();
+          octx.arc(0, 0, Math.max(1.2, w * 0.1), 0, Math.PI * 2);
+          octx.fill();
+        } else if (pattern === 'sheer') {
+          octx.strokeStyle = 'rgba(255, 255, 255, 0.34)';
+          octx.lineWidth = Math.max(2.8, w * 0.28);
+          octx.beginPath();
+          octx.moveTo(-w * 0.3, -w * 0.65);
+          octx.lineTo(w * 0.3, w * 0.65);
+          octx.stroke();
+        }
+        octx.restore();
+        stampIdx++;
+      };
+
+      if (pattern === 'grid') {
+        octx.strokeStyle = 'rgba(255, 255, 255, 0.72)';
+        octx.lineWidth = Math.max(1, w * 0.08);
+        traceLocal();
+        octx.stroke();
+      }
+
+      for (let i = 1; i < poly.length; i++) {
+        const a = poly[i - 1];
+        const b = poly[i];
+        const dx = b.x - a.x;
+        const dy = b.y - a.y;
+        const segLen = Math.hypot(dx, dy);
+        if (segLen < 0.01) continue;
+        const ang = Math.atan2(dy, dx);
+        let d = carry;
+        while (d <= segLen) {
+          const ratio = d / segLen;
+          stampAt(a.x + dx * ratio, a.y + dy * ratio, ang);
+          d += step;
+        }
+        carry = d - segLen;
+      }
+
+      octx.globalCompositeOperation = 'source-over';
+      ctx.globalAlpha = tapeAlpha;
+      ctx.drawImage(off, el.x + minX - pad, el.y + minY - pad);
+      return true;
     };
 
     const drawHollowRibbonStroke = () => {
@@ -1089,6 +1274,12 @@ export function drawFreedrawBrush(
 
     if (pattern === 'ribbon') {
       drawHollowRibbonStroke();
+      ctx.restore();
+      return;
+    }
+
+    if (drawSpineAlignedPatternStroke()) {
+      drawTornEnds();
       ctx.restore();
       return;
     }

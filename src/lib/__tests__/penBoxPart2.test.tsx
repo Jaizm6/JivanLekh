@@ -405,13 +405,13 @@ describe('INK-2 — Pen box, brushes and toolbar', () => {
     expect(topBar).not.toBeNull();
     expect(topBar.getAttribute('data-no-drawer-swipe')).toBe('true');
 
-    // Exactly ONE Undo and ONE Redo button (no duplicate header Undo/Redo)
+    // Exactly ONE Undo and ONE Redo button (moved to fullscreen header, removed from floating pill)
     const undoBtns = document.body.querySelectorAll('button[aria-label="Undo"]');
     const redoBtns = document.body.querySelectorAll('button[aria-label="Redo"]');
     expect(undoBtns).toHaveLength(1);
     expect(redoBtns).toHaveLength(1);
-    expect(topBar.contains(undoBtns[0])).toBe(true);
-    expect(topBar.contains(redoBtns[0])).toBe(true);
+    expect(topBar.contains(undoBtns[0])).toBe(false);
+    expect(topBar.contains(redoBtns[0])).toBe(false);
 
     // Every floating top toolbar button meets >= 44px touch height and >= 44px width on sm+
     const topBtns = topBar.querySelectorAll('button');

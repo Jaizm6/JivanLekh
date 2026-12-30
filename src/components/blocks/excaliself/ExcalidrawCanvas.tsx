@@ -30,6 +30,7 @@ import {
   Eye,
   EyeOff,
   FileText,
+  Fingerprint,
   FlipHorizontal2,
   FlipVertical2,
   FolderOpen,
@@ -373,8 +374,6 @@ const BRUSH_TOOLS = new Set<ExcaliTool>([
 
 const PAINT_TOOLS = new Set<ExcaliTool>([
   ...BRUSH_TOOLS,
-  'bucket',
-  'eyedropper',
   'laser',
 ]);
 
@@ -8441,33 +8440,55 @@ export function ExcalidrawCanvas({
             ) : (
               <>
                 {!effectiveReadOnly && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const order: ExcaliInputMode[] = ['auto', 'stylus', 'touch'];
-                      const next = order[(order.indexOf(inputMode) + 1) % order.length];
-                      commitScene({ inputMode: next }, false);
-                      showToast(
-                        next === 'stylus'
-                          ? 'Pen only (finger pans)'
-                          : next === 'touch'
-                            ? 'Finger drawing on'
-                            : 'Auto input (palm rejection)'
-                      );
-                    }}
-                    title={`Input mode: ${inputMode === 'stylus' ? 'Pen Only' : inputMode === 'touch' ? 'Finger' : 'Auto'} (tap to switch)`}
-                    aria-label={`Input mode: ${inputMode}`}
-                    className={`h-8 w-8 sm:w-auto sm:px-2 rounded-lg border text-[10.5px] font-semibold inline-flex items-center justify-center gap-1 shrink-0 whitespace-nowrap transition-colors ${
-                      inputMode === 'stylus'
-                        ? 'border-indigo-500 bg-indigo-50 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-300'
-                        : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
-                    }`}
-                  >
-                    <Hand className="w-3.5 h-3.5 shrink-0" />
-                    <span className="hidden sm:inline">
-                      {inputMode === 'stylus' ? 'Pen' : inputMode === 'touch' ? 'Touch' : 'Auto'}
-                    </span>
-                  </button>
+                  <>
+                    <button
+                      type="button"
+                      disabled={past.length === 0}
+                      onClick={handleUndo}
+                      title="Undo (Ctrl+Z)"
+                      aria-label="Undo"
+                      className="w-8 h-8 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-35 inline-flex items-center justify-center shrink-0 transition-colors"
+                    >
+                      <Undo2 className="w-3.5 h-3.5 shrink-0" />
+                    </button>
+                    <button
+                      type="button"
+                      disabled={future.length === 0}
+                      onClick={handleRedo}
+                      title="Redo (Ctrl+Y)"
+                      aria-label="Redo"
+                      className="w-8 h-8 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-35 inline-flex items-center justify-center shrink-0 transition-colors"
+                    >
+                      <Redo2 className="w-3.5 h-3.5 shrink-0" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const order: ExcaliInputMode[] = ['auto', 'stylus', 'touch'];
+                        const next = order[(order.indexOf(inputMode) + 1) % order.length];
+                        commitScene({ inputMode: next }, false);
+                        showToast(
+                          next === 'stylus'
+                            ? 'Pen only (finger pans)'
+                            : next === 'touch'
+                              ? 'Finger drawing on'
+                              : 'Auto input (palm rejection)'
+                        );
+                      }}
+                      title={`Input mode: ${inputMode === 'stylus' ? 'Pen Only' : inputMode === 'touch' ? 'Finger' : 'Auto'} (tap to switch)`}
+                      aria-label={`Input mode: ${inputMode}`}
+                      className={`h-8 w-8 sm:w-auto sm:px-2 rounded-lg border text-[10.5px] font-semibold inline-flex items-center justify-center gap-1 shrink-0 whitespace-nowrap transition-colors ${
+                        inputMode === 'stylus'
+                          ? 'border-indigo-500 bg-indigo-50 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-300'
+                          : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                      }`}
+                    >
+                      <Fingerprint className="w-3.5 h-3.5 shrink-0" />
+                      <span className="hidden sm:inline">
+                        {inputMode === 'stylus' ? 'Pen' : inputMode === 'touch' ? 'Touch' : 'Auto'}
+                      </span>
+                    </button>
+                  </>
                 )}
                 <button
                   type="button"
@@ -8595,6 +8616,25 @@ export function ExcalidrawCanvas({
                         </span>
                         <span className="text-[10px] font-bold uppercase text-violet-600 dark:text-violet-400">
                           {symmetryMode}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPenBoxPopoverOpen(false);
+                          setTool(tool === 'hand' ? 'select' : 'hand');
+                          setOpenMenu(null);
+                        }}
+                        aria-label="Pan tool"
+                        aria-pressed={tool === 'hand'}
+                        className="w-full px-2.5 py-2 rounded-lg text-left hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 flex items-center justify-between"
+                      >
+                        <span className="inline-flex items-center gap-2">
+                          <Hand className="w-3.5 h-3.5 text-indigo-500" />
+                          <span>Pan Canvas (H / Space)</span>
+                        </span>
+                        <span className="text-[10px] font-bold text-indigo-600 dark:text-indigo-400">
+                          {tool === 'hand' ? 'ON' : 'OFF'}
                         </span>
                       </button>
                       <button
@@ -9277,36 +9317,9 @@ export function ExcalidrawCanvas({
               }}
               className={`${
                 isActivelyDrawing ? 'pointer-events-none' : 'pointer-events-auto'
-              } relative px-1.5 py-0 h-9 sm:h-10 rounded-full border shadow-lg flex items-center gap-0 w-fit max-w-[calc(100%-0.5rem)]`}
+              } relative px-1 py-0 h-[44px] rounded-full border shadow-lg flex items-center gap-0 w-fit max-w-[calc(100%-0.5rem)] overflow-hidden`}
             >
-              <div className="flex items-center gap-0 overflow-x-auto no-scrollbar min-w-0 flex-1 h-full">
-              {/* Undo / Redo (single home — removed duplicate from outer header) */}
-              <button
-                type="button"
-                disabled={past.length === 0}
-                onClick={handleUndo}
-                title="Undo (Ctrl+Z)"
-                aria-label="Undo"
-                className="w-[30px] sm:w-[34px] min-h-[44px] -my-1 rounded-full hover:bg-slate-500/10 disabled:opacity-35 flex items-center justify-center shrink-0 transition-colors"
-              >
-                <Undo2 className="w-[15px] h-[15px]" />
-              </button>
-              <button
-                type="button"
-                disabled={future.length === 0}
-                onClick={handleRedo}
-                title="Redo (Ctrl+Y)"
-                aria-label="Redo"
-                className="w-[30px] sm:w-[34px] min-h-[44px] -my-1 rounded-full hover:bg-slate-500/10 disabled:opacity-35 flex items-center justify-center shrink-0 transition-colors"
-              >
-                <Redo2 className="w-[15px] h-[15px]" />
-              </button>
-
-              <span
-                className="w-px h-4 mx-0.5 shrink-0"
-                style={{ backgroundColor: 'var(--jl-border, #cbd5e1)' }}
-              />
-
+              <div className="flex items-center gap-0 overflow-x-auto overflow-y-hidden overscroll-x-contain touch-pan-x no-scrollbar min-w-0 flex-1 h-full px-0.5">
               {/* Brush / Pen Box Toggle: tap selects/unselects; hold, right-click, or arrow opens settings */}
               <div className="inline-flex items-center shrink-0 rounded-full">
                 <button
@@ -9356,7 +9369,7 @@ export function ExcalidrawCanvas({
                   title="Brush (tap to toggle · hold/right-click/arrow for settings)"
                   aria-label="Brush settings"
                   aria-pressed={paintMenuActive}
-                  className={`w-[28px] sm:w-[32px] min-h-[44px] -my-1 rounded-l-full flex items-center justify-center shrink-0 transition-colors ${
+                  className={`w-[30px] sm:w-[34px] h-[44px] min-h-[44px] rounded-l-full flex items-center justify-center shrink-0 transition-colors ${
                     penBoxPopoverOpen || paintMenuActive
                       ? 'bg-indigo-600 text-white'
                       : 'hover:bg-slate-500/10'
@@ -9376,7 +9389,7 @@ export function ExcalidrawCanvas({
                       setPenBoxPopoverOpen((v) => !v);
                     }
                   }}
-                  className={`w-2.5 min-h-[44px] -my-1 rounded-r-full flex items-center justify-center shrink-0 transition-colors ${
+                  className={`w-3 h-[44px] min-h-[44px] rounded-r-full flex items-center justify-center shrink-0 transition-colors ${
                     penBoxPopoverOpen || paintMenuActive
                       ? 'bg-indigo-700 text-white'
                       : 'hover:bg-slate-500/10 opacity-70'
@@ -9416,7 +9429,7 @@ export function ExcalidrawCanvas({
                   title="Text box (T) — tap to toggle"
                   aria-label="Text tool"
                   aria-pressed={tool === 'text'}
-                  className={`w-[28px] sm:w-[32px] min-h-[44px] -my-1 rounded-l-full flex items-center justify-center shrink-0 transition-colors ${
+                  className={`w-[30px] sm:w-[34px] h-[44px] min-h-[44px] rounded-l-full flex items-center justify-center shrink-0 transition-colors ${
                     tool === 'text' ? 'bg-indigo-600 text-white' : 'hover:bg-slate-500/10'
                   }`}
                 >
@@ -9431,7 +9444,7 @@ export function ExcalidrawCanvas({
                     setTool('text');
                     setOpenMenu((cur) => (cur === 'style' ? null : 'style'));
                   }}
-                  className={`w-2.5 min-h-[44px] -my-1 rounded-r-full flex items-center justify-center shrink-0 transition-colors ${
+                  className={`w-3 h-[44px] min-h-[44px] rounded-r-full flex items-center justify-center shrink-0 transition-colors ${
                     tool === 'text' ? 'bg-indigo-700 text-white' : 'hover:bg-slate-500/10 opacity-70'
                   }`}
                 >
@@ -9449,7 +9462,7 @@ export function ExcalidrawCanvas({
                 }}
                 title="Insert image"
                 aria-label="Insert image"
-                className="w-[30px] sm:w-[34px] min-h-[44px] -my-1 rounded-full hover:bg-slate-500/10 flex items-center justify-center shrink-0 transition-colors"
+                className="w-[30px] sm:w-[34px] h-[44px] min-h-[44px] rounded-full hover:bg-slate-500/10 flex items-center justify-center shrink-0 transition-colors"
               >
                 <ImageIcon className="w-[15px] h-[15px]" />
               </button>
@@ -9487,7 +9500,7 @@ export function ExcalidrawCanvas({
                   title="Shapes & Curves (tap to toggle · hold/right-click/arrow for panel)"
                   aria-label="Shapes and curves"
                   aria-pressed={shapeMenuActive}
-                  className={`w-[28px] sm:w-[32px] min-h-[44px] -my-1 rounded-l-full flex items-center justify-center shrink-0 transition-colors ${
+                  className={`w-[30px] sm:w-[34px] h-[44px] min-h-[44px] rounded-l-full flex items-center justify-center shrink-0 transition-colors ${
                     shapeMenuActive ? 'bg-indigo-600 text-white' : 'hover:bg-slate-500/10'
                   }`}
                 >
@@ -9505,7 +9518,7 @@ export function ExcalidrawCanvas({
                     setPenBoxPopoverOpen(false);
                     setOpenMenu(openMenu === 'shapes' ? null : 'shapes');
                   }}
-                  className={`w-2.5 min-h-[44px] -my-1 rounded-r-full flex items-center justify-center shrink-0 transition-colors ${
+                  className={`w-3 h-[44px] min-h-[44px] rounded-r-full flex items-center justify-center shrink-0 transition-colors ${
                     shapeMenuActive ? 'bg-indigo-700 text-white' : 'hover:bg-slate-500/10 opacity-70'
                   }`}
                 >
@@ -9528,7 +9541,7 @@ export function ExcalidrawCanvas({
                 title="Insert Sticky, Card, Mind Map, Chart or Diagram"
                 aria-label="Insert items"
                 aria-pressed={insertMenuActive}
-                className={`w-[30px] sm:w-[34px] min-h-[44px] -my-1 rounded-full flex items-center justify-center shrink-0 transition-colors ${
+                className={`w-[30px] sm:w-[34px] h-[44px] min-h-[44px] rounded-full flex items-center justify-center shrink-0 transition-colors ${
                   insertMenuActive ? 'bg-emerald-600 text-white' : 'hover:bg-slate-500/10'
                 }`}
               >
@@ -9550,39 +9563,21 @@ export function ExcalidrawCanvas({
                 title={`Layers (Active: ${resolvedLayers.find((l) => l.id === activeLayer)?.name || 'Layer'})`}
                 aria-label="Layers"
                 aria-pressed={layersMenuActive}
-                className={`w-[30px] sm:w-[34px] min-h-[44px] -my-1 rounded-full flex items-center justify-center shrink-0 transition-colors ${
+                className={`w-[30px] sm:w-[34px] h-[44px] min-h-[44px] rounded-full flex items-center justify-center shrink-0 transition-colors ${
                   layersMenuActive ? 'bg-sky-600 text-white' : 'hover:bg-slate-500/10'
                 }`}
               >
                 <Layers className="w-[15px] h-[15px]" />
               </button>
 
-              {/* Pan / Hand: tap selects/unselects */}
-              <button
-                type="button"
-                onClick={() => {
-                  setPenBoxPopoverOpen(false);
-                  setOpenMenu(null);
-                  setTool(tool === 'hand' ? 'select' : 'hand');
-                }}
-                title="Pan Canvas (H / Space) — tap to toggle"
-                aria-label="Pan tool"
-                aria-pressed={tool === 'hand'}
-                className={`w-[30px] sm:w-[34px] min-h-[44px] -my-1 rounded-full flex items-center justify-center shrink-0 transition-colors ${
-                  tool === 'hand' ? 'bg-indigo-600 text-white' : 'hover:bg-slate-500/10'
-                }`}
-              >
-                <Hand className="w-[15px] h-[15px]" />
-              </button>
-
-              {/* Fill with colour (Bucket): tap selects/unselects; hold, right-click, or arrow opens colour settings */}
-              <div className="inline-flex items-center shrink-0 rounded-full">
+              {/* Unified Fill Bucket & Color Tools group */}
+              <div className="inline-flex items-center shrink-0 rounded-full bg-slate-500/[0.06] dark:bg-white/[0.06] h-[44px]">
                 <button
                   type="button"
                   data-testid="toolbar-bucket-btn"
                   onPointerDown={() =>
                     startTopToolbarHold(() => {
-                      setOpenMenu(null);
+                      setPenBoxPopoverOpen(false);
                       applyPenToolSettings('bucket', penBoxPrefs.perTool.bucket);
                       setPenBoxPrefs((prev) => {
                         if (prev.activeToolId === 'bucket') return prev;
@@ -9590,11 +9585,8 @@ export function ExcalidrawCanvas({
                         saveInkBoxPreferences(next);
                         return next;
                       });
-                      if (penBoxPrefs.collapsedCorner) {
-                        setOpenMenu('color');
-                      } else {
-                        setPenBoxPopoverOpen(true);
-                      }
+                      setActiveColorTarget('fill');
+                      setOpenMenu('color');
                     })
                   }
                   onPointerUp={cancelTopToolbarHold}
@@ -9602,7 +9594,7 @@ export function ExcalidrawCanvas({
                   onPointerLeave={cancelTopToolbarHold}
                   onContextMenu={(e) => {
                     e.preventDefault();
-                    setOpenMenu(null);
+                    setPenBoxPopoverOpen(false);
                     applyPenToolSettings('bucket', penBoxPrefs.perTool.bucket);
                     setPenBoxPrefs((prev) => {
                       if (prev.activeToolId === 'bucket') return prev;
@@ -9610,17 +9602,14 @@ export function ExcalidrawCanvas({
                       saveInkBoxPreferences(next);
                       return next;
                     });
-                    if (penBoxPrefs.collapsedCorner) {
-                      setOpenMenu('color');
-                    } else {
-                      setPenBoxPopoverOpen(true);
-                    }
+                    setActiveColorTarget('fill');
+                    setOpenMenu('color');
                   }}
                   onClick={() => {
                     if (consumeTopToolbarHold()) return;
                     setOpenMenu(null);
+                    setPenBoxPopoverOpen(false);
                     if (tool === 'bucket') {
-                      setPenBoxPopoverOpen(false);
                       setTool('select');
                     } else {
                       applyPenToolSettings('bucket', penBoxPrefs.perTool.bucket);
@@ -9632,10 +9621,10 @@ export function ExcalidrawCanvas({
                       });
                     }
                   }}
-                  title="Fill with colour (Bucket) — tap to toggle · hold/right-click/arrow for colour"
+                  title="Fill with colour (Bucket) — tap to toggle · hold/right-click/arrow for colour panel"
                   aria-label="Fill bucket tool"
                   aria-pressed={tool === 'bucket'}
-                  className={`w-[28px] sm:w-[32px] min-h-[44px] -my-1 rounded-l-full flex items-center justify-center shrink-0 transition-colors ${
+                  className={`w-[30px] sm:w-[34px] h-[44px] min-h-[44px] rounded-l-full flex items-center justify-center shrink-0 transition-colors ${
                     tool === 'bucket' ? 'bg-indigo-600 text-white' : 'hover:bg-slate-500/10'
                   }`}
                 >
@@ -9645,9 +9634,9 @@ export function ExcalidrawCanvas({
                   type="button"
                   data-testid="toolbar-bucket-options-btn"
                   aria-label="Fill bucket options"
-                  title="Fill colour settings"
+                  title="Fill & Color Tools"
                   onClick={() => {
-                    setOpenMenu(null);
+                    setPenBoxPopoverOpen(false);
                     applyPenToolSettings('bucket', penBoxPrefs.perTool.bucket);
                     setPenBoxPrefs((prev) => {
                       if (prev.activeToolId === 'bucket') return prev;
@@ -9655,13 +9644,10 @@ export function ExcalidrawCanvas({
                       saveInkBoxPreferences(next);
                       return next;
                     });
-                    if (penBoxPrefs.collapsedCorner) {
-                      setOpenMenu((cur) => (cur === 'color' ? null : 'color'));
-                    } else {
-                      setPenBoxPopoverOpen((v) => !v);
-                    }
+                    setActiveColorTarget('fill');
+                    setOpenMenu((cur) => (cur === 'color' ? null : 'color'));
                   }}
-                  className={`w-2.5 min-h-[44px] -my-1 rounded-r-full flex items-center justify-center shrink-0 transition-colors ${
+                  className={`w-3 h-[44px] min-h-[44px] flex items-center justify-center shrink-0 transition-colors ${
                     tool === 'bucket'
                       ? 'bg-indigo-700 text-white'
                       : 'hover:bg-slate-500/10 opacity-70'
@@ -9669,35 +9655,33 @@ export function ExcalidrawCanvas({
                 >
                   <ChevronDown className="w-2 h-2" />
                 </button>
+                <button
+                  type="button"
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    setPenBoxPopoverOpen(false);
+                    setOpenMenu('color');
+                  }}
+                  onClick={() => {
+                    setPenBoxPopoverOpen(false);
+                    setOpenMenu(openMenu === 'color' ? null : 'color');
+                  }}
+                  title="Color Tools: Fill, Eyedropper & Swatches"
+                  aria-label="Color Tools"
+                  aria-pressed={openMenu === 'color' || tool === 'eyedropper'}
+                  className={`w-[30px] sm:w-[34px] h-[44px] min-h-[44px] rounded-r-full flex items-center justify-center shrink-0 transition-colors ${
+                    openMenu === 'color' || tool === 'eyedropper'
+                      ? 'bg-indigo-600 text-white'
+                      : 'hover:bg-slate-500/10'
+                  }`}
+                >
+                  <PhotoshopColorToolIcon
+                    strokeColor={activeStroke}
+                    bgColor={activeBg}
+                    className="w-4 h-4"
+                  />
+                </button>
               </div>
-
-              {/* Color Tools (Eyedropper / Fill / Swatches) */}
-              <button
-                type="button"
-                onContextMenu={(e) => {
-                  e.preventDefault();
-                  setPenBoxPopoverOpen(false);
-                  setOpenMenu('color');
-                }}
-                onClick={() => {
-                  setPenBoxPopoverOpen(false);
-                  setOpenMenu(openMenu === 'color' ? null : 'color');
-                }}
-                title="Color Tools: Fill, Eyedropper & Swatches"
-                aria-label="Color Tools"
-                aria-pressed={openMenu === 'color' || tool === 'bucket' || tool === 'eyedropper'}
-                className={`w-[30px] sm:w-[34px] min-h-[44px] -my-1 rounded-full flex items-center justify-center shrink-0 transition-colors ${
-                  openMenu === 'color' || tool === 'bucket' || tool === 'eyedropper'
-                    ? 'bg-indigo-600 text-white'
-                    : 'hover:bg-slate-500/10'
-                }`}
-              >
-                <PhotoshopColorToolIcon
-                  strokeColor={activeStroke}
-                  bgColor={activeBg}
-                  className="w-4 h-4"
-                />
-              </button>
 
               {/* Ruler & Templates: tap toggles show/hide; hold, right-click, or arrow opens type picker */}
               <div className="inline-flex items-center shrink-0 rounded-full">
@@ -9728,7 +9712,7 @@ export function ExcalidrawCanvas({
                   title="Ruler & Stencils (tap to show/hide · hold/right-click/arrow to pick type)"
                   aria-label="Ruler & Stencils"
                   aria-pressed={rulerMode !== 'off'}
-                  className={`min-w-[44px] min-h-[44px] -my-1 rounded-l-full flex items-center justify-center shrink-0 transition-colors ${
+                  className={`min-w-[44px] h-[44px] min-h-[44px] rounded-l-full flex items-center justify-center shrink-0 transition-colors ${
                     rulerMode !== 'off' || openMenu === 'ruler'
                       ? 'bg-amber-500 text-white'
                       : 'hover:bg-slate-500/10'
@@ -9745,7 +9729,7 @@ export function ExcalidrawCanvas({
                     setPenBoxPopoverOpen(false);
                     setOpenMenu(openMenu === 'ruler' ? null : 'ruler');
                   }}
-                  className={`w-2.5 min-h-[44px] -my-1 rounded-r-full flex items-center justify-center shrink-0 transition-colors ${
+                  className={`w-3 h-[44px] min-h-[44px] rounded-r-full flex items-center justify-center shrink-0 transition-colors ${
                     rulerMode !== 'off' || openMenu === 'ruler'
                       ? 'bg-amber-600 text-white'
                       : 'hover:bg-slate-500/10 opacity-70'
@@ -9812,7 +9796,7 @@ export function ExcalidrawCanvas({
                 }}
                 title="Properties, Paper Templates, Paged Mode & Minimap"
                 aria-label="Inspector & Settings"
-                className={`w-[30px] sm:w-[34px] min-h-[44px] -my-1 rounded-full flex items-center justify-center shrink-0 transition-colors ${
+                className={`w-[30px] sm:w-[34px] h-[44px] min-h-[44px] rounded-full flex items-center justify-center shrink-0 transition-colors ${
                   openMenu === 'style' ? 'bg-slate-800 dark:bg-slate-100 text-white dark:text-slate-900' : 'hover:bg-slate-500/10'
                 }`}
               >
@@ -9835,7 +9819,7 @@ export function ExcalidrawCanvas({
                 }}
                 title="Minimise toolbar"
                 aria-label="Minimise toolbar"
-                className="w-[28px] sm:w-[32px] min-h-[44px] -my-1 rounded-full hover:bg-slate-500/10 flex items-center justify-center shrink-0 transition-colors opacity-75 hover:opacity-100"
+                className="w-[30px] sm:w-[32px] h-[44px] min-h-[44px] rounded-full hover:bg-slate-500/10 flex items-center justify-center shrink-0 transition-colors opacity-75 hover:opacity-100"
               >
                 <ChevronUp className="w-[15px] h-[15px]" />
               </button>
@@ -11899,7 +11883,7 @@ export function ExcalidrawCanvas({
                   className="w-5 h-5"
                 />
                 <span className="text-xs font-bold text-slate-800 dark:text-slate-100">
-                  Photoshop Color Tools
+                  Color &amp; Fill Bucket
                 </span>
               </div>
               <button
@@ -12100,6 +12084,7 @@ export function ExcalidrawCanvas({
                     <button
                       key={hex}
                       type="button"
+                      aria-label={hex === 'transparent' ? 'No Fill (Background)' : `Color ${hex}`}
                       title={hex === 'transparent' ? 'No Fill (Background)' : hex}
                       onClick={() => {
                         if (hex === 'transparent') {
