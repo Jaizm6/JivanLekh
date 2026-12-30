@@ -307,6 +307,7 @@ export interface ParsedImportedNote {
   updatedAt: string;
   deletedAt: string | null;
   sourceId?: string | null;
+  plannedId?: string;
   attachments?: ParsedImportedAttachment[];
 }
 
@@ -651,7 +652,13 @@ function isDangerousProtocolUrl(rawUrl: string): boolean {
   );
 }
 
-/** Strips `<script>`, dangerous tags, `on*=` attributes, and `javascript:`/`vbscript:` URLs from HTML. */
+function isSafeNoteLinkUrl(rawUrl: string): boolean {
+  const cleaned = rawUrl.replace(/[\u0000-\u0020\u007f]+/g, '');
+  if (!cleaned || isDangerousProtocolUrl(cleaned)) return false;
+  return /^(https?:\/\/|mailto:|tel:|note:\/\/|attachment:|#)/i.test(cleaned);
+}
+
+/** Strips `<script>`, dangerous tags, `on*`/`style`/`class`/`data-*`/`js*` attributes, and unsafe URLs from HTML. */
 export function sanitizeImportedHtml(html: string): string {
   if (!html) return '';
   let out = html;
@@ -665,9 +672,13 @@ export function sanitizeImportedHtml(html: string): string {
     /<\/?(script|style|iframe|object|embed|noscript|template|meta|link)\b[^>]*>/gi,
     ''
   );
-  // Strip inline event handler attributes on remaining tags
+  // Strip event handlers, style, class, data-*, and js* attributes on remaining tags
   out = out.replace(
-    /\s+on[a-z0-9_-]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi,
+    /\s+(?:on|data-|js)[a-z0-9_-]*\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi,
+    ''
+  );
+  out = out.replace(
+    /\s+(?:style|class)\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi,
     ''
   );
   // Neutralize dangerous href/src/xlink:href/formaction URLs
@@ -684,21 +695,231 @@ export function sanitizeImportedHtml(html: string): string {
   return out;
 }
 
-/** Strips `<script>`, `on*=` attributes inside raw HTML tags, and `javascript:`/`vbscript:` URLs from Markdown. */
-export function sanitizeImportedMarkdown(markdown: string): string {
-  if (!markdown) return '';
-  let out = markdown;
-  // Remove paired script/style/iframe/object/embed tags (including nested/unclosed script tags)
+const HTML_BLOCK_TAG_NAMES = new Set([
+  'div', 'table', 'thead', 'tbody', 'tfoot', 'tr', 'td', 'th',
+  'ul', 'ol', 'li', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6',
+  'p', 'blockquote', 'pre', 'figure', 'figcaption', 'section',
+  'article', 'header', 'footer', 'details', 'summary', 'dl', 'dt', 'dd',
+  'hr',
+]);
+
+const HTML_INLINE_TAG_NAMES = new Set([
+  'strong', 'b', 'em', 'i', 's', 'del', 'strike', 'mark', 'code',
+  'a', 'img', 'span', 'sub', 'sup', 'u', 'font', 'center', 'small',
+]);
+
+const HTML_VOID_TAGS = new Set(['br', 'hr', 'img', 'input', 'wbr', 'col', 'source']);
+
+/** Protects fenced code blocks and inline code spans from HTML conversion and escape cleanup. */
+function protectCodeSegments(
+  input: string,
+  options?: { protectMath?: boolean }
+): { masked: string; restore: (text: string) => string } {
+  const tokens: string[] = [];
+  const stash = (raw: string): string => {
+    const idx = tokens.length;
+    tokens.push(raw);
+    return `\u0000JLCODE${idx}\u0000`;
+  };
+
+  let masked = input;
+  // 1. Fenced code blocks (``` or ~~~)
+  masked = masked.replace(
+    /(^|\n)([ \t]{0,3})(```|~~~)[^\n]*\n[\s\S]*?(?:\n[ \t]{0,3}\3[^\n]*(?=\n|$)|$)/g,
+    (m, lead: string) => `${lead}${stash(m.slice(lead.length))}`
+  );
+  // 2. Inline code spans (handles multi-backtick spans)
+  masked = masked.replace(/(`+)([^`\n][\s\S]*?)\1/g, (m) => stash(m));
+  // 3. Optional math protection when removing stray escapes
+  if (options?.protectMath) {
+    masked = masked.replace(/\$\$[\s\S]*?\$\$/g, (m) => stash(m));
+    masked = masked.replace(/(?<!\$)\$(?!\s|\$)([^\n$]+?)(?<!\s)\$(?!\$)/g, (m) => stash(m));
+  }
+
+  return {
+    masked,
+    restore: (text: string) => {
+      let out = text;
+      for (let pass = 0; pass < 3 && out.includes('\u0000JLCODE'); pass++) {
+        out = out.replace(/\u0000JLCODE(\d+)\u0000/g, (_m, i: string) => tokens[Number(i)] ?? '');
+      }
+      return out;
+    },
+  };
+}
+
+/** Finds and converts embedded block/inline HTML inside Markdown into clean JivanLekh Markdown. */
+function convertEmbeddedHtmlInMarkdown(segment: string): {
+  text: string;
+  htmlBlocksFixed: number;
+} {
+  if (!segment.includes('<')) return { text: segment, htmlBlocksFixed: 0 };
+
+  let out = '';
+  let pos = 0;
+  let htmlBlocksFixed = 0;
+  const openTagRx = /<([a-zA-Z][a-zA-Z0-9]*)(?=[\s/>])[^>]*>/g;
+
+  const isInsideMarkdownTableLine = (idx: number): boolean => {
+    const lineStart = segment.lastIndexOf('\n', idx - 1) + 1;
+    const lineEnd = segment.indexOf('\n', idx);
+    const line = segment.slice(lineStart, lineEnd >= 0 ? lineEnd : segment.length);
+    return /^\s*\|/.test(line);
+  };
+
+  while (pos < segment.length) {
+    openTagRx.lastIndex = pos;
+    const match = openTagRx.exec(segment);
+    if (!match || match.index === undefined) {
+      out += segment.slice(pos);
+      break;
+    }
+
+    const startIdx = match.index;
+    const tag = match[1].toLowerCase();
+    const isBlock = HTML_BLOCK_TAG_NAMES.has(tag);
+    const isInline = HTML_INLINE_TAG_NAMES.has(tag);
+
+    // Keep bare <br> inside Markdown table rows intact so cell line breaks stay clean
+    if (tag === 'br' && isInsideMarkdownTableLine(startIdx)) {
+      out += segment.slice(pos, startIdx) + '<br>';
+      pos = startIdx + match[0].length;
+      continue;
+    }
+
+    // Keep standalone bare <u>...</u> (strip any attributes on it)
+    if (tag === 'u' && /^<u>$/i.test(match[0])) {
+      out += segment.slice(pos, startIdx) + match[0];
+      pos = startIdx + match[0].length;
+      continue;
+    }
+
+    if (!isBlock && !isInline && tag !== 'br') {
+      out += segment.slice(pos, startIdx + match[0].length);
+      pos = startIdx + match[0].length;
+      continue;
+    }
+
+    // Handle void tags (<img>, <hr>, <br>)
+    if (HTML_VOID_TAGS.has(tag) || /\/>\s*$/.test(match[0])) {
+      out += segment.slice(pos, startIdx);
+      if (tag === 'br') {
+        out += '\n';
+      } else {
+        const converted = htmlToJivanlekhMarkdown(match[0], { skipSanitizePass: true }).markdown;
+        out += isBlock ? `\n\n${converted}\n\n` : converted;
+      }
+      htmlBlocksFixed += 1;
+      pos = startIdx + match[0].length;
+      continue;
+    }
+
+    // Find matching closing tag honoring nesting depth
+    let depth = 1;
+    let scanPos = startIdx + match[0].length;
+    const tagScanRx = new RegExp(`<(\\/)?${tag}(?=[\\s/>])[^>]*>`, 'gi');
+    tagScanRx.lastIndex = scanPos;
+    let endIdx = -1;
+    let innerMatch: RegExpExecArray | null;
+    while ((innerMatch = tagScanRx.exec(segment)) !== null) {
+      const isClosing = Boolean(innerMatch[1]);
+      const isSelfClosing = /\/>\s*$/.test(innerMatch[0]);
+      if (isClosing) {
+        depth -= 1;
+        if (depth === 0) {
+          endIdx = innerMatch.index + innerMatch[0].length;
+          break;
+        }
+      } else if (!isSelfClosing) {
+        depth += 1;
+      }
+    }
+
+    if (endIdx < 0) {
+      // Unclosed tag — emit as-is and advance (attribute sanitizer will clean it)
+      out += segment.slice(pos, startIdx + match[0].length);
+      pos = startIdx + match[0].length;
+      continue;
+    }
+
+    const chunk = segment.slice(startIdx, endIdx);
+    const converted = htmlToJivanlekhMarkdown(chunk, { skipSanitizePass: true }).markdown;
+    const prefix = segment.slice(pos, startIdx);
+    out += prefix;
+    if (isBlock) {
+      const needsLead = prefix.length > 0 && !/\n\n$/.test(out) && !/^\s*$/.test(out);
+      const lead = needsLead ? (out.endsWith('\n') ? '\n' : '\n\n') : '';
+      const afterChar = segment[endIdx];
+      const trail = afterChar && afterChar !== '\n' ? '\n\n' : '';
+      out += `${lead}${converted}${trail}`;
+    } else {
+      out += converted;
+    }
+    htmlBlocksFixed += 1;
+    pos = endIdx;
+  }
+
+  return { text: out, htmlBlocksFixed };
+}
+
+/** Removes stray Markdown backslash escapes (such as `1\.` or `\[x\]`) outside code/math, preserving table `\|`. */
+function unescapeStrayMarkdownEscapes(text: string): {
+  text: string;
+  escapesFixed: number;
+} {
+  if (!text.includes('\\')) return { text, escapesFixed: 0 };
+  let escapesFixed = 0;
+  const lines = text.split('\n');
+  const outLines = lines.map((line) => {
+    const isTableLine = /^\s*\|/.test(line);
+    // Fix `1\.` -> `1.`, `2\)` -> `2)`
+    let next = line.replace(/(?<!\\)(\d+)\\([.)])/g, (_m, num: string, punct: string) => {
+      escapesFixed += 1;
+      return `${num}${punct}`;
+    });
+    // Fix stray escaped punctuation (`\[`, `\]`, `\(`, `\)`, `\-`, `\_`, `\~`, `\#`, `\+`)
+    // Never touch `\|` inside table rows so column delimiters stay intact
+    next = next.replace(
+      isTableLine ? /(?<!\\)\\([[\]()\-_~#+*])/g : /(?<!\\)\\([[\]()\-_~#+*|])/g,
+      (_m, ch: string) => {
+        escapesFixed += 1;
+        return ch;
+      }
+    );
+    return next;
+  });
+  return { text: outLines.join('\n'), escapesFixed };
+}
+
+function sanitizeImportedMarkdownWithStats(markdown: string): {
+  markdown: string;
+  htmlBlocksFixed: number;
+  escapesFixed: number;
+} {
+  if (!markdown) return { markdown: '', htmlBlocksFixed: 0, escapesFixed: 0 };
+  const codeGuard = protectCodeSegments(markdown, { protectMath: true });
+  let out = codeGuard.masked;
+
+  // Remove paired script/style/iframe/object/embed tags outside code
   out = out.replace(
     /<(script|style|iframe|object|embed)\b[^>]*>[\s\S]*?<\/\1\s*>/gi,
     ''
   );
   out = out.replace(/<\/?(script|style|iframe|object|embed)\b[^>]*>/gi, '');
-  // Strip on*= attributes inside HTML tags
+
+  // Convert embedded HTML blocks & inline HTML tags (outside code) to normal Markdown blocks
+  const htmlConv = convertEmbeddedHtmlInMarkdown(out);
+  out = htmlConv.text;
+
+  // Strip on*/style/class/data-*/js* attributes on any remaining HTML tags (e.g., <u>)
   out = out.replace(/<([a-zA-Z][a-zA-Z0-9:-]*)(\s[^>]*?)?>/g, (full, tag: string, attrs?: string) => {
     if (!attrs) return full;
     let cleanedAttrs = attrs.replace(
-      /\s+on[a-z0-9_-]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi,
+      /\s+(?:on|data-|js)[a-z0-9_-]*\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi,
+      ''
+    );
+    cleanedAttrs = cleanedAttrs.replace(
+      /\s+(?:style|class)\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi,
       ''
     );
     cleanedAttrs = cleanedAttrs.replace(
@@ -710,6 +931,7 @@ export function sanitizeImportedMarkdown(markdown: string): string {
     );
     return `<${tag}${cleanedAttrs}>`;
   });
+
   // Neutralize dangerous URLs inside Markdown links/images: [label](javascript:...)
   out = out.replace(
     /(!?\[[^\]]*\]\()\s*([^)]+?)\s*\)/g,
@@ -722,9 +944,23 @@ export function sanitizeImportedMarkdown(markdown: string): string {
       return full;
     }
   );
-  // Neutralize bare javascript:/vbscript: protocol lines
+  // Neutralize bare javascript:/vbscript: protocol lines outside code
   out = out.replace(/\b(javascript|vbscript)\s*:/gi, '');
-  return out;
+
+  // Clean stray Markdown escapes such as `1\.` outside code/math
+  const escConv = unescapeStrayMarkdownEscapes(out);
+  out = escConv.text.replace(/\n{3,}/g, '\n\n');
+
+  return {
+    markdown: codeGuard.restore(out),
+    htmlBlocksFixed: htmlConv.htmlBlocksFixed,
+    escapesFixed: escConv.escapesFixed,
+  };
+}
+
+/** Strips `<script>`, `style`/`class`/`data-*`/`js*`/`on*` attrs, converts embedded HTML blocks to Markdown, removes stray escapes, and leaves code blocks untouched. */
+export function sanitizeImportedMarkdown(markdown: string): string {
+  return sanitizeImportedMarkdownWithStats(markdown).markdown;
 }
 
 function classifyUnsupportedExt(
@@ -1697,24 +1933,29 @@ function countHtmlEmbeddedLosses(html: string): {
 }
 
 /** Converts arbitrary HTML / ENML into sanitized, structured JivanLekh Markdown. */
-export function htmlToJivanlekhMarkdown(html: string): {
+export function htmlToJivanlekhMarkdown(
+  html: string,
+  options?: { skipSanitizePass?: boolean }
+): {
   titleFromDoc: string | null;
   markdown: string;
 } {
   // Normalize XML self-closing ENML <en-todo .../> before text/html parsing
-  const preSanitized = sanitizeImportedHtml(html).replace(
-    /<en-todo\b([^>]*?)\/>/gi,
-    '<en-todo$1></en-todo>'
-  );
+  // Extract highlight info from inline style BEFORE sanitizeImportedHtml strips `style`
+  const preNormalized = html
+    .replace(/<(script|style|iframe|object|embed|noscript|template)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, '')
+    .replace(/<\/?(script|style|iframe|object|embed|noscript|template|meta|link)\b[^>]*>/gi, '')
+    .replace(/<en-todo\b([^>]*?)\/>/gi, '<en-todo$1></en-todo>');
 
   if (typeof DOMParser === 'undefined') {
+    const cleanText = sanitizeImportedHtml(preNormalized).replace(/<[^>]+>/g, '').trim();
     return {
       titleFromDoc: null,
-      markdown: sanitizeImportedMarkdown(preSanitized.replace(/<[^>]+>/g, '').trim()),
+      markdown: options?.skipSanitizePass ? cleanText : sanitizeImportedMarkdown(cleanText),
     };
   }
 
-  const doc = new DOMParser().parseFromString(preSanitized, 'text/html');
+  const doc = new DOMParser().parseFromString(preNormalized, 'text/html');
   const titleFromDoc =
     doc.querySelector('title')?.textContent?.trim() ||
     null;
@@ -1724,11 +1965,26 @@ export function htmlToJivanlekhMarkdown(html: string): {
     .querySelectorAll('script, style, iframe, object, embed, noscript, template, meta, link')
     .forEach((el) => el.remove());
 
-  // Strip event handlers & unsafe URLs on every remaining element
+  // Remember elements with inline background highlight before stripping `style`
+  const highlightedSpans = new WeakSet<Element>();
+  doc.querySelectorAll('span[style]').forEach((el) => {
+    const bg = (el as HTMLElement).style?.backgroundColor;
+    if (bg && bg !== 'transparent') {
+      highlightedSpans.add(el);
+    }
+  });
+
+  // Strip event handlers, style, class, data-*, js*, & unsafe URLs on every remaining element
   doc.querySelectorAll('*').forEach((el) => {
     for (const attr of Array.from(el.attributes)) {
       const attrName = attr.name.toLowerCase();
-      if (attrName.startsWith('on')) {
+      if (
+        attrName.startsWith('on') ||
+        attrName.startsWith('data-') ||
+        attrName.startsWith('js') ||
+        attrName === 'style' ||
+        attrName === 'class'
+      ) {
         el.removeAttribute(attr.name);
         continue;
       }
@@ -1773,7 +2029,7 @@ export function htmlToJivanlekhMarkdown(html: string): {
     if (tag === 'code') return inner.trim() ? `\`${inner.trim()}\`` : '';
     if (tag === 'a') {
       const href = (el.getAttribute('href') || '').trim();
-      if (href && isSafeExternalUrl(href) && !isDangerousProtocolUrl(href)) {
+      if (href && isSafeNoteLinkUrl(href)) {
         return `[${inner.trim() || href}](${href})`;
       }
       return inner;
@@ -1786,18 +2042,14 @@ export function htmlToJivanlekhMarkdown(html: string): {
       }
       return alt ? `[Image: ${alt}]` : '';
     }
-    if (tag === 'span') {
-      const styleBg = el.style?.backgroundColor;
-      const styleColor = el.style?.color;
-      if (styleBg && styleBg !== 'transparent') {
-        return inner.trim() ? `==${inner.trim()}==` : '';
-      }
-      if (styleColor) {
-        const mapped = mapExternalColor(styleColor);
-        if (mapped && inner.trim()) {
-          return `<span data-jl-color="${mapped}">${inner.trim()}</span>`;
-        }
-      }
+    if (tag === 'span' && highlightedSpans.has(el)) {
+      return inner.trim() ? `==${inner.trim()}==` : '';
+    }
+    if (tag === 'p' || tag === 'div') {
+      return inner.trim() ? `${inner.trim()}\n` : '';
+    }
+    if (tag === 'li') {
+      return inner.trim() ? `• ${inner.trim()}\n` : '';
     }
     return inner;
   };
@@ -1934,26 +2186,89 @@ export function htmlToJivanlekhMarkdown(html: string): {
         continue;
       }
 
+      if (tag === 'details') {
+        const summaryEl = Array.from(el.children).find((c) => c.tagName.toLowerCase() === 'summary');
+        const summaryText = summaryEl
+          ? Array.from(summaryEl.childNodes).map(serializeInline).join('').trim()
+          : '';
+        if (summaryText) out.push(`**${summaryText}**`);
+        const restChildren = Array.from(el.children).filter((c) => c !== summaryEl);
+        for (const rc of restChildren) {
+          if (rc.tagName.toLowerCase() === 'p' || rc.tagName.toLowerCase() === 'div') {
+            out.push(...serializeBlocks(rc));
+          } else {
+            const tmp = doc.createElement('div');
+            tmp.appendChild(rc.cloneNode(true));
+            out.push(...serializeBlocks(tmp));
+          }
+        }
+        continue;
+      }
+
       if (tag === 'table') {
-        const rows = Array.from(el.querySelectorAll('tr')).map((tr) =>
-          Array.from(tr.querySelectorAll('th, td')).map((cell) =>
-            Array.from(cell.childNodes)
+        // Collect ONLY direct rows (thead / tbody / tfoot / direct tr) so nested tables never scramble rows
+        const directRows: HTMLElement[] = [];
+        for (const tChild of Array.from(el.children)) {
+          const tTag = tChild.tagName.toLowerCase();
+          if (tTag === 'tr') {
+            directRows.push(tChild as HTMLElement);
+          } else if (tTag === 'thead' || tTag === 'tbody' || tTag === 'tfoot') {
+            for (const sChild of Array.from(tChild.children)) {
+              if (sChild.tagName.toLowerCase() === 'tr') {
+                directRows.push(sChild as HTMLElement);
+              }
+            }
+          }
+        }
+
+        // Expand colspan / rowspan into a rectangular grid so merged cells never shift columns
+        const grid: string[][] = [];
+        let maxCols = 0;
+        directRows.forEach((tr, rIdx) => {
+          if (!grid[rIdx]) grid[rIdx] = [];
+          let cIdx = 0;
+          const cells = Array.from(tr.children).filter((c) =>
+            ['th', 'td'].includes(c.tagName.toLowerCase())
+          ) as HTMLElement[];
+
+          for (const cell of cells) {
+            while (grid[rIdx][cIdx] !== undefined) cIdx += 1;
+            const colspanRaw = parseInt(cell.getAttribute('colspan') || '1', 10);
+            const rowspanRaw = parseInt(cell.getAttribute('rowspan') || '1', 10);
+            const colspan = Number.isFinite(colspanRaw) && colspanRaw > 0 ? Math.min(colspanRaw, 20) : 1;
+            const rowspan = Number.isFinite(rowspanRaw) && rowspanRaw > 0 ? Math.min(rowspanRaw, 50) : 1;
+
+            const cellText = Array.from(cell.childNodes)
               .map(serializeInline)
               .join('')
               .replace(/\|/g, '\\|')
               .replace(/\r?\n/g, '<br>')
               .replace(/[ \t]+/g, ' ')
-              .trim()
-          )
-        );
-        if (rows.length > 0 && rows[0].length > 0) {
-          const cols = Math.max(...rows.map((r) => r.length));
+              .replace(/(?:\s*<br>\s*){2,}/gi, '<br>')
+              .replace(/^(?:\s*<br>\s*)+|(?:\s*<br>\s*)+$/gi, '')
+              .trim();
+
+            grid[rIdx][cIdx] = cellText;
+            for (let dr = 0; dr < rowspan; dr++) {
+              if (!grid[rIdx + dr]) grid[rIdx + dr] = [];
+              for (let dc = 0; dc < colspan; dc++) {
+                if (dr === 0 && dc === 0) continue;
+                grid[rIdx + dr][cIdx + dc] = '';
+              }
+            }
+            cIdx += colspan;
+            if (cIdx > maxCols) maxCols = cIdx;
+          }
+        });
+
+        const nonEmptyRows = grid.filter((r) => r.length > 0);
+        if (nonEmptyRows.length > 0 && maxCols > 0) {
           const pad = (r: string[]) =>
-            Array.from({ length: cols }, (_, i) => r[i] ?? '').join(' | ');
+            Array.from({ length: maxCols }, (_, i) => r[i] ?? '').join(' | ');
           const mdRows = [
-            `| ${pad(rows[0])} |`,
-            `| ${Array.from({ length: cols }, () => '---').join(' | ')} |`,
-            ...rows.slice(1).map((r) => `| ${pad(r)} |`),
+            `| ${pad(nonEmptyRows[0])} |`,
+            `| ${Array.from({ length: maxCols }, () => '---').join(' | ')} |`,
+            ...nonEmptyRows.slice(1).map((r) => `| ${pad(r)} |`),
           ];
           out.push(mdRows.join('\n'));
         }
@@ -1975,11 +2290,20 @@ export function htmlToJivanlekhMarkdown(html: string): {
           'pre',
           'blockquote',
           'table',
+          'details',
+          'figure',
+          'section',
+          'article',
           'hr',
         ].includes(c.tagName.toLowerCase())
       );
       if (hasBlockChildren) {
         out.push(...serializeBlocks(el));
+      } else if (HTML_INLINE_TAG_NAMES.has(tag)) {
+        const inlineTxt = serializeInline(el).trim();
+        if (inlineTxt) {
+          out.push(inlineTxt);
+        }
       } else {
         const txt = Array.from(el.childNodes).map(serializeInline).join('').trim();
         if (txt) {
@@ -1998,7 +2322,9 @@ export function htmlToJivanlekhMarkdown(html: string): {
   const rawMarkdown = blocks.join('\n\n').replace(/\n{3,}/g, '\n\n').trim();
   return {
     titleFromDoc,
-    markdown: sanitizeImportedMarkdown(rawMarkdown),
+    markdown: options?.skipSanitizePass
+      ? rawMarkdown
+      : sanitizeImportedMarkdown(rawMarkdown),
   };
 }
 
@@ -2560,13 +2886,19 @@ async function parseJexFiles(
 
   // Strictly separate records by Joplin `type_`:
   // 1 = note, 2 = notebook/folder, 4 = resource, 5 = tag, 6 = note-tag link
+  const notesById = new Map<string, JexRawItem>();
+  const plannedNoteIdByJoplinId = new Map<string, string>();
   const folders = new Map<string, { title: string; parentId: string }>();
   const tagsById = new Map<string, string>();
   const resourcesById = new Map<string, JexRawItem>();
   const noteTags = new Map<string, string[]>();
 
   for (const it of items) {
-    if (it.type === 2 && !it.deletedAt) {
+    if (it.type === 1) {
+      notesById.set(it.id, it);
+      const safeId = `jl_jex_${it.id.replace(/[^a-z0-9_-]/gi, '')}`;
+      plannedNoteIdByJoplinId.set(it.id, safeId);
+    } else if (it.type === 2 && !it.deletedAt) {
       folders.set(it.id, { title: it.title.trim(), parentId: it.parentId });
     } else if (it.type === 5 && !it.deletedAt) {
       const tagName = normalizeTag(it.title);
@@ -2625,13 +2957,33 @@ async function parseJexFiles(
       ? `- [${it.todoCompleted ? 'x' : ' '}] ${noteTitle}${it.body ? `\n\n${it.body}` : ''}`
       : it.body;
 
-    // Rewrite Joplin `:/<resourceId>` links in Markdown & HTML syntax
-    const resolveAndAttachJoplinResource = async (
+    // Rewrite Joplin `:/<id>` links: note (type_ 1) -> note://<id>, resource (type_ 4) -> attachment:<id>
+    const resolveAndAttachJoplinRef = async (
       resIdRaw: string,
       label: string,
-      isBang: boolean
+      isBang: boolean,
+      anchor: string = ''
     ): Promise<string> => {
       const resId = resIdRaw.toLowerCase();
+
+      // 1. Internal note link (type_ === 1) — never report as missing resource
+      const targetNote = notesById.get(resId);
+      if (targetNote) {
+        const targetTitle =
+          label.trim() ||
+          targetNote.title.trim() ||
+          baseNameWithoutExt(targetNote.sourceFile) ||
+          'Linked Note';
+        if (targetNote.encrypted) {
+          return `[${targetTitle} (encrypted note)]`;
+        }
+        const plannedTargetId = plannedNoteIdByJoplinId.get(resId);
+        if (plannedTargetId) {
+          return `[${targetTitle}](note://${plannedTargetId}${anchor || ''})`;
+        }
+      }
+
+      // 2. Resource link (type_ === 4)
       const meta = resourcesById.get(resId);
       const asset = resourceBinById.get(resId);
       const displayLabel = label.trim() || meta?.filename || meta?.title || resId;
@@ -2675,42 +3027,47 @@ async function parseJexFiles(
       return `${att.isImage || isBang ? '!' : ''}[${displayLabel || att.filename}](attachment:${att.id})`;
     };
 
-    // Markdown links/images pointing to :/id
-    const mdResRx = /(!?)\[([^\]]*)\]\(:\/([a-f0-9-]{8,})(?:\s+"[^"]*")?\)/gi;
-    const mdMatches = Array.from(bodyContent.matchAll(mdResRx));
+    // Protect code blocks while rewriting :/id links so code examples stay untouched
+    const codeGuard = protectCodeSegments(bodyContent);
+    let workingBody = codeGuard.masked;
+
+    // Markdown links/images pointing to :/id or :/id#anchor
+    const mdResRx = /(!?)\[([^\]]*)\]\(:\/([a-f0-9-]{8,})(#[^)\s"]+)?(?:\s+"[^"]*")?\)/gi;
+    const mdMatches = Array.from(workingBody.matchAll(mdResRx));
     for (let i = mdMatches.length - 1; i >= 0; i--) {
       const m = mdMatches[i];
-      const repl = await resolveAndAttachJoplinResource(m[3], m[2], Boolean(m[1]));
+      const repl = await resolveAndAttachJoplinRef(m[3], m[2], Boolean(m[1]), m[4] || '');
       const idx = m.index ?? -1;
       if (idx >= 0) {
-        bodyContent = bodyContent.slice(0, idx) + repl + bodyContent.slice(idx + m[0].length);
+        workingBody = workingBody.slice(0, idx) + repl + workingBody.slice(idx + m[0].length);
       }
     }
 
-    // HTML <img src=":/id"> and <a href=":/id">
+    // HTML <img src=":/id"> and <a href=":/id#anchor">
     const htmlImgRx = /<img\b([^>]*?)\bsrc\s*=\s*["']:\/([a-f0-9-]{8,})["']([^>]*)>/gi;
-    const imgMatches = Array.from(bodyContent.matchAll(htmlImgRx));
+    const imgMatches = Array.from(workingBody.matchAll(htmlImgRx));
     for (let i = imgMatches.length - 1; i >= 0; i--) {
       const m = imgMatches[i];
       const altMatch = /\balt\s*=\s*["']([^"']*)["']/i.exec(`${m[1]} ${m[3]}`);
-      const repl = await resolveAndAttachJoplinResource(m[2], altMatch?.[1] || '', true);
+      const repl = await resolveAndAttachJoplinRef(m[2], altMatch?.[1] || '', true);
       const idx = m.index ?? -1;
       if (idx >= 0) {
-        bodyContent = bodyContent.slice(0, idx) + repl + bodyContent.slice(idx + m[0].length);
+        workingBody = workingBody.slice(0, idx) + repl + workingBody.slice(idx + m[0].length);
       }
     }
 
-    const htmlLinkRx = /<a\b([^>]*?)\bhref\s*=\s*["']:\/([a-f0-9-]{8,})["']([^>]*)>([\s\S]*?)<\/a>/gi;
-    const aMatches = Array.from(bodyContent.matchAll(htmlLinkRx));
+    const htmlLinkRx = /<a\b([^>]*?)\bhref\s*=\s*["']:\/([a-f0-9-]{8,})(#[^"']*)?["']([^>]*)>([\s\S]*?)<\/a>/gi;
+    const aMatches = Array.from(workingBody.matchAll(htmlLinkRx));
     for (let i = aMatches.length - 1; i >= 0; i--) {
       const m = aMatches[i];
-      const label = (m[4] || '').replace(/<[^>]+>/g, '').trim();
-      const repl = await resolveAndAttachJoplinResource(m[2], label, false);
+      const label = (m[5] || '').replace(/<[^>]+>/g, '').trim();
+      const repl = await resolveAndAttachJoplinRef(m[2], label, false, m[3] || '');
       const idx = m.index ?? -1;
       if (idx >= 0) {
-        bodyContent = bodyContent.slice(0, idx) + repl + bodyContent.slice(idx + m[0].length);
+        workingBody = workingBody.slice(0, idx) + repl + workingBody.slice(idx + m[0].length);
       }
     }
+    bodyContent = codeGuard.restore(workingBody);
 
     // Also rewrite any standard relative media refs if present
     const localMedia = await rewriteMarkdownLocalMedia(
@@ -2740,6 +3097,7 @@ async function parseJexFiles(
       updatedAt: it.updated,
       deletedAt: it.deletedAt,
       sourceId: `joplin:${it.id}`,
+      plannedId: plannedNoteIdByJoplinId.get(it.id),
       attachments: noteAttachments.length > 0 ? noteAttachments : undefined,
     });
   }
@@ -4071,4 +4429,115 @@ export interface UndoImportBatchResult {
   tagsRemoved?: number;
   attachmentsRemoved?: number;
   error?: string;
+}
+
+export interface RepairImportedNotePreviewItem {
+  noteId: string;
+  title: string;
+  before: string;
+  after: string;
+  htmlBlocksFixed: number;
+  escapesFixed: number;
+  noteLinksFixed: number;
+}
+
+export interface ImportRepairPreview {
+  totalImportedChecked: number;
+  itemsToRepair: RepairImportedNotePreviewItem[];
+  skippedEditedCount: number;
+  skippedEditedTitles: string[];
+}
+
+export interface RepairImportedNotesResult {
+  ok: boolean;
+  repairedCount: number;
+  safetySnapshotFilename?: string;
+  safetyWarning?: string;
+  error?: string;
+}
+
+/** Previews HTML-in-Markdown cleanup, stray escape removal, and Joplin :/id note-link repair for unedited imported notes. */
+export function previewImportedNotesRepair(notes: NoteItem[]): ImportRepairPreview {
+  const joplinIdToNoteId = new Map<string, string>();
+  const joplinIdToTitle = new Map<string, string>();
+  for (const n of notes) {
+    if (n.deletedAt || !n.importedSourceId) continue;
+    if (n.importedSourceId.startsWith('joplin:')) {
+      const jId = n.importedSourceId.slice('joplin:'.length).toLowerCase();
+      if (jId) {
+        joplinIdToNoteId.set(jId, n.id);
+        joplinIdToTitle.set(jId, n.title || 'Linked Note');
+      }
+    }
+  }
+
+  let totalImportedChecked = 0;
+  let skippedEditedCount = 0;
+  const skippedEditedTitles: string[] = [];
+  const itemsToRepair: RepairImportedNotePreviewItem[] = [];
+
+  for (const n of notes) {
+    if (n.deletedAt || n.unreadable || !n.importBatchId) continue;
+    totalImportedChecked += 1;
+
+    const isEdited = n.importedContentHash
+      ? computeImportedNoteHash(`${n.title}\u0000${n.content}`) !== n.importedContentHash
+      : Boolean(n.importedAt && n.updatedAt && n.updatedAt > n.importedAt);
+
+    if (isEdited) {
+      skippedEditedCount += 1;
+      skippedEditedTitles.push(n.title || 'Untitled Note');
+      continue;
+    }
+
+    const codeGuard = protectCodeSegments(n.content || '');
+    let working = codeGuard.masked;
+    let noteLinksFixed = 0;
+
+    if (joplinIdToNoteId.size > 0) {
+      working = working.replace(
+        /\[([^\]]*)\]\(:\/([a-f0-9-]{8,})(#[^)\s"]+)?(?:\s+"[^"]*")?\)/gi,
+        (full, label: string, rawId: string, anchor?: string) => {
+          const id = rawId.toLowerCase();
+          const targetId = joplinIdToNoteId.get(id);
+          if (!targetId) return full;
+          noteLinksFixed += 1;
+          const linkText = label.trim() || joplinIdToTitle.get(id) || 'Linked Note';
+          return `[${linkText}](note://${targetId}${anchor || ''})`;
+        }
+      );
+      working = working.replace(
+        /<a\b([^>]*?)\bhref\s*=\s*["']:\/([a-f0-9-]{8,})(#[^"']*)?["']([^>]*)>([\s\S]*?)<\/a>/gi,
+        (full, _a1: string, rawId: string, anchor: string | undefined, _a2: string, rawLabel: string) => {
+          const id = rawId.toLowerCase();
+          const targetId = joplinIdToNoteId.get(id);
+          if (!targetId) return full;
+          noteLinksFixed += 1;
+          const linkText = rawLabel.replace(/<[^>]+>/g, '').trim() || joplinIdToTitle.get(id) || 'Linked Note';
+          return `[${linkText}](note://${targetId}${anchor || ''})`;
+        }
+      );
+    }
+
+    const restoredBeforeSanitize = codeGuard.restore(working);
+    const cleaned = sanitizeImportedMarkdownWithStats(restoredBeforeSanitize);
+    if (cleaned.markdown !== n.content) {
+      itemsToRepair.push({
+        noteId: n.id,
+        title: n.title || 'Untitled Note',
+        before: n.content,
+        after: cleaned.markdown,
+        htmlBlocksFixed: cleaned.htmlBlocksFixed,
+        escapesFixed: cleaned.escapesFixed,
+        noteLinksFixed,
+      });
+    }
+  }
+
+  return {
+    totalImportedChecked,
+    itemsToRepair,
+    skippedEditedCount,
+    skippedEditedTitles,
+  };
 }

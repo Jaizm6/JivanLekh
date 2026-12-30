@@ -467,3 +467,28 @@
   - `npm run build`: **OK (1.96s)**; main bundle `dist/assets/index-BK3-6v_J.js` = **478,366 bytes** (`<= 702,971` B budget); `notesImporter-C1p1aN2J.js` stays lazily split (`60.31 kB`).
   - Code hygiene grep (`console.log`, `TODO`, `FIXME` on changed importer files): **CLEAN**.
 - **NOT VERIFIED**: Real-world large exports from desktop/mobile Joplin, Evernote, Google Keep Takeout, Bear/Craft TextBundle, Notion, and MDZip; Android/iOS IndexedDB quota limits and real-device attachment preview/download UX.
+
+## 29-12-2026 — IMPORT-2 (HTML-in-Markdown Conversion, Joplin `:/id` Note Links & Repair Imported Notes)
+- **What changed** (zero existing features removed):
+  1. **HTML inside Markdown & stray escapes (`src/lib/notesImporter.ts`)**:
+     - Added `protectCodeSegments` (fenced ` ``` `/`~~~` blocks, multi-backtick inline code, optional math blocks) so HTML and backslashes inside code/math are never altered.
+     - Added `convertEmbeddedHtmlInMarkdown` converting embedded block/inline HTML (e.g., `<div class="joplin-table-wrapper"><table ...>`) into normal JivanLekh Markdown blocks (tables, lists, headings, images, code, `<details><summary>`), keeping bare `<br>` in Markdown table rows and bare `<u>`.
+     - Upgraded `<table>` conversion in `htmlToJivanlekhMarkdown` to collect only direct `<tr>` children (`thead`/`tbody`/`tfoot`/direct `tr`) and expand `colspan`/`rowspan` merged cells into a rectangular 2D grid while preserving bold, italic, code, links, images, escaped `|`, and `<br>` cell line breaks.
+     - Fixed `serializeBlocks` in `htmlToJivanlekhMarkdown` so top-level inline HTML tags (`<b>`, `<strong>`, `<em>`, `<i>`, `<code>`, `<a>`, `<del>`, `<s>`, `<mark>`, `<u>`, highlighted `<span>`) serialize via `serializeInline(el)` instead of dropping their Markdown wrapper.
+     - Stripped `style`, `class`, `data-*`, `js*`, and `on*` attributes plus `<script>`/`<iframe>`/`<object>`/`<embed>` tags and dangerous URLs (`javascript:`, `vbscript:`, SVG/HTML `data:`) in both `sanitizeImportedHtml` and `sanitizeImportedMarkdownWithStats`; preserved inline `span[style]` background highlights via `WeakSet` prior to stripping `style`.
+     - Added `unescapeStrayMarkdownEscapes` converting `1\.` -> `1.`, `2\)` -> `2)`, and stray escaped punctuation outside code/math while preserving `\|` inside table rows.
+     - Applied the unified cleanup across all importers (`sanitizeImportedMarkdown` / `sanitizeImportedMarkdownWithStats`).
+  2. **Joplin `:/id` note links & backlinks (`src/lib/notesImporter.ts`, `src/App.tsx`)**:
+     - Pre-indexed all `type_ === 1` Joplin notes with deterministic `plannedId` (`jl_jex_<id>`) and allowed `note://` / `attachment:` links via `isSafeNoteLinkUrl`.
+     - Rewrote Markdown `:/id#anchor` and HTML `<a href=":/id#anchor">` pointing to `type_ === 1` notes into `[label](note://jl_jex_<id><anchor>)` (compatible with `NoteEditor.tsx` backlink regex `/note:\/\/([a-zA-Z0-9_-]+)/g`) without reporting them as missing resources. Encrypted targets rewrite to `[label (encrypted note)]`; only genuinely absent IDs emit missing-resource warnings.
+     - Honored `item.plannedId` in `handleImportAppNotes` (remapping `note://<old>` -> `note://<new>` and recomputing `importedContentHash` on ID collision).
+  3. **Repair imported notes (`src/lib/notesImporter.ts`, `src/App.tsx`, `src/components/SettingsView.tsx`, `src/components/NotesImporterPanel.tsx`)**:
+     - Added `previewImportedNotesRepair(notes)` and **"Repair imported notes"** UI panel to preview HTML, stray-escape, and leftover `:/id` link fixes across already-imported notes, skip edited notes (`importedContentHash` mismatch or `updatedAt > importedAt`) listing their titles, create a pre-repair backup snapshot (`createPreImportSafetySnapshot`) before applying changes, and save atomically.
+  4. **Tests (`src/lib/__tests__/import2JoplinHtmlAndLinks.test.tsx`)**: Added 4 tests covering messy real-world Joplin table HTML (merged cells, scripts/attrs, code preservation, stray escapes), Joplin `:/id` note links + `#anchor` + HTML table note link + backlink regex + truly missing ID, other importers cleanup (Markdown, Notion, Google Keep), and Repair imported notes preview/skip/backup-first flow.
+- **Verification**:
+  - `npx vitest run --reporter=dot`: **61/61 files, 459/459 tests passed** (`66.43s`).
+  - `npx tsc --noEmit`: **0 errors**.
+  - `npm run build`: **OK (1.84s)**; main bundle `dist/assets/index-BtSyDnJR.js` = **480,307 bytes** (`<= 702,971` B budget); `notesImporter-BzjRy0S9.js` lazily split (`66.73 kB`).
+  - Hygiene grep (`console.log`, `TODO`, `FIXME` on changed files): **CLEAN**.
+- **NOT VERIFIED**: Real-world Joplin `.jex` exports with deeply nested/complex HTML tables, real user backup + repair flow in a live browser against existing imported workspace data, and on-device mobile UI/scroll ergonomics of the Repair preview card.
+

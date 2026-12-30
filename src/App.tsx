@@ -167,6 +167,7 @@ import type {
   ParsedImportedNote,
   ParsedNotesImportOptions,
   ParsedNotesImportResult,
+  RepairImportedNotesResult,
   UndoImportBatchResult,
 } from './lib/notesImporter';
 import { stripLinkMarkers } from './lib/linkMarker';
@@ -4722,6 +4723,8 @@ function AppWorkspace({
     const createdAttachments: AttachmentMeta[] = [];
     const pendingAttachmentPayloads: Array<{ id: string; dataUrl: string }> = [];
     const seenAttachmentIds = new Set(prevWorkspace.attachments.map((a) => a.id));
+    const usedNoteIds = new Set(prevWorkspace.notes.map((n) => n.id));
+    const plannedIdRemap = new Map<string, string>();
     let notebooksCreated = 0;
     let tagsCreated = 0;
     let imagesCount = 0;
@@ -4805,7 +4808,16 @@ function AppWorkspace({
           }
           noteTags.forEach(ensureTag);
 
-          const id = `note_imp_${Date.now()}_${idx}_${Math.random().toString(36).slice(2, 6)}`;
+          const freshId = `note_imp_${Date.now()}_${idx}_${Math.random().toString(36).slice(2, 6)}`;
+          let id = freshId;
+          if (item.plannedId) {
+            if (!usedNoteIds.has(item.plannedId)) {
+              id = item.plannedId;
+            } else {
+              plannedIdRemap.set(item.plannedId, freshId);
+            }
+          }
+          usedNoteIds.add(id);
           if (!firstActiveNoteId && !item.deletedAt) {
             firstActiveNoteId = id;
           }
@@ -4874,6 +4886,21 @@ function AppWorkspace({
         imagesCount: 0,
         filesCount: 0,
       };
+    }
+
+    if (plannedIdRemap.size > 0) {
+      for (const note of createdNotes) {
+        let nextContent = note.content;
+        for (const [oldId, newId] of plannedIdRemap.entries()) {
+          if (nextContent.includes(`note://${oldId}`)) {
+            nextContent = nextContent.split(`note://${oldId}`).join(`note://${newId}`);
+          }
+        }
+        if (nextContent !== note.content) {
+          note.content = nextContent;
+          note.importedContentHash = computeImportedNoteHash(`${note.title}\u0000${nextContent}`);
+        }
+      }
     }
 
     // Persist attachment payloads strictly in chunks so failures/cancellations roll back cleanly
@@ -5135,6 +5162,94 @@ function AppWorkspace({
       notebooksRemoved,
       tagsRemoved,
       attachmentsRemoved,
+    };
+  };
+
+  const handleRepairImportedNotes = async (
+    repairs: Array<{ noteId: string; after: string }>
+  ): Promise<RepairImportedNotesResult> => {
+    if (repairs.length === 0) {
+      return { ok: false, repairedCount: 0, error: 'No imported notes selected for repair.' };
+    }
+    await awaitStartupSnapshotMigration();
+    const safety = await createPreImportSafetySnapshot(workspaceRef.current);
+    if (!safety.ok && safety.blocked) {
+      const blockMsg =
+        safety.warning ||
+        'Repair blocked: could not seal pre-repair safety snapshot.';
+      appLog.error('import', 'REPAIR_BLOCKED', blockMsg);
+      setBackupStorageWarning(blockMsg);
+      setStatusNote(blockMsg);
+      return { ok: false, repairedCount: 0, error: blockMsg };
+    }
+    if (safety.warning) {
+      setBackupStorageWarning(safety.warning);
+    }
+
+    const { computeImportedNoteHash } = await import('./lib/notesImporter');
+    const repairMap = new Map(repairs.map((r) => [r.noteId, r.after]));
+    const prevWorkspace = workspaceRef.current;
+    let repairedCount = 0;
+
+    const nextNotes = prevWorkspace.notes.map((n) => {
+      if (n.deletedAt || n.unreadable || !n.importBatchId) return n;
+      const repairedContent = repairMap.get(n.id);
+      if (repairedContent === undefined || repairedContent === n.content) return n;
+      // Double-check edit guard at commit time so edited notes are never overwritten
+      const isEdited = n.importedContentHash
+        ? computeImportedNoteHash(`${n.title}\u0000${n.content}`) !== n.importedContentHash
+        : Boolean(n.importedAt && n.updatedAt && n.updatedAt > n.importedAt);
+      if (isEdited) return n;
+      repairedCount += 1;
+      return {
+        ...n,
+        content: repairedContent,
+        importedContentHash: computeImportedNoteHash(`${n.title}\u0000${repairedContent}`),
+      };
+    });
+
+    if (repairedCount === 0) {
+      return {
+        ok: true,
+        repairedCount: 0,
+        safetySnapshotFilename: safety.filename,
+        safetyWarning: safety.warning,
+      };
+    }
+
+    const nextWorkspace: JivanlekhWorkspaceData = {
+      ...prevWorkspace,
+      notes: nextNotes,
+    };
+
+    const ctrl = autosaveControllerRef.current;
+    editorFlushRef.current?.();
+    let saveRes = null;
+    if (getActiveStorageEngine() === 'indexeddb') {
+      saveRes = await saveWorkspaceDataAsync(nextWorkspace);
+    } else if (ctrl) {
+      ctrl.schedule(nextWorkspace);
+      saveRes = ctrl.flush();
+    } else {
+      saveRes = saveWorkspaceData(nextWorkspace);
+    }
+
+    if (!saveRes || !saveRes.ok) {
+      const errMsg = saveRes?.error || 'Could not save repaired notes to storage.';
+      appLog.error('import', 'REPAIR_SAVE_FAILED', errMsg, { repairedCount });
+      setStatusNote(errMsg);
+      return { ok: false, repairedCount: 0, error: errMsg };
+    }
+
+    workspaceRef.current = nextWorkspace;
+    setWorkspace(nextWorkspace);
+    appLog.info('import', 'REPAIR_NOTES_OK', 'Repaired imported notes', { repairedCount });
+    setStatusNote(`Repaired ${repairedCount} imported note${repairedCount === 1 ? '' : 's'}.`);
+    return {
+      ok: true,
+      repairedCount,
+      safetySnapshotFilename: safety.filename,
+      safetyWarning: safety.warning,
     };
   };
 
@@ -5891,6 +6006,7 @@ function AppWorkspace({
               onImportMarkdownFiles={handleImportMarkdownFiles}
               onImportParsedNotes={handleImportAppNotes}
               onUndoImportBatch={handleUndoImportBatch}
+              onRepairImportedNotes={handleRepairImportedNotes}
               onLockAppNow={() => {
                 flushPendingWorkspaceSave();
                 setAppLocked(true);

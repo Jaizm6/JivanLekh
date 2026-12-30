@@ -104,6 +104,7 @@ import {
   type ParsedImportedNote,
   type ParsedNotesImportOptions,
   type ParsedNotesImportResult,
+  type RepairImportedNotesResult,
   type UndoImportBatchResult,
 } from '../lib/notesImporter';
 import {
@@ -213,6 +214,9 @@ interface Props {
     options: ParsedNotesImportOptions
   ) => Promise<ParsedNotesImportResult>;
   onUndoImportBatch?: (batchId: string) => Promise<UndoImportBatchResult>;
+  onRepairImportedNotes?: (
+    repairs: Array<{ noteId: string; after: string }>
+  ) => Promise<RepairImportedNotesResult>;
   onLockAppNow: () => void;
   onFlushWorkspaceSave?: () => void;
   onOptimizeWorkspaceMedia?: (nextWorkspace: JivanlekhWorkspaceData) => void | Promise<void>;
@@ -455,6 +459,7 @@ export function SettingsView({
   onImportMarkdownFiles,
   onImportParsedNotes,
   onUndoImportBatch,
+  onRepairImportedNotes,
   onLockAppNow,
   onFlushWorkspaceSave,
   onOptimizeWorkspaceMedia,
@@ -3154,6 +3159,7 @@ export function SettingsView({
                 onImportWorkspace={onImportWorkspace}
                 onImportParsedNotes={onImportParsedNotes}
                 onUndoImportBatch={onUndoImportBatch}
+                onRepairImportedNotes={onRepairImportedNotes}
               />
             )}
 

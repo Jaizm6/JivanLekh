@@ -28,12 +28,15 @@ import {
   IMPORT_PROVIDERS,
   isAndroidEnvironment,
   partitionDuplicateNotes,
+  previewImportedNotesRepair,
   type ImportProviderId,
   type ImportQuotaImpact,
+  type ImportRepairPreview,
   type NotesImportParseResult,
   type ParsedImportedNote,
   type ParsedNotesImportOptions,
   type ParsedNotesImportResult,
+  type RepairImportedNotesResult,
   type UndoImportBatchResult,
   parseImportFilesForProvider,
 } from '../lib/notesImporter';
@@ -69,6 +72,9 @@ interface Props {
     options: ParsedNotesImportOptions
   ) => Promise<ParsedNotesImportResult>;
   onUndoImportBatch?: (batchId: string) => Promise<UndoImportBatchResult>;
+  onRepairImportedNotes?: (
+    repairs: Array<{ noteId: string; after: string }>
+  ) => Promise<RepairImportedNotesResult>;
 }
 
 function formatBytesCompact(bytes: number): string {
@@ -85,6 +91,7 @@ export function NotesImporterPanel({
   onImportWorkspace,
   onImportParsedNotes,
   onUndoImportBatch,
+  onRepairImportedNotes,
 }: Props) {
   const [selectedProviderId, setSelectedProviderId] = useState<
     ImportProviderId | ''
@@ -103,6 +110,8 @@ export function NotesImporterPanel({
   } | null>(null);
   const [undoingBatchId, setUndoingBatchId] = useState<string | null>(null);
   const [confirmUndoBatchId, setConfirmUndoBatchId] = useState<string | null>(null);
+  const [repairPreview, setRepairPreview] = useState<ImportRepairPreview | null>(null);
+  const [repairRunning, setRepairRunning] = useState(false);
   const [parseResult, setParseResult] =
     useState<NotesImportParseResult | null>(null);
   const [quotaImpact, setQuotaImpact] = useState<ImportQuotaImpact | null>(null);
@@ -175,6 +184,11 @@ export function NotesImporterPanel({
       files,
     };
   }, [notesToImport, autoCreateNotebooks, preserveTags]);
+
+  const hasImportedNotes = useMemo(
+    () => notes.some((n) => !n.deletedAt && Boolean(n.importBatchId)),
+    [notes]
+  );
 
   const recentBatches = useMemo(
     () =>
@@ -1174,6 +1188,140 @@ export function NotesImporterPanel({
               </div>
             ))}
           </div>
+        </div>
+      )}
+
+      {/* Repair Already-Imported Notes (HTML cleanup, stray escapes, Joplin :/id note links) */}
+      {hasImportedNotes && onRepairImportedNotes && (
+        <div className="rounded-[22px] bg-white dark:bg-slate-900 jl-surface border border-slate-200/85 dark:border-slate-800 jl-border p-4 sm:p-5 shadow-2xs space-y-3">
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+            <div className="min-w-0">
+              <h3 className="text-xs font-bold text-slate-900 dark:text-slate-100">
+                Repair imported notes
+              </h3>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                Converts raw HTML tables/blocks, removes stray escapes (like 1\.), and restores Joplin note links while skipping notes you edited. Backs up first.
+              </p>
+            </div>
+            <button
+              type="button"
+              disabled={repairRunning}
+              onClick={() => {
+                setImportError(null);
+                setRepairPreview(previewImportedNotesRepair(notes));
+              }}
+              className="min-h-[44px] px-4 rounded-full border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-semibold text-slate-800 dark:text-slate-100 hover:bg-emerald-50 dark:hover:bg-emerald-950/30 hover:border-emerald-400 shrink-0 disabled:opacity-50"
+            >
+              Preview repairs
+            </button>
+          </div>
+
+          {repairPreview && (
+            <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/40 p-3 space-y-2.5 text-xs">
+              <div className="flex flex-wrap items-center gap-2 font-semibold tabular-nums">
+                <span className="px-2 py-0.5 rounded-md bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300">
+                  {repairPreview.itemsToRepair.length} to repair
+                </span>
+                <span className="px-2 py-0.5 rounded-md bg-slate-200/80 dark:bg-slate-700 text-slate-700 dark:text-slate-200">
+                  {repairPreview.totalImportedChecked} checked
+                </span>
+                {repairPreview.skippedEditedCount > 0 && (
+                  <span className="px-2 py-0.5 rounded-md bg-amber-50 dark:bg-amber-950/50 text-amber-800 dark:text-amber-300">
+                    {repairPreview.skippedEditedCount} edited (skipped)
+                  </span>
+                )}
+              </div>
+
+              {repairPreview.skippedEditedCount > 0 && (
+                <p className="text-[11px] text-amber-800 dark:text-amber-300">
+                  Skipped edited notes: {repairPreview.skippedEditedTitles.slice(0, 8).join(', ')}
+                  {repairPreview.skippedEditedTitles.length > 8
+                    ? ` +${repairPreview.skippedEditedTitles.length - 8} more`
+                    : ''}
+                </p>
+              )}
+
+              {repairPreview.itemsToRepair.length === 0 ? (
+                <p className="text-[11px] text-slate-600 dark:text-slate-300">
+                  All unedited imported notes are already clean — nothing to repair.
+                </p>
+              ) : (
+                <div className="max-h-40 overflow-y-auto divide-y divide-slate-200/70 dark:divide-slate-700 rounded-lg border border-slate-200/70 dark:border-slate-700 bg-white dark:bg-slate-900">
+                  {repairPreview.itemsToRepair.map((item) => (
+                    <div key={item.noteId} className="px-3 py-2 flex items-center justify-between gap-2 text-[11px]">
+                      <span className="font-medium text-slate-800 dark:text-slate-100 truncate">
+                        {item.title}
+                      </span>
+                      <span className="text-slate-500 dark:text-slate-400 shrink-0 tabular-nums">
+                        {[
+                          item.htmlBlocksFixed ? `${item.htmlBlocksFixed} HTML` : '',
+                          item.escapesFixed ? `${item.escapesFixed} escape${item.escapesFixed === 1 ? '' : 's'}` : '',
+                          item.noteLinksFixed ? `${item.noteLinksFixed} link${item.noteLinksFixed === 1 ? '' : 's'}` : '',
+                        ]
+                          .filter(Boolean)
+                          .join(', ')}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center justify-end gap-2">
+                <button
+                  type="button"
+                  disabled={repairRunning}
+                  onClick={() => setRepairPreview(null)}
+                  className="min-h-[38px] px-3.5 rounded-full border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-600 dark:text-slate-300"
+                >
+                  Close
+                </button>
+                {repairPreview.itemsToRepair.length > 0 && (
+                  <button
+                    type="button"
+                    disabled={repairRunning}
+                    onClick={() => {
+                      void (async () => {
+                        setRepairRunning(true);
+                        setImportError(null);
+                        try {
+                          const res = await onRepairImportedNotes(
+                            repairPreview.itemsToRepair.map((item) => ({
+                              noteId: item.noteId,
+                              after: item.after,
+                            }))
+                          );
+                          if (!res.ok) {
+                            setImportError(res.error || 'Could not repair imported notes.');
+                            return;
+                          }
+                          const snapNote = res.safetyWarning
+                            ? ` Warning: ${res.safetyWarning}`
+                            : res.safetySnapshotFilename
+                              ? ' Safety snapshot saved.'
+                              : '';
+                          setImportDoneSummary(
+                            `Repaired ${res.repairedCount} imported note(s).${snapNote}`
+                          );
+                          setRepairPreview(null);
+                        } catch (err) {
+                          setImportError(
+                            err instanceof Error ? err.message : 'Could not repair imported notes.'
+                          );
+                        } finally {
+                          setRepairRunning(false);
+                        }
+                      })();
+                    }}
+                    className="min-h-[38px] px-4 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold disabled:opacity-50"
+                  >
+                    {repairRunning
+                      ? 'Backing up & repairing…'
+                      : `Back up & Repair ${repairPreview.itemsToRepair.length} Note${repairPreview.itemsToRepair.length === 1 ? '' : 's'}`}
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
         </div>
       )}
     </div>
