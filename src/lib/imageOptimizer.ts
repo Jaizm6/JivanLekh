@@ -426,7 +426,8 @@ export async function optimizeImageFile(
 }
 
 /**
- * Generates a small WebP preview thumbnail from a rendered HTMLCanvasElement.
+ * Generates a tightly cropped WebP preview thumbnail from a rendered HTMLCanvasElement.
+ * Crops transparent margins with small padding without modifying the saved drawing.
  */
 export function buildCanvasPreviewDataUrl(
   sourceCanvas: HTMLCanvasElement,
@@ -435,13 +436,52 @@ export function buildCanvasPreviewDataUrl(
 ): string | null {
   try {
     if (!sourceCanvas || sourceCanvas.width <= 0 || sourceCanvas.height <= 0) return null;
-    const dim = computeResizedDimensions(sourceCanvas.width, sourceCanvas.height, maxLongEdge);
+    const sw = sourceCanvas.width;
+    const sh = sourceCanvas.height;
+    let sx = 0;
+    let sy = 0;
+    let cw = sw;
+    let ch = sh;
+    try {
+      const sCtx = sourceCanvas.getContext('2d');
+      if (sCtx && sw * sh <= 4_500_000) {
+        const data = sCtx.getImageData(0, 0, sw, sh).data;
+        const step = Math.max(1, Math.floor(Math.max(sw, sh) / 360));
+        let minX = sw;
+        let minY = sh;
+        let maxX = -1;
+        let maxY = -1;
+        for (let y = 0; y < sh; y += step) {
+          const rowOff = y * sw * 4;
+          for (let x = 0; x < sw; x += step) {
+            if (data[rowOff + x * 4 + 3] > 8) {
+              if (x < minX) minX = x;
+              if (y < minY) minY = y;
+              if (x > maxX) maxX = x;
+              if (y > maxY) maxY = y;
+            }
+          }
+        }
+        if (maxX >= minX && maxY >= minY) {
+          const pad = Math.max(12, Math.round(Math.min(sw, sh) * 0.025));
+          sx = Math.max(0, minX - pad);
+          sy = Math.max(0, minY - pad);
+          const ex = Math.min(sw, maxX + step + pad);
+          const ey = Math.min(sh, maxY + step + pad);
+          cw = Math.max(16, ex - sx);
+          ch = Math.max(16, ey - sy);
+        }
+      }
+    } catch {
+      // Fallback to full canvas if getImageData is unavailable or tainted
+    }
+    const dim = computeResizedDimensions(cw, ch, maxLongEdge);
     const thumb = document.createElement('canvas');
     thumb.width = dim.width;
     thumb.height = dim.height;
     const tCtx = thumb.getContext('2d');
     if (!tCtx) return null;
-    tCtx.drawImage(sourceCanvas, 0, 0, dim.width, dim.height);
+    tCtx.drawImage(sourceCanvas, sx, sy, cw, ch, 0, 0, dim.width, dim.height);
     const webp = thumb.toDataURL('image/webp', quality);
     if (webp && webp.startsWith('data:image/webp')) return webp;
     const png = thumb.toDataURL('image/png');

@@ -523,3 +523,22 @@
   - `npx vitest run --reporter=dot`: **62/62 files, 466/466 tests passed** (pre-`compile_applet` minified run; 3 bundle-guard files re-verified 24/24 green after final minified `npm run build`).
   - `npx tsc --noEmit` & `lint_applet`: **0 errors**.
   - `npm run build`: **OK (`1.95s`)**; main bundle `dist/assets/index-Bm5jO7So.js` = **480,303 bytes** (`<= 702,971` B ceiling).
+
+## 30-12-2026 — UI-2 — Headerless Drawing & Diagram Blocks
+- **Root cause of lingering default title (`"Jeevan Draw · Sketch & Paint"`)**:
+  - `src/components/blocks/excaliself/legacyBridge.ts:53` set `title = 'Jeevan Draw · Sketch & Paint'` (word order reversed), while `ExcalidrawCanvas.tsx`'s `DEFAULT_DRAW_TITLES` only checked `'Jeevan Draw · Paint & Sketch'`.
+  - `src/components/blocks/excaliself/types.ts:1030` rewrote `'Jeevan Draw'` to `'Jeevan Draw · Paint & Sketch'`.
+  - `src/components/blocks/CanvasBlock.tsx:482` rendered `{activeScene.title || 'Jeevan Draw'}` unconditionally without checking `isDefaultDrawTitle()`.
+- **What changed** (layout only; zero saved drawing data altered):
+  - `src/components/blocks/InlineBlockChrome.tsx`: created shared `DEFAULT_DRAW_TITLES` + `isDefaultDrawTitle()` (now covers both `'Jeevan Draw · Sketch & Paint'` and `'Jeevan Draw · Paint & Sketch'` plus all legacy/default titles), `computePreviewBoxFit()` (`minHeight=96`, `maxHeight=360`, `emptyHeight=120`, `pad=16`, `topReserve=34`), `InlineFloatingTitle` (top-left custom-only corner badge), and `InlineFloatingControls` (icon-only Eye + Pencil/Maximize2 buttons, no `"Zen"` text, `44×44px` invisible touch areas, `.jl-print-hide`).
+  - `src/index.css`: added `.jl-inline-block-controls` (phone/touch: always visible faded `0.55`, PC `hover: hover` + `pointer: fine`: revealed on `.jl-inline-block:hover` or keyboard `:focus-within`), `.jl-inline-block-title`, and `prefers-reduced-motion` safety.
+  - `src/lib/imageOptimizer.ts`: updated `buildCanvasPreviewDataUrl()` to tightly crop non-transparent pixel bounds with small padding (fallback to full canvas if empty/unavailable).
+  - Removed inline header rows and wired shared floating corner controls, custom-only corner title, tight read-only preview cropping, note-mode lock (`CanvasPreviewLock`, `touch-pan-y`), and Zen restore across all 6 blocks: `CanvasBlock.tsx` (fast preview + `block-zen-restore-btn`), `ExcalidrawCanvas.tsx`, `SketchpadBlock.tsx`, `ChartBlock.tsx`, `MindMapBlock.tsx`, `NetworkTopologyBlock.tsx`, and `RichEmbedBlocks.tsx` (`MermaidDiagramBlock`).
+  - `src/lib/__tests__/ui2HeaderlessBlocks.test.tsx`: added 6 tests covering default title matching, headerless floating controls (no `"Zen"` text, `44px` targets, lock/scroll) on all 6 blocks, `CanvasBlock` fast preview hiding `"Jeevan Draw · Sketch & Paint"`, custom corner title + Zen restore, `computePreviewBoxFit` + `SketchpadBlock` cropped SVG without mutating strokes, and CSS hover/focus/phone rules.
+- **Verification**:
+  - `npx vitest run --reporter=dot`: **63/63 files, 472/472 tests passed** (`76.59s`).
+  - `npx tsc --noEmit` & `lint_applet`: **0 errors**.
+  - `compile_applet`: succeeded.
+  - `npm run build`: **OK (`2.04s`)**; main bundle `dist/assets/index-DXEXWLqk.js` = **480,303 bytes** (`+0 B`, `<= 702,971` B ceiling).
+  - Hygiene grep (`console.log`, `TODO`, `FIXME` on changed files): **CLEAN**.
+- **NOT VERIFIED**: Live browser rendering across all skins, hover/focus feel on PC vs faded corner touch feel at 360px on phone, visual crop framing on real user drawings (incl. off-center sketches and tall diagrams), and print/PDF export appearance.

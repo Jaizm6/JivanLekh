@@ -48,6 +48,12 @@ import {
 import { CustomColorCodeButton } from '../ui/CustomColorCodeButton';
 import { CanvasPreviewLock } from './CanvasPreviewLock';
 import { FloatingPortalMenu } from '../ui/FloatingPortalMenu';
+import {
+  computePreviewBoxFit,
+  InlineFloatingControls,
+  InlineFloatingTitle,
+  PREVIEW_TOP_RESERVE_PX,
+} from './InlineBlockChrome';
 
 const DEFAULT_NETWORK_TITLES = new Set([
   '',
@@ -545,6 +551,47 @@ export const NetworkTopologyBlock = React.memo(function NetworkTopologyBlock({
     [payload.devices]
   );
 
+  // Read-only tight inline crop around devices and zones (never modifies saved coords)
+  const inlinePreviewFit = useMemo(() => {
+    const xs: number[] = [];
+    const xMaxs: number[] = [];
+    const ys: number[] = [];
+    const yMaxs: number[] = [];
+    for (const d of payload.devices) {
+      xs.push(d.x);
+      xMaxs.push(d.x + 120);
+      ys.push(d.y);
+      yMaxs.push(d.y + 80);
+    }
+    if (payload.showZones) {
+      for (const z of payload.zones) {
+        xs.push(z.x);
+        xMaxs.push(z.x + z.w);
+        ys.push(z.y);
+        yMaxs.push(z.y + z.h);
+      }
+    }
+    const bounds =
+      xs.length > 0
+        ? {
+            minX: Math.min(...xs),
+            minY: Math.min(...ys),
+            maxX: Math.max(...xMaxs),
+            maxY: Math.max(...yMaxs),
+          }
+        : null;
+    const widthGuess = viewportRef.current?.clientWidth || 640;
+    return computePreviewBoxFit(bounds, widthGuess, {
+      pad: 16,
+      topReserve: payload.inlineZen ? 0 : PREVIEW_TOP_RESERVE_PX,
+      minHeight: 112,
+      maxHeight: 360,
+      emptyHeight: 120,
+      minScale: 0.3,
+      maxScale: 1.05,
+    });
+  }, [payload.devices, payload.zones, payload.showZones, payload.inlineZen]);
+
   const shell = (
     <div
       data-no-drawer-swipe="true"
@@ -553,8 +600,8 @@ export const NetworkTopologyBlock = React.memo(function NetworkTopologyBlock({
         isFullscreen
           ? 'fixed inset-0 sm:inset-3 z-[120] h-[100dvh] sm:h-auto rounded-none sm:rounded-xl shadow-2xl flex flex-col border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950'
           : payload.inlineZen
-            ? 'my-[var(--jl-box-gap-y)] relative flex flex-col border-0 bg-transparent shadow-none p-0'
-            : 'jl-box-compact relative flex flex-col border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950'
+            ? 'jl-inline-block my-[var(--jl-box-gap-y)] relative flex flex-col border-0 bg-transparent shadow-none p-0'
+            : 'jl-inline-block jl-box-compact relative flex flex-col border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950'
       } overflow-hidden`}
     >
       {/* Floating Exit Zen Button */}
@@ -570,9 +617,22 @@ export const NetworkTopologyBlock = React.memo(function NetworkTopologyBlock({
         </button>
       )}
 
-      {/* Top Toolbar (hidden in inline Zen mode) */}
-      {!zenMode && (isFullscreen || !payload.inlineZen) && (
-      <div className={`${!isFullscreen ? 'jl-box-header-compact jl-print-hide' : 'px-2.5 sm:px-3 py-1.5 sm:py-2'} border-b border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-900/80 flex items-center justify-between gap-2 flex-wrap shrink-0`}>
+      {/* Inline Headerless Floating Corner Title & Controls */}
+      {!isFullscreen && !payload.inlineZen && hasCustomTitle && (
+        <InlineFloatingTitle title={payload.title} />
+      )}
+      {!isFullscreen && !payload.inlineZen && (
+        <InlineFloatingControls
+          accent="emerald"
+          onZen={() => commit({ ...payload, inlineZen: true }, false)}
+          onEditFullscreen={openFullscreenEdit}
+          editTitle="Edit network diagram in full screen"
+        />
+      )}
+
+      {/* Fullscreen Top Toolbar (inline header removed in UI-2) */}
+      {!zenMode && isFullscreen && (
+      <div className="px-2.5 sm:px-3 py-1.5 sm:py-2 border-b border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-900/80 flex items-center justify-between gap-2 flex-wrap shrink-0">
         <div className="flex items-center gap-2 min-w-0 flex-1">
           <Shield className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0" />
           {isFullscreen ? (
@@ -1088,10 +1148,11 @@ export const NetworkTopologyBlock = React.memo(function NetworkTopologyBlock({
         onWheel={isFullscreen ? handleWheel : undefined}
         style={{
           touchAction: !isFullscreen ? 'pan-y' : 'none',
+          height: !isFullscreen ? `${inlinePreviewFit.heightPx}px` : undefined,
           backgroundImage:
             'radial-gradient(circle, rgba(148, 163, 184, 0.35) 1px, transparent 1px)',
-          backgroundSize: `${Math.max(12, Math.round(20 * zoom))}px ${Math.max(12, Math.round(20 * zoom))}px`,
-          backgroundPosition: `${pan.x}px ${pan.y}px`,
+          backgroundSize: `${Math.max(12, Math.round(20 * (isFullscreen ? zoom : inlinePreviewFit.scale)))}px ${Math.max(12, Math.round(20 * (isFullscreen ? zoom : inlinePreviewFit.scale)))}px`,
+          backgroundPosition: `${isFullscreen ? pan.x : inlinePreviewFit.offsetX}px ${isFullscreen ? pan.y : inlinePreviewFit.offsetY}px`,
         }}
         className={`relative overflow-hidden select-none ${
           !isFullscreen ? 'touch-pan-y cursor-default' : 'touch-none'
@@ -1103,11 +1164,13 @@ export const NetworkTopologyBlock = React.memo(function NetworkTopologyBlock({
               : isPanning
                 ? 'cursor-grabbing'
                 : 'cursor-grab'
-        } ${isFullscreen ? 'flex-1' : 'h-[360px] sm:h-[400px]'}`}
+        } ${isFullscreen ? 'flex-1' : 'w-full'}`}
       >
         <div
           style={{
-            transform: `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${zoom})`,
+            transform: isFullscreen
+              ? `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${zoom})`
+              : `translate3d(${inlinePreviewFit.offsetX}px, ${inlinePreviewFit.offsetY}px, 0) scale(${inlinePreviewFit.scale})`,
             transformOrigin: '0 0',
           }}
           className="absolute inset-0 will-change-transform"

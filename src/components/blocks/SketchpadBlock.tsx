@@ -66,6 +66,13 @@ import {
 } from '../ui/CustomColorCodeButton';
 import { CanvasPreviewLock } from './CanvasPreviewLock';
 import {
+  computePreviewBoxFit,
+  InlineFloatingControls,
+  InlineFloatingTitle,
+  isDefaultDrawTitle,
+  PREVIEW_TOP_RESERVE_PX,
+} from './InlineBlockChrome';
+import {
   RULER_PRESETS,
   snapPointToRuler,
   type RulerToolKind,
@@ -1706,6 +1713,41 @@ export function SketchpadBlock({
     };
   }, [canvasPixelSize.w, canvasPixelSize.h, zoom, pan]);
 
+  // Read-only tight inline crop around drawn strokes (never mutates saved strokes/view)
+  const inlineCroppedPreview = useMemo(() => {
+    if (!drawnStrokes || drawnStrokes.length === 0) {
+      return computePreviewBoxFit(null, canvasPixelSize.w, {
+        emptyHeight: 120,
+        minHeight: 96,
+        maxHeight: 360,
+      });
+    }
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    for (const s of drawnStrokes) {
+      const b = computeStrokeBounds(s);
+      if (b.minX < minX) minX = b.minX;
+      if (b.minY < minY) minY = b.minY;
+      if (b.maxX > maxX) maxX = b.maxX;
+      if (b.maxY > maxY) maxY = b.maxY;
+    }
+    return computePreviewBoxFit(
+      Number.isFinite(minX) ? { minX, minY, maxX, maxY } : null,
+      canvasPixelSize.w,
+      {
+        pad: 14,
+        topReserve: bgMeta.canvasZen ? 0 : PREVIEW_TOP_RESERVE_PX,
+        minHeight: 96,
+        maxHeight: 360,
+        emptyHeight: 120,
+        minScale: 0.2,
+        maxScale: 1.5,
+      }
+    );
+  }, [drawnStrokes, canvasPixelSize.w, bgMeta.canvasZen]);
+
   // MS Paint Color 1 (Foreground) & Color 2 (Fill / Secondary)
   const [color, setColor] = useState(MS_PAINT_PALETTE[0]);
   const [secondaryColor, setSecondaryColor] = useState('#fef08a');
@@ -2519,9 +2561,9 @@ export function SketchpadBlock({
         isFullscreen
           ? 'fixed inset-0 sm:inset-3 z-[120] h-[100dvh] sm:h-auto rounded-none sm:rounded-xl bg-slate-50 dark:bg-slate-900 shadow-2xl flex flex-col p-2 sm:p-2.5 gap-1.5 sm:gap-2 border border-slate-200 dark:border-slate-800'
           : bgMeta.canvasZen
-            ? 'my-[var(--jl-box-gap-y)] relative flex flex-col border-0 bg-transparent shadow-none p-0 gap-0'
-            : 'jl-box-compact jl-box-pad relative flex flex-col bg-slate-50 dark:bg-slate-900 gap-1 border border-slate-200 dark:border-slate-800'
-      } outline-none overflow-visible`}
+            ? 'jl-inline-block my-[var(--jl-box-gap-y)] relative flex flex-col border-0 bg-transparent shadow-none p-0 gap-0'
+            : 'jl-inline-block jl-box-compact relative flex flex-col bg-white dark:bg-slate-950 gap-0 border border-slate-200 dark:border-slate-800 overflow-hidden'
+      } outline-none ${isFullscreen ? 'overflow-visible' : 'overflow-hidden'}`}
     >
       {/* Zen Exit Floating Button */}
       {isFullscreen && zenMode && (
@@ -2538,9 +2580,32 @@ export function SketchpadBlock({
         </button>
       )}
 
-      {/* Top Studio Header & Ribbon Toolbar (hidden in inline Zen mode) */}
-      {!zenMode && (isFullscreen || !bgMeta.canvasZen) && (
-      <div className={`${!isFullscreen ? 'jl-print-hide ' : ''}flex flex-wrap items-center justify-between gap-1.5 sm:gap-2 shrink-0`}>
+      {/* Inline Headerless Floating Corner Title & Controls */}
+      {!isFullscreen && !bgMeta.canvasZen && !isDefaultDrawTitle(bgMeta.canvasTitle) && (
+        <InlineFloatingTitle title={bgMeta.canvasTitle} />
+      )}
+      {!isFullscreen && !bgMeta.canvasZen && (
+        <InlineFloatingControls
+          accent="purple"
+          onZen={() =>
+            commitWithBg(
+              drawnStrokes,
+              bgMeta.url,
+              bgMeta.opacity,
+              false,
+              bgMeta.canvasBgColor,
+              bgMeta.canvasTitle,
+              true
+            )
+          }
+          onEditFullscreen={openFullscreenToEdit}
+          editTitle="Edit in full screen"
+        />
+      )}
+
+      {/* Fullscreen Studio Header & Ribbon Toolbar (inline header removed in UI-2) */}
+      {!zenMode && isFullscreen && (
+      <div className="flex flex-wrap items-center justify-between gap-1.5 sm:gap-2 shrink-0">
         {/* Left: Minimal type icon inline (+ user title if set) / Editable title & stats in Fullscreen */}
         <div className="flex items-center gap-1.5 min-w-0 flex-1">
           <Palette className="w-4 h-4 text-purple-600 dark:text-purple-400 shrink-0" />
@@ -4236,8 +4301,8 @@ export function SketchpadBlock({
         )}
         <svg
           ref={svgRef}
-          viewBox={dynamicViewBox.str}
-          preserveAspectRatio="none"
+          viewBox={isFullscreen ? dynamicViewBox.str : inlineCroppedPreview.viewBox}
+          preserveAspectRatio={isFullscreen ? 'none' : 'xMidYMid meet'}
           role="img"
           aria-label="Paint and Krita Art Studio canvas"
           data-no-drawer-swipe="true"
@@ -4255,6 +4320,7 @@ export function SketchpadBlock({
           }}
           style={{
             touchAction: !isFullscreen || effectiveReadOnly ? 'pan-y' : 'none',
+            height: !isFullscreen ? `${inlineCroppedPreview.heightPx}px` : undefined,
             WebkitUserSelect: 'none',
             WebkitTouchCallout: 'none',
             cursor: !isFullscreen
@@ -4262,8 +4328,8 @@ export function SketchpadBlock({
               : buildMsPaintToolCursor(activeTool, color, effectiveReadOnly),
           }}
           className={`w-full ${
-            isFullscreen ? 'flex-1 min-h-0 h-full' : inlineHeightClass
-          } block rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 select-none ${
+            isFullscreen ? 'flex-1 min-h-0 h-full rounded-lg border border-slate-200 dark:border-slate-700' : ''
+          } block bg-white dark:bg-slate-950 select-none ${
             !isFullscreen || effectiveReadOnly
               ? 'touch-pan-y'
               : activeTool === 'pan'

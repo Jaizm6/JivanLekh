@@ -23,6 +23,7 @@ import {
 } from 'lucide-react';
 import { CustomColorCodeButton } from '../ui/CustomColorCodeButton';
 import { CanvasPreviewLock } from './CanvasPreviewLock';
+import { InlineFloatingControls, InlineFloatingTitle } from './InlineBlockChrome';
 
 const DEFAULT_CHART_TITLES = new Set(['', 'Quarterly Performance Breakdown']);
 
@@ -2296,8 +2297,8 @@ export const ChartBlock = React.memo(function ChartBlock({
         isFullscreen
           ? 'fixed inset-0 sm:inset-4 z-[120] rounded-none sm:rounded-2xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-2xl overflow-y-auto flex flex-col'
           : payload.inlineZen
-            ? 'relative my-[var(--jl-box-gap-y)] border-0 bg-transparent shadow-none p-0 overflow-hidden'
-            : 'jl-box-compact border border-slate-200/90 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xs overflow-hidden'
+            ? 'jl-inline-block relative my-[var(--jl-box-gap-y)] border-0 bg-transparent shadow-none p-0 overflow-hidden'
+            : 'jl-inline-block jl-box-compact relative border border-slate-200/90 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xs overflow-hidden'
       }
       onClick={(e) => e.stopPropagation()}
     >
@@ -2314,9 +2315,22 @@ export const ChartBlock = React.memo(function ChartBlock({
         </button>
       )}
 
-      {/* Row 1: Minimal Inline Header (hidden in inline Zen mode) */}
-      {!zenMode && (isFullscreen || !payload.inlineZen) && (
-      <div className={`${!isFullscreen ? 'jl-box-header-compact jl-print-hide' : 'px-2.5 sm:px-3.5 py-1.5'} border-b border-slate-100 dark:border-slate-800/80 flex items-center justify-between gap-2 bg-slate-50/60 dark:bg-slate-900/50`}>
+      {/* Inline Headerless Floating Corner Title & Controls */}
+      {!isFullscreen && !payload.inlineZen && hasCustomTitle && (
+        <InlineFloatingTitle title={payload.title} />
+      )}
+      {!isFullscreen && !payload.inlineZen && (
+        <InlineFloatingControls
+          accent="emerald"
+          onZen={() => commit({ inlineZen: true })}
+          onEditFullscreen={openFullscreenEdit}
+          editTitle="Edit chart in full screen"
+        />
+      )}
+
+      {/* Fullscreen Header (removed inline in UI-2) */}
+      {!zenMode && isFullscreen && (
+      <div className="px-2.5 sm:px-3.5 py-1.5 border-b border-slate-100 dark:border-slate-800/80 flex items-center justify-between gap-2 bg-slate-50/60 dark:bg-slate-900/50">
         <div className="flex items-center gap-2 min-w-0 flex-1">
           <span className="w-7 h-7 rounded-lg bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
             {payload.kind === 'pie' || payload.kind === 'donut' ? (
@@ -2616,7 +2630,15 @@ export const ChartBlock = React.memo(function ChartBlock({
         onOpenFullscreen={() => setIsFullscreen(true)}
         className="w-full"
       >
-      <div className="p-4 flex flex-col md:flex-row items-center gap-4">
+      <div
+        className={`flex flex-col md:flex-row items-center gap-3 ${
+          isFullscreen
+            ? 'p-4'
+            : payload.inlineZen
+              ? 'p-2 min-h-[96px]'
+              : 'px-2 pb-2 pt-8 min-h-[96px]'
+        }`}
+      >
         <div className="w-full flex-1 min-w-0">
           {payload.kind === 'pie' || payload.kind === 'donut'
             ? renderPieOrDonut()

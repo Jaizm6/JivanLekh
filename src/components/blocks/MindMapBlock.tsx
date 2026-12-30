@@ -10,6 +10,12 @@ import { createPortal } from 'react-dom';
 import { isImageCachedSync, markImageCached } from '../../utils/motion';
 import { DateInputDDMMYYYY } from '../ui/DateInputDDMMYYYY';
 import { CanvasPreviewLock } from './CanvasPreviewLock';
+import {
+  computePreviewBoxFit,
+  InlineFloatingControls,
+  InlineFloatingTitle,
+  PREVIEW_TOP_RESERVE_PX,
+} from './InlineBlockChrome';
 import { FloatingPortalMenu } from '../ui/FloatingPortalMenu';
 import {
   AlertCircle,
@@ -2225,6 +2231,32 @@ export const MindMapBlock = React.memo(function MindMapBlock({
     [activeSheet.summaries, editingSummaryId]
   );
 
+  // Read-only tight inline preview fit around computed mind map bounds
+  const inlinePreviewFit = useMemo(
+    () =>
+      computePreviewBoxFit(
+        layout.nodes.length > 0
+          ? {
+              minX: layout.bounds.minX,
+              minY: layout.bounds.minY,
+              maxX: layout.bounds.maxX,
+              maxY: layout.bounds.maxY,
+            }
+          : null,
+        viewportDims.w || 640,
+        {
+          pad: 20,
+          topReserve: doc.inlineZen ? 0 : PREVIEW_TOP_RESERVE_PX,
+          minHeight: 112,
+          maxHeight: 360,
+          emptyHeight: 120,
+          minScale: 0.35,
+          maxScale: 1.05,
+        }
+      ),
+    [layout.nodes.length, layout.bounds, viewportDims.w, doc.inlineZen]
+  );
+
   const canvasShell = (
     <div
       tabIndex={0}
@@ -2235,8 +2267,8 @@ export const MindMapBlock = React.memo(function MindMapBlock({
         isFullscreen
           ? 'fixed inset-0 sm:inset-3 z-[120] h-[100dvh] sm:h-auto rounded-none sm:rounded-xl shadow-2xl flex flex-col border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950'
           : doc.inlineZen
-            ? 'my-[var(--jl-box-gap-y)] relative flex flex-col border-0 bg-transparent shadow-none p-0'
-            : 'jl-box-compact relative flex flex-col border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950'
+            ? 'jl-inline-block my-[var(--jl-box-gap-y)] relative flex flex-col border-0 bg-transparent shadow-none p-0'
+            : 'jl-inline-block jl-box-compact relative flex flex-col border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950'
       } overflow-hidden outline-none`}
     >
       {/* Floating Exit Zen Button */}
@@ -2252,9 +2284,22 @@ export const MindMapBlock = React.memo(function MindMapBlock({
         </button>
       )}
 
-      {/* Top Toolbar (hidden in inline Zen mode) */}
-      {!zenMode && (isFullscreen || !doc.inlineZen) && (
-      <div className={`${!isFullscreen ? 'jl-box-header-compact jl-print-hide' : 'px-2.5 sm:px-3 py-1.5 sm:py-2'} border-b border-slate-200 dark:border-slate-800 bg-slate-50/75 dark:bg-slate-900/75 flex items-center justify-between gap-2 flex-wrap shrink-0`}>
+      {/* Inline Headerless Floating Corner Title & Controls */}
+      {!isFullscreen && !doc.inlineZen && customTitle && (
+        <InlineFloatingTitle title={customTitle} />
+      )}
+      {!isFullscreen && !doc.inlineZen && (
+        <InlineFloatingControls
+          accent="emerald"
+          onZen={() => commitDoc({ ...doc, inlineZen: true }, false)}
+          onEditFullscreen={openFullscreenEdit}
+          editTitle="Edit mind map in full screen"
+        />
+      )}
+
+      {/* Fullscreen Top Toolbar (inline header removed in UI-2) */}
+      {!zenMode && isFullscreen && (
+      <div className="px-2.5 sm:px-3 py-1.5 sm:py-2 border-b border-slate-200 dark:border-slate-800 bg-slate-50/75 dark:bg-slate-900/75 flex items-center justify-between gap-2 flex-wrap shrink-0">
         {/* Left: Minimal icon inline (+ optional custom title), editable title + stats in fullscreen */}
         <div className="flex items-center gap-2 min-w-0 flex-1">
           <GitFork className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
@@ -2988,11 +3033,12 @@ export const MindMapBlock = React.memo(function MindMapBlock({
           onWheel={isFullscreen ? handleWheel : undefined}
           style={{
             touchAction: !isFullscreen || isCanvasLocked ? 'pan-y' : 'none',
+            height: !isFullscreen ? `${inlinePreviewFit.heightPx}px` : undefined,
             WebkitUserSelect: 'none',
             backgroundImage:
               'radial-gradient(circle, rgba(148, 163, 184, 0.35) 1px, transparent 1px)',
-            backgroundSize: `${Math.max(12, Math.round(20 * zoom))}px ${Math.max(12, Math.round(20 * zoom))}px`,
-            backgroundPosition: `${pan.x}px ${pan.y}px`,
+            backgroundSize: `${Math.max(12, Math.round(20 * (isFullscreen ? zoom : inlinePreviewFit.scale)))}px ${Math.max(12, Math.round(20 * (isFullscreen ? zoom : inlinePreviewFit.scale)))}px`,
+            backgroundPosition: `${isFullscreen ? pan.x : inlinePreviewFit.offsetX}px ${isFullscreen ? pan.y : inlinePreviewFit.offsetY}px`,
           }}
           className={`relative overflow-hidden select-none ${
             !isFullscreen || isCanvasLocked ? 'touch-pan-y cursor-default' : 'touch-none'
@@ -3004,12 +3050,14 @@ export const MindMapBlock = React.memo(function MindMapBlock({
                 : isPanning
                   ? 'cursor-grabbing'
                   : 'cursor-grab'
-          } ${isFullscreen ? 'flex-1' : 'h-[360px] sm:h-[400px]'}`}
+          } ${isFullscreen ? 'flex-1' : 'w-full'}`}
         >
           {/* Transformed 1:1 Stage */}
           <div
             style={{
-              transform: `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${zoom})`,
+              transform: isFullscreen
+                ? `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${zoom})`
+                : `translate3d(${inlinePreviewFit.offsetX}px, ${inlinePreviewFit.offsetY}px, 0) scale(${inlinePreviewFit.scale})`,
               transformOrigin: '0 0',
             }}
             className="absolute inset-0 will-change-transform"

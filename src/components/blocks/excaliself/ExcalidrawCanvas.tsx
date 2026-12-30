@@ -87,6 +87,13 @@ import {
   ZoomOut,
 } from 'lucide-react';
 import {
+  computePreviewBoxFit,
+  InlineFloatingControls,
+  InlineFloatingTitle,
+  isDefaultDrawTitle,
+  PREVIEW_TOP_RESERVE_PX,
+} from '../InlineBlockChrome';
+import {
   DEFAULT_CHART_DATA,
   EXCALI_BG_COLORS,
   EXCALI_CANVAS_BGS,
@@ -1082,24 +1089,8 @@ const PAINT_CATEGORY_LABELS: Array<{ id: PaintBrushCategory; title: string }> = 
   { id: 'fx', title: 'FX & Study' },
 ];
 
-const DEFAULT_DRAW_TITLES = new Set([
-  '',
-  'Jeevan Draw',
-  'Jeevan Draw · Mind Map',
-  'Jeevan Draw · Charts',
-  'Jeevan Draw · Network Lab',
-  'Jeevan Draw · Flowchart',
-  'Jeevan Draw · Paint & Sketch',
-  'Visual Studio',
-  'ExcaliSelf Whiteboard',
-  'Spatial Canvas Board',
-  'All-in-One Visual Studio',
-]);
-
-function isDefaultDrawTitle(raw?: string): boolean {
-  const t = (raw || '').trim();
-  return !t || DEFAULT_DRAW_TITLES.has(t);
-}
+// Default draw titles and isDefaultDrawTitle() are shared from ../InlineBlockChrome
+// (includes both "Paint & Sketch" and "Sketch & Paint" word orders).
 
 export function ExcalidrawCanvas({
   scene,
@@ -2614,7 +2605,50 @@ export function ExcalidrawCanvas({
       }
     }
 
-    const { x: vpX, y: vpY, zoom } = liveViewportRef.current;
+    // Read-only tight inline preview fit around visible elements (never mutates scene.viewport)
+    let vpX = liveViewportRef.current.x;
+    let vpY = liveViewportRef.current.y;
+    let zoom = liveViewportRef.current.zoom;
+    if (!fullscreen) {
+      let minX = Infinity;
+      let minY = Infinity;
+      let maxX = -Infinity;
+      let maxY = -Infinity;
+      for (const el of curRenderScene.elements) {
+        if (hiddenLayersSet.has(el.layerId ?? 2) || !isOnActivePage(el)) continue;
+        const b = getElementBounds(el);
+        if (b.minX < minX) minX = b.minX;
+        if (b.minY < minY) minY = b.minY;
+        if (b.maxX > maxX) maxX = b.maxX;
+        if (b.maxY > maxY) maxY = b.maxY;
+      }
+      if (Number.isFinite(minX)) {
+        const fit = computePreviewBoxFit(
+          { minX, minY, maxX, maxY },
+          width,
+          {
+            pad: 16,
+            topReserve: inlineZen ? 0 : PREVIEW_TOP_RESERVE_PX,
+            minHeight: 96,
+            maxHeight: 360,
+            emptyHeight: 120,
+            minScale: 0.2,
+            maxScale: 1.25,
+          }
+        );
+        const usableH = Math.max(40, height - 32 - (inlineZen ? 0 : PREVIEW_TOP_RESERVE_PX));
+        const usableW = Math.max(80, width - 32);
+        const rawW = Math.max(16, maxX - minX);
+        const rawH = Math.max(16, maxY - minY);
+        const effScale = Math.max(0.2, Math.min(1.25, Math.min(usableW / rawW, usableH / rawH)));
+        const cx = (minX + maxX) / 2;
+        const cy = (minY + maxY) / 2;
+        const centerY = (inlineZen ? 0 : PREVIEW_TOP_RESERVE_PX) + (height - (inlineZen ? 0 : PREVIEW_TOP_RESERVE_PX)) / 2;
+        vpX = Math.round(width / 2 - cx * effScale);
+        vpY = Math.round(centerY - cy * effScale);
+        zoom = effScale || fit.scale;
+      }
+    }
 
     // Paper Pattern / Grid guide
     drawPaperPattern(ctx, paperPattern, width, height, vpX, vpY, zoom, isDarkBoard);
@@ -8292,11 +8326,41 @@ export function ExcalidrawCanvas({
     setStrokeWidthDraft((prev) => (prev === next ? prev : next));
   }, [activeStrokeWidth]);
 
+  // Read-only tight inline height matching drawn elements on active page
+  const inlinePreviewFit = useMemo(() => {
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    for (const el of scene.elements) {
+      if (hiddenLayersSet.has(el.layerId ?? 2) || !isOnActivePage(el)) continue;
+      const b = getElementBounds(el);
+      if (b.minX < minX) minX = b.minX;
+      if (b.minY < minY) minY = b.minY;
+      if (b.maxX > maxX) maxX = b.maxX;
+      if (b.maxY > maxY) maxY = b.maxY;
+    }
+    const widthGuess = wrapperRectRef.current.width > 80 ? wrapperRectRef.current.width : 640;
+    return computePreviewBoxFit(
+      Number.isFinite(minX) ? { minX, minY, maxX, maxY } : null,
+      widthGuess,
+      {
+        pad: 16,
+        topReserve: inlineZen ? 0 : PREVIEW_TOP_RESERVE_PX,
+        minHeight: 96,
+        maxHeight: 360,
+        emptyHeight: 120,
+        minScale: 0.2,
+        maxScale: 1.25,
+      }
+    );
+  }, [scene.elements, hiddenLayersSet, isOnActivePage, inlineZen]);
+
   const containerCls = fullscreen
     ? 'fixed inset-0 sm:inset-3 z-[120] h-[100dvh] sm:h-auto rounded-none sm:rounded-2xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-2xl flex flex-col overflow-hidden outline-none'
     : inlineZen
-      ? 'relative my-[var(--jl-box-gap-y)] border-0 bg-transparent shadow-none p-0 flex flex-col overflow-hidden outline-none'
-      : 'jl-box-compact border border-slate-200 dark:border-slate-700/90 bg-white dark:bg-slate-900/95 shadow-2xs flex flex-col overflow-hidden outline-none';
+      ? 'jl-inline-block relative my-[var(--jl-box-gap-y)] border-0 bg-transparent shadow-none p-0 flex flex-col overflow-hidden outline-none'
+      : 'jl-inline-block jl-box-compact relative border border-slate-200 dark:border-slate-700/90 bg-white dark:bg-slate-900/95 shadow-2xs flex flex-col overflow-hidden outline-none';
 
   const selectionMenuActive = SELECT_TOOLS.has(tool) || openMenu === 'selection';
   const shapeMenuActive = SHAPE_TOOLS.has(tool) || openMenu === 'shapes';
@@ -8377,15 +8441,38 @@ export function ExcalidrawCanvas({
         }}
       />
 
-      {/* Compact Single-Row Jeevan Draw Header (hidden in inline Zen mode) */}
-      {!zenMode && (fullscreen || !inlineZen) && (
+      {/* Inline Headerless Floating Corner Title & Controls */}
+      {!fullscreen && !inlineZen && !isDefaultDrawTitle(scene.title) && (
+        <InlineFloatingTitle title={scene.title} />
+      )}
+      {!fullscreen && !inlineZen && (
+        <InlineFloatingControls
+          accent="indigo"
+          onZen={() => {
+            commitScene({ inlineZen: true }, false);
+          }}
+          onEditFullscreen={() => {
+            zenEnteredFromInlineRef.current = false;
+            setZenMode(false);
+            if (readOnly && !localUnlock) {
+              setLocalUnlock(true);
+              onRequestUnlockEdit?.();
+            }
+            setFullscreen(true);
+          }}
+          editTitle="Edit in Full screen"
+        />
+      )}
+
+      {/* Fullscreen Single-Row Jeevan Draw Header (inline header removed in UI-2) */}
+      {!zenMode && fullscreen && (
         <div
           style={{
-            paddingTop: fullscreen ? 'max(0.375rem, var(--jl-safe-top, 0px))' : undefined,
-            paddingLeft: fullscreen ? 'max(0.625rem, var(--jl-safe-left, 0px))' : undefined,
-            paddingRight: fullscreen ? 'max(0.625rem, var(--jl-safe-right, 0px))' : undefined,
+            paddingTop: 'max(0.375rem, var(--jl-safe-top, 0px))',
+            paddingLeft: 'max(0.625rem, var(--jl-safe-left, 0px))',
+            paddingRight: 'max(0.625rem, var(--jl-safe-right, 0px))',
           }}
-          className={`${fullscreen ? 'px-2.5 py-1.5' : 'jl-box-header-compact jl-print-hide'} border-b border-slate-200 dark:border-slate-800 bg-slate-50/90 dark:bg-slate-950/75 flex items-center justify-between gap-2 min-w-0`}
+          className="px-2.5 py-1.5 border-b border-slate-200 dark:border-slate-800 bg-slate-50/90 dark:bg-slate-950/75 flex items-center justify-between gap-2 min-w-0"
         >
           <div className="flex items-center gap-1.5 min-w-0 flex-1 overflow-hidden">
             <span
@@ -8967,14 +9054,17 @@ export function ExcalidrawCanvas({
         locked={!fullscreen}
         label="Drawing preview"
         onOpenFullscreen={() => setFullscreen(true)}
-        className="w-full h-[340px] sm:h-[420px]"
+        className="w-full"
       >
       <div
         ref={wrapperRef}
         className={`relative w-full overflow-hidden select-none ${
-          fullscreen ? 'flex-1 min-h-0' : 'h-full'
+          fullscreen ? 'flex-1 min-h-0' : 'w-full'
         }`}
-        style={{ backgroundColor: resolvedBgColor }}
+        style={{
+          backgroundColor: resolvedBgColor,
+          height: !fullscreen ? `${inlinePreviewFit.heightPx}px` : undefined,
+        }}
       >
         <canvas
           ref={canvasRef}

@@ -1887,3 +1887,41 @@ html[data-perf="lite"] [data-jl-completion-burst="true"] {
   }
 }
 
+/* ============================================================================
+   UI-2 — Headerless Drawing & Diagram Floating Corner Controls
+   - Phone/touch: always visible, small & faded (44px invisible touch areas).
+   - PC (hover + fine pointer): appear on hover or keyboard focus.
+   ============================================================================ */
+.jl-inline-block-controls {
+  opacity: 0.55;
+  transition: opacity 140ms ease;
+}
+
+.jl-inline-block-controls:focus-within,
+.jl-inline-block-controls:active {
+  opacity: 1;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .jl-inline-block-controls {
+    opacity: 0;
+  }
+
+  .jl-inline-block:hover .jl-inline-block-controls,
+  .jl-inline-block:focus-within .jl-inline-block-controls,
+  .jl-inline-block-controls:focus-within {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .jl-inline-block-controls {
+    transition: none !important;
+  }
+}
+
+.jl-inline-block-title {
+  background-color: color-mix(in srgb, var(--jl-box-control-bg) 92%, transparent);
+  border-color: var(--jl-box-control-border);
+  color: var(--jl-on-surface);
+}

@@ -32,6 +32,7 @@ import { convertMermaidToExcaliElements } from './excaliself/types';
 import { SimpleFlowchartBuilder } from './SimpleFlowchartBuilder';
 import { CanvasPreviewLock } from './CanvasPreviewLock';
 import { FloatingPortalMenu } from '../ui/FloatingPortalMenu';
+import { InlineFloatingControls, InlineFloatingTitle } from './InlineBlockChrome';
 
 const MERMAID_TITLE_RE = /^%%\s*title:\s*(.+)$/i;
 const MERMAID_INLINE_ZEN_RE = /^%%\s*inlineZen:\s*true$/i;
@@ -849,11 +850,11 @@ function MermaidHandDrawnSvg({ source }: { source: string }) {
     if (!Number.isFinite(minX)) {
       return { elements: els, viewBox: '0 0 600 220' };
     }
-    const pad = 28;
+    const pad = 14;
     const vx = Math.floor(minX - pad);
     const vy = Math.floor(minY - pad);
-    const vw = Math.max(320, Math.ceil(maxX - minX + pad * 2));
-    const vh = Math.max(150, Math.ceil(maxY - minY + pad * 2));
+    const vw = Math.max(120, Math.ceil(maxX - minX + pad * 2));
+    const vh = Math.max(80, Math.ceil(maxY - minY + pad * 2));
     return { elements: els, viewBox: `${vx} ${vy} ${vw} ${vh}` };
   }, [source]);
 
@@ -863,7 +864,7 @@ function MermaidHandDrawnSvg({ source }: { source: string }) {
     <svg
       viewBox={viewBox}
       className="w-full max-w-3xl mx-auto h-auto select-none"
-      style={{ maxHeight: 360 }}
+      style={{ maxHeight: 340, minHeight: 80 }}
     >
       {elements.map((el) => {
         const opts = {
@@ -1107,8 +1108,8 @@ export function MermaidDiagramBlock({
         isFullscreen
           ? 'fixed inset-0 sm:inset-4 z-[120] rounded-none sm:rounded-2xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-2xl overflow-y-auto flex flex-col'
           : inlineZen
-            ? 'relative my-[var(--jl-box-gap-y)] border-0 bg-transparent shadow-none p-0 overflow-hidden'
-            : 'jl-box-compact border border-slate-200/90 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xs overflow-hidden'
+            ? 'jl-inline-block relative my-[var(--jl-box-gap-y)] border-0 bg-transparent shadow-none p-0 overflow-hidden'
+            : 'jl-inline-block jl-box-compact relative border border-slate-200/90 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xs overflow-hidden'
       }
     >
       {/* Floating Exit Zen Button in Zen Mode */}
@@ -1124,9 +1125,22 @@ export function MermaidDiagramBlock({
         </button>
       )}
 
-      {/* Row 1: Minimal Inline Header (hidden in inline Zen mode) */}
-      {!zenMode && (isFullscreen || !inlineZen) && (
-      <div className={`${!isFullscreen ? 'jl-box-header-compact jl-print-hide' : 'px-2.5 sm:px-3.5 py-1.5'} border-b border-slate-100 dark:border-slate-800/80 flex items-center justify-between gap-2 bg-slate-50/70 dark:bg-slate-900/50 text-xs`}>
+      {/* Inline Headerless Floating Corner Title & Controls */}
+      {!isFullscreen && !inlineZen && customTitle && (
+        <InlineFloatingTitle title={customTitle} />
+      )}
+      {!isFullscreen && !inlineZen && (
+        <InlineFloatingControls
+          accent="teal"
+          onZen={() => onChangePayload(withMermaidMeta(defaultCode, customTitle, true))}
+          onEditFullscreen={openFullscreenEdit}
+          editTitle="Edit diagram in full screen"
+        />
+      )}
+
+      {/* Fullscreen Header (inline header removed in UI-2) */}
+      {!zenMode && isFullscreen && (
+      <div className="px-2.5 sm:px-3.5 py-1.5 border-b border-slate-100 dark:border-slate-800/80 flex items-center justify-between gap-2 bg-slate-50/70 dark:bg-slate-900/50 text-xs">
         <div className="flex items-center gap-2 min-w-0 flex-1">
           <span className="w-7 h-7 rounded-lg bg-teal-500/10 text-teal-600 dark:text-teal-400 flex items-center justify-center shrink-0">
             <GitBranch className="w-3.5 h-3.5" />
@@ -1454,7 +1468,13 @@ export function MermaidDiagramBlock({
         className="w-full"
       >
       <div
-        className={`${isFullscreen ? 'overflow-x-auto flex-1' : 'overflow-hidden'} p-3.5 ${
+        className={`${
+          isFullscreen
+            ? 'overflow-x-auto flex-1 p-3.5'
+            : inlineZen
+              ? 'overflow-hidden p-2 min-h-[96px] max-h-[360px]'
+              : 'overflow-hidden px-2 pb-2 pt-8 min-h-[96px] max-h-[360px]'
+        } ${
           renderStyle === 'excaliself'
             ? 'bg-[#fcfbf7] dark:bg-slate-950/60'
             : ''

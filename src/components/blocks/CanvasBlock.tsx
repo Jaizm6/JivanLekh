@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Eye, Maximize2, Pencil } from 'lucide-react';
+import { Eye } from 'lucide-react';
 import { createDefaultCanvasPayload } from './blockHelpers';
 import { ExcalidrawCanvas } from './excaliself/ExcalidrawCanvas';
 import {
@@ -16,6 +16,11 @@ import {
   getCachedAttachmentData,
   subscribeAttachmentLoad,
 } from '../../lib/attachmentStore';
+import {
+  InlineFloatingControls,
+  InlineFloatingTitle,
+  isDefaultDrawTitle,
+} from './InlineBlockChrome';
 
 export type CanvasItemKind = 'sticky' | 'shape' | 'text' | 'frame' | 'note';
 export type CanvasShapeVariant = 'rounded' | 'rect' | 'pill' | 'diamond';
@@ -466,49 +471,28 @@ export function CanvasBlock({
     !editorOpened && !defaultFullscreen && hasVisibleContent && Boolean(cachedPreviewUrl);
   if (showFastPreview && cachedPreviewUrl) {
     const isInlineZen = Boolean(activeScene.inlineZen);
+    const customTitle = isDefaultDrawTitle(activeScene.title) ? '' : activeScene.title.trim();
     return (
       <div
         data-excalidraw="true"
         data-testid="canvas-fast-preview"
-        className={`relative w-full overflow-hidden ${
+        className={`jl-inline-block relative w-full overflow-hidden touch-pan-y ${
           isInlineZen
-            ? 'bg-transparent border-0 shadow-none p-0'
+            ? 'my-[var(--jl-box-gap-y)] bg-transparent border-0 shadow-none p-0'
             : 'jl-box-compact border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-sm'
         }`}
       >
+        {!isInlineZen && customTitle && <InlineFloatingTitle title={customTitle} />}
         {!isInlineZen && (
-          <div className="jl-print-hide flex items-center justify-between gap-2 jl-box-header-compact border-b border-slate-200 dark:border-slate-800 bg-slate-50/90 dark:bg-slate-900/90">
-            <span className="min-w-0 flex-1 text-xs font-bold text-slate-800 dark:text-slate-100 truncate">
-              {activeScene.title || 'Jeevan Draw'}
-            </span>
-            <div className="flex items-center gap-1 shrink-0">
-              <button
-                type="button"
-                data-testid="block-zen-btn"
-                onClick={() => handleSavePayload({ ...activeScene, inlineZen: true })}
-                title="Zen view (hide card frame inline)"
-                aria-label="Zen view"
-                className="min-w-[36px] min-h-[36px] px-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 inline-flex items-center justify-center gap-1 shrink-0"
-              >
-                <Eye className="w-3.5 h-3.5 shrink-0" />
-                <span className="text-[11px] font-semibold hidden sm:inline">Zen</span>
-              </button>
-              <button
-                type="button"
-                data-testid="block-edit-fullscreen-btn"
-                onClick={() => {
-                  if (readOnly) onRequestUnlockEdit?.();
-                  setEditorOpened(true);
-                }}
-                title="Edit in Full screen"
-                aria-label="Edit and open full screen"
-                className="min-w-[44px] min-h-[36px] px-2 rounded-lg border border-indigo-200 dark:border-indigo-800 bg-indigo-50/90 dark:bg-indigo-950/60 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 text-indigo-700 dark:text-indigo-200 inline-flex items-center justify-center gap-1 shrink-0"
-              >
-                <Pencil className="w-3.5 h-3.5 shrink-0" />
-                <Maximize2 className="w-3.5 h-3.5 shrink-0" />
-              </button>
-            </div>
-          </div>
+          <InlineFloatingControls
+            accent="indigo"
+            onZen={() => handleSavePayload({ ...activeScene, inlineZen: true })}
+            onEditFullscreen={() => {
+              if (readOnly) onRequestUnlockEdit?.();
+              setEditorOpened(true);
+            }}
+            editTitle="Edit in Full screen"
+          />
         )}
         <button
           type="button"
@@ -516,15 +500,18 @@ export function CanvasBlock({
             if (readOnly) onRequestUnlockEdit?.();
             setEditorOpened(true);
           }}
-          className="block w-full text-left cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+          style={{ touchAction: 'pan-y' }}
+          className={`block w-full text-left cursor-pointer touch-pan-y focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${
+            isInlineZen ? 'p-0' : 'px-2 pb-2 pt-8'
+          }`}
           aria-label="Open drawing"
         >
           <img
             src={cachedPreviewUrl}
-            alt={activeScene.title || 'Jeevan Draw preview'}
+            alt={customTitle || 'Drawing preview'}
             loading="lazy"
             decoding="async"
-            className="block w-full max-h-[320px] object-contain"
+            className="block w-full min-h-[96px] max-h-[360px] object-contain mx-auto"
           />
         </button>
         {isInlineZen && (
@@ -534,9 +521,11 @@ export function CanvasBlock({
             onClick={() => handleSavePayload({ ...activeScene, inlineZen: false })}
             title="Show card controls"
             aria-label="Show card controls"
-            className="absolute top-2 right-2 w-8 h-8 rounded-full bg-white/75 dark:bg-slate-900/75 border border-slate-300/60 dark:border-slate-700/60 text-slate-600 dark:text-slate-300 inline-flex items-center justify-center opacity-60 hover:opacity-100 transition-opacity"
+            className="absolute top-0 right-0 z-20 min-w-[44px] min-h-[44px] flex items-start justify-end p-1.5 bg-transparent opacity-25 hover:opacity-100 focus-visible:opacity-100 transition-opacity"
           >
-            <Eye className="w-3.5 h-3.5" />
+            <span className="w-6 h-6 rounded-full bg-slate-900/70 dark:bg-slate-100/80 text-white dark:text-slate-900 inline-flex items-center justify-center shadow-sm">
+              <Eye className="w-3 h-3" />
+            </span>
           </button>
         )}
       </div>
