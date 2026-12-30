@@ -711,6 +711,14 @@ describe('HOTFIX INK-4.2', () => {
       );
     });
 
+    const moreBtn = Array.from(document.body.querySelectorAll('button')).find(
+      (b) => b.getAttribute('aria-label') === 'Jeevan Draw options'
+    );
+    expect(moreBtn).toBeDefined();
+    act(() => {
+      moreBtn!.click();
+    });
+
     const handBtn = Array.from(document.body.querySelectorAll('button')).find((b) =>
       /pan|hand/i.test(b.getAttribute('aria-label') || b.getAttribute('title') || '')
     );
