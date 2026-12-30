@@ -309,11 +309,12 @@ describe('HOTFIX INK-2.1 — Restore, Eraser, Phone Layout, Toolbar, Lock & Call
       root!.render(<StatefulExcaliHarness initialScene={scene} defaultFullscreen />);
     });
 
-    // Header Hand button stays cleanly sized and non-clipped
-    const inputBtn = document.body.querySelector('button[aria-label^="Input mode:"]') as HTMLButtonElement;
-    expect(inputBtn).not.toBeNull();
-    expect(inputBtn.className).toContain('h-8');
-    expect(inputBtn.className).toContain('shrink-0');
+    // Header palm/Pan button stays cleanly sized and non-clipped
+    const panBtn = document.body.querySelector('button[data-testid="header-pan-btn"]') as HTMLButtonElement;
+    expect(panBtn).not.toBeNull();
+    expect(panBtn.className).toContain('h-8');
+    expect(panBtn.className).toContain('shrink-0');
+    expect(panBtn.getAttribute('aria-pressed')).toBe('false');
 
     // All 9 pen box tools (including Lasso!) exist inside FloatingPenBox with compact responsive phone classes
     const penBox = document.body.querySelector('[data-testid="floating-pen-box"]') as HTMLElement;
@@ -439,4 +440,78 @@ describe('HOTFIX INK-2.1 — Restore, Eraser, Phone Layout, Toolbar, Lock & Call
     expect(rec.ops).toContain('close');
     expect(rec.ops).toContain('stroke');
   });
+
+  it('toggles Pan/Drag canvas mode from header palm button, drags viewport with mouse and touch, and restores previous tool', () => {
+    const initial = createDefaultExcaliScene();
+    initial.inputMode = 'touch';
+    initial.viewport = { x: 0, y: 0, zoom: 1 };
+    let latestScene: ExcaliScene = initial;
+
+    function CaptureHarness() {
+      const [scene, setScene] = useState<ExcaliScene>(initial);
+      return (
+        <ExcalidrawCanvas
+          scene={scene}
+          defaultFullscreen
+          onChangeScene={(next) => {
+            latestScene = next;
+            setScene(next);
+          }}
+        />
+      );
+    }
+
+    root = createRoot(host);
+    act(() => {
+      root!.render(<CaptureHarness />);
+    });
+
+    const panBtn = document.body.querySelector('button[data-testid="header-pan-btn"]') as HTMLButtonElement;
+    expect(panBtn).not.toBeNull();
+    expect(panBtn.getAttribute('aria-pressed')).toBe('false');
+
+    // Remember starting tool (Select) from FloatingPenBox or active tool button
+    const fountainBtn = document.body.querySelector('button[aria-label="Fountain Pen (1)"]') as HTMLButtonElement;
+    expect(fountainBtn).not.toBeNull();
+    act(() => {
+      fountainBtn.click();
+    });
+    expect(fountainBtn.getAttribute('aria-pressed')).toBe('true');
+
+    // Click header palm icon -> Pan ON
+    act(() => {
+      panBtn.click();
+    });
+    expect(panBtn.getAttribute('aria-pressed')).toBe('true');
+    expect(fountainBtn.getAttribute('aria-pressed')).toBe('false');
+
+    const canvas = document.body.querySelector('canvas.touch-none') as HTMLCanvasElement;
+    expect(canvas).not.toBeNull();
+
+    // Drag with mouse -> viewport moves (+80, +50)
+    act(() => {
+      canvas.dispatchEvent(new PointerEvent('pointerdown', { pointerId: 1, pointerType: 'mouse', button: 0, clientX: 100, clientY: 100, bubbles: true }));
+      canvas.dispatchEvent(new PointerEvent('pointermove', { pointerId: 1, pointerType: 'mouse', button: 0, clientX: 180, clientY: 150, bubbles: true }));
+      canvas.dispatchEvent(new PointerEvent('pointerup', { pointerId: 1, pointerType: 'mouse', button: 0, clientX: 180, clientY: 150, bubbles: true }));
+    });
+    expect(latestScene.viewport.x).toBe(80);
+    expect(latestScene.viewport.y).toBe(50);
+
+    // Drag with finger/touch (even when inputMode is 'touch') -> viewport moves (-40, +30)
+    act(() => {
+      canvas.dispatchEvent(new PointerEvent('pointerdown', { pointerId: 2, pointerType: 'touch', button: 0, clientX: 200, clientY: 200, bubbles: true }));
+      canvas.dispatchEvent(new PointerEvent('pointermove', { pointerId: 2, pointerType: 'touch', button: 0, clientX: 160, clientY: 230, bubbles: true }));
+      canvas.dispatchEvent(new PointerEvent('pointerup', { pointerId: 2, pointerType: 'touch', button: 0, clientX: 160, clientY: 230, bubbles: true }));
+    });
+    expect(latestScene.viewport.x).toBe(40);
+    expect(latestScene.viewport.y).toBe(80);
+
+    // Click header palm icon again -> Pan OFF and restores Fountain Pen
+    act(() => {
+      panBtn.click();
+    });
+    expect(panBtn.getAttribute('aria-pressed')).toBe('false');
+    expect(fountainBtn.getAttribute('aria-pressed')).toBe('true');
+  });
 });
+

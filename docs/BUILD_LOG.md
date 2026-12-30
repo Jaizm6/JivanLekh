@@ -513,3 +513,13 @@
 - **NOT VERIFIED**: Live browser visual inspection across all skins, real 360px phone touch feel (especially adjacent invisible `44px` targets and CodeBlock `...` sheet), print/PDF export visual check, and live stylus/finger pan check with the restored palm icon.
 
 
+
+## 30-12-2026 — Jeevan Draw Header Palm Icon Pan/Drag Logic Fix
+- **Root cause**: The header palm (`<Hand />`) button still cycled `inputMode` (`auto` → `stylus` → `touch`) instead of toggling Pan/Drag canvas mode (`tool === 'hand'`), preventing mouse/stylus/touch dragging when pressed.
+- **What changed**:
+  - `src/components/blocks/excaliself/ExcalidrawCanvas.tsx`: added `prevToolBeforePanRef` and shared `togglePanMode()` helper wired to both the header palm (`data-testid="header-pan-btn"`) button and the More menu **Pan Canvas (H / Space)** item (`aria-label="Pan tool"`). Pressing the palm icon now directly toggles Pan/Drag (`tool === 'hand'`) with clear active styling + `aria-pressed`, restores the previous tool on second tap, and lets any pointer drag even in `auto` mode when Pan is ON (`tool !== 'hand' && palmRejected && inputMode === 'auto'`). Input mode (`Auto` / `Pen Only` / `Finger`) remains untouched inside the Inspector/Settings panel.
+  - `src/lib/__tests__/hotfixInk21.test.tsx`: updated header button selector to `button[data-testid="header-pan-btn"]` and added regression test verifying Pan toggle ON, dragging `viewport.x`/`y` with both mouse and touch (even with `inputMode: 'touch'`), and restoring the previous tool on toggle OFF.
+- **Verification**:
+  - `npx vitest run --reporter=dot`: **62/62 files, 466/466 tests passed** (pre-`compile_applet` minified run; 3 bundle-guard files re-verified 24/24 green after final minified `npm run build`).
+  - `npx tsc --noEmit` & `lint_applet`: **0 errors**.
+  - `npm run build`: **OK (`1.95s`)**; main bundle `dist/assets/index-Bm5jO7So.js` = **480,303 bytes** (`<= 702,971` B ceiling).

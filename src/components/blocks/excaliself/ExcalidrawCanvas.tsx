@@ -1347,11 +1347,27 @@ export function ExcalidrawCanvas({
   const rulerMenuBtnRef = useRef<HTMLButtonElement | null>(null);
   const lastRulerModeRef = useRef<RulerToolKind>('straight');
   const lastShapeToolRef = useRef<ExcaliTool>('rectangle');
+  const prevToolBeforePanRef = useRef<ExcaliTool>('select');
   useEffect(() => {
     if (SHAPE_TOOLS.has(tool)) {
       lastShapeToolRef.current = tool;
     }
+    if (tool !== 'hand') {
+      prevToolBeforePanRef.current = tool;
+    }
   }, [tool]);
+  const togglePanMode = useCallback(() => {
+    setPenBoxPopoverOpen(false);
+    if (tool === 'hand') {
+      const restore = prevToolBeforePanRef.current === 'hand' ? 'select' : prevToolBeforePanRef.current;
+      setTool(restore);
+      showToast('Pan mode OFF');
+    } else {
+      prevToolBeforePanRef.current = tool;
+      setTool('hand');
+      showToast('Pan mode ON — drag to move canvas');
+    }
+  }, [tool, showToast]);
   const brushMenuBtnRef = useRef<HTMLButtonElement | null>(null);
   const textMenuBtnRef = useRef<HTMLButtonElement | null>(null);
   const shapesMenuBtnRef = useRef<HTMLButtonElement | null>(null);
@@ -3928,7 +3944,7 @@ export function ExcalidrawCanvas({
       inputMode,
       activePenPointerIdRef.current !== null
     );
-    if (palmRejected && inputMode === 'auto') {
+    if (tool !== 'hand' && palmRejected && inputMode === 'auto') {
       return;
     }
 
@@ -8462,30 +8478,27 @@ export function ExcalidrawCanvas({
                     </button>
                     <button
                       type="button"
-                      onClick={() => {
-                        const order: ExcaliInputMode[] = ['auto', 'stylus', 'touch'];
-                        const next = order[(order.indexOf(inputMode) + 1) % order.length];
-                        commitScene({ inputMode: next }, false);
-                        showToast(
-                          next === 'stylus'
-                            ? 'Pen only (finger pans)'
-                            : next === 'touch'
-                              ? 'Finger drawing on'
-                              : 'Auto input (palm rejection)'
-                        );
-                      }}
-                      title={`Input mode: ${inputMode === 'stylus' ? 'Pen Only' : inputMode === 'touch' ? 'Finger' : 'Auto'} (tap to switch)`}
-                      aria-label={`Input mode: ${inputMode}`}
+                      data-testid="header-pan-btn"
+                      onClick={togglePanMode}
+                      title={
+                        tool === 'hand'
+                          ? 'Pan mode ON — drag anywhere to move canvas (tap or press H to return)'
+                          : 'Pan canvas — tap to drag screen (H / Space)'
+                      }
+                      aria-label={
+                        tool === 'hand'
+                          ? 'Pan mode ON (tap to return to drawing)'
+                          : 'Pan canvas (drag to move)'
+                      }
+                      aria-pressed={tool === 'hand'}
                       className={`h-8 w-8 sm:w-auto sm:px-2 rounded-lg border text-[10.5px] font-semibold inline-flex items-center justify-center gap-1 shrink-0 whitespace-nowrap transition-colors ${
-                        inputMode === 'stylus'
-                          ? 'border-indigo-500 bg-indigo-50 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-300'
+                        tool === 'hand'
+                          ? 'border-indigo-500 bg-indigo-600 text-white shadow-sm'
                           : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
                       }`}
                     >
                       <Hand className="w-3.5 h-3.5 shrink-0" />
-                      <span className="hidden sm:inline">
-                        {inputMode === 'stylus' ? 'Pen' : inputMode === 'touch' ? 'Touch' : 'Auto'}
-                      </span>
+                      <span className="hidden sm:inline">Pan</span>
                     </button>
                   </>
                 )}
@@ -8620,8 +8633,7 @@ export function ExcalidrawCanvas({
                       <button
                         type="button"
                         onClick={() => {
-                          setPenBoxPopoverOpen(false);
-                          setTool(tool === 'hand' ? 'select' : 'hand');
+                          togglePanMode();
                           setOpenMenu(null);
                         }}
                         aria-label="Pan tool"
