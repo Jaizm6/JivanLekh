@@ -2,6 +2,17 @@
 
 All notable changes to **JivanLekh-Next** are documented in this file.
 
+## [3.4.14] - 30-12-2026
+
+### Imports & Editor Polish
+- Improved Joplin (`.jex`) and other note importers with proper record separation, attachment/image import and link rewriting, HTML-to-block conversion, working internal note links with backlinks, duplicate prevention, undo import, and safe repair for previously imported notes.
+- Made code, quote, callout, table, math, checklist, attachment, and drawing blocks compact and removed inline header rows from all six drawing/diagram blocks in favor of floating corner controls and cropped previews.
+- Fixed the Jeevan Draw header palm icon so pressing it cleanly toggles canvas pan/drag mode and restores the previous tool when turned off.
+
+### Build & Release Fixes
+- Added automatic GitHub Release version resolution in CI: when a push to `main`/`master` hits an existing `vX.Y.Z` tag pointing to an older commit, the workflow automatically increments the patch version across the web bundle, Android APK/AAB, Windows/Linux installers, GitHub Release tag/title, date, and source code archives so releases never overwrite yesterday's tag.
+- Synced `package.json`, `package-lock.json`, `CHANGELOG.md`, and in-app changelog to `3.4.14` (`30-12-2026`).
+
 ## [3.4.13] - 29-12-2026
 
 ### Storage & Stability

@@ -176,4 +176,26 @@ describe('Part 3: Release pipeline hardening & static security checks', () => {
     expect(wf).toContain('RELEASE_DATE=$(date -u +%d-%m-%Y)');
     expect(wf).toContain('- **Release Date**: ${releaseDate}');
   });
+
+  it('resolve-version prevents overwriting existing GitHub Release tags and keeps version synchronized across all artifacts', () => {
+    const wf = readRoot('.github/workflows/build-native-apps.yml');
+    expect(wf).toContain('resolve-version:');
+    expect(wf).toContain("git ls-remote --tags origin 'refs/tags/v*'");
+    expect(wf).toContain('needs: [resolve-version]');
+    expect(wf).toContain('needs: [resolve-version, build-android, build-desktop]');
+    expect(wf).toContain('JIVANLEKH_BUILD_VERSION="${RESOLVED_APP_VERSION}" npm run build');
+    expect(wf).toContain('-c.extraMetadata.version="${APP_VERSION}"');
+    expect(wf).toContain('- **Commit**: \\`${shortSha}\\`');
+
+    const pkg = JSON.parse(readRoot('package.json')) as { version: string };
+    const lock = JSON.parse(readRoot('package-lock.json')) as {
+      version: string;
+      packages?: Record<string, { version?: string }>;
+    };
+    expect(lock.version).toBe(pkg.version);
+    expect(lock.packages?.['']?.version).toBe(pkg.version);
+
+    const viteCfg = readRoot('vite.config.ts');
+    expect(viteCfg).toContain('JIVANLEKH_BUILD_VERSION');
+  });
 });

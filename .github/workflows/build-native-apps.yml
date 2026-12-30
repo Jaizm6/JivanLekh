@@ -17,10 +17,82 @@ permissions:
 
 jobs:
   # ============================================================================
+  # 0. RESOLVE UNIQUE RELEASE VERSION (prevents overwriting an older tag)
+  # ============================================================================
+  resolve-version:
+    name: Resolve Release Version
+    runs-on: ubuntu-latest
+    outputs:
+      app_version: ${{ steps.version.outputs.app_version }}
+      tag_name: ${{ steps.version.outputs.tag_name }}
+      auto_bumped: ${{ steps.version.outputs.auto_bumped }}
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v5
+
+      - name: Compute Matching or Next Unused Release Version
+        id: version
+        shell: bash
+        run: |
+          set -euo pipefail
+          BASE_VERSION=$(node -p "require('./package.json').version")
+          AUTO_BUMPED="false"
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            RESOLVED_VERSION="${GITHUB_REF#refs/tags/v}"
+          else
+            REMOTE_TAGS=$(git ls-remote --tags origin 'refs/tags/v*' || true)
+            RESOLVED_VERSION=$(node -e '
+              const base = process.argv[1];
+              const headSha = process.argv[2];
+              const raw = process.argv[3] || "";
+              const tagMap = new Map();
+              for (const line of raw.split(/\r?\n/)) {
+                const trimmed = line.trim();
+                if (!trimmed) continue;
+                const [sha, ref] = trimmed.split(/\s+/);
+                if (!sha || !ref || !ref.startsWith("refs/tags/v")) continue;
+                const isPeeled = ref.endsWith("^{}");
+                const tag = ref.slice("refs/tags/".length, isPeeled ? -3 : undefined);
+                const prev = tagMap.get(tag) || {};
+                if (isPeeled) prev.peeled = sha;
+                else prev.direct = sha;
+                tagMap.set(tag, prev);
+              }
+              const pointsToHead = (tag) => {
+                const entry = tagMap.get(tag);
+                if (!entry) return false;
+                return entry.peeled === headSha || entry.direct === headSha;
+              };
+              const m = base.match(/^(\d+)\.(\d+)\.(\d+)$/);
+              if (!m) {
+                console.log(base);
+                process.exit(0);
+              }
+              let [major, minor, patch] = [Number(m[1]), Number(m[2]), Number(m[3])];
+              let candidate = `${major}.${minor}.${patch}`;
+              while (tagMap.has(`v${candidate}`) && !pointsToHead(`v${candidate}`)) {
+                patch += 1;
+                candidate = `${major}.${minor}.${patch}`;
+              }
+              console.log(candidate);
+            ' "$BASE_VERSION" "$GITHUB_SHA" "$REMOTE_TAGS")
+            if [ "$RESOLVED_VERSION" != "$BASE_VERSION" ]; then
+              AUTO_BUMPED="true"
+              echo "::notice::Tag v${BASE_VERSION} already exists on an older commit; auto-bumping release version to v${RESOLVED_VERSION}."
+            fi
+          fi
+          TAG_NAME="v${RESOLVED_VERSION}"
+          echo "app_version=${RESOLVED_VERSION}" >> "$GITHUB_OUTPUT"
+          echo "tag_name=${TAG_NAME}" >> "$GITHUB_OUTPUT"
+          echo "auto_bumped=${AUTO_BUMPED}" >> "$GITHUB_OUTPUT"
+          echo "Resolved release version: ${TAG_NAME} (base: v${BASE_VERSION}, auto_bumped: ${AUTO_BUMPED})"
+
+  # ============================================================================
   # 1. ANDROID NATIVE APP (Signed APK + AAB on main/master & v* tags; Debug APK fallback)
   # ============================================================================
   build-android:
     name: Build Android (APK / AAB)
+    needs: [resolve-version]
     runs-on: ubuntu-latest
     steps:
       - name: Checkout Repository
@@ -58,6 +130,7 @@ jobs:
       - name: Install Dependencies, Verify & Build Web Bundle
         env:
           VITE_BASE_PATH: "./"
+          RESOLVED_APP_VERSION: ${{ needs.resolve-version.outputs.app_version }}
           CAP_WEB_CLIENT_ID: ${{ secrets.VITE_GOOGLE_WEB_CLIENT_ID || vars.VITE_GOOGLE_WEB_CLIENT_ID || '' }}
           CAP_ANDROID_CLIENT_ID: ${{ secrets.VITE_GOOGLE_ANDROID_CLIENT_ID || vars.VITE_GOOGLE_ANDROID_CLIENT_ID || '' }}
         run: |
@@ -66,7 +139,7 @@ jobs:
           export VITE_GOOGLE_ANDROID_CLIENT_ID="${CAP_ANDROID_CLIENT_ID:-$(node -p "require('./capacitor.config.json').plugins?.GoogleAuth?.androidClientId || ''")}"
           npm test
           npm run lint
-          npm run build
+          JIVANLEKH_BUILD_VERSION="${RESOLVED_APP_VERSION}" npm run build
 
       - name: Sync Capacitor Android Platform
         run: |
@@ -115,9 +188,11 @@ jobs:
             }
           '
 
-      - name: Stamp Android App Version from package.json
+      - name: Stamp Android App Version from resolved release version
+        env:
+          RESOLVED_APP_VERSION: ${{ needs.resolve-version.outputs.app_version }}
         run: |
-          APP_VERSION=$(node -p "require('./package.json').version")
+          APP_VERSION="${RESOLVED_APP_VERSION:-$(node -p "require('./package.json').version")}"
           VERSION_CODE="${GITHUB_RUN_NUMBER:-1}"
           echo "APP_VERSION=${APP_VERSION}" >> "$GITHUB_ENV"
           GRADLE_FILE="android/app/build.gradle"
@@ -278,6 +353,7 @@ jobs:
   # ============================================================================
   build-desktop:
     name: Build Desktop (${{ matrix.os_label }})
+    needs: [resolve-version]
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -315,6 +391,7 @@ jobs:
         shell: bash
         env:
           VITE_BASE_PATH: "./"
+          RESOLVED_APP_VERSION: ${{ needs.resolve-version.outputs.app_version }}
           CAP_WEB_CLIENT_ID: ${{ secrets.VITE_GOOGLE_WEB_CLIENT_ID || vars.VITE_GOOGLE_WEB_CLIENT_ID || '' }}
           CAP_ANDROID_CLIENT_ID: ${{ secrets.VITE_GOOGLE_ANDROID_CLIENT_ID || vars.VITE_GOOGLE_ANDROID_CLIENT_ID || '' }}
         run: |
@@ -352,15 +429,17 @@ jobs:
           export VITE_GOOGLE_ANDROID_CLIENT_ID="${CAP_ANDROID_CLIENT_ID:-$(node -p "require('./capacitor.config.json').plugins?.GoogleAuth?.androidClientId || ''")}"
           npm test
           npm run lint
-          npm run build
+          JIVANLEKH_BUILD_VERSION="${RESOLVED_APP_VERSION}" npm run build
 
       - name: Compile Native Desktop Installers (${{ matrix.os_label }})
         shell: bash
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
           npm_config_yes: "true"
+          RESOLVED_APP_VERSION: ${{ needs.resolve-version.outputs.app_version }}
         run: |
-          npx electron-builder@25.1.8 -c.electronVersion=33.2.1 ${{ matrix.platform_flag }} --config electron-builder.yml --publish never
+          APP_VERSION="${RESOLVED_APP_VERSION:-$(node -p "require('./package.json').version")}"
+          npx electron-builder@25.1.8 -c.electronVersion=33.2.1 -c.extraMetadata.version="${APP_VERSION}" ${{ matrix.platform_flag }} --config electron-builder.yml --publish never
 
       - name: Upload Desktop Installer Artifacts (${{ matrix.os_label }})
         uses: actions/upload-artifact@v4
@@ -375,7 +454,7 @@ jobs:
   # ============================================================================
   publish-release:
     name: Publish Installers to GitHub Releases
-    needs: [build-android, build-desktop]
+    needs: [resolve-version, build-android, build-desktop]
     if: "(startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master') && (needs.build-android.result == 'success' || needs.build-desktop.result == 'success')"
     runs-on: ubuntu-latest
     permissions:
@@ -420,8 +499,11 @@ jobs:
 
       - name: Determine Release Tag & Changelog Notes
         id: release_meta
+        env:
+          RESOLVED_APP_VERSION: ${{ needs.resolve-version.outputs.app_version }}
+          AUTO_BUMPED: ${{ needs.resolve-version.outputs.auto_bumped }}
         run: |
-          APP_VERSION=$(node -p "require('./package.json').version")
+          APP_VERSION="${RESOLVED_APP_VERSION:-$(node -p "require('./package.json').version")}"
           if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
             TAG_NAME="${GITHUB_REF#refs/tags/}"
           else
@@ -429,6 +511,7 @@ jobs:
           fi
           REL_TITLE="JivanLekh ${TAG_NAME}"
           RELEASE_DATE=$(date -u +%d-%m-%Y)
+          SHORT_SHA="${GITHUB_SHA:0:7}"
           echo "app_version=${APP_VERSION}" >> "$GITHUB_OUTPUT"
           echo "tag_name=${TAG_NAME}" >> "$GITHUB_OUTPUT"
           echo "release_title=${REL_TITLE}" >> "$GITHUB_OUTPUT"
@@ -438,26 +521,38 @@ jobs:
             const fs = require("fs");
             const ver = process.argv[1];
             const releaseDate = process.argv[2];
+            const shortSha = process.argv[3];
+            const autoBumped = process.argv[4] === "true";
             let notes = "";
+            let notesHeading = "### Changelog";
             if (fs.existsSync("CHANGELOG.md")) {
               const md = fs.readFileSync("CHANGELOG.md", "utf8");
               const escaped = ver.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
               const re = new RegExp("## \\[" + escaped + "\\][^\\n]*\\n([\\s\\S]*?)(?=\\n## \\[|$)");
               const m = md.match(re);
-              if (m && m[1]) notes = m[1].trim();
+              if (m && m[1]) {
+                notes = m[1].trim();
+              } else if (autoBumped) {
+                const latest = md.match(/## \[([^\]]+)\][^\n]*\n([\s\S]*?)(?=\n## \[|$)/);
+                if (latest && latest[2]) {
+                  notesHeading = `### Changelog (latest notes from v${latest[1]})`;
+                  notes = latest[2].trim();
+                }
+              }
             }
             const body = [
               `### JivanLekh v${ver} — Android, Windows & Linux Release`,
               "",
               `- **Release Date**: ${releaseDate}`,
+              `- **Commit**: \`${shortSha}\``,
               "- **Android**: `JivanLekh-Android-Universal-v" + ver + ".apk` (signed direct install) / `JivanLekh-Android-Bundle-v" + ver + ".aab` (signed bundle)",
               "- **Windows**: `JivanLekh-Windows-Setup-" + ver + ".exe` (installer) / `JivanLekh-Windows-Portable-" + ver + ".exe` (portable)",
               "- **Linux**: `JivanLekh-Linux-" + ver + "-x86_64.AppImage` / `JivanLekh-Linux-" + ver + "-amd64.deb`",
               "",
-              ...(notes ? ["### Changelog", "", notes] : []),
+              ...(notes ? [notesHeading, "", notes] : []),
             ].join("\n");
             fs.writeFileSync("release-body.md", body, "utf8");
-          ' "$APP_VERSION" "$RELEASE_DATE"
+          ' "$APP_VERSION" "$RELEASE_DATE" "$SHORT_SHA" "$AUTO_BUMPED"
 
       - name: Publish Installable Files to GitHub Releases
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2

@@ -2,7 +2,7 @@
   "name": "jivanlekh-next",
   "private": true,
   "license": "MIT",
-  "version": "3.4.13",
+  "version": "3.4.14",
   "description": "Local-first cross-platform note-taking workspace with note locks and optional encrypted sync",
   "author": {
     "name": "Jaizm6",

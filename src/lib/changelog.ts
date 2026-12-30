@@ -9,6 +9,27 @@ export interface ChangelogRelease {
 
 export const CHANGELOG_RELEASES: ChangelogRelease[] = [
   {
+    version: '3.4.14',
+    date: '30-12-2026',
+    sections: [
+      {
+        heading: 'Imports & Editor Polish',
+        items: [
+          'Improved Joplin (.jex) and other importers with proper record separation, attachment/image import, HTML-to-block cleanup, working note links with backlinks, duplicate prevention, undo import, and safe repair for imported notes.',
+          'Made note boxes compact and replaced inline headers on all six drawing/diagram blocks with floating corner controls and cropped previews.',
+          'Fixed the Jeevan Draw header palm icon to cleanly toggle canvas pan/drag mode and restore the previous tool.',
+        ],
+      },
+      {
+        heading: 'Build & Release Fixes',
+        items: [
+          'CI now automatically advances to the next unused patch tag when main/master is pushed without bumping package.json, keeping the GitHub Release version, date, source archives, Android APK/AAB, and desktop installers in sync.',
+          'Synced package.json, package-lock.json, CHANGELOG.md, and in-app changelog to 3.4.14 (30-12-2026).',
+        ],
+      },
+    ],
+  },
+  {
     version: '3.4.13',
     date: '29-12-2026',
     sections: [

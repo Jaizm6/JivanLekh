@@ -8,11 +8,12 @@ export default defineConfig(() => {
   const pkg = JSON.parse(
     fs.readFileSync(path.resolve(__dirname, 'package.json'), 'utf8')
   ) as { version: string };
+  const buildVersion = (process.env.JIVANLEKH_BUILD_VERSION || '').trim() || pkg.version;
 
   return {
     base: process.env.VITE_BASE_PATH || '/',
     define: {
-      __APP_VERSION__: JSON.stringify(pkg.version),
+      __APP_VERSION__: JSON.stringify(buildVersion),
     },
     plugins: [
       react(),

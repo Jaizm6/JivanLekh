@@ -542,3 +542,21 @@
   - `npm run build`: **OK (`2.04s`)**; main bundle `dist/assets/index-DXEXWLqk.js` = **480,303 bytes** (`+0 B`, `<= 702,971` B ceiling).
   - Hygiene grep (`console.log`, `TODO`, `FIXME` on changed files): **CLEAN**.
 - **NOT VERIFIED**: Live browser rendering across all skins, hover/focus feel on PC vs faded corner touch feel at 360px on phone, visual crop framing on real user drawings (incl. off-center sketches and tall diagrams), and print/PDF export appearance.
+
+
+## 30-12-2026 — GitHub Release Versioning & Auto-Bump Fix (`v3.4.14`)
+- **Root cause**:
+  - `package.json` stayed at `3.4.13` (and `package-lock.json` was still `3.4.12`), and `.github/workflows/build-native-apps.yml` always published to `tag_name: v${APP_VERSION}` (`v3.4.13`) without checking whether that tag already existed on an older commit.
+  - When `softprops/action-gh-release` runs against an existing tag, GitHub replaces the 6 uploaded binary assets (`1 hour ago`) but does **not** move the Git tag, update the release title/version (`v3.4.13`) or published date (`yesterday`), or regenerate `Source code (zip)` / `(tar.gz)` (`yesterday`).
+- **What changed**:
+  - `.github/workflows/build-native-apps.yml`: added a read-only `resolve-version` job that checks `git ls-remote --tags origin 'refs/tags/v*'` (handling both lightweight and annotated tags). On `main`/`master` pushes, if `v${BASE_VERSION}` already exists on an older commit, it auto-increments the patch version to the next unused `v<major>.<minor>.<patch>` tag; on explicit `v*` tag pushes it uses the exact tag version. Propagated `needs.resolve-version.outputs.app_version` across web (`JIVANLEKH_BUILD_VERSION` on `npm run build` only so `npm test` stays green), Android `versionName`/APK/AAB filenames, Desktop `electron-builder -c.extraMetadata.version`, and `publish-release` tag/title/notes (plus short commit SHA and latest-changelog fallback when auto-bumped). Kept top-level `permissions: contents: read` with `contents: write` strictly in `publish-release`.
+  - `vite.config.ts`: supported optional `JIVANLEKH_BUILD_VERSION` build-time override with `pkg.version` fallback.
+  - Bumped and synced `3.4.14` (`30-12-2026`) across `package.json`, `package-lock.json`, `CHANGELOG.md`, and `src/lib/changelog.ts`.
+  - `src/lib/__tests__/releasePipeline.test.ts`: added static check verifying `resolve-version`, tag collision detection, artifact version propagation, lockfile sync, and commit SHA in release notes.
+- **Verification**:
+  - `REAL node -e` checks on both `resolve-version` and `release-body` snippets: **PASSED**.
+  - `npx vitest run --reporter=dot`: **63/63 files, 473/473 tests passed**.
+  - `compile_applet` & `lint_applet` (`tsc --noEmit`): **0 errors**.
+  - `npm run build` (minified): `dist/assets/index-C8zUXUdr.js` = `480.30 kB` (`<= 702,971 B`).
+  - Hygiene grep (`console.log`, `TODO`, `FIXME` on changed files): **CLEAN**.
+- **NOT VERIFIED**: Live GitHub Actions run (takes effect once these changes are pushed/synced to GitHub).
