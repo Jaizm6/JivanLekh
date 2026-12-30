@@ -257,7 +257,7 @@ function SafeModeBlockPlaceholder({
   const raw = getBlockRawTextForFallback(block);
   return (
     <div
-      className="my-1.5 rounded-xl border border-amber-200 dark:border-amber-900/60 bg-amber-50 dark:bg-amber-950/35 px-3 py-2.5 text-xs space-y-2"
+      className="jl-box-compact jl-box-pad border border-amber-200 dark:border-amber-900/60 bg-amber-50 dark:bg-amber-950/35 text-xs space-y-1.5"
       data-safe-mode-block={block.type}
     >
       <div className="font-medium text-amber-900 dark:text-amber-200">
@@ -332,7 +332,7 @@ const InlineMathPopover = lazy(() =>
 );
 
 const BlockLoadingFallback = (
-  <div className="my-1 px-3 py-3 rounded-xl border border-slate-200/70 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-900/50 text-xs text-slate-400">
+  <div className="jl-box-compact jl-box-pad jl-box-surface border text-xs text-slate-400">
     Loading block…
   </div>
 );
@@ -4245,7 +4245,7 @@ function ColumnsBlock({
                               />
                             </Suspense>
                           ) : child.type === 'callout' ? (
-                            <div className="my-0.5 p-2 rounded-lg border border-slate-200/90 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-800/50 flex items-start gap-2">
+                            <div className="jl-box-compact jl-box-pad jl-box-surface border flex items-start gap-1.5">
                               <button
                                 type="button"
                                 disabled={readOnly}
@@ -4260,7 +4260,7 @@ function ColumnsBlock({
                                     calloutKind: nextKind,
                                   });
                                 }}
-                                className="mt-0.5 shrink-0"
+                                className="jl-touch-hit mt-0.5 shrink-0"
                               >
                                 {child.calloutKind === 'warn' ? (
                                   <AlertCircle className="w-3.5 h-3.5 text-amber-500" />
@@ -4687,7 +4687,7 @@ function ColumnsBlock({
                             child.type === 'toggle_h1' ||
                             child.type === 'toggle_h2' ||
                             child.type === 'toggle_h3' ? (
-                            <div className="my-0.5 rounded-lg border border-slate-200/80 dark:border-slate-800 px-2 py-1.5 space-y-1">
+                            <div className="jl-box-compact jl-box-pad border border-slate-200/80 dark:border-slate-800 space-y-1">
                               <div className="flex items-center gap-1">
                                 <button
                                   type="button"
@@ -4697,7 +4697,7 @@ function ColumnsBlock({
                                     })
                                   }
                                   aria-label="Toggle section"
-                                  className="w-5 h-5 rounded hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center shrink-0"
+                                  className="jl-touch-hit w-5 h-5 rounded hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center shrink-0"
                                 >
                                   {child.open ? (
                                     <ChevronDown className="w-3.5 h-3.5" />
@@ -4783,7 +4783,7 @@ function ColumnsBlock({
                                       checked: nextChecked,
                                     });
                                   }}
-                                  className="mt-1.5 h-3.5 w-3.5 accent-emerald-600 shrink-0"
+                                  className="jl-touch-hit mt-1 h-3.5 w-3.5 accent-emerald-600 shrink-0"
                                 />
                               )}
                               {child.type === 'bullet' && (
@@ -4864,7 +4864,7 @@ function ColumnsBlock({
                                   child.type.startsWith('h')
                                     ? 'font-display font-bold text-slate-900 dark:text-slate-100'
                                     : child.type === 'quote'
-                                      ? 'px-2.5 py-1 rounded-md bg-slate-50 dark:bg-slate-800/55 border border-slate-200 dark:border-slate-800 italic text-slate-600 dark:text-slate-300'
+                                      ? 'jl-box-compact jl-box-pad jl-box-surface border italic text-slate-600 dark:text-slate-300'
                                       : child.type === 'todo' && child.checked
                                         ? 'line-through text-slate-400 dark:text-slate-500'
                                         : 'text-slate-800 dark:text-slate-200'
@@ -5889,7 +5889,7 @@ const BlockRow = memo(function BlockRow({
             />
           </Suspense>
         ) : block.type === 'callout' ? (
-          <div className="my-1 p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/90 dark:bg-slate-800/60 flex items-start gap-2.5">
+          <div className="jl-box-compact jl-box-pad jl-box-surface border flex items-start gap-2">
             <button
               type="button"
               disabled={readOnly}
@@ -5903,7 +5903,7 @@ const BlockRow = memo(function BlockRow({
                       : 'tip';
                 onUpdateBlock(block.id, { calloutKind: nextKind });
               }}
-              className="mt-0.5 shrink-0 text-emerald-600 dark:text-emerald-400"
+              className="jl-touch-hit mt-0.5 shrink-0 text-emerald-600 dark:text-emerald-400"
             >
               {block.calloutKind === 'warn' ? (
                 <AlertCircle className="w-4 h-4 text-amber-500" />
@@ -5937,13 +5937,13 @@ const BlockRow = memo(function BlockRow({
             />
           </div>
         ) : block.type === 'toggle' || isToggleHeading ? (
-          <div className="my-1 rounded-lg border border-slate-200/80 dark:border-slate-800 px-2.5 py-2 space-y-1.5">
+          <div className="jl-box-compact jl-box-pad border border-slate-200/80 dark:border-slate-800 space-y-1">
             <div className="flex items-center gap-1.5">
               <button
                 type="button"
                 onClick={() => onToggleSectionOpen(block.id)}
                 aria-label="Toggle section"
-                className="w-5 h-5 rounded hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center shrink-0"
+                className="jl-touch-hit w-5 h-5 rounded hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center shrink-0"
                 style={{
                   color: toggleHeadingLevel
                     ? HEADING_LEVEL_COLORS[toggleHeadingLevel]
@@ -6065,7 +6065,7 @@ const BlockRow = memo(function BlockRow({
                     if (nextChecked) spawnCompletionBurst(e.currentTarget);
                     onUpdateBlock(block.id, { checked: nextChecked });
                   }}
-                  className="h-4 w-4 accent-emerald-600 shrink-0"
+                  className="jl-touch-hit h-4 w-4 accent-emerald-600 shrink-0"
                 />
               </span>
             )}
@@ -6158,7 +6158,7 @@ const BlockRow = memo(function BlockRow({
                           : block.type === 'h6'
                             ? `font-display font-semibold ${block.blockColor ? '' : 'text-slate-900 dark:text-slate-100'}`
                             : block.type === 'quote'
-                              ? `px-3 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-800 italic ${block.blockColor ? '' : 'text-slate-600 dark:text-slate-300'}`
+                              ? `jl-box-compact jl-box-pad jl-box-surface border italic ${block.blockColor ? '' : 'text-slate-600 dark:text-slate-300'}`
                               : block.type === 'todo' && block.checked
                                 ? 'line-through text-slate-400 dark:text-slate-500'
                                 : block.blockColor

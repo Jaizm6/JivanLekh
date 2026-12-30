@@ -288,7 +288,7 @@ export function VideoEmbedBlock({
     return (
       <div
         onClick={() => onFocus?.()}
-        className="my-1.5 rounded-xl border border-slate-200/90 dark:border-slate-700/90 bg-slate-50/90 dark:bg-slate-800/55 p-3 space-y-2.5"
+        className="jl-box-compact jl-box-pad jl-box-surface border space-y-1.5"
       >
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
@@ -434,11 +434,11 @@ export function VideoEmbedBlock({
   return (
     <div
       onClick={() => onFocus?.()}
-      className={`group/video my-2 ${widthClass} transition-opacity`}
+      className={`group/video jl-box-compact ${widthClass} transition-opacity`}
     >
-      <div className="relative rounded-xl overflow-hidden border border-slate-200/90 dark:border-slate-800 bg-slate-950 shadow-xs">
+      <div className="relative rounded-[var(--jl-box-radius)] overflow-hidden border border-slate-200/90 dark:border-slate-800 bg-slate-950 shadow-xs">
         {/* Compact Top Bar (Provider badge + width toggle + Open + Replace) */}
-        <div className="px-2.5 py-1.5 bg-slate-900/95 border-b border-slate-800 flex items-center justify-between gap-2 text-[11px] text-slate-300">
+        <div className="jl-box-header-compact bg-slate-900/95 border-b border-slate-800 flex items-center justify-between gap-1.5 text-[11px] text-slate-300">
           <div className="flex items-center gap-1.5 min-w-0">
             <Video className="w-3.5 h-3.5 text-rose-400 shrink-0" />
             <span className="font-medium truncate">{parsed.providerLabel}</span>

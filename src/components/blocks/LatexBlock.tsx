@@ -356,21 +356,23 @@ export const LatexBlock = React.memo(function LatexBlock({
   return (
     <div
       ref={rootRef}
-      className={`jl-latex-block group/math relative rounded-xl transition-colors ${
-        compact ? 'my-1' : 'my-1.5'
-      } ${
+      className={`jl-latex-block jl-box-compact group/math relative border transition-colors ${
         isEditing
-          ? 'border border-sky-400/70 dark:border-sky-600/70 bg-white dark:bg-slate-900 shadow-sm'
-          : 'border border-slate-200/80 dark:border-slate-800 bg-slate-50/55 dark:bg-slate-900/45 hover:bg-slate-100/70 dark:hover:bg-slate-900/80'
+          ? 'border-sky-400/70 dark:border-sky-600/70 bg-white dark:bg-slate-900 shadow-sm'
+          : 'jl-box-surface hover:bg-slate-100/70 dark:hover:bg-slate-900/80'
       }`}
     >
-      {/* Subtle Hover Action Strip */}
+      {/* Subtle Hover / Focus Floating Action Strip */}
       {!readOnly && (
         <div
-          className={`absolute top-1.5 right-2 z-10 inline-flex items-center gap-0.5 rounded-lg border border-slate-200/90 dark:border-slate-700 bg-white/95 dark:bg-slate-900/95 px-1 py-0.5 shadow-xs transition-opacity ${
+          style={{
+            backgroundColor: 'var(--jl-box-control-bg)',
+            borderColor: 'var(--jl-box-control-border)',
+          }}
+          className={`jl-print-hide absolute top-1 right-1 z-10 inline-flex items-center gap-0.5 rounded-md border px-0.5 py-0.5 shadow-2xs transition-opacity ${
             isEditing
               ? 'opacity-100'
-              : 'opacity-0 group-hover/math:opacity-100 focus-within:opacity-100'
+              : 'opacity-80 sm:opacity-0 group-hover/math:opacity-100 focus-within:opacity-100'
           }`}
         >
           <button
@@ -452,7 +454,7 @@ export const LatexBlock = React.memo(function LatexBlock({
           }
         }}
         className={`w-full overflow-x-auto ${
-          compact ? 'px-3 py-2.5' : 'px-5 py-4'
+          !readOnly ? 'jl-math-surface-editable' : 'jl-math-surface-readonly'
         } ${align === 'left' ? 'text-left' : 'text-center'} ${
           !readOnly && !isEditing ? 'cursor-pointer' : ''
         }`}
@@ -482,9 +484,9 @@ export const LatexBlock = React.memo(function LatexBlock({
 
       {/* Interactive Split Source & Symbol Drawer (Open while editing) */}
       {!readOnly && isEditing && (
-        <div className="border-t border-slate-200 dark:border-slate-800 bg-slate-50/85 dark:bg-slate-950/90 rounded-b-xl overflow-hidden">
+        <div className="jl-print-hide border-t border-slate-200 dark:border-slate-800 bg-slate-50/85 dark:bg-slate-950/90 rounded-b-[inherit] overflow-hidden">
           {/* Quick Symbols & Templates Bar */}
-          <div className="px-2.5 py-1.5 border-b border-slate-200/80 dark:border-slate-800 flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+          <div className="jl-box-header-compact border-b border-slate-200/80 dark:border-slate-800 flex items-center gap-1.5 overflow-x-auto no-scrollbar">
             <div className="inline-flex items-center gap-0.5 p-0.5 rounded-md bg-slate-200/75 dark:bg-slate-800 shrink-0">
               {LATEX_QUICK_GROUPS.map((grp) => (
                 <button
@@ -565,11 +567,11 @@ export const LatexBlock = React.memo(function LatexBlock({
               }
             }}
             placeholder="Type LaTeX, e.g. \frac{-b \pm \sqrt{b^2 - 4ac}}{2a}"
-            className="w-full px-3 py-2 bg-transparent outline-none font-mono text-xs leading-relaxed text-slate-800 dark:text-slate-200 resize-y placeholder:text-slate-400"
+            className="w-full jl-box-pad bg-transparent outline-none font-mono text-xs leading-relaxed text-slate-800 dark:text-slate-200 resize-y placeholder:text-slate-400"
           />
 
           {/* Live Error Hint & Shortcut Footer */}
-          <div className="px-3 py-1.5 border-t border-slate-200/70 dark:border-slate-800/80 flex items-center justify-between gap-2 text-[10.5px]">
+          <div className="jl-box-header-compact border-t border-slate-200/70 dark:border-slate-800/80 flex items-center justify-between gap-2 text-[10.5px]">
             {rendered.error ? (
               <span className="inline-flex items-center gap-1 text-rose-600 dark:text-rose-400 font-medium truncate">
                 <AlertTriangle className="w-3 h-3 shrink-0" />

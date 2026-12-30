@@ -2519,8 +2519,8 @@ export function SketchpadBlock({
         isFullscreen
           ? 'fixed inset-0 sm:inset-3 z-[120] h-[100dvh] sm:h-auto rounded-none sm:rounded-xl bg-slate-50 dark:bg-slate-900 shadow-2xl flex flex-col p-2 sm:p-2.5 gap-1.5 sm:gap-2 border border-slate-200 dark:border-slate-800'
           : bgMeta.canvasZen
-            ? 'my-1 relative flex flex-col border-0 bg-transparent shadow-none p-0 gap-0'
-            : 'my-1.5 relative flex flex-col rounded-xl bg-slate-50 dark:bg-slate-900 p-2.5 gap-2 border border-slate-200 dark:border-slate-800'
+            ? 'my-[var(--jl-box-gap-y)] relative flex flex-col border-0 bg-transparent shadow-none p-0 gap-0'
+            : 'jl-box-compact jl-box-pad relative flex flex-col bg-slate-50 dark:bg-slate-900 gap-1 border border-slate-200 dark:border-slate-800'
       } outline-none overflow-visible`}
     >
       {/* Zen Exit Floating Button */}
@@ -2540,7 +2540,7 @@ export function SketchpadBlock({
 
       {/* Top Studio Header & Ribbon Toolbar (hidden in inline Zen mode) */}
       {!zenMode && (isFullscreen || !bgMeta.canvasZen) && (
-      <div className="flex flex-wrap items-center justify-between gap-1.5 sm:gap-2 shrink-0">
+      <div className={`${!isFullscreen ? 'jl-print-hide ' : ''}flex flex-wrap items-center justify-between gap-1.5 sm:gap-2 shrink-0`}>
         {/* Left: Minimal type icon inline (+ user title if set) / Editable title & stats in Fullscreen */}
         <div className="flex items-center gap-1.5 min-w-0 flex-1">
           <Palette className="w-4 h-4 text-purple-600 dark:text-purple-400 shrink-0" />

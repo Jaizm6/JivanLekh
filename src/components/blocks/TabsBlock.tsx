@@ -159,9 +159,9 @@ export function TabsBlock({
   };
 
   return (
-    <div className="my-1.5 rounded-2xl border border-slate-300/90 dark:border-slate-700/90 bg-slate-100/75 dark:bg-slate-900/90 overflow-hidden shadow-2xs">
+    <div className="jl-box-compact jl-box-surface border overflow-hidden shadow-2xs">
       {/* Tab Strip Header */}
-      <div className="px-2 pt-2 flex items-end justify-between gap-2 border-b border-slate-200 dark:border-slate-800 bg-slate-100/90 dark:bg-slate-950/60">
+      <div className="px-[var(--jl-box-header-pad-x)] pt-[var(--jl-box-header-pad-y)] flex items-end justify-between gap-1.5 border-b border-slate-200 dark:border-slate-800 bg-slate-100/90 dark:bg-slate-950/60">
         <div className="flex items-end gap-1 overflow-x-auto no-scrollbar min-w-0 flex-1">
           {data.tabs.map((tab, idx) => {
             const isActive = idx === data.activeIndex;
@@ -293,9 +293,9 @@ export function TabsBlock({
       </div>
 
       {/* Active Tab Body */}
-      <div className="bg-white dark:bg-slate-800/90 p-3">
+      <div className="bg-white dark:bg-slate-800/90 jl-box-pad">
         {previewMode || readOnly ? (
-          <div className="min-h-24 text-xs sm:text-sm text-slate-800 dark:text-slate-100 space-y-1 leading-relaxed whitespace-pre-wrap">
+          <div className="min-h-14 text-xs sm:text-sm text-slate-800 dark:text-slate-100 space-y-0.5 leading-snug whitespace-pre-wrap">
             {(activeTab?.content || '').trim() ? (
               activeTab.content.split('\n').map((line, i) => {
                 const unchecked = /^\s*-\s*\[ \]\s*(.*)$/.exec(line);

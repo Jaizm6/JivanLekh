@@ -2296,8 +2296,8 @@ export const ChartBlock = React.memo(function ChartBlock({
         isFullscreen
           ? 'fixed inset-0 sm:inset-4 z-[120] rounded-none sm:rounded-2xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-2xl overflow-y-auto flex flex-col'
           : payload.inlineZen
-            ? 'relative my-1 border-0 bg-transparent shadow-none p-0 overflow-hidden'
-            : 'my-2 rounded-2xl border border-slate-200/90 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xs overflow-hidden'
+            ? 'relative my-[var(--jl-box-gap-y)] border-0 bg-transparent shadow-none p-0 overflow-hidden'
+            : 'jl-box-compact border border-slate-200/90 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xs overflow-hidden'
       }
       onClick={(e) => e.stopPropagation()}
     >
@@ -2316,7 +2316,7 @@ export const ChartBlock = React.memo(function ChartBlock({
 
       {/* Row 1: Minimal Inline Header (hidden in inline Zen mode) */}
       {!zenMode && (isFullscreen || !payload.inlineZen) && (
-      <div className="px-2.5 sm:px-3.5 py-1.5 border-b border-slate-100 dark:border-slate-800/80 flex items-center justify-between gap-2 bg-slate-50/60 dark:bg-slate-900/50">
+      <div className={`${!isFullscreen ? 'jl-box-header-compact jl-print-hide' : 'px-2.5 sm:px-3.5 py-1.5'} border-b border-slate-100 dark:border-slate-800/80 flex items-center justify-between gap-2 bg-slate-50/60 dark:bg-slate-900/50`}>
         <div className="flex items-center gap-2 min-w-0 flex-1">
           <span className="w-7 h-7 rounded-lg bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
             {payload.kind === 'pie' || payload.kind === 'donut' ? (

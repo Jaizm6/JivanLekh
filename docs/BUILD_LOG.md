@@ -492,3 +492,24 @@
   - Hygiene grep (`console.log`, `TODO`, `FIXME` on changed files): **CLEAN**.
 - **NOT VERIFIED**: Real-world Joplin `.jex` exports with deeply nested/complex HTML tables, real user backup + repair flow in a live browser against existing imported workspace data, and on-device mobile UI/scroll ergonomics of the Repair preview card.
 
+## 30-12-2026 — UI-1 (Compact Note Boxes) + Jeevan Draw Palm Icon Restore
+- **What changed** (zero functions removed; layout and spacing only):
+  1. **Shared spacing tokens & print rules (`src/index.css`)**: Added `--jl-box-gap-y` (`4px`), `--jl-box-pad-x` (`8px`), `--jl-box-pad-y` (`6px`), `--jl-box-header-pad-x` (`8px`), `--jl-box-header-pad-y` (`4px`), `--jl-box-cell-pad-x` (`6px`), `--jl-box-cell-pad-y` (`4px`), `--jl-box-radius` (`10px`), skin-aware `--jl-box-surface`/`--jl-box-border`/`--jl-box-control-*`, `.jl-box-compact`, `.jl-box-pad`, `.jl-box-header-compact`, `.jl-box-cell-pad`, `.jl-touch-hit` (invisible `44×44px` hit expander), `.jl-code-content`, `.jl-math-surface-*`, and `@media print` rules (hiding `.jl-print-hide`, reclaiming right padding, `break-inside: avoid`, wrapping code lines, hiding `<textarea>`).
+  2. **Code box (`src/components/blocks/CodeBlock.tsx`)**: Removed separate header row; floated top-right controls (`absolute top-0 right-0`, `jl-print-hide`). PC (`sm+`): Language, Copy, Wrap, and Line# pill appears on hover/keyboard focus. Phone (`< sm`): shows only small Copy + `...` (`min-w-[44px] min-h-[44px]` invisible touch targets); tapping `...` (or tapping the box in read-only mode) opens `code-more-menu` bottom sheet with Language, Copy, Wrap, and Line#. Reserved corner right padding (`5.75rem` phone / `10.5rem` PC) on both `<pre>` and `<textarea>` so line 1 text is never covered and caret stays locked; tightened `lineHeight` (`<= 1.45`) and `min-h-[1.75rem]`.
+  3. **Other note boxes**: Applied shared UI-1 spacing, `.jl-box-surface`, `.jl-touch-hit`, and `.jl-print-hide` across:
+     - **Quote, Callout, Toggle, Todo checklist, Safe-mode & loading fallbacks** (`src/components/BlockEditor.tsx`, top-level and column children)
+     - **Table / Sheet** (`src/components/blocks/TableSheetBlock.tsx`: outer margin, minimized/expanded toolbars, cell padding, `min-h-[24px]`, row/col/summary headers)
+     - **Math** (`src/components/blocks/LatexBlock.tsx`: reserved corner padding `.jl-math-surface-editable` / `.jl-math-surface-readonly`, compact floating controls)
+     - **Expense Checklist** (`src/components/blocks/ExpenseChecklistBlock.tsx`)
+     - **Attachments** (`src/components/NoteEditor.tsx`) plus **Voice Memo** (`src/components/blocks/VoiceMemoBlock.tsx`), **Video Embed** (`src/components/blocks/VideoEmbedBlock.tsx`), and **Tabs** (`src/components/blocks/TabsBlock.tsx`)
+     - **All 6 drawing/diagram inline blocks** (`CanvasBlock.tsx`, `ExcalidrawCanvas.tsx`, `SketchpadBlock.tsx`, `ChartBlock.tsx`, `MindMapBlock.tsx`, `NetworkTopologyBlock.tsx`, `RichEmbedBlocks.tsx` `MermaidDiagramBlock`) — preserving inline Zen, `block-zen-btn`, `block-edit-fullscreen-btn`, and `44px` touch targets.
+  4. **Jeevan Draw palm icon restore (`src/components/blocks/excaliself/ExcalidrawCanvas.tsx`)**: Replaced `<Fingerprint />` with `<Hand />` on the header **Input mode** button (where Pen mode lets a finger pan/drag the screen) and removed the unused `Fingerprint` import.
+  5. **Tests (`src/lib/__tests__/ui1CompactBoxes.test.tsx`)**: Added 6 tests covering headerless CodeBlock, phone/PC controls, `...` menu in read-only mode, shared compact classes across Math/Expense/Voice/Video/Tabs/all diagram inline wrappers, and CSS tokens/touch-hit/print rules.
+- **Verification**:
+  - `npx vitest run --reporter=dot`: **62/62 files, 465/465 tests passed** (`73.94s`).
+  - `npx tsc --noEmit`: **0 errors**.
+  - `npm run build`: **OK (`3.58s`)**; main bundle `dist/assets/index-0K2uXtR_.js` = **480,303 bytes** (`<= 702,971` B ceiling).
+  - Hygiene grep (`console.log`, `TODO`, `FIXME` on changed files): **CLEAN**.
+- **NOT VERIFIED**: Live browser visual inspection across all skins, real 360px phone touch feel (especially adjacent invisible `44px` targets and CodeBlock `...` sheet), print/PDF export visual check, and live stylus/finger pan check with the restored palm icon.
+
+

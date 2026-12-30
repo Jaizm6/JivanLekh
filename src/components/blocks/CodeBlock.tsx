@@ -4,6 +4,7 @@ import {
   ChevronDown,
   Copy,
   Hash,
+  MoreHorizontal,
   Search,
   SquareCode,
   WrapText,
@@ -338,6 +339,7 @@ export function CodeBlock({
   const [showLineNumbers, setShowLineNumbers] = useState(false);
   const [copied, setCopied] = useState(false);
   const [langMenuOpen, setLangMenuOpen] = useState(false);
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const [langSearch, setLangSearch] = useState('');
   const [contextMenu, setContextMenu] = useState<{
     x: number;
@@ -348,6 +350,7 @@ export function CodeBlock({
   const localTextareaRef = useRef<HTMLTextAreaElement | null>(null);
   const highlightPreRef = useRef<HTMLPreElement | null>(null);
   const langBtnRef = useRef<HTMLButtonElement | null>(null);
+  const moreBtnRef = useRef<HTMLButtonElement | null>(null);
 
   const detectedLang = useMemo(
     () => (normalizedLang === 'auto' ? detectCodeLanguage(code) : normalizedLang),
@@ -450,13 +453,14 @@ export function CodeBlock({
   };
 
   const codeFontSize = Math.max(12, fontSize - 2);
+  const compactLineHeight = Math.min(lineHeight, 1.45);
 
   // Identical typography metrics on <pre>, <code>, and <textarea> so caret & selection never drift
   const codeTypographyStyle: React.CSSProperties = {
     fontFamily:
       '"JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
     fontSize: `${codeFontSize}px`,
-    lineHeight,
+    lineHeight: compactLineHeight,
     fontWeight: 400,
     fontStyle: 'normal',
     letterSpacing: 0,
@@ -468,9 +472,17 @@ export function CodeBlock({
     wordBreak: 'normal',
   };
 
+  const controlsPinnedVisible = langMenuOpen || moreMenuOpen || copied;
+
+  const isCompactTouch = () =>
+    typeof window !== 'undefined' &&
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(max-width: 639px)').matches;
+
   return (
     <div
       ref={containerRef}
+      data-code-box="true"
       onContextMenu={(e) => {
         if (readOnly) return;
         e.preventDefault();
@@ -479,9 +491,9 @@ export function CodeBlock({
           y: e.clientY,
         });
       }}
-      className="group/code relative my-2 rounded-xl border border-slate-200/75 dark:border-slate-800/90 bg-[#f7f6f3] dark:bg-[#171a21] focus-within:border-sky-300/80 dark:focus-within:border-sky-500/40 focus-within:ring-1 focus-within:ring-sky-400/35 transition-colors"
+      className="group/code jl-box-compact jl-box-surface relative border focus-within:border-sky-300/80 dark:focus-within:border-sky-500/40 focus-within:ring-1 focus-within:ring-sky-400/35 transition-colors"
     >
-      {/* Notion-style Floating Top-Right Control Pill (Language | Copy | Wrap | Line#) */}
+      {/* Floating Top-Right Controls — NO separate header row */}
       <div
         data-block-drag-handle={!readOnly ? 'true' : undefined}
         onPointerDown={(e) => {
@@ -490,106 +502,98 @@ export function CodeBlock({
           if (targetEl?.closest('button, input, select, [role="menu"]')) return;
           onDragHeaderPointerDown(e);
         }}
-        className={`flex items-center justify-end px-2.5 pt-2 pb-0 select-none ${
+        className={`jl-print-hide absolute top-0 right-0 z-20 flex items-start justify-end select-none ${
           !readOnly ? 'cursor-grab active:cursor-grabbing' : ''
         }`}
       >
+        {/* Phone (< sm): only small Copy + "..." with non-overlapping 44x44px invisible touch areas */}
         <div
-          className={`inline-flex items-center gap-0.5 p-0.5 rounded-lg border border-slate-200/80 dark:border-slate-700/80 bg-white/90 dark:bg-slate-900/90 shadow-2xs transition-opacity ${
-            langMenuOpen || copied
+          className="flex sm:hidden items-center"
+          data-testid="code-phone-controls"
+        >
+          <button
+            type="button"
+            onClick={handleCopy}
+            title="Copy code"
+            aria-label="Copy code snippet"
+            className="min-w-[44px] min-h-[44px] inline-flex items-start justify-end pt-1 pr-0.5 text-slate-600 dark:text-slate-300"
+          >
+            <span
+              className="h-6 px-1.5 rounded-md border inline-flex items-center justify-center gap-0.5 text-[10px] font-medium shadow-2xs"
+              style={{
+                backgroundColor: 'var(--jl-box-control-bg)',
+                borderColor: 'var(--jl-box-control-border)',
+              }}
+            >
+              {copied ? (
+                <Check className="w-3 h-3 text-emerald-600 dark:text-emerald-400" />
+              ) : (
+                <Copy className="w-3 h-3" />
+              )}
+            </span>
+          </button>
+          <button
+            ref={moreBtnRef}
+            type="button"
+            onClick={() => setMoreMenuOpen((v) => !v)}
+            title="Code options"
+            aria-label="More code options"
+            data-testid="code-more-btn"
+            className="min-w-[44px] min-h-[44px] inline-flex items-start justify-center pt-1 pr-1 text-slate-600 dark:text-slate-300"
+          >
+            <span
+              className="h-6 w-6 rounded-md border inline-flex items-center justify-center shadow-2xs"
+              style={{
+                backgroundColor: 'var(--jl-box-control-bg)',
+                borderColor: 'var(--jl-box-control-border)',
+              }}
+            >
+              <MoreHorizontal className="w-3.5 h-3.5" />
+            </span>
+          </button>
+        </div>
+
+        {/* PC (>= sm): full Language | Copy | Wrap | Line# pill appearing on hover or keyboard focus */}
+        <div
+          data-testid="code-desktop-controls"
+          style={{
+            backgroundColor: 'var(--jl-box-control-bg)',
+            borderColor: 'var(--jl-box-control-border)',
+          }}
+          className={`hidden sm:inline-flex items-center gap-0.5 p-0.5 mt-1 mr-1 rounded-md border shadow-2xs transition-opacity ${
+            controlsPinnedVisible
               ? 'opacity-100'
-              : 'opacity-75 sm:opacity-60 group-hover/code:opacity-100 group-focus-within/code:opacity-100'
+              : 'opacity-0 group-hover/code:opacity-100 group-focus-within/code:opacity-100'
           }`}
         >
-          <div className="relative">
-            <button
-              ref={langBtnRef}
-              type="button"
-              disabled={readOnly}
-              onClick={() => {
-                setLangMenuOpen((v) => !v);
-                setLangSearch('');
-              }}
-              title="Select programming language"
-              className="h-6 px-2 rounded-md hover:bg-slate-100 dark:hover:bg-slate-800 text-[11px] font-medium text-slate-600 dark:text-slate-300 inline-flex items-center gap-1 transition-colors disabled:opacity-75"
-            >
-              <span>{displayLangLabel}</span>
-              {!readOnly && <ChevronDown className="w-3 h-3 opacity-65" />}
-            </button>
+          <button
+            ref={langBtnRef}
+            type="button"
+            disabled={readOnly}
+            onClick={() => {
+              setLangMenuOpen((v) => !v);
+              setLangSearch('');
+            }}
+            title="Select programming language"
+            className="h-5.5 px-1.5 rounded hover:bg-slate-100 dark:hover:bg-slate-800 text-[10.5px] font-medium text-slate-600 dark:text-slate-300 inline-flex items-center gap-0.5 max-w-[74px] transition-colors disabled:opacity-75"
+          >
+            <span className="truncate">{displayLangLabel}</span>
+            {!readOnly && <ChevronDown className="w-2.5 h-2.5 opacity-65 shrink-0" />}
+          </button>
 
-            <FloatingPortalMenu
-              open={langMenuOpen && !readOnly}
-              onClose={() => {
-                setLangMenuOpen(false);
-                setLangSearch('');
-              }}
-              anchorRef={langBtnRef}
-              width={284}
-              mobileSheet
-              title="Select Language"
-              testId="code-lang-menu"
-            >
-              <div className="sticky top-0 z-10 p-2 border-b border-slate-100 dark:border-slate-800 bg-white dark:bg-slate-900">
-                <div className="relative">
-                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                  <input
-                    type="text"
-                    autoFocus
-                    value={langSearch}
-                    onChange={(e) => setLangSearch(e.target.value)}
-                    placeholder="Select language…"
-                    className="w-full h-8 pl-8 pr-2.5 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-200/80 dark:border-slate-700 text-xs text-slate-800 dark:text-slate-100 outline-none focus:border-sky-400"
-                  />
-                </div>
-              </div>
-              <div className="p-2 grid grid-cols-2 gap-1">
-                {filteredLanguages.map((lang) => {
-                  const active = normalizedLang === lang.id;
-                  return (
-                    <button
-                      key={lang.id}
-                      type="button"
-                      onClick={() => {
-                        onChangeLanguage(lang.id);
-                        setLangMenuOpen(false);
-                        setLangSearch('');
-                      }}
-                      className={`w-full min-h-[36px] px-2.5 py-1.5 rounded-lg text-left text-xs flex items-center justify-between gap-1 min-w-0 transition-colors ${
-                        active
-                          ? 'bg-sky-50 dark:bg-sky-950/50 text-sky-700 dark:text-sky-300 font-semibold'
-                          : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
-                      }`}
-                    >
-                      <span className="truncate">{lang.label}</span>
-                      {active && <Check className="w-3.5 h-3.5 shrink-0" />}
-                    </button>
-                  );
-                })}
-                {filteredLanguages.length === 0 && (
-                  <p className="col-span-2 px-3 py-3 text-xs text-slate-400 text-center">
-                    No matching language
-                  </p>
-                )}
-              </div>
-            </FloatingPortalMenu>
-          </div>
-
-          <span className="w-px h-3.5 bg-slate-200 dark:bg-slate-700" aria-hidden="true" />
+          <span className="w-px h-3 bg-slate-200 dark:bg-slate-700" aria-hidden="true" />
 
           <button
             type="button"
             onClick={handleCopy}
             title="Copy code"
             aria-label="Copy code snippet"
-            className="h-6 px-1.5 rounded-md text-[11px] font-medium text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-800 dark:hover:text-slate-100 inline-flex items-center gap-1 transition-colors"
+            className="h-5.5 px-1 rounded text-[10.5px] font-medium text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-800 dark:hover:text-slate-100 inline-flex items-center gap-0.5 transition-colors"
           >
             {copied ? (
-              <>
-                <Check className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
-                <span className="text-emerald-600 dark:text-emerald-400">Copied</span>
-              </>
+              <Check className="w-3 h-3 text-emerald-600 dark:text-emerald-400" />
             ) : (
-              <Copy className="w-3.5 h-3.5" />
+              <Copy className="w-3 h-3" />
             )}
           </button>
 
@@ -598,13 +602,13 @@ export function CodeBlock({
             onClick={() => setWrapLines((v) => !v)}
             title={wrapLines ? 'Disable code wrap' : 'Wrap long lines'}
             aria-label="Toggle code wrapping"
-            className={`h-6 w-6 rounded-md inline-flex items-center justify-center transition-colors ${
+            className={`h-5.5 w-5.5 rounded inline-flex items-center justify-center transition-colors ${
               wrapLines
                 ? 'bg-slate-200/80 dark:bg-slate-800 text-slate-800 dark:text-slate-200'
                 : 'text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
             }`}
           >
-            <WrapText className="w-3.5 h-3.5" />
+            <WrapText className="w-3 h-3" />
           </button>
 
           <button
@@ -612,23 +616,28 @@ export function CodeBlock({
             onClick={() => setShowLineNumbers((v) => !v)}
             title={showLineNumbers ? 'Hide line numbers' : 'Show line numbers'}
             aria-label="Toggle line numbers"
-            className={`h-6 w-6 rounded-md inline-flex items-center justify-center transition-colors ${
+            className={`h-5.5 w-5.5 rounded inline-flex items-center justify-center transition-colors ${
               showLineNumbers
                 ? 'bg-slate-200/80 dark:bg-slate-800 text-slate-800 dark:text-slate-200'
                 : 'text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
             }`}
           >
-            <Hash className="w-3.5 h-3.5" />
+            <Hash className="w-3 h-3" />
           </button>
         </div>
       </div>
 
       {/* Syntax-Highlighted Code Canvas */}
       <div
-        className="relative flex min-w-0 overflow-hidden rounded-b-xl"
+        className="relative flex min-w-0 overflow-hidden rounded-[inherit]"
         onClick={(e) => {
-          if (readOnly) return;
           const target = e.target as HTMLElement | null;
+          if (readOnly) {
+            if (isCompactTouch()) {
+              setMoreMenuOpen(true);
+            }
+            return;
+          }
           if (target?.tagName.toLowerCase() !== 'textarea') {
             localTextareaRef.current?.focus();
           }
@@ -640,9 +649,9 @@ export function CodeBlock({
             style={{
               fontFamily: codeTypographyStyle.fontFamily,
               fontSize: `${codeFontSize}px`,
-              lineHeight,
+              lineHeight: compactLineHeight,
             }}
-            className="pt-2 pb-3.5 pl-3 pr-2.5 select-none text-right text-slate-400/75 dark:text-slate-600 border-r border-slate-200/60 dark:border-slate-800/80 shrink-0 tabular-nums"
+            className="jl-code-line-nums select-none text-right text-slate-400/75 dark:text-slate-600 border-r border-slate-200/60 dark:border-slate-800/80 shrink-0 tabular-nums"
           >
             {lines.map((_, idx) => (
               <div key={idx}>{idx + 1}</div>
@@ -665,7 +674,7 @@ export function CodeBlock({
               ref={highlightPreRef}
               aria-hidden="true"
               style={codeTypographyStyle}
-              className="col-start-1 row-start-1 min-w-0 m-0 px-4 pt-2 pb-3.5 min-h-[56px] pointer-events-none select-none overflow-hidden"
+              className="jl-code-content col-start-1 row-start-1 min-w-0 m-0 min-h-[1.75rem] pointer-events-none select-none overflow-hidden"
             >
               <code style={codeTypographyStyle}>
                 {code.length === 0 ? (
@@ -705,13 +714,147 @@ export function CodeBlock({
               onCut={(e) => e.stopPropagation()}
               onChange={(e) => onChangeCode(e.target.value)}
               style={codeTypographyStyle}
-              className={`col-start-1 row-start-1 z-10 block min-w-0 w-full h-full min-h-[56px] m-0 px-4 pt-2 pb-3.5 bg-transparent border-0 outline-none focus-visible:outline-none resize-none text-transparent caret-slate-900 dark:caret-slate-100 selection:bg-sky-500/25 overflow-hidden ${
+              className={`jl-code-content col-start-1 row-start-1 z-10 block min-w-0 w-full h-full min-h-[1.75rem] m-0 bg-transparent border-0 outline-none focus-visible:outline-none resize-none text-transparent caret-slate-900 dark:caret-slate-100 selection:bg-sky-500/25 overflow-hidden ${
                 readOnly ? 'cursor-default' : 'cursor-text'
               }`}
             />
           </div>
         </div>
       </div>
+
+      {/* Phone More Options Menu (Language, Copy, Wrap, Line Numbers) */}
+      <FloatingPortalMenu
+        open={moreMenuOpen}
+        onClose={() => setMoreMenuOpen(false)}
+        anchorRef={moreBtnRef}
+        align="right"
+        width={220}
+        mobileSheet
+        title="Code Options"
+        testId="code-more-menu"
+      >
+        <div className="p-1.5 text-xs space-y-0.5">
+          <button
+            type="button"
+            disabled={readOnly}
+            onClick={() => {
+              setMoreMenuOpen(false);
+              setLangMenuOpen(true);
+              setLangSearch('');
+            }}
+            className="w-full min-h-[44px] px-3 rounded-lg text-left flex items-center justify-between text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-50"
+          >
+            <span className="inline-flex items-center gap-2">
+              <SquareCode className="w-4 h-4 text-slate-500" />
+              Language
+            </span>
+            <span className="text-[11px] font-medium text-slate-400 truncate max-w-[90px]">
+              {displayLangLabel}
+            </span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              handleCopy();
+              setMoreMenuOpen(false);
+            }}
+            className="w-full min-h-[44px] px-3 rounded-lg text-left flex items-center gap-2 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+          >
+            {copied ? (
+              <Check className="w-4 h-4 text-emerald-600" />
+            ) : (
+              <Copy className="w-4 h-4 text-slate-500" />
+            )}
+            <span>{copied ? 'Copied' : 'Copy Code'}</span>
+          </button>
+          <div className="my-1 border-t border-slate-100 dark:border-slate-800" />
+          <button
+            type="button"
+            onClick={() => {
+              setWrapLines((v) => !v);
+              setMoreMenuOpen(false);
+            }}
+            className="w-full min-h-[44px] px-3 rounded-lg text-left flex items-center justify-between text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+          >
+            <span className="inline-flex items-center gap-2">
+              <WrapText className="w-4 h-4 text-slate-500" />
+              Wrap Code
+            </span>
+            {wrapLines && <Check className="w-4 h-4 text-sky-600" />}
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setShowLineNumbers((v) => !v);
+              setMoreMenuOpen(false);
+            }}
+            className="w-full min-h-[44px] px-3 rounded-lg text-left flex items-center justify-between text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+          >
+            <span className="inline-flex items-center gap-2">
+              <Hash className="w-4 h-4 text-slate-500" />
+              Line Numbers
+            </span>
+            {showLineNumbers && <Check className="w-4 h-4 text-sky-600" />}
+          </button>
+        </div>
+      </FloatingPortalMenu>
+
+      {/* Shared Language Picker Menu (PC + Phone) */}
+      <FloatingPortalMenu
+        open={langMenuOpen && !readOnly}
+        onClose={() => {
+          setLangMenuOpen(false);
+          setLangSearch('');
+        }}
+        anchorRef={isCompactTouch() ? moreBtnRef : langBtnRef}
+        width={284}
+        mobileSheet
+        title="Select Language"
+        testId="code-lang-menu"
+      >
+        <div className="sticky top-0 z-10 p-2 border-b border-slate-100 dark:border-slate-800 bg-white dark:bg-slate-900">
+          <div className="relative">
+            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="text"
+              autoFocus
+              value={langSearch}
+              onChange={(e) => setLangSearch(e.target.value)}
+              placeholder="Select language…"
+              className="w-full h-9 pl-8 pr-2.5 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-200/80 dark:border-slate-700 text-xs text-slate-800 dark:text-slate-100 outline-none focus:border-sky-400"
+            />
+          </div>
+        </div>
+        <div className="p-2 grid grid-cols-2 gap-1">
+          {filteredLanguages.map((lang) => {
+            const active = normalizedLang === lang.id;
+            return (
+              <button
+                key={lang.id}
+                type="button"
+                onClick={() => {
+                  onChangeLanguage(lang.id);
+                  setLangMenuOpen(false);
+                  setLangSearch('');
+                }}
+                className={`w-full min-h-[44px] px-2.5 py-1.5 rounded-lg text-left text-xs flex items-center justify-between gap-1 min-w-0 transition-colors ${
+                  active
+                    ? 'bg-sky-50 dark:bg-sky-950/50 text-sky-700 dark:text-sky-300 font-semibold'
+                    : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
+                }`}
+              >
+                <span className="truncate">{lang.label}</span>
+                {active && <Check className="w-3.5 h-3.5 shrink-0" />}
+              </button>
+            );
+          })}
+          {filteredLanguages.length === 0 && (
+            <p className="col-span-2 px-3 py-3 text-xs text-slate-400 text-center">
+              No matching language
+            </p>
+          )}
+        </div>
+      </FloatingPortalMenu>
 
       {/* UpNote-style Right-Click Context Menu (portaled cleanly above card boundaries) */}
       <FloatingPortalMenu

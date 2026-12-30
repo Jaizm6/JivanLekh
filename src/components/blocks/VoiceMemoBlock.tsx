@@ -158,8 +158,8 @@ export function VoiceMemoBlock({
   };
 
   return (
-    <div className="my-1.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/60 p-3 space-y-2.5">
-      <div className="flex items-center justify-between gap-2 flex-wrap">
+    <div className="jl-box-compact jl-box-pad jl-box-surface border space-y-1.5">
+      <div className="flex items-center justify-between gap-1.5 flex-wrap">
         <div className="flex items-center gap-2 min-w-0">
           <div
             className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 ${

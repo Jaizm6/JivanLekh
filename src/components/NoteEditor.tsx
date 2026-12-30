@@ -7029,7 +7029,7 @@ export const NoteEditor = React.memo(function NoteEditor({
 
           {attachments.length > 0 && (
             <div
-              className={`flex flex-wrap gap-2 py-1 ${
+              className={`flex flex-wrap gap-1.5 py-[var(--jl-box-gap-y)] ${
                 isReadOnly ? 'pl-1' : 'pl-6'
               }`}
             >
@@ -7107,10 +7107,10 @@ export const NoteEditor = React.memo(function NoteEditor({
                 return (
                   <div
                     key={att.id}
-                    className={`px-2.5 py-1 rounded-lg border text-xs flex items-center gap-1.5 ${
+                    className={`jl-box-cell-pad rounded-[var(--jl-box-radius)] border text-xs flex items-center gap-1.5 ${
                       isPdf
                         ? 'border-rose-200 dark:border-rose-900/60 bg-rose-50/70 dark:bg-rose-950/30 text-rose-800 dark:text-rose-200'
-                        : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
+                        : 'jl-box-surface text-slate-700 dark:text-slate-300'
                     }`}
                   >
                     {isImage && att.dataUrl ? (
@@ -7125,7 +7125,7 @@ export const NoteEditor = React.memo(function NoteEditor({
                     <button
                       type="button"
                       onClick={() => void handleOpenAttachment()}
-                      className="truncate max-w-44 hover:underline text-left font-medium"
+                      className="jl-touch-hit truncate max-w-44 hover:underline text-left font-medium"
                       title={`Open ${att.filename}`}
                     >
                       {att.filename}
@@ -7134,7 +7134,7 @@ export const NoteEditor = React.memo(function NoteEditor({
                       <button
                         type="button"
                         onClick={() => void handleOpenAttachment()}
-                        className="px-1.5 py-0.5 rounded bg-rose-600 hover:bg-rose-700 text-white text-[10px] font-semibold inline-flex items-center gap-0.5"
+                        className="jl-print-hide jl-touch-hit px-1.5 py-0.5 rounded bg-rose-600 hover:bg-rose-700 text-white text-[10px] font-semibold inline-flex items-center gap-0.5"
                       >
                         <span>Open in 3rd-Party App</span>
                         <ExternalLink className="w-2.5 h-2.5" />
@@ -7144,7 +7144,7 @@ export const NoteEditor = React.memo(function NoteEditor({
                       type="button"
                       aria-label={`Remove ${att.filename}`}
                       onClick={() => onRemoveAttachmentMeta(att.id)}
-                      className="text-slate-400 hover:text-rose-500"
+                      className="jl-print-hide jl-touch-hit text-slate-400 hover:text-rose-500"
                     >
                       <X className="w-3 h-3" />
                     </button>

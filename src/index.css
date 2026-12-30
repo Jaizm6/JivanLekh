@@ -1773,3 +1773,117 @@ html[data-perf="lite"] [data-jl-completion-burst="true"] {
 .dark .jl-note-row-checked {
   background-color: color-mix(in srgb, #2563EB 18%, var(--jl-list-surface));
 }
+
+/* ============================================================================
+   UI-1 — Shared Compact Note Box Spacing, Touch Targets & Print Rules
+   ============================================================================ */
+:root {
+  --jl-box-gap-y: 0.25rem;        /* 4px above & below (~half of 8px) */
+  --jl-box-pad-x: 0.5rem;         /* 8px horizontal padding (~half of 16px) */
+  --jl-box-pad-y: 0.375rem;       /* 6px vertical padding (~half of 12-14px) */
+  --jl-box-header-pad-x: 0.5rem;  /* 8px header horizontal padding */
+  --jl-box-header-pad-y: 0.25rem; /* 4px header vertical padding */
+  --jl-box-cell-pad-x: 0.375rem;  /* 6px table/row horizontal padding */
+  --jl-box-cell-pad-y: 0.25rem;   /* 4px table/row vertical padding */
+  --jl-box-radius: 0.625rem;      /* 10px compact corner radius */
+  --jl-box-control-bg: var(--jl-surface-card);
+  --jl-box-control-border: var(--jl-outline-variant);
+  --jl-box-surface: color-mix(in srgb, var(--jl-surface-card) 68%, var(--jl-surface));
+  --jl-box-border: var(--jl-outline-variant);
+}
+
+.jl-box-compact {
+  margin-block: var(--jl-box-gap-y);
+  border-radius: var(--jl-box-radius);
+}
+
+.jl-box-pad {
+  padding: var(--jl-box-pad-y) var(--jl-box-pad-x);
+}
+
+.jl-box-header-compact {
+  padding: var(--jl-box-header-pad-y) var(--jl-box-header-pad-x);
+}
+
+.jl-box-cell-pad {
+  padding: var(--jl-box-cell-pad-y) var(--jl-box-cell-pad-x);
+}
+
+.jl-box-surface {
+  background-color: var(--jl-box-surface);
+  border-color: var(--jl-box-border);
+}
+
+/* Invisible 44x44px hit-area expander for visually compact single icons/checkboxes */
+.jl-touch-hit {
+  position: relative;
+}
+
+.jl-touch-hit::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 44px;
+  height: 44px;
+  transform: translate(-50%, -50%);
+}
+
+/* Code box padding reserves corner space for floating controls without overlapping line 1 */
+.jl-code-content {
+  padding-top: var(--jl-box-pad-y);
+  padding-bottom: var(--jl-box-pad-y);
+  padding-left: var(--jl-box-pad-x);
+  padding-right: 5.75rem; /* Phone: Copy (44px) + ... (44px) + tiny gap */
+}
+
+@media (min-width: 640px) {
+  .jl-code-content {
+    padding-right: 10.5rem; /* PC: floating Language | Copy | Wrap | Line# pill */
+  }
+}
+
+.jl-code-line-nums {
+  padding-top: var(--jl-box-pad-y);
+  padding-bottom: var(--jl-box-pad-y);
+  padding-left: var(--jl-box-pad-x);
+  padding-right: 0.375rem;
+}
+
+/* Math box reserves corner space when editable floating controls are present */
+.jl-math-surface-editable {
+  padding: var(--jl-box-pad-y) 6.75rem var(--jl-box-pad-y) var(--jl-box-pad-x);
+}
+
+.jl-math-surface-readonly {
+  padding: var(--jl-box-pad-y) var(--jl-box-pad-x);
+}
+
+@media print {
+  .jl-print-hide {
+    display: none !important;
+  }
+
+  .jl-box-compact,
+  .jl-latex-block,
+  [data-code-box="true"] {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  .jl-code-content,
+  .jl-math-surface-editable {
+    padding-right: var(--jl-box-pad-x) !important;
+  }
+
+  [data-code-box="true"] pre,
+  [data-code-box="true"] textarea {
+    white-space: pre-wrap !important;
+    overflow-wrap: break-word !important;
+  }
+
+  [data-code-box="true"] textarea {
+    display: none !important;
+  }
+}
+

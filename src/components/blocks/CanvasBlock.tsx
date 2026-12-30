@@ -473,11 +473,11 @@ export function CanvasBlock({
         className={`relative w-full overflow-hidden ${
           isInlineZen
             ? 'bg-transparent border-0 shadow-none p-0'
-            : 'rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-sm'
+            : 'jl-box-compact border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-sm'
         }`}
       >
         {!isInlineZen && (
-          <div className="flex items-center justify-between gap-2 px-3 py-2 border-b border-slate-200 dark:border-slate-800 bg-slate-50/90 dark:bg-slate-900/90">
+          <div className="jl-print-hide flex items-center justify-between gap-2 jl-box-header-compact border-b border-slate-200 dark:border-slate-800 bg-slate-50/90 dark:bg-slate-900/90">
             <span className="min-w-0 flex-1 text-xs font-bold text-slate-800 dark:text-slate-100 truncate">
               {activeScene.title || 'Jeevan Draw'}
             </span>

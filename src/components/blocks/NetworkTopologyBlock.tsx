@@ -553,8 +553,8 @@ export const NetworkTopologyBlock = React.memo(function NetworkTopologyBlock({
         isFullscreen
           ? 'fixed inset-0 sm:inset-3 z-[120] h-[100dvh] sm:h-auto rounded-none sm:rounded-xl shadow-2xl flex flex-col border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950'
           : payload.inlineZen
-            ? 'my-1 relative flex flex-col border-0 bg-transparent shadow-none p-0'
-            : 'my-1.5 relative flex flex-col rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950'
+            ? 'my-[var(--jl-box-gap-y)] relative flex flex-col border-0 bg-transparent shadow-none p-0'
+            : 'jl-box-compact relative flex flex-col border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950'
       } overflow-hidden`}
     >
       {/* Floating Exit Zen Button */}
@@ -572,7 +572,7 @@ export const NetworkTopologyBlock = React.memo(function NetworkTopologyBlock({
 
       {/* Top Toolbar (hidden in inline Zen mode) */}
       {!zenMode && (isFullscreen || !payload.inlineZen) && (
-      <div className="px-2.5 sm:px-3 py-1.5 sm:py-2 border-b border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-900/80 flex items-center justify-between gap-2 flex-wrap shrink-0">
+      <div className={`${!isFullscreen ? 'jl-box-header-compact jl-print-hide' : 'px-2.5 sm:px-3 py-1.5 sm:py-2'} border-b border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-900/80 flex items-center justify-between gap-2 flex-wrap shrink-0`}>
         <div className="flex items-center gap-2 min-w-0 flex-1">
           <Shield className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0" />
           {isFullscreen ? (

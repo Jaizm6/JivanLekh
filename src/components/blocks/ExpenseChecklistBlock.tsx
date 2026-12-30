@@ -65,9 +65,9 @@ export function ExpenseChecklistBlock({
   };
 
   return (
-    <div className="my-1.5 rounded-xl border border-blue-200/80 dark:border-blue-900/60 bg-blue-50/40 dark:bg-blue-950/20 overflow-hidden">
+    <div className="jl-box-compact border border-blue-200/80 dark:border-blue-900/60 bg-blue-50/40 dark:bg-blue-950/20 overflow-hidden">
       {/* Header with branded JivanLekh Expense icon + live totals */}
-      <div className="px-3 py-2 border-b border-blue-200/70 dark:border-blue-900/50 flex flex-wrap items-center justify-between gap-2">
+      <div className="jl-box-header-compact border-b border-blue-200/70 dark:border-blue-900/50 flex flex-wrap items-center justify-between gap-1.5">
         <div className="flex items-center gap-2 min-w-0">
           <svg
             width="16"
@@ -136,7 +136,7 @@ export function ExpenseChecklistBlock({
           return (
             <div
               key={row.id}
-              className="px-3 py-1.5 flex items-center gap-2 group/exprow"
+              className="jl-box-cell-pad flex items-center gap-2 group/exprow"
             >
               <input
                 type="checkbox"
@@ -147,7 +147,7 @@ export function ExpenseChecklistBlock({
                   if (nextChecked) spawnCompletionBurst(e.currentTarget);
                   updateRow(row.id, { checked: nextChecked });
                 }}
-                className="h-4 w-4 accent-blue-600 shrink-0"
+                className="jl-touch-hit h-4 w-4 accent-blue-600 shrink-0"
               />
               <input
                 type="text"
@@ -191,7 +191,7 @@ export function ExpenseChecklistBlock({
                   type="button"
                   onClick={() => removeRow(row.id)}
                   aria-label="Remove expense item"
-                  className="opacity-60 sm:opacity-0 group-hover/exprow:opacity-100 p-1 rounded text-slate-400 hover:text-rose-500 transition-opacity shrink-0"
+                  className="jl-print-hide jl-touch-hit opacity-60 sm:opacity-0 group-hover/exprow:opacity-100 p-1 rounded text-slate-400 hover:text-rose-500 transition-opacity shrink-0"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
                 </button>
@@ -202,11 +202,11 @@ export function ExpenseChecklistBlock({
       </div>
 
       {!readOnly && (
-        <div className="px-3 py-1.5 border-t border-blue-200/60 dark:border-blue-900/40 flex items-center justify-between">
+        <div className="jl-print-hide jl-box-header-compact border-t border-blue-200/60 dark:border-blue-900/40 flex items-center justify-between">
           <button
             type="button"
             onClick={() => addRowAfter(safeRows.length - 1)}
-            className="text-[11px] font-semibold text-blue-600 dark:text-blue-400 hover:underline inline-flex items-center gap-1"
+            className="jl-touch-hit text-[11px] font-semibold text-blue-600 dark:text-blue-400 hover:underline inline-flex items-center gap-1"
           >
             <Plus className="w-3 h-3" />
             Add expense item ({currency})
