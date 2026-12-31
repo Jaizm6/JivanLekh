@@ -5,9 +5,14 @@ export type SkinId =
   | 'emerald-classic'
   | 'monochrome-red'
   | 'minimal'
-  | 'funky-stitch';
+  | 'funky-stitch'
+  | 'cherry'
+  | 'berry'
+  | 'blue';
 
 export type ThemeMode = 'light' | 'dark' | 'amoled';
+
+export type HeadingFont = 'sans' | 'serif';
 
 export type StitchLevel = 'off' | 'where-it-fits' | 'everywhere';
 
@@ -414,6 +419,211 @@ export const THEME_SKINS: SkinDefinition[] = [
       },
     },
   },
+  {
+    id: 'cherry',
+    name: 'Cherry',
+    description: 'Warm cream paper paired with deep cherry red accents.',
+    boldTitles: true,
+    defaultStitch: 'off',
+    modes: {
+      light: {
+        surface: '#FAF5EE',
+        surfaceContainer: '#F2E7DC',
+        surfaceContainerHigh: '#EADACB',
+        surfaceCard: '#FFFFFF',
+        onSurface: '#1E1415',
+        heading: '#180D0E',
+        muted: '#624C4E',
+        outline: '#846B6D',
+        outlineVariant: '#DFCFC8',
+        primary: '#8E1B2D',
+        onPrimary: '#FFFDFB',
+        primaryContainer: '#F8DEE2',
+        onPrimaryContainer: '#5B0D19',
+        accent: '#7D2E20',
+        onAccent: '#FFFDFB',
+        success: '#166534',
+        warning: '#8A4F04',
+        danger: '#A61B1B',
+      },
+      dark: {
+        surface: '#191012',
+        surfaceContainer: '#25181B',
+        surfaceContainerHigh: '#312024',
+        surfaceCard: '#221619',
+        onSurface: '#F8ECEE',
+        heading: '#FFF8F9',
+        muted: '#CCAEB3',
+        outline: '#96757B',
+        outlineVariant: '#462F34',
+        primary: '#F59AA8',
+        onPrimary: '#2E080F',
+        primaryContainer: '#521823',
+        onPrimaryContainer: '#FCE1E5',
+        accent: '#F4BF98',
+        onAccent: '#291305',
+        success: '#6EE7B7',
+        warning: '#FCD34D',
+        danger: '#FCA5A5',
+      },
+      amoled: {
+        surface: '#000000',
+        surfaceContainer: '#10090B',
+        surfaceContainerHigh: '#1A1013',
+        surfaceCard: '#130B0D',
+        onSurface: '#F8ECEE',
+        heading: '#FFFFFF',
+        muted: '#CCAEB3',
+        outline: '#96757B',
+        outlineVariant: '#3B262B',
+        primary: '#F59AA8',
+        onPrimary: '#26050B',
+        primaryContainer: '#4A141E',
+        onPrimaryContainer: '#FCE1E5',
+        accent: '#F4BF98',
+        onAccent: '#241004',
+        success: '#6EE7B7',
+        warning: '#FCD34D',
+        danger: '#FCA5A5',
+      },
+    },
+  },
+  {
+    id: 'berry',
+    name: 'Berry',
+    description: 'Soft blush pink surfaces with rich plum accents.',
+    defaultStitch: 'off',
+    modes: {
+      light: {
+        surface: '#FBF2F6',
+        surfaceContainer: '#F3E3EB',
+        surfaceContainerHigh: '#EAD3DF',
+        surfaceCard: '#FFFFFF',
+        onSurface: '#221420',
+        heading: '#1A0C18',
+        muted: '#63495E',
+        outline: '#84687E',
+        outlineVariant: '#DEC8D6',
+        primary: '#731B5E',
+        onPrimary: '#FFFDFE',
+        primaryContainer: '#F5DCEB',
+        onPrimaryContainer: '#4C0E3D',
+        accent: '#9D2464',
+        onAccent: '#FFFDFE',
+        success: '#166534',
+        warning: '#8A4F04',
+        danger: '#A61B1B',
+      },
+      dark: {
+        surface: '#180F18',
+        surfaceContainer: '#241624',
+        surfaceContainerHigh: '#301F30',
+        surfaceCard: '#211421',
+        onSurface: '#F8ECF6',
+        heading: '#FFF7FE',
+        muted: '#CCAFC8',
+        outline: '#987594',
+        outlineVariant: '#463046',
+        primary: '#EBA0DC',
+        onPrimary: '#2A0823',
+        primaryContainer: '#4E1945',
+        onPrimaryContainer: '#FBE1F5',
+        accent: '#F5A6CA',
+        onAccent: '#2E0819',
+        success: '#6EE7B7',
+        warning: '#FCD34D',
+        danger: '#FCA5A5',
+      },
+      amoled: {
+        surface: '#000000',
+        surfaceContainer: '#100910',
+        surfaceContainerHigh: '#1A101A',
+        surfaceCard: '#140C14',
+        onSurface: '#F8ECF6',
+        heading: '#FFFFFF',
+        muted: '#CCAFC8',
+        outline: '#987594',
+        outlineVariant: '#3A263A',
+        primary: '#EBA0DC',
+        onPrimary: '#24051D',
+        primaryContainer: '#45143D',
+        onPrimaryContainer: '#FBE1F5',
+        accent: '#F5A6CA',
+        onAccent: '#260514',
+        success: '#6EE7B7',
+        warning: '#FCD34D',
+        danger: '#FCA5A5',
+      },
+    },
+  },
+  {
+    id: 'blue',
+    name: 'Blue',
+    description: 'Airy soft blue canvas with crisp royal blue accents.',
+    defaultStitch: 'off',
+    modes: {
+      light: {
+        surface: '#F1F6FC',
+        surfaceContainer: '#E3ECF7',
+        surfaceContainerHigh: '#D5E2F2',
+        surfaceCard: '#FFFFFF',
+        onSurface: '#0F1A2E',
+        heading: '#0A1224',
+        muted: '#475A77',
+        outline: '#617899',
+        outlineVariant: '#C7D6EA',
+        primary: '#1D4ED8',
+        onPrimary: '#FFFFFF',
+        primaryContainer: '#DBEAFE',
+        onPrimaryContainer: '#172554',
+        accent: '#0E4D92',
+        onAccent: '#FFFFFF',
+        success: '#166534',
+        warning: '#8A4F04',
+        danger: '#B91C1C',
+      },
+      dark: {
+        surface: '#0D1524',
+        surfaceContainer: '#152136',
+        surfaceContainerHigh: '#1E2E4A',
+        surfaceCard: '#131E33',
+        onSurface: '#E6EFFC',
+        heading: '#F8FBFF',
+        muted: '#9FB5D6',
+        outline: '#738CB3',
+        outlineVariant: '#2D4061',
+        primary: '#93C5FD',
+        onPrimary: '#0B1D47',
+        primaryContainer: '#1E3A73',
+        onPrimaryContainer: '#DBEAFE',
+        accent: '#7DD3FC',
+        onAccent: '#062436',
+        success: '#6EE7B7',
+        warning: '#FCD34D',
+        danger: '#FCA5A5',
+      },
+      amoled: {
+        surface: '#000000',
+        surfaceContainer: '#0A101B',
+        surfaceContainerHigh: '#121B2D',
+        surfaceCard: '#0D1422',
+        onSurface: '#E6EFFC',
+        heading: '#FFFFFF',
+        muted: '#9FB5D6',
+        outline: '#738CB3',
+        outlineVariant: '#24334F',
+        primary: '#93C5FD',
+        onPrimary: '#09193D',
+        primaryContainer: '#193266',
+        onPrimaryContainer: '#DBEAFE',
+        accent: '#7DD3FC',
+        onAccent: '#051F2E',
+        success: '#6EE7B7',
+        warning: '#FCD34D',
+        danger: '#FCA5A5',
+      },
+    },
+  },
 ];
 
 export const LEGACY_PRESET_TO_SKIN_MAP: Record<
@@ -480,11 +690,13 @@ export function resolveEffectiveThemeConfig(settings?: {
   themePresetId?: string;
   skinId?: SkinId;
   themeMode?: ThemeMode;
+  headingFont?: HeadingFont;
   stitchLevel?: StitchLevel;
   customAccentColor?: string | null;
 }): {
   skinId: SkinId;
   mode: ThemeMode;
+  headingFont: HeadingFont;
   stitchLevel: StitchLevel;
   customAccentColor: string | null;
 } {
@@ -496,13 +708,14 @@ export function resolveEffectiveThemeConfig(settings?: {
   const mode = isValidThemeMode(settings?.themeMode)
     ? settings.themeMode
     : migrated.mode;
+  const headingFont: HeadingFont = settings?.headingFont === 'serif' ? 'serif' : 'sans';
   const stitchLevel = isValidStitchLevel(settings?.stitchLevel)
     ? settings.stitchLevel
     : DEFAULT_STITCH_LEVEL;
   const customAccentColor = isValidHexColor(settings?.customAccentColor)
     ? settings.customAccentColor.trim().toUpperCase()
     : null;
-  return { skinId, mode, stitchLevel, customAccentColor };
+  return { skinId, mode, headingFont, stitchLevel, customAccentColor };
 }
 
 export function getSkinById(id?: string): SkinDefinition {
@@ -550,6 +763,7 @@ export function pickAccessibleForeground(bgHex: string): string {
 export function applySkinToDocument(config: {
   skinId: SkinId;
   mode: ThemeMode;
+  headingFont?: HeadingFont;
   stitchLevel: StitchLevel;
   customAccentColor?: string | null;
 }): void {
@@ -561,6 +775,7 @@ export function applySkinToDocument(config: {
   root.classList.toggle('dark', isDark);
   root.dataset.skin = config.skinId;
   root.dataset.themeMode = config.mode;
+  root.dataset.headingFont = config.headingFont === 'serif' ? 'serif' : 'sans';
   root.dataset.stitch = config.stitchLevel;
 
   for (const [key, cssVar] of Object.entries(TOKEN_TO_CSS_VAR) as Array<
@@ -599,6 +814,7 @@ export interface ExportedSkinConfig {
   version: 1;
   skinId: SkinId;
   themeMode: ThemeMode;
+  headingFont?: HeadingFont;
   stitchLevel: StitchLevel;
   customAccentColor: string | null;
   exportedAt: string;
@@ -607,6 +823,7 @@ export interface ExportedSkinConfig {
 export function serializeSkinConfig(config: {
   skinId: SkinId;
   themeMode: ThemeMode;
+  headingFont?: HeadingFont;
   stitchLevel: StitchLevel;
   customAccentColor?: string | null;
 }): string {
@@ -617,6 +834,9 @@ export function serializeSkinConfig(config: {
     themeMode: isValidThemeMode(config.themeMode)
       ? config.themeMode
       : DEFAULT_THEME_MODE,
+    ...(config.headingFont === 'serif' || config.headingFont === 'sans'
+      ? { headingFont: config.headingFont }
+      : {}),
     stitchLevel: isValidStitchLevel(config.stitchLevel)
       ? config.stitchLevel
       : DEFAULT_STITCH_LEVEL,
@@ -681,6 +901,9 @@ export function parseExportedSkinJson(
       version: 1,
       skinId: rec.skinId,
       themeMode: rec.themeMode,
+      ...(rec.headingFont === 'serif' || rec.headingFont === 'sans'
+        ? { headingFont: rec.headingFont }
+        : {}),
       stitchLevel: rec.stitchLevel,
       customAccentColor:
         typeof rec.customAccentColor === 'string'

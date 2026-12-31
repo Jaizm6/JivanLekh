@@ -134,6 +134,100 @@ graph LR
 - [ ] Verify 802.1Q trunk native VLAN and allowed VLAN list on uplinks
 - [ ] Test packet trace from Corp LAN (VLAN 10) to Internet & DMZ Web Server`,
   },
+  {
+    id: 'tpl_weekly_reset',
+    name: 'Weekly Reset',
+    category: 'Personal',
+    description: 'Clear inbox, tidy spaces, review the week, and plan next week',
+    titleTemplate: 'Weekly Reset — {{date}}',
+    tags: ['weekly', 'reset'],
+    content: `## Clear & Review
+- [ ] Review completed notes from this week
+- [ ] Sort loose tasks and clear inbox
+- [ ] Archive or tidy old drafts
+
+## Reset Spaces
+- [ ] Clear desk and workspace
+- [ ] Back up important files
+
+## Plan Next Week
+- [ ] Pick top 3 priorities for next week
+- [ ] Review calendar and upcoming deadlines`,
+  },
+  {
+    id: 'tpl_study_plan',
+    name: 'Study Plan',
+    category: 'Study',
+    description: 'Weekly subject table with topics, practice, and review checklist',
+    titleTemplate: 'Study Plan — {{date}}',
+    tags: ['study', 'plan'],
+    content: `## Weekly Schedule
+| Day | Subject | Topic | Practice | Status |
+| --- | --- | --- | --- | --- |
+| Mon | | | | Planned |
+| Tue | | | | Planned |
+| Wed | | | | Planned |
+| Thu | | | | Planned |
+| Fri | | | | Planned |
+| Sat | Revision | Weak topics | Quiz / recall | Planned |
+
+## Review Checklist
+- [ ] Summarise key concepts in own words
+- [ ] Solve practice questions without notes
+- [ ] Flag topics to revisit next week`,
+  },
+  {
+    id: 'tpl_packing_list',
+    name: 'Packing List',
+    category: 'Personal',
+    description: 'Reusable travel packing checklist grouped by essentials',
+    titleTemplate: 'Packing List — {{date}}',
+    tags: ['travel', 'packing'],
+    content: `## Essentials
+- [ ] ID / passport & tickets
+- [ ] Wallet & cards
+- [ ] House keys
+- [ ] Medicines & basic first aid
+
+## Clothes
+- [ ] Daily outfits
+- [ ] Sleepwear
+- [ ] Extra socks & innerwear
+- [ ] Comfortable shoes
+
+## Electronics
+- [ ] Phone & charger
+- [ ] Power bank & cable
+- [ ] Earphones
+
+## Toiletries
+- [ ] Toothbrush & toothpaste
+- [ ] Face wash & sunscreen
+- [ ] Comb & towel`,
+  },
+  {
+    id: 'tpl_meeting_notes_table',
+    name: 'Meeting Notes Table',
+    category: 'Work',
+    description: 'Structured topic table with notes, owner, and status tracking',
+    titleTemplate: 'Meeting Notes — {{date}}',
+    tags: ['meeting', 'notes'],
+    content: `**Date**: {{datetime}}
+**Attendees**: 
+
+| Topic | Key Notes | Owner | Status |
+| --- | --- | --- | --- |
+| Agenda check | | | Open |
+| Updates | | | Open |
+| Blockers | | | Open |
+| Next steps | | | Open |
+
+## Decisions
+- 
+
+## Follow-ups
+- [ ] Send summary notes after the meeting`,
+  },
 ];
 
 export function loadCustomNoteTemplates(): NoteTemplateItem[] {

@@ -45,6 +45,9 @@ describe('Part 5 — Theme tokens, Warm Cream default, Funky skin, stitch level'
       'monochrome-red',
       'minimal',
       'funky-stitch',
+      'cherry',
+      'berry',
+      'blue',
     ]);
 
     const warmCream = THEME_SKINS[0].modes.light;
@@ -53,7 +56,7 @@ describe('Part 5 — Theme tokens, Warm Cream default, Funky skin, stitch level'
     expect(warmCream.primary.toUpperCase()).toBe('#5C3A21');
   });
 
-  it('defines all 18 required CSS token roles as valid #RRGGBB hex colors for every skin × mode (15 combinations)', () => {
+  it('defines all 18 required CSS token roles as valid #RRGGBB hex colors for every skin × mode (24 combinations)', () => {
     expect(REQUIRED_TOKEN_CSS_VARS.length).toBe(18);
 
     for (const skin of THEME_SKINS) {

@@ -21,6 +21,8 @@ import {
   type MetadataIndex,
   type NoteMetadataRecord,
 } from '../lib/metadataIndex';
+import { getJournalMoodSpec } from '../lib/journalMood';
+import { JournalMoodIcon } from './ui/JournalMoodIcon';
 import {
   computeLocalDateKey,
   formatJournalDayHeader,
@@ -290,6 +292,21 @@ export function JournalView({
               className="w-3 h-3 text-[var(--jl-muted)] shrink-0"
             />
           )}
+          {!rec.locked && (() => {
+            const moodSpec = getJournalMoodSpec(rec.mood);
+            if (!moodSpec) return null;
+            return (
+              <span
+                title={`Mood: ${moodSpec.label}`}
+                aria-label={`Mood: ${moodSpec.label}`}
+                data-testid="journal-row-mood"
+                style={{ color: moodSpec.color }}
+                className="shrink-0 inline-flex items-center"
+              >
+                <JournalMoodIcon mood={moodSpec.id} className="w-3.5 h-3.5" />
+              </span>
+            );
+          })()}
           <span className="text-[11px] font-medium text-[var(--jl-muted)] tabular-nums shrink-0">
             {timeText}
           </span>

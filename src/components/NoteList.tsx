@@ -2116,6 +2116,7 @@ export const NoteList = React.memo(function NoteList({
         journalCount: dot?.journalCount ?? 0,
         expenseCount,
         checklistCount,
+        mood: dot?.mood ?? null,
       };
     },
     [
@@ -2568,7 +2569,7 @@ export const NoteList = React.memo(function NoteList({
           ? [
               {
                 id: 'open_quick_log',
-                label: 'Quick Log',
+                label: 'Quick Add',
                 onSelect: onOpenQuickLog,
               },
             ]

@@ -16,11 +16,15 @@ import {
   X,
 } from 'lucide-react';
 
+import type { JournalMoodId } from '../../types/jivanlekh';
+import { getJournalMoodSpec } from '../../lib/journalMood';
+
 export interface CalendarDayMarker {
   notesCount: number;
   expenseCount: number;
   checklistCount: number;
   journalCount?: number;
+  mood?: JournalMoodId | null;
 }
 
 export interface WeeklyDateStripProps {
@@ -201,13 +205,23 @@ function DayDotTrack({
   const hasJournal = (marker.journalCount ?? 0) > 0;
   const hasExpense = marker.expenseCount > 0;
   const hasChecklist = marker.checklistCount > 0;
-  const showTodayDot = isToday && !hasNotes && !hasJournal;
+  const moodSpec = getJournalMoodSpec(marker.mood);
+  const showTodayDot = isToday && !hasNotes && !hasJournal && !moodSpec;
 
   return (
     <span
       data-testid="calendar-dot-track"
       className="h-[6px] flex items-center justify-center gap-[2.5px]"
     >
+      {moodSpec && (
+        <span
+          data-dot="mood"
+          data-mood={moodSpec.id}
+          title={`Mood: ${moodSpec.label}`}
+          style={{ backgroundColor: moodSpec.color }}
+          className="w-[5.5px] h-[5.5px] rounded-full ring-1 ring-black/10"
+        />
+      )}
       {hasJournal && (
         <span
           data-dot="journal"

@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { BookOpen, Check, Terminal, X, Zap } from 'lucide-react';
+import { BookOpen, Check, CheckSquare, FileText, PenTool, Terminal, X, Zap } from 'lucide-react';
 import type { JournalEntryType } from '../types/jivanlekh';
 import { formatDate, formatTime } from '../lib/dateFormat';
 import { computeLocalDateKey } from '../lib/journalModel';
@@ -18,10 +18,16 @@ export interface QuickLogSubmitPayload {
   entryType: JournalEntryType;
 }
 
+export type QuickAddTarget = 'note' | 'checklist' | 'drawing';
+
 export interface QuickLogSheetProps {
   open: boolean;
   onClose: () => void;
   onSave: (payload: QuickLogSubmitPayload) => { ok: boolean; savedAt?: Date; error?: string };
+  onSaveAs?: (
+    target: QuickAddTarget,
+    payload: { text: string; tags: string[] }
+  ) => { ok: boolean; error?: string };
 }
 
 const ENTRY_TYPE_OPTIONS: ReadonlyArray<{
@@ -41,7 +47,7 @@ const QUICK_LOG_ASYNC_THRESHOLD_BYTES = 20 * 1024;
  * Creates a journal note in O(1) (< 50 ms) without mounting the full editor,
  * clears the text field, and stays ready for the next rapid entry.
  */
-export function QuickLogSheet({ open, onClose, onSave }: QuickLogSheetProps) {
+export function QuickLogSheet({ open, onClose, onSave, onSaveAs }: QuickLogSheetProps) {
   const [text, setText] = useState('');
   const [multilinePaste, setMultilinePaste] = useState<{
     text: string;
@@ -274,6 +280,25 @@ export function QuickLogSheet({ open, onClose, onSave }: QuickLogSheetProps) {
     });
   };
 
+  const handleSaveAsTarget = (target: QuickAddTarget) => {
+    if (!onSaveAs) return;
+    const cleaned = (multilinePaste ? multilinePaste.text : text).trim();
+    if (!cleaned) {
+      setErrorMsg('Enter text first, then pick where to save it.');
+      inputRef.current?.focus();
+      return;
+    }
+    setErrorMsg(null);
+    const res = onSaveAs(target, { text: cleaned, tags: parseTags(tagsRaw) });
+    if (!res.ok) {
+      setErrorMsg(res.error || 'Could not create item.');
+      return;
+    }
+    setText('');
+    setMultilinePaste(null);
+    onClose();
+  };
+
   const todayDisplay = formatDate(computeLocalDateKey(new Date()));
 
   return (
@@ -455,6 +480,38 @@ export function QuickLogSheet({ open, onClose, onSave }: QuickLogSheetProps) {
               className="flex-1 min-w-0 min-h-[40px] px-3 rounded-xl border border-[var(--jl-outline-variant)] bg-[var(--jl-surface)] text-xs text-[var(--jl-on-surface)] placeholder:text-[var(--jl-muted)] focus:outline-2 focus:outline-[var(--jl-primary)]"
             />
           </div>
+
+          {onSaveAs && (
+            <div
+              data-testid="quick-add-save-as"
+              className="pt-2 border-t border-[var(--jl-outline-variant)] flex items-center gap-1.5 flex-wrap"
+            >
+              <span className="text-[11px] font-semibold text-[var(--jl-muted)] mr-0.5 shrink-0">
+                Save as
+              </span>
+              {(
+                [
+                  { id: 'note', label: 'Note', icon: FileText },
+                  { id: 'checklist', label: 'Checklist', icon: CheckSquare },
+                  { id: 'drawing', label: 'Drawing', icon: PenTool },
+                ] as const
+              ).map((item) => {
+                const Icon = item.icon;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    data-testid={`quick-add-${item.id}`}
+                    onClick={() => handleSaveAsTarget(item.id)}
+                    className="min-h-[44px] flex-1 min-w-[82px] px-2.5 rounded-xl border border-[var(--jl-outline-variant)] bg-[var(--jl-surface-container)] hover:bg-[var(--jl-primary-container)] hover:border-[var(--jl-primary)] text-[var(--jl-heading)] text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors focus-visible:outline-2 focus-visible:outline-[var(--jl-primary)]"
+                  >
+                    <Icon className="w-3.5 h-3.5 text-[var(--jl-primary)] shrink-0" aria-hidden="true" />
+                    <span>{item.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
 
           <div className="min-h-[18px] flex items-center justify-between text-[11px]">
             {errorMsg ? (

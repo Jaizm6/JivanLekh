@@ -1441,6 +1441,227 @@ html[data-skin="funky-stitch"][data-theme-mode="amoled"] {
   --jl-title-weight: 850;
 }
 
+/* Cherry (cream, deep red) */
+html[data-skin="cherry"][data-theme-mode="light"] {
+  --jl-surface: #FAF5EE;
+  --jl-surface-container: #F2E7DC;
+  --jl-surface-container-high: #EADACB;
+  --jl-surface-card: #FFFFFF;
+  --jl-list-surface: var(--jl-surface-card);
+  --jl-on-surface: #1E1415;
+  --jl-heading: #180D0E;
+  --jl-muted: #624C4E;
+  --jl-outline: #846B6D;
+  --jl-outline-variant: #DFCFC8;
+  --jl-primary: #8E1B2D;
+  --jl-on-primary: #FFFDFB;
+  --jl-primary-container: #F8DEE2;
+  --jl-on-primary-container: #5B0D19;
+  --jl-accent: #7D2E20;
+  --jl-on-accent: #FFFDFB;
+  --jl-success: #166534;
+  --jl-warning: #8A4F04;
+  --jl-danger: #A61B1B;
+  --jl-title-weight: 800;
+}
+
+html[data-skin="cherry"][data-theme-mode="dark"] {
+  --jl-surface: #191012;
+  --jl-surface-container: #25181B;
+  --jl-surface-container-high: #312024;
+  --jl-surface-card: #221619;
+  --jl-list-surface: var(--jl-surface-card);
+  --jl-on-surface: #F8ECEE;
+  --jl-heading: #FFF8F9;
+  --jl-muted: #CCAEB3;
+  --jl-outline: #96757B;
+  --jl-outline-variant: #462F34;
+  --jl-primary: #F59AA8;
+  --jl-on-primary: #2E080F;
+  --jl-primary-container: #521823;
+  --jl-on-primary-container: #FCE1E5;
+  --jl-accent: #F4BF98;
+  --jl-on-accent: #291305;
+  --jl-success: #6EE7B7;
+  --jl-warning: #FCD34D;
+  --jl-danger: #FCA5A5;
+  --jl-title-weight: 800;
+}
+
+html[data-skin="cherry"][data-theme-mode="amoled"] {
+  --jl-surface: #000000;
+  --jl-surface-container: #10090B;
+  --jl-surface-container-high: #1A1013;
+  --jl-surface-card: #130B0D;
+  --jl-list-surface: var(--jl-surface-card);
+  --jl-on-surface: #F8ECEE;
+  --jl-heading: #FFFFFF;
+  --jl-muted: #CCAEB3;
+  --jl-outline: #96757B;
+  --jl-outline-variant: #3B262B;
+  --jl-primary: #F59AA8;
+  --jl-on-primary: #26050B;
+  --jl-primary-container: #4A141E;
+  --jl-on-primary-container: #FCE1E5;
+  --jl-accent: #F4BF98;
+  --jl-on-accent: #241004;
+  --jl-success: #6EE7B7;
+  --jl-warning: #FCD34D;
+  --jl-danger: #FCA5A5;
+  --jl-title-weight: 800;
+}
+
+/* Berry (pink, plum) */
+html[data-skin="berry"][data-theme-mode="light"] {
+  --jl-surface: #FBF2F6;
+  --jl-surface-container: #F3E3EB;
+  --jl-surface-container-high: #EAD3DF;
+  --jl-surface-card: #FFFFFF;
+  --jl-list-surface: var(--jl-surface-card);
+  --jl-on-surface: #221420;
+  --jl-heading: #1A0C18;
+  --jl-muted: #63495E;
+  --jl-outline: #84687E;
+  --jl-outline-variant: #DEC8D6;
+  --jl-primary: #731B5E;
+  --jl-on-primary: #FFFDFE;
+  --jl-primary-container: #F5DCEB;
+  --jl-on-primary-container: #4C0E3D;
+  --jl-accent: #9D2464;
+  --jl-on-accent: #FFFDFE;
+  --jl-success: #166534;
+  --jl-warning: #8A4F04;
+  --jl-danger: #A61B1B;
+  --jl-title-weight: 700;
+}
+
+html[data-skin="berry"][data-theme-mode="dark"] {
+  --jl-surface: #180F18;
+  --jl-surface-container: #241624;
+  --jl-surface-container-high: #301F30;
+  --jl-surface-card: #211421;
+  --jl-list-surface: var(--jl-surface-card);
+  --jl-on-surface: #F8ECF6;
+  --jl-heading: #FFF7FE;
+  --jl-muted: #CCAFC8;
+  --jl-outline: #987594;
+  --jl-outline-variant: #463046;
+  --jl-primary: #EBA0DC;
+  --jl-on-primary: #2A0823;
+  --jl-primary-container: #4E1945;
+  --jl-on-primary-container: #FBE1F5;
+  --jl-accent: #F5A6CA;
+  --jl-on-accent: #2E0819;
+  --jl-success: #6EE7B7;
+  --jl-warning: #FCD34D;
+  --jl-danger: #FCA5A5;
+  --jl-title-weight: 700;
+}
+
+html[data-skin="berry"][data-theme-mode="amoled"] {
+  --jl-surface: #000000;
+  --jl-surface-container: #100910;
+  --jl-surface-container-high: #1A101A;
+  --jl-surface-card: #140C14;
+  --jl-list-surface: var(--jl-surface-card);
+  --jl-on-surface: #F8ECF6;
+  --jl-heading: #FFFFFF;
+  --jl-muted: #CCAFC8;
+  --jl-outline: #987594;
+  --jl-outline-variant: #3A263A;
+  --jl-primary: #EBA0DC;
+  --jl-on-primary: #24051D;
+  --jl-primary-container: #45143D;
+  --jl-on-primary-container: #FBE1F5;
+  --jl-accent: #F5A6CA;
+  --jl-on-accent: #260514;
+  --jl-success: #6EE7B7;
+  --jl-warning: #FCD34D;
+  --jl-danger: #FCA5A5;
+  --jl-title-weight: 700;
+}
+
+/* Blue (soft blue, royal blue) */
+html[data-skin="blue"][data-theme-mode="light"] {
+  --jl-surface: #F1F6FC;
+  --jl-surface-container: #E3ECF7;
+  --jl-surface-container-high: #D5E2F2;
+  --jl-surface-card: #FFFFFF;
+  --jl-list-surface: var(--jl-surface-card);
+  --jl-on-surface: #0F1A2E;
+  --jl-heading: #0A1224;
+  --jl-muted: #475A77;
+  --jl-outline: #617899;
+  --jl-outline-variant: #C7D6EA;
+  --jl-primary: #1D4ED8;
+  --jl-on-primary: #FFFFFF;
+  --jl-primary-container: #DBEAFE;
+  --jl-on-primary-container: #172554;
+  --jl-accent: #0E4D92;
+  --jl-on-accent: #FFFFFF;
+  --jl-success: #166534;
+  --jl-warning: #8A4F04;
+  --jl-danger: #B91C1C;
+  --jl-title-weight: 700;
+}
+
+html[data-skin="blue"][data-theme-mode="dark"] {
+  --jl-surface: #0D1524;
+  --jl-surface-container: #152136;
+  --jl-surface-container-high: #1E2E4A;
+  --jl-surface-card: #131E33;
+  --jl-list-surface: var(--jl-surface-card);
+  --jl-on-surface: #E6EFFC;
+  --jl-heading: #F8FBFF;
+  --jl-muted: #9FB5D6;
+  --jl-outline: #738CB3;
+  --jl-outline-variant: #2D4061;
+  --jl-primary: #93C5FD;
+  --jl-on-primary: #0B1D47;
+  --jl-primary-container: #1E3A73;
+  --jl-on-primary-container: #DBEAFE;
+  --jl-accent: #7DD3FC;
+  --jl-on-accent: #062436;
+  --jl-success: #6EE7B7;
+  --jl-warning: #FCD34D;
+  --jl-danger: #FCA5A5;
+  --jl-title-weight: 700;
+}
+
+html[data-skin="blue"][data-theme-mode="amoled"] {
+  --jl-surface: #000000;
+  --jl-surface-container: #0A101B;
+  --jl-surface-container-high: #121B2D;
+  --jl-surface-card: #0D1422;
+  --jl-list-surface: var(--jl-surface-card);
+  --jl-on-surface: #E6EFFC;
+  --jl-heading: #FFFFFF;
+  --jl-muted: #9FB5D6;
+  --jl-outline: #738CB3;
+  --jl-outline-variant: #24334F;
+  --jl-primary: #93C5FD;
+  --jl-on-primary: #09193D;
+  --jl-primary-container: #193266;
+  --jl-on-primary-container: #DBEAFE;
+  --jl-accent: #7DD3FC;
+  --jl-on-accent: #051F2E;
+  --jl-success: #6EE7B7;
+  --jl-warning: #FCD34D;
+  --jl-danger: #FCA5A5;
+  --jl-title-weight: 700;
+}
+
+/* Optional offline serif heading font (Latin + Devanagari/Hindi fallbacks, zero network) */
+html[data-heading-font="serif"] h1,
+html[data-heading-font="serif"] h2,
+html[data-heading-font="serif"] h3,
+html[data-heading-font="serif"] h4,
+html[data-heading-font="serif"] h5,
+html[data-heading-font="serif"] h6,
+html[data-heading-font="serif"] .font-display {
+  font-family: Georgia, "Iowan Old Style", "Palatino Linotype", "Noto Serif Devanagari", "Kohinoor Devanagari", "Nirmala UI", "Mangal", serif;
+}
+
 /* Shared Token-Driven Chrome & Surface Classes (replaces hard-coded navy/teal/brown slabs) */
 .jl-panel-bg {
   background-color: var(--jl-surface);

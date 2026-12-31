@@ -88,10 +88,12 @@ import {
   Terminal,
   Shield,
   Palette,
+  RotateCcw,
 } from 'lucide-react';
 import type {
   AttachmentMeta,
   JournalEntryType,
+  JournalMoodId,
   NoteAttribute,
   NotebookItem,
   NoteColorId,
@@ -101,6 +103,9 @@ import type {
   TaskLinkV1,
   WorkspaceSettings,
 } from '../types/jivanlekh';
+import { countChecklistItems, resetAllChecklists } from '../lib/checklistReset';
+import { JOURNAL_MOODS } from '../lib/journalMood';
+import { JournalMoodIcon } from './ui/JournalMoodIcon';
 import type { ShareCardThemeId } from './FloatingPopupNote';
 import { FloatingPortalMenu } from './ui/FloatingPortalMenu';
 import {
@@ -778,6 +783,13 @@ export const NoteEditor = React.memo(function NoteEditor({
     dataUrl: string;
   } | null>(null);
   const [headerToastMsg, setHeaderToastMsg] = useState<string | null>(null);
+  const [checklistResetConfirmOpen, setChecklistResetConfirmOpen] = useState(false);
+  const [checklistResetUndo, setChecklistResetUndo] = useState<{
+    noteId: string;
+    prevBody: string;
+    count: number;
+  } | null>(null);
+  const checklistUndoTimerRef = useRef<number | null>(null);
   const [jivanosSendTarget, setJivanosSendTarget] =
     useState<JivanosSendSheetTarget | null>(null);
   const lastHandledFocusNonceRef = useRef<number | null>(null);
@@ -2007,6 +2019,60 @@ export const NoteEditor = React.memo(function NoteEditor({
       setHeaderToastMsg((cur) => (cur === msg ? null : cur));
     }, 2400);
   }, []);
+
+  const checklistResetCounts = useMemo(
+    () =>
+      isLockedHidden || isReadOnly
+        ? { total: 0, checked: 0 }
+        : countChecklistItems(activeBody),
+    [isLockedHidden, isReadOnly, activeBody]
+  );
+
+  useEffect(() => {
+    setChecklistResetConfirmOpen(false);
+    setChecklistResetUndo((prev) => (prev && prev.noteId === note?.id ? prev : null));
+  }, [note?.id]);
+
+  useEffect(() => {
+    return () => {
+      if (checklistUndoTimerRef.current !== null) {
+        window.clearTimeout(checklistUndoTimerRef.current);
+      }
+    };
+  }, []);
+
+  const handleConfirmChecklistReset = () => {
+    if (!note || isReadOnly || isLockedHidden) return;
+    const prevBody = getLiveBody();
+    const res = resetAllChecklists(prevBody);
+    setChecklistResetConfirmOpen(false);
+    if (res.resetCount === 0) {
+      showBriefToast('No checked items to reset');
+      return;
+    }
+    commitBodyChange(res.nextContent, true, { structural: true });
+    if (checklistUndoTimerRef.current !== null) {
+      window.clearTimeout(checklistUndoTimerRef.current);
+    }
+    setChecklistResetUndo({ noteId: note.id, prevBody, count: res.resetCount });
+    checklistUndoTimerRef.current = window.setTimeout(() => {
+      setChecklistResetUndo((cur) => (cur?.noteId === note.id ? null : cur));
+      checklistUndoTimerRef.current = null;
+    }, 8000);
+  };
+
+  const handleUndoChecklistReset = () => {
+    if (!note || !checklistResetUndo || isReadOnly) return;
+    if (checklistResetUndo.noteId !== note.id) return;
+    if (checklistUndoTimerRef.current !== null) {
+      window.clearTimeout(checklistUndoTimerRef.current);
+      checklistUndoTimerRef.current = null;
+    }
+    const prev = checklistResetUndo.prevBody;
+    setChecklistResetUndo(null);
+    commitBodyChange(prev, true, { structural: true });
+    showBriefToast('Checklist restored');
+  };
 
   // Bidirectional Backlinks ("Referenced in") cached so active-note edits don't rescan all notes
   const backlinkCacheRef = useRef<{
@@ -3412,6 +3478,26 @@ export const NoteEditor = React.memo(function NoteEditor({
                       {BUILT_IN_NOTE_TEMPLATES.length + customTemplates.length}
                     </span>
                   </button>
+
+                  {!isReadOnly && !isLockedHidden && checklistResetCounts.checked > 0 && (
+                    <button
+                      type="button"
+                      data-testid="menu-checklist-reset-btn"
+                      onClick={() => {
+                        setShowMoreMenu(false);
+                        setChecklistResetConfirmOpen(true);
+                      }}
+                      className="px-2.5 py-1.5 rounded-lg text-left flex items-center justify-between gap-1.5 text-slate-700 dark:text-slate-200 hover:bg-slate-100/80 dark:hover:bg-slate-800 transition-colors"
+                    >
+                      <span className="inline-flex items-center gap-2 min-w-0">
+                        <RotateCcw className="w-3.5 h-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
+                        <span className="truncate font-medium">Start again</span>
+                      </span>
+                      <span className="text-[10px] font-bold text-amber-700 dark:text-amber-300 tabular-nums shrink-0">
+                        {checklistResetCounts.checked}
+                      </span>
+                    </button>
+                  )}
 
                   {onDuplicateNote && (
                     <button
@@ -6810,6 +6896,40 @@ export const NoteEditor = React.memo(function NoteEditor({
                   placeholder="HH:MM"
                   className="w-[64px] h-[30px] px-2 rounded-lg border border-[var(--jl-outline-variant)] bg-[var(--jl-surface-card)] text-[11px] font-medium tabular-nums text-[var(--jl-heading)]"
                 />
+                <div
+                  role="group"
+                  aria-label="Journal mood"
+                  data-testid="editor-journal-mood-row"
+                  className="inline-flex items-center gap-0.5 rounded-xl border border-[var(--jl-outline-variant)] bg-[var(--jl-surface-card)] px-1"
+                >
+                  {JOURNAL_MOODS.map((spec) => {
+                    const active = note.mood === spec.id;
+                    return (
+                      <button
+                        key={spec.id}
+                        type="button"
+                        data-testid={`journal-mood-${spec.id}`}
+                        aria-label={`Mood: ${spec.label}`}
+                        aria-pressed={active}
+                        title={active ? `${spec.label} (tap to clear)` : spec.label}
+                        disabled={isReadOnly}
+                        onClick={() =>
+                          onUpdateNote(note.id, {
+                            mood: active ? null : (spec.id as JournalMoodId),
+                          })
+                        }
+                        style={active ? { color: spec.color } : undefined}
+                        className={`min-w-[44px] min-h-[44px] sm:min-w-[34px] sm:min-h-[34px] rounded-lg inline-flex items-center justify-center transition-colors disabled:opacity-45 focus-visible:outline-2 focus-visible:outline-[var(--jl-primary)] ${
+                          active
+                            ? 'bg-[var(--jl-surface-container)] ring-1 ring-current/30'
+                            : 'text-[var(--jl-muted)] hover:bg-[var(--jl-surface-container)] hover:text-[var(--jl-heading)]'
+                        }`}
+                      >
+                        <JournalMoodIcon mood={spec.id} className="w-[18px] h-[18px]" />
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
             )}
 
@@ -7025,6 +7145,76 @@ export const NoteEditor = React.memo(function NoteEditor({
               </div>
             )}
           </div>
+
+          {!isReadOnly && !isLockedHidden && checklistResetConfirmOpen && (
+            <div
+              role="region"
+              aria-label="Confirm checklist reset"
+              data-testid="checklist-reset-confirm"
+              className={`mt-2 px-3 py-2 rounded-xl border border-amber-300/80 dark:border-amber-700/70 bg-amber-50/90 dark:bg-amber-950/40 flex flex-wrap items-center justify-between gap-2 text-xs ${
+                isReadOnly ? 'ml-1' : 'ml-6'
+              }`}
+            >
+              <span className="font-medium text-amber-950 dark:text-amber-100">
+                Untick all {checklistResetCounts.checked} checked{' '}
+                {checklistResetCounts.checked === 1 ? 'item' : 'items'}?
+              </span>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setChecklistResetConfirmOpen(false)}
+                  className="min-h-[44px] sm:min-h-[32px] px-3 rounded-lg border border-amber-300/80 dark:border-amber-700 text-amber-900 dark:text-amber-100 font-semibold hover:bg-amber-100/70 dark:hover:bg-amber-900/40"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  data-testid="checklist-reset-confirm-btn"
+                  onClick={handleConfirmChecklistReset}
+                  className="min-h-[44px] sm:min-h-[32px] px-3 rounded-lg bg-amber-600 text-white font-bold hover:bg-amber-700"
+                >
+                  Start again
+                </button>
+              </div>
+            </div>
+          )}
+
+          {!isReadOnly &&
+            !isLockedHidden &&
+            checklistResetUndo &&
+            checklistResetUndo.noteId === note.id && (
+              <div
+                role="status"
+                aria-live="polite"
+                data-testid="checklist-reset-undo"
+                className={`mt-2 px-3 py-1.5 rounded-xl border border-[var(--jl-outline-variant)] bg-[var(--jl-surface-container)] flex items-center justify-between gap-2 text-xs text-[var(--jl-heading)] ${
+                  isReadOnly ? 'ml-1' : 'ml-6'
+                }`}
+              >
+                <span className="font-medium">
+                  Unticked {checklistResetUndo.count}{' '}
+                  {checklistResetUndo.count === 1 ? 'item' : 'items'}.
+                </span>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    data-testid="checklist-reset-undo-btn"
+                    onClick={handleUndoChecklistReset}
+                    className="min-h-[44px] sm:min-h-[30px] px-3 rounded-lg bg-[var(--jl-primary)] text-[var(--jl-on-primary)] font-bold"
+                  >
+                    Undo
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setChecklistResetUndo(null)}
+                    aria-label="Dismiss undo notice"
+                    className="min-w-[44px] min-h-[44px] sm:min-w-[30px] sm:min-h-[30px] rounded-lg inline-flex items-center justify-center text-[var(--jl-muted)] hover:text-[var(--jl-heading)]"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+            )}
 
           {/* Promoted Attributes Inline Form Bar */}
           {(note.attributes || []).some((a) => a.promoted && a.kind === 'label') && (

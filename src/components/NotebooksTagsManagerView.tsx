@@ -35,10 +35,13 @@ import {
   isCustomCoverDataUrl,
   NOTEBOOK_COVER_CATALOG,
   NOTEBOOK_COVER_CATEGORIES,
+  NOTEBOOK_COVER_PATTERNS,
   NotebookCoverArt,
+  NotebookCoverPatternOverlay,
   resolveNotebookCover,
   type NotebookCoverCategory,
 } from '../lib/notebookCovers';
+import type { NotebookCoverPatternId } from '../types/jivanlekh';
 import { CustomColorCodeButton } from './ui/CustomColorCodeButton';
 import {
   computeCaseInsensitiveTagCounts,
@@ -73,6 +76,7 @@ interface Props {
       iconId?: string;
       iconColor?: string;
       coverId?: string | null;
+      coverPattern?: NotebookCoverPatternId | null;
     }
   ) => void;
   onUpdateNotebook: (
@@ -83,6 +87,7 @@ interface Props {
       iconId?: string;
       iconColor?: string;
       coverId?: string | null;
+      coverPattern?: NotebookCoverPatternId | null;
     }
   ) => void;
   onSoftDeleteNotebook: (id: string) => void;
@@ -275,8 +280,57 @@ function NotebookCoverPickerBody({
 
 interface NotebookCoverPickerModalProps {
   notebook: NotebookItem;
-  onSave: (coverId: string) => void;
+  onSave: (coverId: string, coverPattern: NotebookCoverPatternId) => void;
   onCancel: () => void;
+}
+
+function NotebookCoverPatternRow({
+  value,
+  onChange,
+}: {
+  value: NotebookCoverPatternId;
+  onChange: (next: NotebookCoverPatternId) => void;
+}) {
+  return (
+    <div className="space-y-1.5" role="radiogroup" aria-label="Cover pattern">
+      <div className="text-[11px] font-semibold text-slate-600 dark:text-zinc-300">
+        Pattern overlay
+      </div>
+      <div className="grid grid-cols-3 sm:grid-cols-6 gap-1.5">
+        {NOTEBOOK_COVER_PATTERNS.map((pat) => {
+          const active = value === pat.id;
+          return (
+            <button
+              key={pat.id}
+              type="button"
+              role="radio"
+              aria-checked={active}
+              data-testid={`cover-pattern-${pat.id}`}
+              onClick={() => onChange(pat.id)}
+              className={`min-h-[44px] px-2 py-1.5 rounded-xl border text-[11px] font-semibold flex items-center justify-center gap-1.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--jl-primary)] ${
+                active
+                  ? 'border-[var(--jl-primary)] bg-[var(--jl-primary-container)] text-[var(--jl-on-primary-container)]'
+                  : 'border-slate-200 dark:border-zinc-700 bg-slate-50 dark:bg-zinc-800/70 text-slate-700 dark:text-zinc-300 hover:bg-slate-100 dark:hover:bg-zinc-800'
+              }`}
+            >
+              <span
+                aria-hidden="true"
+                className="relative w-4 h-4 rounded-[4px] overflow-hidden shrink-0 ring-1 ring-inset ring-black/15"
+                style={{
+                  backgroundColor: pat.id === 'none' ? 'transparent' : '#334155',
+                }}
+              >
+                {pat.id !== 'none' && (
+                  <NotebookCoverPatternOverlay pattern={pat.id} tone="light" />
+                )}
+              </span>
+              <span className="truncate">{pat.label}</span>
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
 }
 
 function NotebookCoverPickerModal({
@@ -286,6 +340,9 @@ function NotebookCoverPickerModal({
 }: NotebookCoverPickerModalProps) {
   const [draftCoverId, setDraftCoverId] = useState(
     resolveNotebookCover(notebook).id
+  );
+  const [draftPattern, setDraftPattern] = useState<NotebookCoverPatternId>(
+    notebook.coverPattern ?? 'none'
   );
 
   const isCustomDraft = isCustomCoverDataUrl(draftCoverId);
@@ -318,6 +375,7 @@ function NotebookCoverPickerModal({
           <div className="flex items-center gap-3 min-w-0">
             <NotebookCoverArt
               coverId={draftCoverId}
+              coverPattern={draftPattern}
               size="md"
               className="shadow-sm"
             />
@@ -343,7 +401,7 @@ function NotebookCoverPickerModal({
             </button>
             <button
               type="button"
-              onClick={() => onSave(draftCoverId)}
+              onClick={() => onSave(draftCoverId, draftPattern)}
               className="min-h-[44px] px-4 rounded-xl jl-primary-btn text-xs font-bold shadow-sm active:scale-[0.98] transition whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--jl-primary)]"
             >
               Save Cover
@@ -352,7 +410,11 @@ function NotebookCoverPickerModal({
         </div>
 
         {/* Scrollable Cover Gallery */}
-        <div className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-5">
+        <div className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-5 space-y-4">
+          <NotebookCoverPatternRow
+            value={draftPattern}
+            onChange={setDraftPattern}
+          />
           <NotebookCoverPickerBody
             selectedCoverId={draftCoverId}
             onSelectCover={(coverId) => setDraftCoverId(coverId)}
@@ -399,6 +461,8 @@ export function NotebooksTagsManagerView({
   const [newNbName, setNewNbName] = useState('');
   const [newNbDesc, setNewNbDesc] = useState('');
   const [newNbCoverId, setNewNbCoverId] = useState('scene-alpine-peaks');
+  const [newNbCoverPattern, setNewNbCoverPattern] =
+    useState<NotebookCoverPatternId>('none');
 
   // Edit / Cover picker modal state for Notebooks
   const [editingNbId, setEditingNbId] = useState<string | null>(null);
@@ -606,10 +670,12 @@ export function NotebooksTagsManagerView({
     onCreateNotebook(cleaned, {
       description: newNbDesc.trim(),
       coverId: newNbCoverId,
+      coverPattern: newNbCoverPattern,
     });
     setNewNbName('');
     setNewNbDesc('');
     setNewNbCoverId('scene-alpine-peaks');
+    setNewNbCoverPattern('none');
     setCreatingNotebook(false);
   };
 
@@ -868,6 +934,7 @@ export function NotebooksTagsManagerView({
                   <div className="flex items-center gap-2.5">
                     <NotebookCoverArt
                       coverId={newNbCoverId}
+                      coverPattern={newNbCoverPattern}
                       size="sm"
                       className="shadow-xs"
                     />
@@ -902,7 +969,11 @@ export function NotebooksTagsManagerView({
                   />
                 </div>
 
-                <div className="pt-2 border-t border-slate-200/80 dark:border-zinc-800">
+                <div className="pt-2 border-t border-slate-200/80 dark:border-zinc-800 space-y-3">
+                  <NotebookCoverPatternRow
+                    value={newNbCoverPattern}
+                    onChange={setNewNbCoverPattern}
+                  />
                   <NotebookCoverPickerBody
                     selectedCoverId={newNbCoverId}
                     onSelectCover={(coverId) => setNewNbCoverId(coverId)}
@@ -1259,8 +1330,8 @@ export function NotebooksTagsManagerView({
                 return (
                   <NotebookCoverPickerModal
                     notebook={targetNb}
-                    onSave={(coverId) => {
-                      onUpdateNotebook(targetNb.id, { coverId });
+                    onSave={(coverId, coverPattern) => {
+                      onUpdateNotebook(targetNb.id, { coverId, coverPattern });
                       setCoverPickerNbId(null);
                     }}
                     onCancel={() => setCoverPickerNbId(null)}

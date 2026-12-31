@@ -9,11 +9,13 @@
 
 import type {
   JournalEntryType,
+  JournalMoodId,
   NoteColorId,
   NoteItem,
   NoteKind,
   OpsStatus,
 } from '../types/jivanlekh';
+import { isValidJournalMood } from './journalMood';
 import {
   deriveEntryHeadline,
   getOnThisDayLookupKeys,
@@ -31,6 +33,7 @@ export interface NoteMetadataRecord {
   dateKey: string;
   time: string;
   entryType: JournalEntryType | null;
+  mood: JournalMoodId | null;
   opsDevice: string | null;
   opsTicket: string | null;
   opsStatus: OpsStatus | null;
@@ -57,6 +60,7 @@ export interface NoteMetadataRecord {
 export interface CalendarDotBucket {
   notesCount: number;
   journalCount: number;
+  mood?: JournalMoodId | null;
 }
 
 export interface OnThisDayEntry {
@@ -189,6 +193,10 @@ export function extractNoteMetadata(note: NoteItem): NoteMetadataRecord {
     dateKey,
     time,
     entryType: kind === 'journal' ? (note.entryType ?? 'journal') : null,
+    mood:
+      kind === 'journal' && !locked && !unreadable && isValidJournalMood(note.mood)
+        ? note.mood
+        : null,
     opsDevice:
       kind === 'journal' && !locked && !unreadable
         ? (note.opsDevice?.trim() || null)
@@ -260,13 +268,16 @@ export function buildMetadataIndex(notes: readonly NoteItem[]): MetadataIndex {
       updatedAt: note.updatedAt,
     });
     const dot = calendarDotsByDate.get(dotKey);
+    const entryMood = rec.kind === 'journal' ? rec.mood : null;
     if (dot) {
       dot.notesCount += 1;
       if (rec.kind === 'journal') dot.journalCount += 1;
+      if (entryMood && !dot.mood) dot.mood = entryMood;
     } else {
       calendarDotsByDate.set(dotKey, {
         notesCount: 1,
         journalCount: rec.kind === 'journal' ? 1 : 0,
+        ...(entryMood ? { mood: entryMood } : {}),
       });
     }
 
@@ -396,13 +407,16 @@ export async function buildMetadataIndexInBatches(
               updatedAt: note.updatedAt,
             });
       const dot = calendarDotsByDate.get(dotKey);
+      const entryMood = rec.kind === 'journal' ? rec.mood : null;
       if (dot) {
         dot.notesCount += 1;
         if (rec.kind === 'journal') dot.journalCount += 1;
+        if (entryMood && !dot.mood) dot.mood = entryMood;
       } else {
         calendarDotsByDate.set(dotKey, {
           notesCount: 1,
           journalCount: rec.kind === 'journal' ? 1 : 0,
+          ...(entryMood ? { mood: entryMood } : {}),
         });
       }
 
@@ -496,21 +510,27 @@ export function upsertNoteInMetadataIndex(
         calendarDotsByDate.set(oldRec.dateKey, {
           notesCount: nextNotes,
           journalCount: nextJournal,
+          ...(oldDot.mood && oldRec.mood !== oldDot.mood ? { mood: oldDot.mood } : {}),
         });
       }
     }
   }
   if (!newRec.deletedAt) {
     const dot = calendarDotsByDate.get(newRec.dateKey);
+    const entryMood = newRec.kind === 'journal' ? newRec.mood : null;
     if (dot) {
+      const nextMood =
+        entryMood ?? (oldRec && oldRec.dateKey === newRec.dateKey && oldRec.mood === dot.mood ? null : dot.mood);
       calendarDotsByDate.set(newRec.dateKey, {
         notesCount: dot.notesCount + 1,
         journalCount: dot.journalCount + (newRec.kind === 'journal' ? 1 : 0),
+        ...(nextMood ? { mood: nextMood } : {}),
       });
     } else {
       calendarDotsByDate.set(newRec.dateKey, {
         notesCount: 1,
         journalCount: newRec.kind === 'journal' ? 1 : 0,
+        ...(entryMood ? { mood: entryMood } : {}),
       });
     }
   }

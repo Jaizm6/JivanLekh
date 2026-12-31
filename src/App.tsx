@@ -237,7 +237,7 @@ const QuickLogSheet = lazy(() =>
     default: m.QuickLogSheet,
   }))
 );
-import type { QuickLogSubmitPayload } from './components/QuickLogSheet';
+import type { QuickAddTarget, QuickLogSubmitPayload } from './components/QuickLogSheet';
 import {
   computeLocalDateKey,
   createJournalNoteItem,
@@ -1622,6 +1622,7 @@ function AppWorkspace({
       workspace.settings?.themePresetId,
       workspace.settings?.skinId,
       workspace.settings?.themeMode,
+      workspace.settings?.headingFont,
       workspace.settings?.stitchLevel,
       workspace.settings?.customAccentColor,
     ]
@@ -3034,6 +3035,7 @@ function AppWorkspace({
         a.notebookId !== b.notebookId ||
         a.color !== b.color ||
         a.entryType !== b.entryType ||
+        a.mood !== b.mood ||
         a.opsDevice !== b.opsDevice ||
         a.opsStatus !== b.opsStatus ||
         a.opsTicket !== b.opsTicket ||
@@ -3457,6 +3459,146 @@ function AppWorkspace({
       workspace.settings?.appLockEnabled,
       activeWorkspaceId,
       defaultNotebookForActiveWorkspace?.id,
+    ]
+  );
+
+  const handleQuickAddSaveAs = useCallback(
+    (
+      target: QuickAddTarget,
+      payload: { text: string; tags: string[] }
+    ): { ok: boolean; error?: string } => {
+      if (appLocked && workspace.settings?.appLockEnabled) {
+        return { ok: false, error: 'Unlock the app before creating an item.' };
+      }
+      const cleaned = payload.text.trim();
+      if (!cleaned) {
+        return { ok: false, error: 'Enter text first.' };
+      }
+      flushPendingWorkspaceSave();
+      const now = new Date();
+      const nowIso = now.toISOString();
+      const baseNotebookId =
+        activeSection === 'notebook' && selectedNotebookId
+          ? selectedNotebookId
+          : (defaultNotebookForActiveWorkspace?.id ?? null);
+      const baseTags =
+        payload.tags.length > 0
+          ? payload.tags
+          : activeSection === 'tag' && selectedTagName
+            ? [selectedTagName]
+            : [];
+
+      let newNote: NoteItem;
+      if (target === 'drawing') {
+        const title = cleaned.split(/\r?\n/)[0].trim().slice(0, 80) || `Ink Note ${formatDate(now)}`;
+        const canvasPayload = {
+          title: 'Jeevan Draw',
+          visualMode: 'excaliself',
+          excaliScene: {
+            title: 'Jeevan Draw',
+            viewport: { x: 0, y: 0, zoom: 1 },
+            showGrid: true,
+            snapToGrid: false,
+            viewBackgroundColor: 'auto',
+            paperPattern: 'dots',
+            elements: [],
+          },
+          viewport: { x: 0, y: 0, zoom: 1 },
+          showGrid: true,
+          snapToGrid: false,
+          items: [],
+          edges: [],
+        };
+        newNote = {
+          id: `note_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          title,
+          content: `:::canvas\n${JSON.stringify(canvasPayload)}\n:::\n`,
+          workspaceId: activeWorkspaceId,
+          notebookId: baseNotebookId,
+          tags: baseTags,
+          pinned: false,
+          favorite: activeSection === 'favorites',
+          color: activeSection === 'color' && selectedColor ? selectedColor : 'gray',
+          createdAt: nowIso,
+          updatedAt: nowIso,
+          deletedAt: null,
+        };
+        setAutoFullscreenCanvasNoteId(newNote.id);
+      } else if (target === 'checklist') {
+        const rawLines = cleaned.includes('\n')
+          ? cleaned.split(/\r?\n/)
+          : cleaned.split(/,/);
+        const items = rawLines
+          .map((l) => l.trim().replace(/^[-*+]\s*(\[[ xX]\]\s*)?/, ''))
+          .filter(Boolean);
+        const body = (items.length > 0 ? items : [cleaned])
+          .map((item) => `- [ ] ${item}`)
+          .join('\n');
+        newNote = {
+          id: `note_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          title: items.length > 1 ? `Checklist ${formatDate(now)}` : items[0]?.slice(0, 60) || '',
+          content: `${body}\n`,
+          workspaceId: activeWorkspaceId,
+          notebookId: baseNotebookId,
+          tags: baseTags,
+          pinned: false,
+          favorite: activeSection === 'favorites',
+          color: activeSection === 'color' && selectedColor ? selectedColor : 'gray',
+          createdAt: nowIso,
+          updatedAt: nowIso,
+          deletedAt: null,
+        };
+      } else {
+        const lines = cleaned.split(/\r?\n/);
+        const hasTitleLine = lines.length > 1;
+        newNote = {
+          id: `note_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          title: hasTitleLine ? lines[0].trim().slice(0, 80) : '',
+          content: hasTitleLine ? lines.slice(1).join('\n').trim() : cleaned,
+          workspaceId: activeWorkspaceId,
+          notebookId: baseNotebookId,
+          tags: baseTags,
+          pinned: false,
+          favorite: activeSection === 'favorites',
+          color: activeSection === 'color' && selectedColor ? selectedColor : 'gray',
+          createdAt: nowIso,
+          updatedAt: nowIso,
+          deletedAt: null,
+        };
+      }
+
+      setWorkspace((prev) => ({
+        ...prev,
+        notes: [newNote, ...prev.notes],
+      }));
+      searchIndexRef.current.upsert(newNote);
+      setSelectedNoteId(newNote.id);
+      setNewlyCreatedNoteId(newNote.id);
+      if (
+        activeSection === 'bin' ||
+        activeSection === 'sync_backup' ||
+        activeSection === 'reminders' ||
+        activeSection === 'settings' ||
+        activeSection === 'journal' ||
+        activeSection === 'notebooks_manager' ||
+        activeSection === 'tags_manager'
+      ) {
+        navigateTo({ activeSection: 'all_notes' });
+      }
+      setMobileShowEditor(true);
+      return { ok: true };
+    },
+    [
+      appLocked,
+      workspace.settings?.appLockEnabled,
+      activeWorkspaceId,
+      activeSection,
+      selectedNotebookId,
+      selectedTagName,
+      selectedColor,
+      defaultNotebookForActiveWorkspace?.id,
+      flushPendingWorkspaceSave,
+      navigateTo,
     ]
   );
 
@@ -3984,6 +4126,7 @@ function AppWorkspace({
       iconId?: string;
       iconColor?: string;
       coverId?: string | null;
+      coverPattern?: NotebookItem['coverPattern'];
     }
   ) => {
     const nowIso = new Date().toISOString();
@@ -3994,6 +4137,7 @@ function AppWorkspace({
       iconId: options?.iconId,
       iconColor: options?.iconColor,
       coverId: options?.coverId ?? null,
+      coverPattern: options?.coverPattern ?? 'none',
       workspaceId: activeWorkspaceId,
       createdAt: nowIso,
       updatedAt: nowIso,
@@ -4013,6 +4157,7 @@ function AppWorkspace({
       iconId?: string;
       iconColor?: string;
       coverId?: string | null;
+      coverPattern?: NotebookItem['coverPattern'];
     }
   ) => {
     const nowIso = new Date().toISOString();
@@ -7599,6 +7744,7 @@ function AppWorkspace({
             open
             onClose={() => setQuickLogOpen(false)}
             onSave={handleQuickLogSave}
+            onSaveAs={handleQuickAddSaveAs}
           />
         </Suspense>
       )}

@@ -1,6 +1,6 @@
 import React from 'react';
 import { isImageCachedSync, markImageCached } from '../utils/motion';
-import type { NotebookItem } from '../types/jivanlekh';
+import type { NotebookCoverPatternId, NotebookItem } from '../types/jivanlekh';
 
 export type NotebookCoverCategory =
   | 'Solids'
@@ -1122,9 +1122,105 @@ export function resolveNotebookCover(
   return NOTEBOOK_COVER_CATALOG[seed % NOTEBOOK_COVER_CATALOG.length];
 }
 
+export const NOTEBOOK_COVER_PATTERNS: ReadonlyArray<{
+  id: NotebookCoverPatternId;
+  label: string;
+}> = [
+  { id: 'none', label: 'None' },
+  { id: 'checks', label: 'Checks' },
+  { id: 'waves', label: 'Waves' },
+  { id: 'hearts', label: 'Hearts' },
+  { id: 'stripes', label: 'Stripes' },
+  { id: 'dots', label: 'Dots' },
+];
+
+export function NotebookCoverPatternOverlay({
+  pattern,
+  tone = 'light',
+}: {
+  pattern?: NotebookCoverPatternId | null;
+  tone?: 'light' | 'dark';
+}) {
+  if (!pattern || pattern === 'none') return null;
+  const ink = tone === 'dark' ? 'rgba(15,23,42,0.16)' : 'rgba(255,255,255,0.22)';
+  const strokeHex = tone === 'dark' ? '#0f172a' : '#ffffff';
+  const strokeOpacity = tone === 'dark' ? 0.2 : 0.28;
+
+  if (pattern === 'checks') {
+    return (
+      <div
+        aria-hidden="true"
+        data-cover-pattern="checks"
+        className="absolute inset-0 pointer-events-none"
+        style={{
+          backgroundImage: `linear-gradient(${ink} 1px, transparent 1px), linear-gradient(90deg, ${ink} 1px, transparent 1px)`,
+          backgroundSize: '12px 12px',
+        }}
+      />
+    );
+  }
+  if (pattern === 'stripes') {
+    return (
+      <div
+        aria-hidden="true"
+        data-cover-pattern="stripes"
+        className="absolute inset-0 pointer-events-none"
+        style={{
+          backgroundImage: `repeating-linear-gradient(-45deg, ${ink} 0 4px, transparent 4px 10px)`,
+        }}
+      />
+    );
+  }
+  if (pattern === 'dots') {
+    return (
+      <div
+        aria-hidden="true"
+        data-cover-pattern="dots"
+        className="absolute inset-0 pointer-events-none"
+        style={{
+          backgroundImage: `radial-gradient(${ink} 1.6px, transparent 1.6px)`,
+          backgroundSize: '10px 10px',
+        }}
+      />
+    );
+  }
+  if (pattern === 'waves') {
+    const svgUri = `url("data:image/svg+xml,${encodeURIComponent(
+      `<svg xmlns='http://www.w3.org/2000/svg' width='24' height='14' viewBox='0 0 24 14'><path d='M0 7 Q6 1 12 7 T24 7' fill='none' stroke='${strokeHex}' stroke-opacity='${strokeOpacity}' stroke-width='1.5' stroke-linecap='round'/></svg>`
+    )}")`;
+    return (
+      <div
+        aria-hidden="true"
+        data-cover-pattern="waves"
+        className="absolute inset-0 pointer-events-none"
+        style={{
+          backgroundImage: svgUri,
+          backgroundSize: '24px 14px',
+        }}
+      />
+    );
+  }
+  // hearts
+  const heartsUri = `url("data:image/svg+xml,${encodeURIComponent(
+    `<svg xmlns='http://www.w3.org/2000/svg' width='20' height='20' viewBox='0 0 20 20'><path d='M10 14.5s-4.5-2.7-4.5-5.6a2.5 2.5 0 0 1 4.5-1.5 2.5 2.5 0 0 1 4.5 1.5c0 2.9-4.5 5.6-4.5 5.6z' fill='${strokeHex}' fill-opacity='${strokeOpacity}'/></svg>`
+  )}")`;
+  return (
+    <div
+      aria-hidden="true"
+      data-cover-pattern="hearts"
+      className="absolute inset-0 pointer-events-none"
+      style={{
+        backgroundImage: heartsUri,
+        backgroundSize: '20px 20px',
+      }}
+    />
+  );
+}
+
 interface NotebookCoverArtProps {
   coverId?: string | null;
-  notebook?: Pick<NotebookItem, 'coverId' | 'iconColor' | 'name' | 'id'> | null;
+  coverPattern?: NotebookCoverPatternId | null;
+  notebook?: Pick<NotebookItem, 'coverId' | 'coverPattern' | 'iconColor' | 'name' | 'id'> | null;
   size?: 'xs' | 'sm' | 'md' | 'lg' | 'card';
   className?: string;
   showSpine?: boolean;
@@ -1141,12 +1237,15 @@ const SIZE_CLASSES: Record<NonNullable<NotebookCoverArtProps['size']>, string> =
 
 export function NotebookCoverArt({
   coverId,
+  coverPattern,
   notebook,
   size = 'card',
   className = '',
   children,
 }: NotebookCoverArtProps) {
   const effectiveCoverId = coverId ?? notebook?.coverId ?? null;
+  const effectivePattern =
+    coverPattern !== undefined ? coverPattern : (notebook?.coverPattern ?? 'none');
   const customImageSrc = isCustomCoverDataUrl(effectiveCoverId)
     ? effectiveCoverId
     : null;
@@ -1175,6 +1274,13 @@ export function NotebookCoverArt({
             {spec.renderOverlay()}
           </div>
         )
+      )}
+
+      {effectivePattern && effectivePattern !== 'none' && (
+        <NotebookCoverPatternOverlay
+          pattern={effectivePattern}
+          tone={customImageSrc ? 'light' : spec.textTone}
+        />
       )}
 
       {children}

@@ -72,6 +72,7 @@ export interface SavedSearchItem {
 
 export type NoteKind = 'note' | 'journal';
 export type JournalEntryType = 'journal' | 'quick' | 'ops';
+export type JournalMoodId = 'happy' | 'calm' | 'neutral' | 'low' | 'stressed';
 export type OpsStatus = 'Done' | 'Failed' | 'Rolled back' | 'Info';
 
 export interface TaskLinkV1 {
@@ -105,6 +106,8 @@ export interface NoteItem {
   time?: string | null;
   /** Journal entry subtype. */
   entryType?: JournalEntryType | null;
+  /** Optional journal mood (additive; null/undefined when unset). */
+  mood?: JournalMoodId | null;
   /** Optional ops log fields (when entryType === 'ops'). */
   opsDevice?: string | null;
   opsTicket?: string | null;
@@ -145,6 +148,14 @@ export interface ReminderItem {
   deletedAt?: string | null;
 }
 
+export type NotebookCoverPatternId =
+  | 'none'
+  | 'checks'
+  | 'waves'
+  | 'hearts'
+  | 'stripes'
+  | 'dots';
+
 export interface NotebookItem {
   id: string;
   name: string;
@@ -152,6 +163,7 @@ export interface NotebookItem {
   iconId?: string;
   iconColor?: string;
   coverId?: string | null;
+  coverPattern?: NotebookCoverPatternId | null;
   workspaceId?: string | null;
   isDefault?: boolean;
   createdAt: string;
@@ -220,8 +232,17 @@ export interface WorkspaceSettings {
   id: string;
   theme: 'light' | 'dark';
   themePresetId?: string;
-  skinId?: 'warm-cream' | 'emerald-classic' | 'monochrome-red' | 'minimal' | 'funky-stitch';
+  skinId?:
+    | 'warm-cream'
+    | 'emerald-classic'
+    | 'monochrome-red'
+    | 'minimal'
+    | 'funky-stitch'
+    | 'cherry'
+    | 'berry'
+    | 'blue';
   themeMode?: 'light' | 'dark' | 'amoled';
+  headingFont?: 'sans' | 'serif';
   stitchLevel?: 'off' | 'where-it-fits' | 'everywhere';
   performanceMode?: 'auto' | 'on' | 'off';
   customAccentColor?: string | null;

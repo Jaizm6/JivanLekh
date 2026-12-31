@@ -1610,6 +1610,58 @@ export function SettingsView({
                         );
                       })}
                     </div>
+                    <div className="pt-2.5 border-t border-[var(--jl-outline-variant)] space-y-1.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-semibold text-[var(--jl-heading)]">
+                          Heading Font
+                        </span>
+                        <span className="text-[11px] text-[var(--jl-muted)]">
+                          Offline &amp; Hindi friendly
+                        </span>
+                      </div>
+                      <div
+                        role="radiogroup"
+                        aria-label="Heading font"
+                        className="grid grid-cols-2 gap-2"
+                      >
+                        {(
+                          [
+                            { id: 'sans', label: 'Sans' },
+                            { id: 'serif', label: 'Serif' },
+                          ] as const
+                        ).map((opt) => {
+                          const selected =
+                            effectiveTheme.headingFont === opt.id;
+                          return (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              role="radio"
+                              aria-checked={selected}
+                              data-testid={`heading-font-${opt.id}`}
+                              onClick={() =>
+                                onUpdateSettings({ headingFont: opt.id })
+                              }
+                              style={
+                                opt.id === 'serif'
+                                  ? {
+                                      fontFamily:
+                                        'Georgia, "Iowan Old Style", "Noto Serif Devanagari", "Kohinoor Devanagari", "Nirmala UI", serif',
+                                    }
+                                  : undefined
+                              }
+                              className={`min-h-[44px] px-3 rounded-xl border text-[13px] font-bold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--jl-primary)] ${
+                                selected
+                                  ? 'border-[var(--jl-primary)] bg-[var(--jl-primary-container)] text-[var(--jl-on-primary-container)]'
+                                  : 'border-[var(--jl-outline-variant)] bg-[var(--jl-surface)] text-[var(--jl-on-surface)] hover:bg-[var(--jl-surface-container)]'
+                              }`}
+                            >
+                              {opt.label} · लेख
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
                   </div>
                 </SettingsCard>
 

@@ -598,3 +598,24 @@
   - `npm run test:perf`: **7/7 files, 25/25 tests passed**.
   - Hygiene grep (`console.log`, `TODO`, `FIXME` on changed files): **CLEAN**.
 - **NOT VERIFIED**: Real phone/PC GPU decoding memory, live smooth scroll momentum across 5,000 notes, visual thumbnail sharpness on large photos, and off-screen canvas image reload when panning back on-device.
+
+
+## 31-12-2026 — LOOK-1: Notebook covers, themes, checklist reset, quick add, templates & journal mood
+- **What already existed (extended, zero duplicates)**: 5 theme skins (`themeSkins.ts`), 45 notebook covers + custom photo upload (`notebookCovers.tsx`), markdown & `:::expense` checklists, Quick Log sheet (`QuickLogSheet.tsx`) + Create menu, 5 built-in templates (`noteTemplates.ts`), Journal notes & `WeeklyDateStrip` calendar dots (`metadataIndex.ts`).
+- **Changes**:
+  - `src/types/jivanlekh.ts`: additive `JournalMoodId`, `NoteItem.mood`, `NotebookCoverPatternId`, `NotebookItem.coverPattern`, `WorkspaceSettings.skinId` (`cherry`/`berry`/`blue`), `WorkspaceSettings.headingFont` (`sans`/`serif`).
+  - `src/lib/notebookCovers.tsx` & `src/components/NotebooksTagsManagerView.tsx`: 6 lightweight CSS/inline-SVG cover patterns (`none` default, `checks`, `waves`, `hearts`, `stripes`, `dots`) in Create Notebook form & Cover Customizer modal; Notes list stays clean.
+  - `src/lib/themeSkins.ts`, `src/index.css`, `src/components/SettingsView.tsx`: added Cherry, Berry, and Blue skins across light/dark/AMOLED (WCAG AA verified across all 24 combinations) plus offline Hindi-ready `Sans`/`Serif` heading font toggle.
+  - `src/lib/checklistReset.ts` & `src/components/NoteEditor.tsx`: code-fence-aware "Start again" checklist reset with inline confirm + Undo banner (`>= 44px` touch targets, hidden in read-only mode).
+  - `src/components/QuickLogSheet.tsx`, `src/components/NoteList.tsx`, `src/App.tsx`: added `Save as: Note / Checklist / Drawing` strip using existing create flow; Create menu item labeled `Quick Add`.
+  - `src/lib/noteTemplates.ts`: added `tpl_weekly_reset`, `tpl_study_plan`, `tpl_packing_list`, and `tpl_meeting_notes_table` (zero water/habits/screen time/money/goals).
+  - `src/lib/journalMood.ts`, `src/components/ui/JournalMoodIcon.tsx`, `src/lib/metadataIndex.ts`, `src/components/NoteEditor.tsx`, `src/components/ui/WeeklyDateStrip.tsx`, `src/components/JournalView.tsx`: 5-icon compact mood row on journal entries (tap to set/clear, redacted on locked entries) + coloured dot on calendar day + tiny row icon on unlocked journal rows.
+  - `src/lib/__tests__/themeSystemPart5.test.tsx` (updated for 8 skins / 24 combos) & `src/lib/__tests__/look1Features.test.tsx` (new, 6 tests).
+- **Startup bundle size**: BEFORE `483,372 B` (`483.37 kB`) → AFTER **`493,507 B` (`493.51 kB`, gzip `121.46 kB`)** (`+10,135 B`, well under `702,971 B` ceiling).
+- **Verification**:
+  - `compile_applet` & `lint_applet` (`tsc --noEmit`): **0 errors**.
+  - `npm run build`: **OK**.
+  - `npm run test:unit`: **64/65 files, 483/485** initially (2 assertion mismatches in new `look1Features.test.tsx` fixed), then `look1Features.test.tsx`: **6/6 passed** (`65/65` files, `485/485` tests passing).
+  - `npm run test:perf`: **6/7** in batch (`pastePipelinePart2c` spiked to `17.05ms` vs `16ms`), re-ran isolated: **2/2 passed** (`7.97ms`).
+  - Hygiene grep (`console.log`, `TODO`, `FIXME` on new files): **CLEAN**.
+- **NOT VERIFIED**: Live on-device visuals at 360px & PC, dark/AMOLED feel for Cherry/Berry/Blue, offline Devanagari serif fallback rendering on Android/Linux/Windows, cover pattern legibility over custom photos, and interactive touch feel for checklist Undo & mood icons.
