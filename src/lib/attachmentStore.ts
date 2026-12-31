@@ -24,8 +24,89 @@ interface AttachmentRecord {
   updatedAt: number;
 }
 
+const DESKTOP_MEMORY_CACHE_MAX_BYTES = 24 * 1024 * 1024;
+const MOBILE_MEMORY_CACHE_MAX_BYTES = 10 * 1024 * 1024;
+const DESKTOP_MEMORY_CACHE_MAX_ENTRIES = 64;
+const MOBILE_MEMORY_CACHE_MAX_ENTRIES = 32;
+
+const isMobileAttachmentProfile = (): boolean =>
+  typeof navigator !== 'undefined' &&
+  /Android|iPhone|iPod|Mobile/i.test(navigator.userAgent || '');
+
+let attachmentMemoryMaxBytes = isMobileAttachmentProfile()
+  ? MOBILE_MEMORY_CACHE_MAX_BYTES
+  : DESKTOP_MEMORY_CACHE_MAX_BYTES;
+let attachmentMemoryMaxEntries = isMobileAttachmentProfile()
+  ? MOBILE_MEMORY_CACHE_MAX_ENTRIES
+  : DESKTOP_MEMORY_CACHE_MAX_ENTRIES;
+let memoryAttachmentCacheBytes = 0;
+let memoryAttachmentEvictions = 0;
+
 const memoryAttachmentCache = new Map<string, string>();
 const pendingListeners = new Map<string, Set<(dataUrl: string) => void>>();
+
+function setMemoryAttachment(id: string, dataUrl: string): void {
+  if (!id || !dataUrl) return;
+  const prev = memoryAttachmentCache.get(id);
+  if (prev !== undefined) {
+    memoryAttachmentCacheBytes = Math.max(0, memoryAttachmentCacheBytes - prev.length);
+    memoryAttachmentCache.delete(id);
+  }
+  memoryAttachmentCache.set(id, dataUrl);
+  memoryAttachmentCacheBytes += dataUrl.length;
+  for (const [k, v] of Array.from(memoryAttachmentCache.entries())) {
+    if (
+      memoryAttachmentCache.size <= attachmentMemoryMaxEntries &&
+      memoryAttachmentCacheBytes <= attachmentMemoryMaxBytes
+    ) {
+      break;
+    }
+    if (memoryAttachmentCache.size === 1) break;
+    memoryAttachmentCache.delete(k);
+    memoryAttachmentCacheBytes = Math.max(0, memoryAttachmentCacheBytes - v.length);
+    memoryAttachmentEvictions += 1;
+  }
+}
+
+function deleteMemoryAttachment(id: string): void {
+  const prev = memoryAttachmentCache.get(id);
+  if (prev === undefined) return;
+  memoryAttachmentCache.delete(id);
+  memoryAttachmentCacheBytes = Math.max(0, memoryAttachmentCacheBytes - prev.length);
+}
+
+export function getAttachmentMemoryCacheStats(): {
+  entries: number;
+  bytes: number;
+  maxBytes: number;
+  maxEntries: number;
+  evictions: number;
+} {
+  return {
+    entries: memoryAttachmentCache.size,
+    bytes: memoryAttachmentCacheBytes,
+    maxBytes: attachmentMemoryMaxBytes,
+    maxEntries: attachmentMemoryMaxEntries,
+    evictions: memoryAttachmentEvictions,
+  };
+}
+
+export function setAttachmentMemoryBudgetForTests(opts?: {
+  maxBytes?: number;
+  maxEntries?: number;
+}): void {
+  const mobile = isMobileAttachmentProfile();
+  attachmentMemoryMaxBytes =
+    opts?.maxBytes ?? (mobile ? MOBILE_MEMORY_CACHE_MAX_BYTES : DESKTOP_MEMORY_CACHE_MAX_BYTES);
+  attachmentMemoryMaxEntries =
+    opts?.maxEntries ?? (mobile ? MOBILE_MEMORY_CACHE_MAX_ENTRIES : DESKTOP_MEMORY_CACHE_MAX_ENTRIES);
+}
+
+export function evictAttachmentMemoryCache(): void {
+  memoryAttachmentEvictions += memoryAttachmentCache.size;
+  memoryAttachmentCache.clear();
+  memoryAttachmentCacheBytes = 0;
+}
 
 function withIdbTimeout<T>(op: () => Promise<T>, label: string): Promise<T> {
   return new Promise<T>((resolve, reject) => {
@@ -88,7 +169,14 @@ function notifyAttachmentLoaded(id: string, dataUrl: string) {
 }
 
 export function getCachedAttachmentData(id: string): string | undefined {
-  return id ? memoryAttachmentCache.get(id) : undefined;
+  if (!id) return undefined;
+  const hit = memoryAttachmentCache.get(id);
+  if (hit !== undefined) {
+    // Move to MRU tail
+    memoryAttachmentCache.delete(id);
+    memoryAttachmentCache.set(id, hit);
+  }
+  return hit;
 }
 
 export function subscribeAttachmentLoad(
@@ -119,11 +207,11 @@ export async function putAttachmentData(
 ): Promise<void> {
   if (!id || !dataUrl) return;
   if (!options?.strict) {
-    memoryAttachmentCache.set(id, dataUrl);
+    setMemoryAttachment(id, dataUrl);
     notifyAttachmentLoaded(id, dataUrl);
   }
   if (typeof indexedDB === 'undefined') {
-    memoryAttachmentCache.set(id, dataUrl);
+    setMemoryAttachment(id, dataUrl);
     notifyAttachmentLoaded(id, dataUrl);
     return;
   }
@@ -146,7 +234,7 @@ export async function putAttachmentData(
       'put'
     );
     if (options?.strict) {
-      memoryAttachmentCache.set(id, dataUrl);
+      setMemoryAttachment(id, dataUrl);
       notifyAttachmentLoaded(id, dataUrl);
     }
     clearStorageFailure('Attachments');
@@ -210,7 +298,7 @@ export async function getAttachmentData(id: string): Promise<string | undefined>
       'get'
     );
     if (rec?.dataUrl) {
-      memoryAttachmentCache.set(id, rec.dataUrl);
+      setMemoryAttachment(id, rec.dataUrl);
       return rec.dataUrl;
     }
     return undefined;
@@ -227,7 +315,7 @@ export async function getAttachmentData(id: string): Promise<string | undefined>
 
 export async function deleteAttachmentData(id: string): Promise<void> {
   if (!id) return;
-  memoryAttachmentCache.delete(id);
+  deleteMemoryAttachment(id);
   pendingListeners.delete(id);
   if (typeof indexedDB === 'undefined') return;
   let db: IDBDatabase | null = null;
@@ -261,7 +349,7 @@ export function cacheAttachmentMetadataPayloads(
   for (let i = 0; i < attachments.length; i++) {
     const att = attachments[i];
     if (att?.id && att.dataUrl && !att.deletedAt) {
-      memoryAttachmentCache.set(att.id, att.dataUrl);
+      setMemoryAttachment(att.id, att.dataUrl);
       void putAttachmentData(att.id, att.dataUrl);
     }
   }
@@ -295,7 +383,7 @@ export async function hydrateWorkspaceAttachments(
     workspace.attachments.map(async (att) => {
       if (att.deletedAt) return att;
       if (att.dataUrl) {
-        memoryAttachmentCache.set(att.id, att.dataUrl);
+        setMemoryAttachment(att.id, att.dataUrl);
         return att;
       }
       const dataUrl = await getAttachmentData(att.id);
@@ -317,7 +405,7 @@ export function offloadLargeAttachmentsForStorage(
   const nextAttachments = workspace.attachments.map((att) => {
     if (att.dataUrl && att.dataUrl.length > INLINE_ATTACHMENT_LIMIT) {
       if (!att.deletedAt) {
-        memoryAttachmentCache.set(att.id, att.dataUrl);
+        setMemoryAttachment(att.id, att.dataUrl);
         void putAttachmentData(att.id, att.dataUrl);
       }
       changed = true;
@@ -331,5 +419,8 @@ export function offloadLargeAttachmentsForStorage(
 
 export function resetAttachmentStoreForTests(): void {
   memoryAttachmentCache.clear();
+  memoryAttachmentCacheBytes = 0;
+  memoryAttachmentEvictions = 0;
   pendingListeners.clear();
+  setAttachmentMemoryBudgetForTests();
 }

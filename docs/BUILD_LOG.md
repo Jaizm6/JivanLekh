@@ -560,3 +560,41 @@
   - `npm run build` (minified): `dist/assets/index-C8zUXUdr.js` = `480.30 kB` (`<= 702,971 B`).
   - Hygiene grep (`console.log`, `TODO`, `FIXME` on changed files): **CLEAN**.
 - **NOT VERIFIED**: Live GitHub Actions run (takes effect once these changes are pushed/synced to GitHub).
+
+
+## 30-12-2026 — SPEED-1: Measure-First Performance Pass (5,000 Notes, 50 Photos, 20 Drawings)
+- **Repeatable benchmark**: `src/lib/__tests__/speed1Benchmark.perf.test.tsx` (5,000 deterministic notes incl. Hindi + locked notes, 50 × 120 KB photo attachments, 20 busy `:::canvas` drawings with 45 strokes × 40 pts).
+- **Before / After (median where applicable)**:
+  - Startup metadata cold: `34.28 ms` -> `11.44 ms`
+  - Startup metadata 1-note edit: `35.11 ms` -> `7.45 ms`
+  - Startup metadata batched: `45.68 ms` -> `9.89 ms`
+  - Search index rebuild cold: `18.41 ms` -> `5.12 ms`
+  - Search index rebuild 1-note edit: `25.48 ms` -> `5.90 ms`
+  - Search query: `2.74 ms` -> `3.86 ms`
+  - Note open: `0.03 ms` -> `0.02 ms`
+  - List first render: `8,544.56 ms` -> `341.27 ms` (`~25×` faster)
+  - Rendered DOM rows: `5,000` -> `39` (`128×` fewer)
+  - Scroll step: `0.23 ms` -> `0.28 ms`
+  - Save unchanged (IDB): `92,239 B` -> `0 B`
+  - Save unchanged (localStorage): `47,111 B` -> `0 B`
+  - Save changed 1-note (IDB): `6.43 ms` / `92,818 B` -> `27.67 ms` / `92,818 B`
+  - Heap after benchmark: `700.56 MB` -> `121.93 MB` (`-578.6 MB`)
+  - Attachments preserved (`reattachedCount`): `50` -> `50`
+- **What already existed**: `CanvasBlock` cached WebP thumbnails (`520px`, lazy/async), `MindMapBlock` lazy decoding, `NoteList` `NOTE_PREVIEW_CACHE` + `React.memo`, `metadataIndex` `INDEX_CACHE` + `buildMetadataIndexInBatches`, `workspaceIdb` sync-flush skip check, `storage.ts` per-note seal/JSON cache, `sharedTicker` visibility-aware timer, `workspaceAutosave` debounce/close flush, `searchWorkerClient`.
+- **What changed**:
+  - `src/lib/imageMemoryBudget.ts` (new): byte/entry-bounded LRU `DecodedImageCache` (32 MB/64 desktop, 16 MB/32 mobile, clears `img.src = ''` on eviction/release/unmount) + bounded LRU display-size thumbnail generator/cache (4 MB/120 entries).
+  - `src/lib/attachmentStore.ts`: bounded in-memory LRU cache (24 MB/64 desktop, 10 MB/32 mobile); full payloads stay safely in IndexedDB and reload transparently.
+  - `src/lib/metadataIndex.ts` & `src/lib/journalSearch.ts`: per-`NoteItem` `WeakMap` caches, `getCachedSearchText()`, `buildSearchMatchSnippet()` (collapsed-whitespace safe, redacted for locked notes), `rebuildInBatches()`.
+  - `src/lib/workspaceIdb.ts` & `src/lib/storage.ts`: skip unchanged writes (`bytesWritten: 0`) in both `writeWorkspaceToIdbAsync()` and localStorage `saveWorkspaceData()` (still re-writes if key cleared or data changed; safe saves/recovery untouched).
+  - `src/components/NoteList.tsx`: rAF-throttled virtual windowing (`> 80` rows), cached search text fallback, `searchPreviewOverride` wired into `NoteCard` for visible search results only.
+  - `src/components/NoteEditor.tsx`: memoized `AttachmentChipThumb` display-size thumbnail (`64px`, `loading="lazy" decoding="async"`) while keeping full-size preview modal original.
+  - `src/components/blocks/excaliself/ExcalidrawCanvas.tsx`: switched raw `Map` to `DecodedImageCache` with `releaseOffscreen()` on full draw passes and `clear()` on unmount.
+  - `src/App.tsx`: `clearNoteMetadataCache()`/`clearSearchDocCache()` in `clearDerivedCaches()`, idle guard on 30s `watchdogId` interval, yielding background `rebuildInBatches()` for `> 200` notes with synchronous catch-up on active search so no note is ever missed.
+  - `src/lib/__tests__/speed1Optimizations.test.tsx` (new): 6 focused unit tests.
+- **Verification**:
+  - `compile_applet` & `lint_applet` (`tsc --noEmit`): **0 errors**.
+  - `npm run build`: **OK**; `dist/assets/index-BMk4ImbH.js` = **483.37 kB** (`483,372 B`, `<= 702,971 B`).
+  - `npm run test:unit`: **64/64 files, 479/479 tests passed**.
+  - `npm run test:perf`: **7/7 files, 25/25 tests passed**.
+  - Hygiene grep (`console.log`, `TODO`, `FIXME` on changed files): **CLEAN**.
+- **NOT VERIFIED**: Real phone/PC GPU decoding memory, live smooth scroll momentum across 5,000 notes, visual thumbnail sharpness on large photos, and off-screen canvas image reload when panning back on-device.

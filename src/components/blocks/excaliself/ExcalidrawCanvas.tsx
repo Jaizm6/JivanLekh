@@ -93,6 +93,7 @@ import {
   isDefaultDrawTitle,
   PREVIEW_TOP_RESERVE_PX,
 } from '../InlineBlockChrome';
+import { DecodedImageCache } from '../../../lib/imageMemoryBudget';
 import {
   DEFAULT_CHART_DATA,
   EXCALI_BG_COLORS,
@@ -1390,7 +1391,8 @@ export function ExcalidrawCanvas({
   const cameraFileInputRef = useRef<HTMLInputElement | null>(null);
   const bgFileInputRef = useRef<HTMLInputElement | null>(null);
   const excaliImportInputRef = useRef<HTMLInputElement | null>(null);
-  const imageCacheRef = useRef<Map<string, HTMLImageElement>>(new Map());
+  const imageCacheRef = useRef<DecodedImageCache>(new DecodedImageCache());
+  const visibleImageSrcsRef = useRef<Set<string> | null>(null);
   const laserTrailRef = useRef<LaserPoint[]>([]);
   const smartAlignRef = useRef<SmartAlignOverlay | null>(null);
   const touchPointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
@@ -1455,6 +1457,7 @@ export function ExcalidrawCanvas({
       if (hoverCursorRafRef.current !== null) window.cancelAnimationFrame(hoverCursorRafRef.current);
       if (wheelCommitTimerRef.current !== null) window.clearTimeout(wheelCommitTimerRef.current);
       if (topHandleFadeTimerRef.current !== null) window.clearTimeout(topHandleFadeTimerRef.current);
+      imageCacheRef.current.clear();
     };
   }, [clearLongPressTimer, clearShapeHoldTimer, clearRulerHoldTimer, refreshWrapperRect]);
 
@@ -2484,6 +2487,7 @@ export function ExcalidrawCanvas({
       } else if (el.type === 'image') {
         const imgSrc = resolveElementImageSrc(el);
         if (imgSrc) {
+          visibleImageSrcsRef.current?.add(imgSrc);
           let img = imageCacheRef.current.get(imgSrc);
           if (!img) {
             img = new Image();
@@ -2861,6 +2865,9 @@ export function ExcalidrawCanvas({
         }
 
         if (!didIncremental) {
+          const activeImgSet = new Set<string>();
+          if (resolvedBgImgSrc) activeImgSet.add(resolvedBgImgSrc);
+          visibleImageSrcsRef.current = activeImgSet;
           bCtx.setTransform(1, 0, 0, 1, 0, 0);
           bCtx.clearRect(0, 0, targetW, targetH);
           if (hasCutMasks) {
@@ -2925,6 +2932,10 @@ export function ExcalidrawCanvas({
               }
               drawElementOnCtx(bCtx, rc, el, resolvedBgColor);
             }
+          }
+          visibleImageSrcsRef.current = null;
+          if (!croppingElementId) {
+            imageCacheRef.current.releaseOffscreen(activeImgSet);
           }
         }
 

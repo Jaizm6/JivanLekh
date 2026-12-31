@@ -24,24 +24,55 @@ interface IndexedDoc {
   deleted: boolean;
 }
 
+export interface SearchBatchOptions {
+  batchSize?: number;
+  signal?: AbortSignal;
+  shouldPause?: () => boolean;
+  onProgress?: (indexed: number, total: number) => void;
+  yieldFn?: () => Promise<void>;
+}
+
 export interface IncrementalSearchIndex {
   docs: Map<string, IndexedDoc>;
   /** Build or update a single note incrementally in O(1) relative to workspace size. */
   upsert(note: NoteItem): void;
   /** Remove a note from the index. */
   remove(noteId: string): void;
-  /** Bulk replace/sync from a notes array (e.g. initial load). */
+  /** Bulk replace/sync from a notes array (reuses cached docs for unchanged NoteItem refs). */
   rebuild(notes: readonly NoteItem[]): void;
+  /** Yielding background rebuild so large workspaces paint the list first without stalling. */
+  rebuildInBatches(
+    notes: readonly NoteItem[],
+    opts?: SearchBatchOptions
+  ): Promise<boolean>;
   /** Search IDs matching `query` (optionally restricted to kind). */
   search(query: string, opts?: { kind?: 'all' | 'note' | 'journal' }): Set<string>;
 }
 
+let SEARCH_DOC_CACHE = new WeakMap<NoteItem, { tzSignature: string; doc: IndexedDoc }>();
+
+function getTzSignature(): string {
+  const offset = new Date().getTimezoneOffset();
+  const tzEnv =
+    typeof process !== 'undefined' && process.env?.TZ ? process.env.TZ : '';
+  return `${offset}|${tzEnv}`;
+}
+
+export function clearSearchDocCache(): void {
+  SEARCH_DOC_CACHE = new WeakMap<NoteItem, { tzSignature: string; doc: IndexedDoc }>();
+}
+
 function toIndexedDoc(note: NoteItem): IndexedDoc {
+  const tzSignature = getTzSignature();
+  const cached = SEARCH_DOC_CACHE.get(note);
+  if (cached && cached.tzSignature === tzSignature) {
+    return cached.doc;
+  }
   const kind = note.kind === 'journal' ? 'journal' : 'note';
   const locked = Boolean(note.locked || note.unreadable);
   const dateKey = resolveNoteDateKey(note);
   const displayDate = formatDate(dateKey);
-  return {
+  const doc: IndexedDoc = {
     id: note.id,
     kind,
     titleLower: (note.title || '').toLowerCase(),
@@ -55,6 +86,40 @@ function toIndexedDoc(note: NoteItem): IndexedDoc {
         : '',
     deleted: Boolean(note.deletedAt),
   };
+  SEARCH_DOC_CACHE.set(note, { tzSignature, doc });
+  return doc;
+}
+
+/**
+ * Returns the cached lowercased searchable body text for a note, recomputing
+ * only if the NoteItem reference changed. Always empty for locked/unreadable notes.
+ */
+export function getCachedSearchText(note: NoteItem): string {
+  return toIndexedDoc(note).bodyLower;
+}
+
+/**
+ * Builds a short plain-text snippet around the first match for visible search
+ * results only. Never reads locked/unreadable note bodies.
+ */
+export function buildSearchMatchSnippet(
+  note: NoteItem,
+  rawQuery: string,
+  maxChars = 120
+): string {
+  if (note.locked || note.unreadable) return '';
+  const q = rawQuery.trim().toLowerCase();
+  if (!q) return '';
+  const rawContent = stripLinkMarkers(note.content || '').replace(/\s+/g, ' ').trim();
+  const idx = rawContent.toLowerCase().indexOf(q);
+  if (idx === -1) return '';
+  const half = Math.max(20, Math.floor((maxChars - q.length) / 2));
+  const start = Math.max(0, idx - half);
+  const end = Math.min(rawContent.length, start + maxChars);
+  const slice = rawContent.slice(start, end).trim();
+  const prefix = start > 0 ? '…' : '';
+  const suffix = end < rawContent.length ? '…' : '';
+  return `${prefix}${slice}${suffix}`;
 }
 
 export function createIncrementalSearchIndex(
@@ -75,6 +140,37 @@ export function createIncrementalSearchIndex(
     for (let i = 0; i < notes.length; i++) {
       docs.set(notes[i].id, toIndexedDoc(notes[i]));
     }
+  };
+
+  const rebuildInBatches = async (
+    notes: readonly NoteItem[],
+    opts: SearchBatchOptions = {}
+  ): Promise<boolean> => {
+    const batchSize = Math.max(1, opts.batchSize ?? 120);
+    const yieldFn =
+      opts.yieldFn ?? (() => new Promise<void>((resolve) => { setTimeout(resolve, 0); }));
+    const nextDocs = new Map<string, IndexedDoc>();
+    let i = 0;
+    while (i < notes.length) {
+      if (opts.signal?.aborted) return false;
+      if (opts.shouldPause?.()) {
+        await yieldFn();
+        continue;
+      }
+      const end = Math.min(notes.length, i + batchSize);
+      for (; i < end; i++) {
+        const doc = toIndexedDoc(notes[i]);
+        nextDocs.set(doc.id, doc);
+      }
+      opts.onProgress?.(i, notes.length);
+      if (i < notes.length) {
+        await yieldFn();
+      }
+    }
+    if (opts.signal?.aborted) return false;
+    docs.clear();
+    nextDocs.forEach((v, k) => docs.set(k, v));
+    return true;
   };
 
   const search = (
@@ -107,5 +203,5 @@ export function createIncrementalSearchIndex(
     rebuild(initialNotes);
   }
 
-  return { docs, upsert, remove, rebuild, search };
+  return { docs, upsert, remove, rebuild, rebuildInBatches, search };
 }

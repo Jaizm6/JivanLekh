@@ -70,6 +70,10 @@ import {
   type MetadataIndex,
 } from '../lib/metadataIndex';
 import { resolveNoteDateKey } from '../lib/journalModel';
+import {
+  buildSearchMatchSnippet,
+  getCachedSearchText,
+} from '../lib/journalSearch';
 import { M3Shape } from './M3Shape';
 import { NOTE_COLORS } from './Sidebar';
 import { PageHeader, type PageHeaderMenuSection } from './ui/PageHeader';
@@ -999,6 +1003,7 @@ interface FloatingRowMenuPos {
 interface NoteCardProps {
   variant: 'list' | 'dock';
   note: NoteItem;
+  searchPreviewOverride?: string;
   selected: boolean;
   compact: boolean;
   indicatorStyle: NoteIndicatorStyleId;
@@ -1039,6 +1044,7 @@ interface NoteCardProps {
 const NoteCard = React.memo(function NoteCard({
   variant,
   note,
+  searchPreviewOverride,
   selected,
   compact,
   indicatorStyle,
@@ -1085,7 +1091,8 @@ const NoteCard = React.memo(function NoteCard({
     : 0;
 
   const isDock = variant === 'dock';
-  const showPreview = !compact && Boolean(preview);
+  const effectivePreview = searchPreviewOverride || preview;
+  const showPreview = !compact && Boolean(effectivePreview);
   const visibleTags = note.tags.slice(0, 2);
   const extraTagCount = Math.max(0, note.tags.length - 2);
   const rowHeightPx = compact ? 56 : showPreview ? 74 : 56;
@@ -1224,7 +1231,7 @@ const NoteCard = React.memo(function NoteCard({
                 privacyMode ? 'blur-xs group-hover:blur-none select-none' : ''
               }`}
             >
-              {preview}
+              {effectivePreview}
             </p>
           </div>
         )}
@@ -1309,7 +1316,7 @@ const NoteCard = React.memo(function NoteCard({
           containIntrinsicSize: `auto ${rowHeightPx}px`,
         }}
         className={`relative mx-1.5 mb-1.5 box-border rounded-[16px] border overflow-hidden m3-spring ${
-          compact ? 'min-h-[46px] rounded-[14px] mb-1' : preview ? 'min-h-[66px]' : 'min-h-[50px]'
+          compact ? 'min-h-[46px] rounded-[14px] mb-1' : effectivePreview ? 'min-h-[66px]' : 'min-h-[50px]'
         } ${
           isChecked
             ? 'border-emerald-400/80 dark:border-emerald-600/80 shadow-xs'
@@ -1856,11 +1863,58 @@ export const NoteList = React.memo(function NoteList({
   const tabScrollPositionsRef = useRef<Map<string, number>>(new Map());
   const activeViewKey = dockPage ?? 'notes';
 
+  const rowHeightEstPx = compact ? 52 : 76;
+  const VIRTUALIZE_THRESHOLD = 80;
+  const VIRTUAL_OVERSCAN_ROWS = 10;
+  const [virtualRange, setVirtualRange] = useState<{ start: number; end: number }>({
+    start: 0,
+    end: 36,
+  });
+  const scrollRafRef = useRef<number | null>(null);
+
+  const recomputeVirtualRange = useCallback(
+    (scrollTop: number, clientHeight: number) => {
+      const vpH = clientHeight > 0 ? clientHeight : 800;
+      const start = Math.max(0, Math.floor(scrollTop / rowHeightEstPx) - VIRTUAL_OVERSCAN_ROWS);
+      const visibleCount = Math.ceil(vpH / rowHeightEstPx) + VIRTUAL_OVERSCAN_ROWS * 2;
+      const end = start + visibleCount;
+      setVirtualRange((prev) =>
+        prev.start === start && prev.end === end ? prev : { start, end }
+      );
+    },
+    [rowHeightEstPx]
+  );
+
+  useEffect(() => {
+    return () => {
+      if (scrollRafRef.current !== null && typeof window !== 'undefined') {
+        window.cancelAnimationFrame(scrollRafRef.current);
+        scrollRafRef.current = null;
+      }
+    };
+  }, []);
+
   const handleTabScroll = useCallback(
     (tabKey: string, e: React.UIEvent<HTMLDivElement>) => {
-      tabScrollPositionsRef.current.set(tabKey, e.currentTarget.scrollTop);
+      const st = e.currentTarget.scrollTop;
+      const ch = e.currentTarget.clientHeight;
+      tabScrollPositionsRef.current.set(tabKey, st);
+      if (tabKey === 'notes') {
+        if (scrollRafRef.current !== null) return;
+        const schedule =
+          typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function'
+            ? window.requestAnimationFrame
+            : (cb: FrameRequestCallback) => {
+                cb(0);
+                return 0;
+              };
+        scrollRafRef.current = schedule(() => {
+          scrollRafRef.current = null;
+          recomputeVirtualRange(st, ch);
+        });
+      }
     },
-    []
+    [recomputeVirtualRange]
   );
 
   useEffect(() => {
@@ -1935,7 +1989,7 @@ export const NoteList = React.memo(function NoteList({
       if (q) {
         const hitTitle = (n.title || '').toLowerCase().includes(q);
         const hitBody =
-          !n.locked && !n.unreadable && stripLinkMarkers(n.content || '').toLowerCase().includes(q);
+          !n.locked && !n.unreadable && getCachedSearchText(n).includes(q);
         const hitTag = n.tags.some((t) => t.toLowerCase().includes(q));
         const hitJournalMeta =
           n.kind === 'journal' &&
@@ -3357,11 +3411,16 @@ export const NoteList = React.memo(function NoteList({
                   }
                 : null;
 
+            const searchPreviewOverride = searchQuery.trim()
+              ? buildSearchMatchSnippet(note, searchQuery)
+              : undefined;
+
             return (
               <React.Fragment key={note.id}>
                 <NoteCard
                   variant="list"
                   note={note}
+                  searchPreviewOverride={searchPreviewOverride}
                   selected={selectedNoteId === note.id}
                   compact={compact}
                   indicatorStyle={indicatorStyle}
@@ -3400,6 +3459,48 @@ export const NoteList = React.memo(function NoteList({
                   onNotifyLazyProgressReady={handleNotifyLazyProgressReady}
                 />
               </React.Fragment>
+            );
+          };
+
+          const renderWindowedRows = (
+            list: typeof orderedNotes,
+            globalOffset: number
+          ) => {
+            if (list.length <= VIRTUALIZE_THRESHOLD) {
+              return list.map((note, idx) =>
+                renderNoteRow(note, globalOffset + idx, idx === 0)
+              );
+            }
+            const startIdx = Math.min(list.length, Math.max(0, virtualRange.start));
+            const endIdx = Math.min(list.length, Math.max(startIdx + 1, virtualRange.end));
+            const topPad = startIdx * rowHeightEstPx;
+            const bottomPad = Math.max(0, (list.length - endIdx) * rowHeightEstPx);
+            return (
+              <>
+                {topPad > 0 && (
+                  <div
+                    aria-hidden="true"
+                    data-virtual-spacer="top"
+                    style={{ height: `${topPad}px` }}
+                  />
+                )}
+                {list
+                  .slice(startIdx, endIdx)
+                  .map((note, offset) =>
+                    renderNoteRow(
+                      note,
+                      globalOffset + startIdx + offset,
+                      startIdx + offset === 0
+                    )
+                  )}
+                {bottomPad > 0 && (
+                  <div
+                    aria-hidden="true"
+                    data-virtual-spacer="bottom"
+                    style={{ height: `${bottomPad}px` }}
+                  />
+                )}
+              </>
             );
           };
 
@@ -3447,9 +3548,7 @@ export const NoteList = React.memo(function NoteList({
                   data-stitch-zone="craft"
                   className="mx-2.5 my-1.5 rounded-[16px] border-[0.5px] border-[var(--jl-outline-variant)] bg-[var(--jl-list-surface)] overflow-hidden jl-stitch-box"
                 >
-                  {regularNotes.map((note, idx) =>
-                    renderNoteRow(note, pinnedNotes.length + idx, idx === 0)
-                  )}
+                  {renderWindowedRows(regularNotes, pinnedNotes.length)}
                 </div>
               </>
             );
@@ -3461,7 +3560,7 @@ export const NoteList = React.memo(function NoteList({
               data-stitch-zone="craft"
               className="mx-2.5 my-1.5 rounded-[16px] border-[0.5px] border-[var(--jl-outline-variant)] bg-[var(--jl-list-surface)] overflow-hidden jl-stitch-box"
             >
-              {orderedNotes.map((note, idx) => renderNoteRow(note, idx, idx === 0))}
+              {renderWindowedRows(orderedNotes, 0)}
             </div>
           );
         })()}

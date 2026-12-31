@@ -588,6 +588,15 @@ export async function writeWorkspaceToIdbAsync(
       Boolean(opts?.forceAllNotes) || lastCommittedNoteRefById.size === 0;
     const metaRecord = buildWorkspaceMetaRecord(sealedPayload);
     const diff = computeDirtyDiff(sealedPayload);
+    if (
+      !forceAll &&
+      !diff.metaChanged &&
+      diff.dirtyNotes.length === 0 &&
+      diff.deletedIds.length === 0
+    ) {
+      clearPendingCloseDeltaSync();
+      return { ok: true, bytesWritten: 0 };
+    }
     const notesToWrite = forceAll ? sealedPayload.notes : diff.dirtyNotes;
     const idsToDelete = forceAll ? [] : diff.deletedIds;
 

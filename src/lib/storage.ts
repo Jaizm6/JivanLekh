@@ -1496,11 +1496,13 @@ interface CachedSerializedNote {
 
 const sealedNoteJsonCache = new WeakMap<NoteItem, string>();
 const noteSaveCacheById = new Map<string, CachedSerializedNote>();
+const lastWrittenPayloadByKey = new Map<string, string>();
 let workspaceSerializeCount = 0;
 let workspaceCacheHitCount = 0;
 
 export function resetWorkspaceSerializeCache(): void {
   noteSaveCacheById.clear();
+  lastWrittenPayloadByKey.clear();
   workspaceSerializeCount = 0;
   workspaceCacheHitCount = 0;
   resetIdbCommittedCache();
@@ -1677,11 +1679,22 @@ export function saveWorkspaceData(
           stringifyNote: opts?.stringifyNote,
         })
       );
+      if (lastWrittenPayloadByKey.get(storageKey) === serialized) {
+        try {
+          const existing = localStorage.getItem(storageKey);
+          if (existing !== null && existing.length === serialized.length) {
+            return { ok: true, bytesWritten: 0 };
+          }
+        } catch {
+          // Proceed with normal verified write path
+        }
+      }
       beginPerfContext('autosave-write', 'storage', 1500);
       const res = measure('save:write_verify', () =>
         writeLocalStorageVerified(storageKey, serialized)
       );
       if (!res.ok) {
+        lastWrittenPayloadByKey.delete(storageKey);
         appLog.warn(
           'storage',
           'WORKSPACE_SAVE_FAIL',
@@ -1698,6 +1711,7 @@ export function saveWorkspaceData(
           { quotaExceeded: res.quotaExceeded }
         );
       } else {
+        lastWrittenPayloadByKey.set(storageKey, serialized);
         appLog.debug('storage', 'WORKSPACE_SAVE_OK', 'Workspace saved', {
           bytesWritten: res.bytesWritten,
           noteCount: data.notes.length,

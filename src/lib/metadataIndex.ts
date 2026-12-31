@@ -101,6 +101,17 @@ interface CachedMetadataEntry {
 }
 
 const INDEX_CACHE = new WeakMap<readonly NoteItem[], CachedMetadataEntry>();
+let NOTE_META_CACHE = new WeakMap<
+  NoteItem,
+  { tzSignature: string; record: NoteMetadataRecord }
+>();
+
+export function clearNoteMetadataCache(): void {
+  NOTE_META_CACHE = new WeakMap<
+    NoteItem,
+    { tzSignature: string; record: NoteMetadataRecord }
+  >();
+}
 
 function getCurrentTzSignature(): string {
   const offset = new Date().getTimezoneOffset();
@@ -144,6 +155,11 @@ function compareJournalRecordsInDayDesc(
  * For vaulted/locked or unreadable notes, `note.content` is NEVER read.
  */
 export function extractNoteMetadata(note: NoteItem): NoteMetadataRecord {
+  const tzSignature = getCurrentTzSignature();
+  const cached = NOTE_META_CACHE.get(note);
+  if (cached && cached.tzSignature === tzSignature) {
+    return cached.record;
+  }
   const kind: NoteKind = note.kind === 'journal' ? 'journal' : 'note';
   const locked = Boolean(note.locked);
   const unreadable = Boolean(note.unreadable);
@@ -156,7 +172,7 @@ export function extractNoteMetadata(note: NoteItem): NoteMetadataRecord {
   const dateKey = resolveNoteDateKey(note);
   const time = resolveNoteTimeHHmm(note);
 
-  return {
+  const record: NoteMetadataRecord = {
     id: note.id,
     title: note.title || '',
     headline:
@@ -214,6 +230,8 @@ export function extractNoteMetadata(note: NoteItem): NoteMetadataRecord {
     updatedAt: note.updatedAt,
     deletedAt: note.deletedAt ?? null,
   };
+  NOTE_META_CACHE.set(note, { tzSignature, record });
+  return record;
 }
 
 /**

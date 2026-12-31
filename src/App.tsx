@@ -243,6 +243,7 @@ import {
   createJournalNoteItem,
 } from './lib/journalModel';
 import {
+  clearNoteMetadataCache,
   getCachedMetadataIndex,
   upsertNoteInMetadataIndex,
   type MetadataIndex,
@@ -251,7 +252,10 @@ import {
   getTypingPauseProfile,
   scheduleIdleSlice,
 } from './lib/mobileSpeedProfile';
-import { createIncrementalSearchIndex } from './lib/journalSearch';
+import {
+  clearSearchDocCache,
+  createIncrementalSearchIndex,
+} from './lib/journalSearch';
 import {
   applyThemePaletteToDocument,
   getThemePaletteById,
@@ -1468,6 +1472,8 @@ function AppWorkspace({
       clearDerivedCaches: () => {
         clearNotePreviewCache();
         clearNoteProgressCache();
+        clearNoteMetadataCache();
+        clearSearchDocCache();
         void import('./lib/providers').then((m) => {
           m.clearWorkspaceHashCache();
         });
@@ -1480,6 +1486,7 @@ function AppWorkspace({
 
     const watchdogId = window.setInterval(() => {
       if (document.visibilityState === 'hidden') return;
+      if (!syncLockRef.current && !scheduledBackupLockRef.current) return;
       const now = Date.now();
       if (
         syncLockRef.current &&
@@ -3110,11 +3117,37 @@ function AppWorkspace({
     return nextIdx;
   }, [effectiveIndexedNotes]);
 
-  // Incremental search index covering normal notes + journal entries
-  useMemo(() => {
+  // Incremental search index covering normal notes + journal entries.
+  // For large workspaces (>200 notes), initial indexing runs in yielding background
+  // batches after first paint so the note list appears immediately.
+  useEffect(() => {
     const prev = prevNotesRef.current;
     const idx = searchIndexRef.current;
-    if (prev.length === 0 || Math.abs(effectiveIndexedNotes.length - prev.length) > 10) {
+    const needsBulkRebuild =
+      prev.length === 0 || Math.abs(effectiveIndexedNotes.length - prev.length) > 10;
+
+    if (needsBulkRebuild && effectiveIndexedNotes.length > 200) {
+      const controller = new AbortController();
+      const cancelIdle = scheduleIdleSlice(() => {
+        void idx
+          .rebuildInBatches(effectiveIndexedNotes, {
+            batchSize: 120,
+            signal: controller.signal,
+            shouldPause: () => bulkEditActiveRef.current,
+          })
+          .then((completed) => {
+            if (completed && !controller.signal.aborted) {
+              prevNotesRef.current = effectiveIndexedNotes;
+            }
+          });
+      }, 400);
+      return () => {
+        controller.abort();
+        cancelIdle();
+      };
+    }
+
+    if (needsBulkRebuild) {
       idx.rebuild(effectiveIndexedNotes);
     } else {
       const prevMap = new Map(prev.map((n) => [n.id, n]));
@@ -3133,7 +3166,7 @@ function AppWorkspace({
       }
     }
     prevNotesRef.current = effectiveIndexedNotes;
-    return idx;
+    return undefined;
   }, [effectiveIndexedNotes]);
   const deletedNotes = useMemo(
     () =>
@@ -3239,6 +3272,13 @@ function AppWorkspace({
 
     const q = deferredSearchQuery.trim().toLowerCase();
     if (q) {
+      if (
+        prevNotesRef.current !== effectiveIndexedNotes ||
+        searchIndexRef.current.docs.size !== effectiveIndexedNotes.length
+      ) {
+        searchIndexRef.current.rebuild(effectiveIndexedNotes);
+        prevNotesRef.current = effectiveIndexedNotes;
+      }
       const hitIds = searchIndexRef.current.search(q);
       base = base.filter((n) => hitIds.has(n.id));
     }

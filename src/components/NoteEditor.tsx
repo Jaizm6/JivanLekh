@@ -103,6 +103,55 @@ import type {
 } from '../types/jivanlekh';
 import type { ShareCardThemeId } from './FloatingPopupNote';
 import { FloatingPortalMenu } from './ui/FloatingPortalMenu';
+import {
+  buildDisplayThumbnailDataUrl,
+  getCachedThumbnailDataUrl,
+} from '../lib/imageMemoryBudget';
+
+const AttachmentChipThumb: React.FC<{
+  id: string;
+  dataUrl: string;
+  alt: string;
+}> = React.memo(({ id, dataUrl, alt }) => {
+  const [thumbSrc, setThumbSrc] = useState<string>(
+    () => getCachedThumbnailDataUrl(id, 64) ?? ''
+  );
+
+  useEffect(() => {
+    let active = true;
+    const cached = getCachedThumbnailDataUrl(id, 64);
+    if (cached) {
+      setThumbSrc(cached);
+      return () => {
+        active = false;
+      };
+    }
+    void buildDisplayThumbnailDataUrl(id, dataUrl, 64).then((nextUrl) => {
+      if (active) setThumbSrc(nextUrl);
+    });
+    return () => {
+      active = false;
+    };
+  }, [id, dataUrl]);
+
+  if (!thumbSrc) {
+    return (
+      <span
+        aria-hidden="true"
+        className="w-5 h-5 rounded shrink-0 border border-slate-200 dark:border-slate-600 bg-slate-100 dark:bg-slate-800"
+      />
+    );
+  }
+  return (
+    <img
+      src={thumbSrc}
+      alt={alt}
+      loading="lazy"
+      decoding="async"
+      className="w-5 h-5 rounded object-cover shrink-0 border border-slate-200 dark:border-slate-600"
+    />
+  );
+});
 import { DateInputDDMMYYYY } from './ui/DateInputDDMMYYYY';
 import {
   resolveJournalDateTimePatch,
@@ -7114,10 +7163,10 @@ export const NoteEditor = React.memo(function NoteEditor({
                     }`}
                   >
                     {isImage && att.dataUrl ? (
-                      <img
-                        src={att.dataUrl}
+                      <AttachmentChipThumb
+                        id={att.id}
+                        dataUrl={att.dataUrl}
                         alt={att.filename}
-                        className="w-5 h-5 rounded object-cover shrink-0 border border-slate-200 dark:border-slate-600"
                       />
                     ) : (
                       <Paperclip className="w-3 h-3 text-slate-400 shrink-0" />
