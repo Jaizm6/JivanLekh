@@ -154,6 +154,11 @@ import {
   verifyAppLockPin,
 } from './lib/cryptoBackup';
 import { useDrawerSwipe } from './hooks/useDrawerSwipe';
+import {
+  attachAndroidBackController,
+  tryDismissOpenDomOverlay,
+} from './lib/androidBackButton';
+import { BottomDockNav } from './components/ui/BottomDockNav';
 import { NOTE_COLORS, Sidebar } from './components/Sidebar';
 import {
   NoteList,
@@ -1059,6 +1064,7 @@ function AppWorkspace({
     setIsOpen: setSidebarOpen,
     disabled: focusMode || appLocked || anyModalOpen,
     allowThumbZone: isTopLevelDrawerPage,
+    disableBackButton: true,
   });
 
   // Keep refs fresh for async sync / backup handlers
@@ -1367,6 +1373,144 @@ function AppWorkspace({
     navHistory,
     settingsSubSection,
     discardDraftIfActive,
+  ]);
+
+  // Centralized Android back button & browser/PWA popstate handler (full LIFO priority chain)
+  const androidBackStateRef = useRef<{
+    onBack: () => boolean;
+    canGoBack: () => boolean;
+    onExitHint: (msg: string) => void;
+  }>({
+    onBack: () => false,
+    canGoBack: () => false,
+    onExitHint: () => {},
+  });
+  androidBackStateRef.current = {
+    onBack: () => {
+      if (appLocked && workspace.settings?.appLockEnabled) {
+        return false;
+      }
+      if (sidebarOpen) {
+        setSidebarOpen(false);
+        return true;
+      }
+      if (quickLogOpen) {
+        setQuickLogOpen(false);
+        return true;
+      }
+      if (markMomentOpen) {
+        setMarkMomentOpen(false);
+        return true;
+      }
+      if (syncRulesOpen) {
+        setSyncRulesOpen(false);
+        return true;
+      }
+      if (backupRulesOpen) {
+        setBackupRulesOpen(false);
+        return true;
+      }
+      if (connectingProvider) {
+        setConnectingProvider(null);
+        return true;
+      }
+      if (restoreDestId) {
+        setRestoreDestId(null);
+        return true;
+      }
+      if (themePickerOpen) {
+        setThemePickerOpen(false);
+        return true;
+      }
+      if (deleteWorkspaceTarget) {
+        setDeleteWorkspaceTarget(null);
+        return true;
+      }
+      if (pendingDeleteNoteIds) {
+        setPendingDeleteNoteIds(null);
+        return true;
+      }
+      if (tryDismissOpenDomOverlay()) {
+        return true;
+      }
+      if (noteListSelectActive) {
+        window.dispatchEvent(
+          new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+        );
+        return true;
+      }
+      if (focusMode) {
+        setFocusMode(false);
+        return true;
+      }
+      if (mobileShowEditor && !isDesktopViewport) {
+        discardDraftIfActive();
+        autosaveControllerRef.current?.flush();
+        setMobileShowEditor(false);
+        return true;
+      }
+      if (noteListDockPage !== null) {
+        setNoteListDockPage(null);
+        return true;
+      }
+      if (
+        (activeSection === 'settings' && settingsSubSection !== null) ||
+        activeSection !== 'all_notes' ||
+        navHistory.length > 0
+      ) {
+        handleNavigateBack();
+        return true;
+      }
+      return false;
+    },
+    canGoBack: () => {
+      if (appLocked && workspace.settings?.appLockEnabled) return false;
+      return Boolean(
+        sidebarOpen ||
+          anyModalOpen ||
+          noteListSelectActive ||
+          focusMode ||
+          (mobileShowEditor && !isDesktopViewport) ||
+          noteListDockPage !== null ||
+          activeSection !== 'all_notes' ||
+          settingsSubSection !== null ||
+          navHistory.length > 0
+      );
+    },
+    onExitHint: (msg: string) => {
+      showShellToast(msg);
+    },
+  };
+
+  const androidBackHandleRef = useRef<ReturnType<typeof attachAndroidBackController> | null>(null);
+  useEffect(() => {
+    const handle = attachAndroidBackController({
+      onBack: () => androidBackStateRef.current.onBack(),
+      canGoBack: () => androidBackStateRef.current.canGoBack(),
+      onExitHint: (msg) => androidBackStateRef.current.onExitHint(msg),
+    });
+    androidBackHandleRef.current = handle;
+    return () => {
+      androidBackHandleRef.current = null;
+      handle.dispose();
+    };
+  }, []);
+
+  useEffect(() => {
+    androidBackHandleRef.current?.syncDepth();
+  }, [
+    appLocked,
+    workspace.settings?.appLockEnabled,
+    sidebarOpen,
+    anyModalOpen,
+    noteListSelectActive,
+    focusMode,
+    mobileShowEditor,
+    isDesktopViewport,
+    noteListDockPage,
+    activeSection,
+    settingsSubSection,
+    navHistory.length,
   ]);
 
   // Persist workspace (debounced 600 ms quiet / 3 s max wait) & flush on background/unload/pause/before-quit
@@ -6216,40 +6360,60 @@ function AppWorkspace({
               />
             }
           >
-            <NotebooksTagsManagerView
-              headerSlotEl={pageHeaderSlotEl}
-              initialTab={
-                activeSection === 'tags_manager' ? 'tags' : 'notebooks'
-              }
-              notebooks={activeNotebooks}
-              notes={activeNotes}
-              tags={activeTags}
-              notebookViewMode={workspace.settings?.notebookViewMode ?? 'covers'}
-              onChangeNotebookViewMode={(mode) =>
-                handleUpdateSettings({ notebookViewMode: mode })
-              }
-              onSwitchTab={(tab) =>
-                setActiveSection(
-                  tab === 'tags' ? 'tags_manager' : 'notebooks_manager'
-                )
-              }
-              onOpenNotebook={(id) =>
-                navigateTo({ activeSection: 'notebook', selectedNotebookId: id })
-              }
-              onCreateNotebook={handleCreateNotebook}
-              onUpdateNotebook={handleUpdateNotebook}
-              onSoftDeleteNotebook={handleSoftDeleteNotebook}
-              onOpenTag={(tagName) =>
-                navigateTo({ activeSection: 'tag', selectedTagName: tagName })
-              }
-              onCreateTag={handleCreateTag}
-              onUpdateTag={handleUpdateTag}
-              onMergeTags={handleMergeTags}
-              onDeleteTag={handleDeleteTag}
-              onMergeDuplicateTags={handleMergeDuplicateTags}
-              onDeleteUnusedTags={handleDeleteUnusedTags}
-              onBack={handleNavigateBack}
-            />
+            <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
+              <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
+                <NotebooksTagsManagerView
+                  headerSlotEl={pageHeaderSlotEl}
+                  initialTab={
+                    activeSection === 'tags_manager' ? 'tags' : 'notebooks'
+                  }
+                  notebooks={activeNotebooks}
+                  notes={activeNotes}
+                  tags={activeTags}
+                  notebookViewMode={workspace.settings?.notebookViewMode ?? 'covers'}
+                  onChangeNotebookViewMode={(mode) =>
+                    handleUpdateSettings({ notebookViewMode: mode })
+                  }
+                  onSwitchTab={(tab) =>
+                    setActiveSection(
+                      tab === 'tags' ? 'tags_manager' : 'notebooks_manager'
+                    )
+                  }
+                  onOpenNotebook={(id) =>
+                    navigateTo({ activeSection: 'notebook', selectedNotebookId: id })
+                  }
+                  onCreateNotebook={handleCreateNotebook}
+                  onUpdateNotebook={handleUpdateNotebook}
+                  onSoftDeleteNotebook={handleSoftDeleteNotebook}
+                  onOpenTag={(tagName) =>
+                    navigateTo({ activeSection: 'tag', selectedTagName: tagName })
+                  }
+                  onCreateTag={handleCreateTag}
+                  onUpdateTag={handleUpdateTag}
+                  onMergeTags={handleMergeTags}
+                  onDeleteTag={handleDeleteTag}
+                  onMergeDuplicateTags={handleMergeDuplicateTags}
+                  onDeleteUnusedTags={handleDeleteUnusedTags}
+                  onBack={handleNavigateBack}
+                />
+              </div>
+              <BottomDockNav
+                activeTab={activeSection === 'tags_manager' ? 'tags' : 'notebooks'}
+                onSelectTab={(tab) => {
+                  if (tab === 'notes') {
+                    setNoteListDockPage(null);
+                    navigateTo({ activeSection: 'all_notes' });
+                  } else if (tab === 'notebooks') {
+                    setActiveSection('notebooks_manager');
+                  } else if (tab === 'tags') {
+                    setActiveSection('tags_manager');
+                  } else {
+                    setNoteListDockPage(tab);
+                    navigateTo({ activeSection: 'all_notes' });
+                  }
+                }}
+              />
+            </div>
           </Suspense>
         ) : activeSection === 'journal' || activeSection === 'day_notes' ? (
           <Suspense

@@ -48,6 +48,7 @@ import {
   TagIconBadge,
 } from '../lib/notebookIcons';
 import { NotebookCoverArt } from '../lib/notebookCovers';
+import { BottomDockNav, type BottomDockTabId } from './ui/BottomDockNav';
 import { stripInlineFormatting } from '../lib/stripInlineFormatting';
 import { stripLinkMarkers } from '../lib/linkMarker';
 import {
@@ -329,34 +330,6 @@ function DockBriefcaseIcon({ className = 'w-[19px] h-[19px]' }: { className?: st
   );
 }
 
-/** 3rd dock icon: Stacked Note Pages with horizontal text lines matching screenshot */
-function DockNotesStackIcon({ className = 'w-[19px] h-[19px]' }: { className?: string }) {
-  return (
-    <svg viewBox="0 0 24 24" fill="none" aria-hidden="true" className={className}>
-      <path
-        d="M6.5 17.5H5.8C4.69543 17.5 3.8 16.6046 3.8 15.5V5.8C3.8 4.69543 4.69543 3.8 5.8 3.8H14.5C15.6046 3.8 16.5 4.69543 16.5 5.8V6.5"
-        stroke="currentColor"
-        strokeWidth="1.75"
-        strokeLinecap="round"
-      />
-      <rect
-        x="7.2"
-        y="6.8"
-        width="13"
-        height="13.4"
-        rx="2.6"
-        stroke="currentColor"
-        strokeWidth="1.8"
-      />
-      <path
-        d="M10.4 10.6H17M10.4 13.5H17M10.4 16.4H14.8"
-        stroke="currentColor"
-        strokeWidth="1.75"
-        strokeLinecap="round"
-      />
-    </svg>
-  );
-}
 
 /** Solid filled green pushpin (#3B6D11) for pinned notes on Line 1 */
 function SolidPushpinIcon({ className = 'w-4 h-4' }: { className?: string }) {
@@ -3766,108 +3739,56 @@ export const NoteList = React.memo(function NoteList({
 
       {/* Restored 6-Tab Bottom Navigation: Notes | Notebooks | Tags | Calendar | Pinned | Starred */}
       {(() => {
-        const activeDockIndex =
+        const activeDockTab: BottomDockTabId =
           dockPage === 'notebooks' || (contextKind === 'notebook' && !dockPage)
-            ? 1
+            ? 'notebooks'
             : dockPage === 'tags' ||
                 ((contextKind === 'tag' || contextKind === 'color') && !dockPage)
-              ? 2
+              ? 'tags'
               : dockPage === 'calendar'
-                ? 3
+                ? 'calendar'
                 : dockPage === 'pinned'
-                  ? 4
+                  ? 'pinned'
                   : dockPage === 'starred' ||
                       (contextKind === 'favorites' && !dockPage)
-                    ? 5
-                    : 0;
-
-        const tabs = [
-          {
-            id: 'notes' as const,
-            label: 'Notes',
-            icon: DockNotesStackIcon,
-            active: activeDockIndex === 0,
-            onClick: () => {
-              setDockPage(null);
-              onSelectAllNotes?.();
-            },
-          },
-          {
-            id: 'notebooks' as const,
-            label: 'Notebooks',
-            icon: BookOpen,
-            active: activeDockIndex === 1,
-            onClick: () =>
-              setDockPage((cur) => (cur === 'notebooks' ? null : 'notebooks')),
-          },
-          {
-            id: 'tags' as const,
-            label: 'Tags',
-            icon: Tag,
-            active: activeDockIndex === 2,
-            onClick: () =>
-              setDockPage((cur) => (cur === 'tags' ? null : 'tags')),
-          },
-          {
-            id: 'calendar' as const,
-            label: 'Calendar',
-            icon: Calendar,
-            active: activeDockIndex === 3,
-            onClick: () =>
-              setDockPage((cur) => (cur === 'calendar' ? null : 'calendar')),
-          },
-          {
-            id: 'pinned' as const,
-            label: 'Pinned',
-            icon: Pin,
-            active: activeDockIndex === 4,
-            onClick: () =>
-              setDockPage((cur) => (cur === 'pinned' ? null : 'pinned')),
-          },
-          {
-            id: 'starred' as const,
-            label: 'Starred',
-            icon: Star,
-            active: activeDockIndex === 5,
-            onClick: () => {
-              if (contextKind === 'favorites' && !dockPage) {
-                onSelectAllNotes?.();
-              } else {
-                setDockPage((cur) => (cur === 'starred' ? null : 'starred'));
-              }
-            },
-          },
-        ];
+                    ? 'starred'
+                    : 'notes';
 
         return (
-          <nav
-            ref={dockRef}
-            aria-label="Bottom navigation"
-            className="shrink-0 border-t border-[var(--jl-outline-variant)] bg-[var(--jl-surface-card)] py-1 pl-[max(0.375rem,var(--jl-safe-left))] pr-[max(0.375rem,var(--jl-safe-right))] pb-[max(0.25rem,var(--jl-safe-bottom))] select-none z-30"
-          >
-            <div className="relative grid grid-cols-6 items-center gap-1">
-              {tabs.map((tab) => {
-                const Icon = tab.icon;
-                return (
-                  <button
-                    key={tab.id}
-                    type="button"
-                    aria-label={tab.label}
-                    title={tab.label}
-                    aria-current={tab.active ? 'page' : undefined}
-                    onClick={tab.onClick}
-                    className={`relative h-[36px] rounded-xl flex items-center justify-center transition-colors m3-spring active:scale-95 before:content-[''] before:absolute before:-inset-y-1 before:inset-x-0 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--jl-primary)] ${
-                      tab.active
-                        ? 'bg-[var(--jl-primary-container)] text-[var(--jl-on-primary-container)]'
-                        : 'text-[var(--jl-muted)] hover:text-[var(--jl-heading)] hover:bg-[var(--jl-surface-container)]'
-                    }`}
-                  >
-                    <Icon className="w-[18px] h-[18px] stroke-[2] shrink-0" />
-                  </button>
-                );
-              })}
-            </div>
-          </nav>
+          <BottomDockNav
+            navRef={dockRef}
+            activeTab={activeDockTab}
+            onSelectTab={(tab) => {
+              if (tab === 'notes') {
+                setDockPage(null);
+                onSelectAllNotes?.();
+              } else if (tab === 'notebooks') {
+                if (onOpenNotebooksManager) {
+                  setDockPage(null);
+                  onOpenNotebooksManager();
+                } else {
+                  setDockPage((cur) => (cur === 'notebooks' ? null : 'notebooks'));
+                }
+              } else if (tab === 'tags') {
+                if (onOpenTagsManager) {
+                  setDockPage(null);
+                  onOpenTagsManager();
+                } else {
+                  setDockPage((cur) => (cur === 'tags' ? null : 'tags'));
+                }
+              } else if (tab === 'calendar') {
+                setDockPage((cur) => (cur === 'calendar' ? null : 'calendar'));
+              } else if (tab === 'pinned') {
+                setDockPage((cur) => (cur === 'pinned' ? null : 'pinned'));
+              } else if (tab === 'starred') {
+                if (contextKind === 'favorites' && !dockPage) {
+                  onSelectAllNotes?.();
+                } else {
+                  setDockPage((cur) => (cur === 'starred' ? null : 'starred'));
+                }
+              }
+            }}
+          />
         );
       })()}
     </div>

@@ -1000,7 +1000,7 @@ export function NotebooksTagsManagerView({
             )}
 
             {notebookLayout === 'grid' ? (
-              <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-6 gap-2.5">
+              <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-6 gap-2 sm:gap-2.5">
                 {filteredNotebooks.map((nb) => {
                   const stats = notebookStats.get(nb.id) ?? {
                     total: 0,
@@ -1027,9 +1027,9 @@ export function NotebooksTagsManagerView({
                         aria-label={`More actions for ${nb.name}`}
                         aria-expanded={openMenuKey === `nb:${nb.id}`}
                         title="Notebook actions"
-                        className="min-w-[44px] min-h-[44px] w-11 h-11 rounded-xl bg-[var(--jl-surface-card)] border border-[var(--jl-outline-variant)] text-[var(--jl-on-surface)] hover:text-[var(--jl-primary)] shadow-xs flex items-center justify-center transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--jl-primary)]"
+                        className="relative w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-[var(--jl-surface-card)]/95 border border-[var(--jl-outline-variant)] text-[var(--jl-on-surface)] hover:text-[var(--jl-primary)] shadow-xs flex items-center justify-center transition before:content-[''] before:absolute before:-inset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--jl-primary)]"
                       >
-                        <MoreVertical className="w-4 h-4" />
+                        <MoreVertical className="w-3.5 h-3.5" />
                       </button>
 
                       {openMenu?.key === `nb:${nb.id}` && (
@@ -1097,7 +1097,7 @@ export function NotebooksTagsManagerView({
                   return (
                     <div
                       key={nb.id}
-                      className="group rounded-2xl border border-[var(--jl-outline-variant)] bg-[var(--jl-surface-card)] jl-stitch-box p-2 shadow-2xs transition flex flex-col gap-2"
+                      className="group rounded-2xl border border-[var(--jl-outline-variant)] bg-[var(--jl-surface-card)] jl-stitch-box p-1.5 sm:p-2 shadow-2xs transition flex flex-col gap-1.5 sm:gap-2"
                     >
                       <div className="relative">
                         <button
@@ -1123,25 +1123,25 @@ export function NotebooksTagsManagerView({
                           <button
                             type="button"
                             onClick={() => onOpenNotebook(nb.id)}
-                            className="min-h-[44px] text-left text-[12.5px] font-bold text-[var(--jl-heading)] hover:text-[var(--jl-primary)] truncate transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--jl-primary)] rounded-md"
+                            className="min-h-[28px] sm:min-h-[34px] text-left text-[11.5px] sm:text-[12.5px] leading-tight font-bold text-[var(--jl-heading)] hover:text-[var(--jl-primary)] truncate transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--jl-primary)] rounded-md"
                           >
                             {nb.name}
                           </button>
                           {nb.isDefault && (
-                            <span className="text-[10px] font-semibold text-[var(--jl-primary)] shrink-0">
+                            <span className="hidden sm:inline text-[10px] font-semibold text-[var(--jl-primary)] shrink-0">
                               Default
                             </span>
                           )}
                         </div>
-                        <div className="flex items-center gap-1 text-[11px] text-[var(--jl-muted)] tabular-nums truncate">
+                        <div className="flex items-center gap-1 text-[10.5px] sm:text-[11px] text-[var(--jl-muted)] tabular-nums truncate">
                           <span>
                             {stats.total}{' '}
                             {stats.total === 1 ? 'note' : 'notes'}
                           </span>
                           {stats.pinned > 0 && (
                             <>
-                              <span aria-hidden="true">·</span>
-                              <span>{stats.pinned} pinned</span>
+                              <span className="hidden sm:inline" aria-hidden="true">·</span>
+                              <span className="hidden sm:inline">{stats.pinned} pinned</span>
                             </>
                           )}
                         </div>

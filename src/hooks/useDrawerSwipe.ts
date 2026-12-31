@@ -21,6 +21,7 @@ interface UseDrawerSwipeOptions {
   disabled?: boolean;
   allowThumbZone?: boolean;
   swipeDisabled?: boolean;
+  disableBackButton?: boolean;
 }
 
 const EXCLUDED_CONTENT =
@@ -99,11 +100,13 @@ export function useDrawerSwipe({
   disabled = false,
   allowThumbZone = true,
   swipeDisabled = false,
+  disableBackButton = false,
 }: UseDrawerSwipeOptions) {
   const isOpenRef = useRef(isOpen); isOpenRef.current = isOpen;
   const disabledRef = useRef(disabled); disabledRef.current = disabled;
   const allowThumbZoneRef = useRef(allowThumbZone); allowThumbZoneRef.current = allowThumbZone;
   const swipeDisabledRef = useRef(swipeDisabled); swipeDisabledRef.current = swipeDisabled;
+  const disableBackButtonRef = useRef(disableBackButton); disableBackButtonRef.current = disableBackButton;
   const setIsOpenRef = useRef(setIsOpen); setIsOpenRef.current = setIsOpen;
   const controllerRef = useRef<GestureSheetController | null>(null);
   const suppressClickUntilRef = useRef(0);
@@ -140,9 +143,11 @@ export function useDrawerSwipe({
       } else if (e.key === 'Escape' && isOpenRef.current) close();
     };
     window.addEventListener('keydown', onKeyDown);
-    const detachBack = attachDrawerBackButtonListener(isOpenRef, () => {
-      if (!disabledRef.current && isOpenRef.current) close();
-    });
+    const detachBack = disableBackButtonRef.current
+      ? () => {}
+      : attachDrawerBackButtonListener(isOpenRef, () => {
+          if (!disabledRef.current && isOpenRef.current) close();
+        });
     return () => { window.removeEventListener('keydown', onKeyDown); detachBack(); };
   }, []);
 
